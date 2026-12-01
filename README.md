@@ -1,6 +1,16 @@
 # budlum.com
 
-The Budlum website, built with React, TypeScript and Vite.
+The Budlum website and Garden Web application, built with React, TypeScript and Vite.
+
+## Garden Web
+
+Open [budlum.com/garden](https://budlum.com/garden/) to create a local profile, host a private Garden or join a Web invitation. Members can exchange messages, posts and photos, and export or restore an encrypted backup.
+
+The host keeps the Garden open for live sharing. Content is saved in an encrypted browser vault; PeerJS Cloud provides connection discovery. Use a current browser over HTTPS, keep your passphrase, and export backups before clearing browser data.
+
+Garden Web uses its own browser protocol. It does not accept Android Garden invitations, validate the native Budlum chain, or connect to a public testnet.
+
+Browser integration tests use a local discovery fixture with real WebRTC data channels, Web Crypto and IndexedDB. Test infrastructure is not included in the published site.
 
 ## Development
 

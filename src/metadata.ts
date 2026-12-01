@@ -1,7 +1,7 @@
 import site from '../site.config.json';
 
 export { site };
-export const publicPaths = ['/', '/docs/'];
+export const publicPaths = ['/', '/docs/', '/garden/'];
 export const renderPaths = [...publicPaths, '/404'];
 export const basePath = import.meta.env.BASE_URL;
 
@@ -31,6 +31,7 @@ export function getPageMetadata(path: string): PageMetadata {
       description: 'Developer guides, architecture and protocol references for Budlum.',
       canonicalPath: '/docs/', indexable: true,
     },
+    '/garden': { title: 'Garden · Budlum', description: 'Create a private Garden in your browser. Invite your people and share messages, posts and photos.', canonicalPath: '/garden/', indexable: true },
     '/404': { title: 'Page not found · Budlum', description: 'Find your way back to Budlum.', canonicalPath: '/404', indexable: false },
   };
   const route = Object.hasOwn(pages, normalized) ? normalized : '/404';

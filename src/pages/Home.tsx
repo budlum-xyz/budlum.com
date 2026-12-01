@@ -17,7 +17,7 @@ export function Home() {
         <source type="image/webp" srcSet={`${asset('hero-art-1536.webp')} 1536w, ${asset('hero-art-3072.webp')} 3072w`} sizes="(max-width: 600px) 190vw, 107vw" />
         <img src={asset('hero-art-3072.webp')} alt="" width="3072" height="2565" fetchPriority="high" />
       </picture>
-      <a className="cultivate-link" href={pageHref('docs/#start')} aria-label="Grow and cultivate. Explore Budlum documentation.">
+      <a className="cultivate-link" href={pageHref('garden/')} aria-label="Grow and cultivate. Open Garden.">
         <img src={asset('grow-cultivate.webp')} alt="grow & cultivate" width="803" height="90" />
       </a>
     </main>
