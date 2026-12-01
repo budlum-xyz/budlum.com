@@ -31,6 +31,7 @@ export function Header({ landing = false, section }: { landing?: boolean; sectio
       <img src={asset('wordmark.svg')} alt="" width="462" height="56" />
     </a>
     <div className="header-actions">
+      <a className="garden-launch" href={pageHref('garden/')} aria-label="Open Garden">Garden</a>
       <a className="docs-link" href={pageHref('docs/')} aria-current={section === 'docs' ? 'page' : undefined}>Docs</a>
       <div className="navigation-disclosure" ref={wrapper}>
         <button ref={trigger} className={`flower-button${open ? ' is-open' : ''}`} aria-label={open ? 'Close navigation' : 'Open navigation'} aria-expanded={open} aria-controls="site-navigation" onClick={() => setOpen(!open)}>
@@ -39,7 +40,8 @@ export function Header({ landing = false, section }: { landing?: boolean; sectio
         <nav id="site-navigation" aria-label="Main navigation" hidden={!open}>
           <span className="menu-eyebrow">EXPLORE BUDLUM</span>
           <a href={pageHref()} aria-current={landing ? 'page' : undefined}>Home <span aria-hidden="true">01</span></a>
-          <a href={pageHref('docs/')} aria-current={section === 'docs' ? 'page' : undefined}>Documentation <span aria-hidden="true">02</span></a>
+          <a href={pageHref('garden/')}>Garden <span aria-hidden="true">02</span></a>
+          <a href={pageHref('docs/')} aria-current={section === 'docs' ? 'page' : undefined}>Documentation <span aria-hidden="true">03</span></a>
           <a href={site.protocolRepository} target="_blank" rel="noopener noreferrer">Source code <span className="external-indicator" aria-hidden="true">↗</span></a>
         </nav>
       </div>

@@ -5,32 +5,46 @@
   "type": "module",
   "description": "Budlum website.",
   "homepage": "https://budlum.com",
-  "repository": { "type": "git", "url": "https://github.com/budlum-xyz/budlum.com.git" },
-  "engines": { "node": "22.x" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/budlum-xyz/budlum.com.git"
+  },
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build && vite build --ssr src/entry-server.tsx --outDir .build/ssr && node scripts/prerender.mjs",
     "preview": "vite preview --host 0.0.0.0 --port 8787 --strictPort",
     "start": "npm run preview",
     "social:image": "node scripts/social-image.mjs",
-    "test": "node --test tests/unit/*.test.mjs",
+    "test": "node --experimental-strip-types --test tests/unit/*.test.mjs",
     "test:built": "node --test tests/built/*.test.mjs",
     "test:e2e": "playwright test",
     "test:all": "npm test && npm run build && npm run test:built && npm run test:e2e"
   },
   "dependencies": {
     "@fontsource/bricolage-grotesque": "^5.3.0",
+    "lucide-react": "^1.85.0",
+    "peerjs": "^1.5.5",
+    "qrcode": "^1.5.4",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.10.2",
     "@playwright/test": "^1.56.1",
     "@types/node": "^22.19.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^5.1.0",
+    "fake-indexeddb": "^6.2.8",
+    "peer": "^1.0.2",
     "typescript": "^5.9.3",
-    "vite": "^7.2.2"
+    "vite": "^7.2.2",
+    "ws": "^8.23.1"
   }
 }

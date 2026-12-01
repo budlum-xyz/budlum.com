@@ -7,34 +7,37 @@ import { fileURLToPath } from 'node:url';
 const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
 const text = (path) => readFile(dist + path, 'utf8');
 
-test('the deployable tree contains only website files', async () => {
-  const allowed = new Set(['index.html', '404.html', 'docs', 'assets', 'licenses', 'favicon.svg', 'robots.txt', 'sitemap.xml', 'CNAME', '.nojekyll']);
+test('the deployable tree contains only website and Garden application files', async () => {
+  const allowed = new Set(['index.html', '404.html', 'docs', 'garden', 'assets', 'licenses', 'favicon.svg', 'robots.txt', 'sitemap.xml', 'CNAME', '.nojekyll']);
   for (const name of await readdir(dist)) assert.ok(allowed.has(name), `Unexpected public file: ${name}`);
-  for (const name of ['verification', 'server', 'garden', 'deploy', 'src', 'healthz.json', 'package.json']) await assert.rejects(access(dist + name));
+  for (const name of ['verification', 'server', 'deploy', 'src', 'healthz.json', 'package.json']) await assert.rejects(access(dist + name));
 });
 
 test('public documents are rendered as HTML and contain no operational explanations', async () => {
   const home = await text('index.html');
   const docs = await text('docs/index.html');
+  const garden = await text('garden/index.html');
   assert.match(home, /<h1[^>]*>[\s\S]*?Consensus of consensuses/);
   assert.ok(docs.includes('Build with Budlum.'));
   assert.ok(docs.includes('Getting started'));
-  for (const html of [home, docs]) {
+  assert.ok(garden.includes('Opening Garden…'));
+  assert.ok(garden.includes('Enable JavaScript to use Garden.'));
+  for (const html of [home, docs, garden]) {
     assert.doesNotMatch(html, /Garden unavailable|No live result|No mainnet launch|sandbox|Vercel|Docker|local lab/i);
   }
 });
 
-test('canonical metadata and sitemap use the product domain', async () => {
-  for (const [file, path] of [['index.html', '/'], ['docs/index.html', '/docs/']]) {
+test('canonical metadata and sitemap include the actual Garden application', async () => {
+  const paths = [['index.html', '/'], ['docs/index.html', '/docs/'], ['garden/index.html', '/garden/']];
+  for (const [file, path] of paths) {
     const html = await text(file);
     assert.ok(html.includes(`rel="canonical" href="https://budlum.com${path}"`));
     assert.ok(html.includes('property="og:image" content="https://budlum.com/assets/budlum-com-social.png"'));
     assert.ok(html.includes('name="robots" content="index, follow"'));
   }
   const xml = await text('sitemap.xml');
-  assert.ok(xml.includes('<loc>https://budlum.com/</loc>'));
-  assert.ok(xml.includes('<loc>https://budlum.com/docs/</loc>'));
-  assert.doesNotMatch(xml, /garden|verification|healthz/);
+  for (const [, path] of paths) assert.ok(xml.includes(`<loc>https://budlum.com${path}</loc>`));
+  assert.doesNotMatch(xml, /verification|healthz/);
   assert.equal((await text('CNAME')).trim(), 'budlum.com');
   assert.ok((await text('404.html')).includes('name="robots" content="noindex, nofollow"'));
 });

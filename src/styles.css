@@ -47,6 +47,8 @@ img { display: block; max-width: 100%; }
 .site-header--landing .header-actions { margin-left: auto; gap: .46875vw; }
 .docs-link { display: flex; align-items: center; justify-content: center; min-width: 126px; min-height: 46px; background: var(--ground); font-size: 16px; transition: background 150ms ease; }
 .docs-link:hover { background: #181c13; }
+.garden-launch { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 96px; padding: 11px 18px; background: #b5c69c; color: #0d1608; border: 1px solid #b5c69c; font-size: 14px; transition: background 150ms ease; }
+.garden-launch:hover { background: #d0dfb9; }
 .site-header--landing .docs-link { width: 9.270833vw; min-width: 80px; min-height: 44px; height: 3.020833vw; font-size: max(14px, 1.041667vw); }
 .navigation-disclosure { position: relative; }
 .flower-button { display: grid; place-items: center; width: 48px; height: 48px; padding: 7px; background: transparent; }
@@ -90,7 +92,9 @@ img { display: block; max-width: 100%; }
   .site-header--landing .brand-emblem { width: 80px; }
   .site-header--landing .brand-wordmark { width: 150px; min-height: 38px; }
   .site-header--landing .flower-button { padding: 8px; }
-  .site-header--landing .header-actions { gap: 6px; }
+  .header-actions, .site-header--landing .header-actions { gap: 6px; }
+  .docs-link, .site-header--landing .docs-link { min-width: 66px; }
+  .garden-launch { min-width: 74px; padding: 11px 13px; }
   .site-header { padding: 20px 26px; }
   .page-content { width: calc(100% - 52px); }
 }
@@ -100,8 +104,9 @@ img { display: block; max-width: 100%; }
   .scene-cutouts { width: 190%; max-width: none; height: auto; left: -45%; top: 0; }
   .site-header, .site-header--landing { padding: 0; left: auto; right: auto; min-height: 86px; width: calc(100% - 34px); margin: 0 17px; }
   .site-header--landing { top: 0; align-items: center; }
-  .site-header .brand-emblem, .site-header--landing .brand-emblem { width: 54px; margin-top: 0; min-height: 44px; }
-  .site-header .brand-wordmark, .site-header--landing .brand-wordmark { width: 118px; left: 46%; top: auto; min-height: 44px; }
+  .site-header .brand-emblem, .site-header--landing .brand-emblem { display: none; }
+  .site-header .brand-wordmark, .site-header--landing .brand-wordmark { position: static; transform: none; width: 118px; left: auto; top: auto; min-height: 44px; }
+  .garden-launch { min-width: 60px; padding: 10px; font-size: 12px; }
   .header-actions, .site-header--landing .header-actions { gap: 0; }
   .docs-link, .site-header--landing .docs-link { width: auto; min-width: 52px; min-height: 44px; height: 44px; background: transparent; font-size: 13px; }
   .flower-button, .site-header--landing .flower-button { width: 44px; height: 44px; padding: 9px; }

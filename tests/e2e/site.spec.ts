@@ -30,12 +30,13 @@ test('navigation opens, closes with Escape, and reaches documentation', async ({
   await expect(page.getByRole('link', { name: 'Docs', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
-test('the main call to action opens the developer resources', async ({ page }) => {
+test('the main call to action opens the usable Garden application', async ({ page }) => {
   await page.goto('./');
-  await page.getByRole('link', { name: 'Grow and cultivate. Explore Budlum documentation.' }).click();
-  await expect(page).toHaveURL(/\/docs\/#start$/);
-  await expect(page.getByRole('region', { name: 'Developer resources' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Getting started' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open Garden', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Grow and cultivate. Open Garden.' }).click();
+  await expect(page).toHaveURL(/\/garden\/$/);
+  await expect(page.getByRole('heading', { name: 'Make yourself at home.' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create my profile' })).toBeVisible();
 });
 
 test('public pages contain product resources rather than internal status or deployment notes', async ({ page }) => {
@@ -45,7 +46,8 @@ test('public pages contain product resources rather than internal status or depl
     await page.goto(route);
     const text = await page.locator('body').innerText();
     expect(text).not.toMatch(/Garden unavailable|No live result|No mainnet launch|sandbox|Vercel|Docker|local lab/i);
-    await expect(page.locator('a[href*="/garden"]')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Open Garden', exact: true })).toBeVisible();
+    await expect(page.locator('a[href*="/verification"], a[href*="/server"]')).toHaveCount(0);
   }
   expect(apiRequests).toEqual([]);
   await expect(page.locator('.resource-card')).toHaveCount(6);
@@ -56,7 +58,7 @@ test('public pages contain product resources rather than internal status or depl
 });
 
 test('unknown and retired internal routes return the product not-found page', async ({ page }) => {
-  for (const route of ['not-a-page', 'garden', 'verification/RESULTS.md', 'api/health']) {
+  for (const route of ['not-a-page', 'garden/retired-lab', 'verification/RESULTS.md', 'api/health']) {
     const response = await page.goto(route);
     expect(response?.status()).toBe(404);
     await expect(page).toHaveTitle('Page not found · Budlum');
