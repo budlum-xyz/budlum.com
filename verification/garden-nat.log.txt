@@ -1,8 +1,0 @@
-    Finished `test` profile [optimized] target(s) in 0.37s
-     Running tests/garden/garden_nat.rs (target/debug/deps/garden_nat-618c1503ae62f6a9)
-
-running 1 test
-test garden_join_behind_real_nat ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.53s
-
