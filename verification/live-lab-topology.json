@@ -1,0 +1,14 @@
+{
+  "runId": "bga099f9",
+  "sourceRevision": "01a59658b32b855689e46d81dbfa718df3473702",
+  "networkNamespaceIdentities": {
+    "bga099f9-host": "net:[4026532102]",
+    "bga099f9-r1": "net:[4026532204]",
+    "bga099f9-r2": "net:[4026532306]",
+    "bga099f9-v1": "net:[4026532408]",
+    "bga099f9-v2": "net:[4026532510]"
+  },
+  "physicalMachines": 1,
+  "nodeNetworks": 3,
+  "natRouters": 2
+}

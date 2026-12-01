@@ -1,0 +1,15 @@
+PASS: Independent network stacks
+PASS: Separate NAT networks
+Garden host: node ready in bg02a9f6-host
+Validator one: node ready in bg02a9f6-v1
+Validator two: node ready in bg02a9f6-v2
+PASS: Host creation and invite
+PASS: Admission across separate hosts
+PASS: Host-only NAT connectivity
+PASS: Shared transaction finality
+PASS: Exact message delivery
+PASS: Exact image delivery
+PASS: Bidirectional post delivery
+PASS: Consistent shared feed
+GARDEN LAB READY: real isolated hosts verified; live observations enabled.
+Owned Garden namespaces cleaned up.

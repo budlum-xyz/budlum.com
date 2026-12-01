@@ -1,0 +1,17 @@
+{
+  "comparison": "Desktop scene against the original Figma frame crop; excludes the added footer.",
+  "viewportWidth": 1440,
+  "sceneHeight": 1620,
+  "meanAbsoluteErrorRgb": [
+    2.2146716392318244,
+    2.1775531550068585,
+    2.280812757201646
+  ],
+  "meanAbsoluteError": 2.2243458504801095,
+  "scale": "0-255; lower is closer",
+  "pixelPerfectClaim": false,
+  "notes": [
+    "Optimized WebP assets, native HTML controls and browser rasterization differ from a Figma PNG.",
+    "No assertion is derived from a self-generated baseline."
+  ]
+}

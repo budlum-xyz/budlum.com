@@ -1,0 +1,24 @@
+{
+  "checkedAt": "2026-12-01T08:50:55.024679+00:00",
+  "runs": [
+    {
+      "name": "web-build-final",
+      "command": [
+        "npm",
+        "run",
+        "build"
+      ],
+      "exitCode": 0,
+      "seconds": 4.23
+    },
+    {
+      "name": "unit-tests",
+      "command": [
+        "npm",
+        "test"
+      ],
+      "exitCode": 0,
+      "seconds": 0.29
+    }
+  ]
+}
