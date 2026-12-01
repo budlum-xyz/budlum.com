@@ -1,0 +1,11 @@
+{
+  "name": "Budlum",
+  "domain": "budlum.com",
+  "url": "https://budlum.com",
+  "language": "en",
+  "description": "Budlum. Consensus of consensuses. Sovereign networks, shared settlement.",
+  "socialImage": "/assets/budlum-com-social.png",
+  "protocolRepository": "https://github.com/budlum-xyz/budlum",
+  "protocolBranch": "consensus-of-consensuses",
+  "websiteRepository": "https://github.com/budlum-xyz/budlum.com"
+}
