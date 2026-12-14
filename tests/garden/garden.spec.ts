@@ -235,6 +235,7 @@ test('garden_readback_video_and_text: content is rebuilt on another device from 
   await ada.page.getByRole('button', { name: 'Join Garden', exact: true }).click();
   await expect(status(ada.page)).toHaveText('Connected', { timeout: 45_000 });
   await send(first.page, 'Read me back from a screen');
+  await expect(entry(ada.page, 'Read me back from a screen').getByRole('button', { name: /^Final in block \d+$/ })).toBeVisible({ timeout: 30_000 });
   const card = entry(first.page, 'Read me back from a screen');
   await card.getByRole('button', { name: 'How this is kept' }).click();
   const dialog = first.page.getByRole('dialog', { name: 'How this is kept' });

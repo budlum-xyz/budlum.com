@@ -81,6 +81,8 @@ const METERED_SERVE_BYTES_PER_MINUTE = 2 * 1024 * 1024;
 const MAX_PLAIN_BYTES = MAX_IMAGE_BYTES + 4096;
 const MAX_PACK_CHARS = Math.ceil(16 * 1024 * 1024 * 1.4);
 const MAX_DEPOSITS_PER_OBJECT = 3;
+/** How long reading content back waits for its block and recipe to reach this device. */
+const READ_BACK_WAIT_MS = 15000;
 /** A proposal older than this is not signed; its leader proposes again with a fresh time. */
 const MAX_TIMESTAMP_BEHIND_MS = 10 * 60 * 1000;
 const REQUESTS_PER_SECOND = 40;
@@ -1408,18 +1410,32 @@ export class GardenNode {
   async readVideo(reader: VideoReader): Promise<{ cid: string; content: Content }> {
     if (!reader.lead) throw new Error('No Garden QR video was read yet.');
     const cid = reader.lead.contentId;
-    const recipe = this.recipes.get(cid);
-    if (!recipe || !this.state || !holdsContent(this.state, cid)) throw new Error('This QR video is not content of this Garden.');
-    const object = await reader.rebuild(recipe);
-    const kind = publications(this.state, cid)[0].kind;
+    const recipe = await this.awaitContent(cid, true, 'This QR video is not content of this Garden.');
+    const object = await reader.rebuild(recipe!);
+    const kind = publications(this.state!, cid)[0].kind;
     return { cid, content: decodeContent(await openObject(object, this.contentKey!, MAX_PLAIN_BYTES), kind) };
+  }
+  /**
+   * Wait until this device's chain names the content and, when asked, its
+   * recipe has arrived here: content read from a screen or a file can be
+   * newer than the last block or recipe this device has received.
+   */
+  private async awaitContent(cid: string, needRecipe: boolean, unknown: string) {
+    const deadline = Date.now() + READ_BACK_WAIT_MS;
+    for (;;) {
+      const known = this.state !== null && holdsContent(this.state, cid);
+      const recipe = this.recipes.get(cid);
+      if (known && (recipe || !needRecipe)) return recipe;
+      if (this.stopped || Date.now() >= deadline) throw new Error(known ? 'The recipe of this content has not reached this device yet. Try again in a moment.' : unknown);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
   }
   /** Read content back from its text form, checked against the chain. */
   async readText(text: string): Promise<{ cid: string; content: Content }> {
     if (!this.state) throw new Error('Open this Garden first.');
     const read = await readObjectText(text, this.state.genesis.limits.maxObjectBytes);
-    if (!holdsContent(this.state, read.contentId)) throw new Error('This object is not content of this Garden.');
-    const kind = publications(this.state, read.contentId)[0].kind;
+    await this.awaitContent(read.contentId, false, 'This object is not content of this Garden.');
+    const kind = publications(this.state!, read.contentId)[0].kind;
     return { cid: read.contentId, content: decodeContent(await openObject(read.object, this.contentKey!, MAX_PLAIN_BYTES), kind) };
   }
 
