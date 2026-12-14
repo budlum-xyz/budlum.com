@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { Activity, ArrowLeft, Blocks, Boxes, Clock3, Download, ImagePlus, Images, Leaf, MessageCircle, Plus, Reply, ScanLine, Search, Send, ShieldCheck, UserPlus, Users, X } from 'lucide-react';
+import { Activity, ArrowLeft, Blocks, Boxes, Clock3, Download, ImagePlus, Images, Leaf, MessageCircle, Plus, QrCode, Reply, ScanLine, Search, Send, ShieldCheck, UserPlus, Users, X } from 'lucide-react';
 import type { FeedEntry, GardenSnapshot } from './types';
 import type { GardenNode } from './node';
 import type { Invite } from './invite';
@@ -98,7 +98,7 @@ function PostDialog({ node, onClose }: { node: GardenNode; onClose: () => void }
 
 function statusLabel(status: string) { return status === 'Active' ? 'Validator' : status === 'Suspended' ? 'Away' : status === 'Left' ? 'Left' : 'Waiting for approval'; }
 
-export function RoomWorkspace({ node, onBack, onLeave, onInvite, name, onName, onSwitch }: { node: GardenNode; onBack: () => void; onLeave: () => void; onInvite: () => void; name: string; onName: (name: string) => void; onSwitch: (invite: Invite) => Promise<void> }) {
+export function RoomWorkspace({ node, onBack, onLeave, onInvite, onPair, name, onName, onSwitch }: { node: GardenNode; onBack: () => void; onLeave: () => void; onInvite: () => void; onPair: () => void; name: string; onName: (name: string) => void; onSwitch: (invite: Invite) => Promise<void> }) {
   const snapshot = useSyncExternalStore(node.subscribe, () => node.snapshot, () => node.snapshot);
   const [tab, setTab] = useState<Tab>('chat');
   const [search, setSearch] = useState('');
@@ -159,7 +159,7 @@ export function RoomWorkspace({ node, onBack, onLeave, onInvite, name, onName, o
     <section className="gd-room-main" aria-label={snapshot.title}>
       <div className="gd-room-head">
         <div><span className="gd-eyebrow">YOUR SHARED SPACE</span><h1>{snapshot.title}</h1><div className="gd-room-status"><span className={`gd-dot ${snapshot.connection === 'online' && (snapshot.hostPresent || snapshot.isHost) ? 'is-online' : ''}`} /><span role="status">{connectionLabel(snapshot)}</span><span className="gd-status-separator">·</span><span>{online} online</span><span className="gd-status-separator">·</span><span>Block {snapshot.height}</span></div></div>
-        <div className="gd-room-head-actions"><button className="gd-button gd-button--primary gd-invite-button" aria-label="Invite people" disabled={snapshot.status === 'Unknown'} onClick={onInvite}><UserPlus size={17} /><span>Invite people</span></button><button className="gd-icon-button" aria-label="Read content back" title="Read content back" disabled={snapshot.status === 'Unknown'} onClick={() => setReadBack(true)}><ScanLine size={18} /></button><button className="gd-icon-button gd-mobile-leave" aria-label="Status of this validator" onClick={() => setTab('status')}><Activity size={18} /></button></div>
+        <div className="gd-room-head-actions"><button className="gd-button gd-button--primary gd-invite-button" aria-label="Invite people" disabled={snapshot.status === 'Unknown'} onClick={onInvite}><UserPlus size={17} /><span>Invite people</span></button>{snapshot.connectedPeers === 0 && !(snapshot.isHost && snapshot.validators.filter((validator) => validator.status === 'Active').length <= 1) && <button className="gd-button gd-button--secondary" aria-label="Pair directly" title="Connect to a member by QR code, without any server" onClick={onPair}><QrCode size={17} /><span>Pair directly</span></button>}<button className="gd-icon-button" aria-label="Read content back" title="Read content back" disabled={snapshot.status === 'Unknown'} onClick={() => setReadBack(true)}><ScanLine size={18} /></button><button className="gd-icon-button gd-mobile-leave" aria-label="Status of this validator" onClick={() => setTab('status')}><Activity size={18} /></button></div>
       </div>
       {snapshot.error && <div className="gd-alert-row"><ErrorNotice onClose={snapshot.connection === 'error' ? undefined : () => node.clearError()}>{snapshot.error}</ErrorNotice><button className="gd-text-button" onClick={() => node.retry()}>Try again</button></div>}
       {!snapshot.error && snapshot.notice && <div className="gd-room-notice" role="status">{snapshot.notice}</div>}
@@ -194,12 +194,12 @@ export function RoomWorkspace({ node, onBack, onLeave, onInvite, name, onName, o
           <dt>Chain id</dt><dd><code>{snapshot.chainId}</code></dd>
           <dt>Validators</dt><dd>{snapshot.validators.filter((validator) => validator.status === 'Active').length} active · {snapshot.connectedPeers} connected to this device</dd>
           <dt>Admission</dt><dd>{snapshot.admission === 'host_approval' ? 'The host approves new members' : snapshot.admission === 'direct' ? 'The invitation is enough' : 'Unknown'}</dd>
-          <dt>Rendezvous</dt><dd>{snapshot.rendezvous === 'online' ? 'Reachable for first contact' : snapshot.rendezvous === 'taken' ? 'In use by another device' : 'Unavailable; members relay connections'}</dd>
+          <dt>Rendezvous</dt><dd>{snapshot.rendezvous === 'online' ? 'Reachable for first contact' : snapshot.rendezvous === 'taken' ? 'In use by another device' : snapshot.rendezvous === 'off' ? 'Off; members relay connections and devices pair directly' : 'Unavailable; members relay connections'}</dd>
           <dt>Content</dt><dd>{snapshot.storage.objects} objects · {snapshot.counters.heldSymbols} symbols held here</dd>
         </dl></div>
         <div className="gd-settings-card gd-about"><h3>How this Garden works</h3><p>Every member is a validator. A message is a signed transaction; a leader that rotates between members proposes it in a block, the members sign the block, and the host signs last. A block is final with the host and more than two thirds of the validators.</p><p>Content is kept with B.U.D.: sealed with the Garden's key, cut into segments and coded into symbols. Every active validator holds its share, the chain names only the content id, and any validators holding enough symbols rebuild it, so it outlives any one device. There is no Garden server: a relay only introduces two browsers, members relay introductions too, and two devices can pair directly by QR code.</p></div>
       </div></div>}
-      {tab === 'status' && <StatusPanel node={node} snapshot={snapshot} onLeave={onLeave} name={name} onName={onName} onSwitch={onSwitch} />}
+      {tab === 'status' && <StatusPanel node={node} snapshot={snapshot} onLeave={onLeave} onPair={onPair} name={name} onName={onName} onSwitch={onSwitch} />}
       <input ref={file} className="gd-hidden" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { chooseFile(event.target.files?.[0]); event.target.value = ''; }} />
     </section>
     {postOpen && <PostDialog node={node} onClose={() => setPostOpen(false)} />}

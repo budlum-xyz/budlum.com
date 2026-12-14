@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CheckCircle2, CircleDashed, Download, LogOut, RefreshCw, XCircle } from 'lucide-react';
+import { CheckCircle2, CircleDashed, Download, LogOut, QrCode, RefreshCw, XCircle } from 'lucide-react';
 import type { GardenNode } from './node';
 import type { GardenSnapshot } from './types';
 import type { Invite } from './invite';
@@ -17,7 +17,7 @@ export function SelfTestList({ steps }: { steps: SelfTestStep[] }) {
 }
 
 /** The status screen: what this validator does, keeps and serves, and its link to Budlum. */
-export function StatusPanel({ node, snapshot, onLeave, name, onName, onSwitch }: { node: GardenNode; snapshot: GardenSnapshot; onLeave: () => void; name: string; onName: (name: string) => void; onSwitch: (invite: Invite) => Promise<void> }) {
+export function StatusPanel({ node, snapshot, onLeave, onPair, name, onName, onSwitch }: { node: GardenNode; snapshot: GardenSnapshot; onLeave: () => void; onPair: () => void; name: string; onName: (name: string) => void; onSwitch: (invite: Invite) => Promise<void> }) {
   const [steps, setSteps] = useState<SelfTestStep[]>([]);
   const [testing, setTesting] = useState(false);
   const [draft, setDraft] = useState(name);
@@ -55,6 +55,11 @@ export function StatusPanel({ node, snapshot, onLeave, name, onName, onSwitch }:
       <dt>Storage</dt><dd>{bytesLabel(storage.usedBytes)} of {bytesLabel(storage.quotaBytes)}{storage.staging ? ` · ${storage.staging} uploads waiting for their holders` : ''}{storage.repairing ? ` · repairing ${storage.repairing}` : ''}</dd>
       <dt>Network</dt><dd>{snapshot.metered ? 'Metered: serving is limited' : 'Unmetered'} · {snapshot.connectedPeers} peers connected</dd>
     </dl></div>
+    <div className="gd-settings-card"><h3>Connections</h3>
+      <p className="gd-small">Members connect browser to browser. The public rendezvous only introduces two browsers by their signed keys; it never sees content. Without it, members already connected introduce each other, and two devices can pair directly by QR code.</p>
+      <label className="gd-check-row"><input type="checkbox" aria-label="Use the public rendezvous for first contact" checked={node.usesRendezvous} onChange={(event) => { setError(''); void node.setRendezvous(event.target.checked).catch((cause) => setError(friendly(cause))); }} /><span>Use the public rendezvous for first contact</span></label>
+      <button className="gd-button gd-button--secondary" onClick={onPair}><QrCode size={16} />Pair directly</button>
+    </div>
     <div className="gd-settings-card"><h3>Device self-test</h3>
       {steps.length ? <SelfTestList steps={steps} /> : <p className="gd-small">Checks storage, keys, a peer channel and the whole B.U.D. path on this device.</p>}
       <button className="gd-button gd-button--secondary" disabled={testing} onClick={() => { void test(); }}>{testing ? <Spinner label="Testing…" /> : <><RefreshCw size={16} />Run self-test</>}</button>

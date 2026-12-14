@@ -79,7 +79,7 @@ export type MeshEvents = {
   ready(link: Link): void;
   message(link: Link, message: unknown): void;
   closed(link: Link): void;
-  broker(state: 'connecting' | 'online' | 'offline' | 'taken'): void;
+  broker(state: 'connecting' | 'online' | 'offline' | 'taken' | 'off'): void;
 };
 export type MeshOptions = {
   chainId: string; me: Key; privateKey: CryptoKey; inviteKey: Key; proof: string;
@@ -182,18 +182,29 @@ export class Mesh {
   private readonly options: MeshOptions;
   constructor(options: MeshOptions) { this.options = options; }
   /** The best state of any rendezvous: online if one is. */
-  get brokerState(): Broker['state'] {
+  get brokerState(): Broker['state'] | 'off' {
     const states = this.brokers.map((broker) => broker.state);
+    if (!states.length) return 'off';
     return states.includes('online') ? 'online' : states.includes('connecting') ? 'connecting' : states.includes('taken') ? 'taken' : 'offline';
   }
 
   async start() {
+    await this.setRelays(this.options.relays ?? [DEFAULT_RELAY]);
+    if (this.stopped) return;
+    this.sweeper = setInterval(() => this.sweep(), 5000);
+  }
+  /**
+   * Use these rendezvous servers for first contact, or none at all. With none,
+   * members reach each other only through members already connected and by
+   * direct pairing; nothing leaves this device for a server.
+   */
+  async setRelays(relays: string[]) {
     const address = await addressOf(this.options.chainId, this.options.me);
     if (this.stopped) return;
-    const relays = [...new Set(this.options.relays?.length ? this.options.relays : [DEFAULT_RELAY])].slice(0, 4);
-    this.brokers = relays.map((relay) => new Broker(relay, address, (payload) => { void this.onEnvelope(payload, null); }, () => this.options.events.broker(this.brokerState)));
+    for (const broker of this.brokers) broker.stop();
+    this.brokers = [...new Set(relays)].slice(0, 4).map((relay) => new Broker(relay, address, (payload) => { void this.onEnvelope(payload, null); }, () => this.options.events.broker(this.brokerState)));
     for (const broker of this.brokers) broker.start();
-    this.sweeper = setInterval(() => this.sweep(), 5000);
+    this.options.events.broker(this.brokerState);
   }
   stop() {
     this.stopped = true;

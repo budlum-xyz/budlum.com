@@ -115,14 +115,17 @@ export const inviteQr = inviteLink;
 export function shareText(invite: Invite, base: string) {
   return `${base.split('#')[0]}\n${inviteLink(invite, base)}`;
 }
-/** Drop the last peers until the record and the QR content fit their ceilings. */
+/** Drop extra relays, then the last peers, until the record and the QR content fit their ceilings. */
 export function fitInvite(invite: Invite, base: string): Invite {
   const fitted = { ...invite, peers: [...invite.peers], relays: [...invite.relays] };
-  while (fitted.peers.length + fitted.relays.length > MAX_INVITE_PEERS) { if (fitted.peers.length > 1) fitted.peers.pop(); else fitted.relays.pop(); }
+  // The last relay is kept: an invitation that lists one would otherwise leave its
+  // reader without the first contact its maker chose.
+  while (fitted.relays.length > 1 && fitted.peers.length + fitted.relays.length > MAX_INVITE_PEERS) fitted.relays.pop();
+  while (fitted.peers.length > 1 && fitted.peers.length + fitted.relays.length > MAX_INVITE_PEERS) fitted.peers.pop();
   const size = () => { const record = encodeRecord(fitted); return { record: record.length, qr: utf8(inviteLink(fitted, base)).length }; };
   for (let measured = size(); measured.record > MAX_RECORD_BYTES || measured.qr > MAX_QR_BYTES; measured = size()) {
-    if (fitted.peers.length > 1) fitted.peers.pop();
-    else if (fitted.relays.length) fitted.relays.pop();
+    if (fitted.relays.length > 1) fitted.relays.pop();
+    else if (fitted.peers.length > 1) fitted.peers.pop();
     else throw new Error('This invitation does not fit in a QR code.');
   }
   return fitted;

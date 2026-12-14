@@ -37,7 +37,7 @@ export type GardenSnapshot = {
   chainId: string; title: string; host: Key | null; me: Key; isHost: boolean;
   status: DomainStatus | 'Unknown'; chainStatus: DomainStatus | 'Unknown'; hostPresent: boolean;
   height: number; admission: 'direct' | 'host_approval' | null;
-  connection: ConnectionState; rendezvous: 'connecting' | 'online' | 'offline' | 'taken';
+  connection: ConnectionState; rendezvous: 'connecting' | 'online' | 'offline' | 'taken' | 'off';
   membership: Membership; refusal: string | null; validators: ValidatorView[]; connectedPeers: number;
   entries: FeedEntry[]; pending: number; transfer: number;
   counters: Counters; storage: StorageView; metered: boolean;

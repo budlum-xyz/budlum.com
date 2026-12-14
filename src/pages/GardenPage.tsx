@@ -194,7 +194,7 @@ export function GardenPage() {
           {notice && <div className="gd-room-notice" role="status">{notice}</div>}
           {clipboard && <div className="gd-room-notice" role="status">The clipboard holds an invitation to Garden {clipboard.chainId}. <button className="gd-text-button" onClick={() => { const chosen = clipboard; setClipboard(null); void switchTo(chosen).catch((cause) => setError(friendly(cause))); }}>Join it</button> <button className="gd-text-button" onClick={() => setClipboard(null)}>Dismiss</button></div>}
           {error && <ErrorNotice onClose={() => setError('')}>{error}</ErrorNotice>}
-          <RoomWorkspace node={session} name={name} onName={setName} onSwitch={switchTo} onBack={() => { location.href = pageHref(); }} onLeave={() => setModal('leave')} onInvite={() => setModal('invite')} />
+          <RoomWorkspace node={session} name={name} onName={setName} onSwitch={switchTo} onBack={() => { location.href = pageHref(); }} onLeave={() => setModal('leave')} onInvite={() => setModal('invite')} onPair={() => setModal('pair')} />
         </main>
           : <main id="main-content" tabIndex={-1} className="gd-library">
             <div className="gd-library-hero"><div><span className="gd-eyebrow">GARDEN</span><h1>A network<br /><em>of your own.</em></h1><p>Start a Garden and everyone you invite becomes a validator. What you share is kept by your members, on their devices, never on a server.</p></div><div className="gd-library-art" aria-hidden="true"><img src={asset('hero-art-1536.webp')} alt="" /></div></div>

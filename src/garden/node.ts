@@ -203,7 +203,7 @@ export async function createGarden(name: string, options: { title?: string; appr
 export async function joinGarden(invite: Invite): Promise<GardenVault> {
   const vault = await GardenVault.bind(async () => invite.chainId);
   const now = Date.now();
-  const record: GardenRecord = { v: 3, chainId: invite.chainId, genesisHash: invite.genesis, token: invite.token, invite, peers: invite.peers, relays: invite.relays.length ? invite.relays : [DEFAULT_RELAY], genesis: null, title: '', joinedAt: now, updatedAt: now, lastContact: now };
+  const record: GardenRecord = { v: 3, chainId: invite.chainId, genesisHash: invite.genesis, token: invite.token, invite, peers: invite.peers, relays: invite.relays, genesis: null, title: '', joinedAt: now, updatedAt: now, lastContact: now };
   await vault.saveGarden(record);
   return vault;
 }
@@ -1493,11 +1493,26 @@ export class GardenNode {
       if (host && host.status !== 'Left') peers.push(host.key);
       if (!peers.includes(this.me)) peers.push(this.me);
       for (const validator of Object.values(state.validators)) {
-        if (peers.length >= MAX_INVITE_PEERS - 1) break;
+        if (peers.length >= MAX_INVITE_PEERS - Math.min(1, this.record.relays.length)) break;
         if (validator.status === 'Active' && !peers.includes(validator.key) && (this.mesh?.linkTo(validator.key) || !this.silentFor(validator.key, limits.hostTimeoutMs))) peers.push(validator.key);
       }
-      const invite: Invite = { version: GARDEN_PROTOCOL, chainId: state.genesis.chainId, genesis: state.genesisHash, token: this.record.token, owner: this.me, host: state.genesis.host, expiresAt, uses: ticket.uses, salt: ticket.salt, proof: ticket.proof, peers, relays: this.record.relays.length ? this.record.relays : [DEFAULT_RELAY] };
+      const invite: Invite = { version: GARDEN_PROTOCOL, chainId: state.genesis.chainId, genesis: state.genesisHash, token: this.record.token, owner: this.me, host: state.genesis.host, expiresAt, uses: ticket.uses, salt: ticket.salt, proof: ticket.proof, peers, relays: this.record.relays.slice(0, 1) };
       return fitInvite(invite, options.base ?? 'https://budlum.com/garden/');
+    });
+  }
+  /** Whether this device uses the public rendezvous for first contact. */
+  get usesRendezvous() { return this.record.relays.length > 0; }
+  /**
+   * Turn the public rendezvous on or off for this device. Off, nothing leaves
+   * this device for any server: members connect through members already
+   * connected, or by direct pairing, and invitations from here list no relay.
+   */
+  async setRendezvous(on: boolean) {
+    return this.run(async () => {
+      this.record = { ...this.record, relays: on ? [DEFAULT_RELAY] : [], updatedAt: Date.now() };
+      await this.vault.saveGarden(this.record);
+      await this.mesh?.setRelays(this.record.relays);
+      this.publishView(true);
     });
   }
   /** Direct pairing without any rendezvous: the code to show, and how to finish it. */
@@ -1604,7 +1619,7 @@ export class GardenNode {
     let connection: GardenSnapshot['connection'] = 'connecting';
     if (this.blocked) connection = 'error';
     else if (this.hasLease && (ready.length || (this.isHost && state))) connection = 'online';
-    else if (this.hasLease && this.rendezvous === 'offline' && !ready.length) connection = 'offline';
+    else if (this.hasLease && (this.rendezvous === 'offline' || this.rendezvous === 'off') && !ready.length) connection = 'offline';
     let notice = this.notice;
     if (this.ended) notice = this.ended === 'retired' ? 'This Garden has ended. Everyone has left, and nothing of it remains on this device.' : 'You left this Garden. Nothing of it remains on this device.';
     else if (!error && state) {
