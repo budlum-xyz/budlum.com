@@ -4,20 +4,21 @@ The Budlum website and Garden Web application, built with React, TypeScript and 
 
 ## Garden Web
 
-Open [budlum.com/garden](https://budlum.com/garden/) to create a local profile, host a private Garden or join a Web invitation. Members can exchange messages, posts and photos, and export or restore an encrypted backup.
+Open [budlum.com/garden](https://budlum.com/garden/). The browser tests itself, starts a Garden and shows its invitation; whoever opens the invitation joins. A device belongs to one Garden at a time, and nothing has to be typed: no account, no passphrase, no backup file.
 
-Garden Web is a browser port of the native Budlum Garden: every Garden is its own temporary chain, and every member is a validator of it. There is no Garden server.
+Garden Web is a browser port of the native Budlum Garden: every Garden is its own temporary chain, every member is a full validator of it, and the data lives with the members, never on a server.
 
-- A message, post or photo is a signed transaction. The leader of the round, which rotates between the active validators, proposes it in a block; the validators sign the block and the host signs last. A block is final with the host and more than two thirds of the validators, as in `src/garden` of the Budlum protocol.
-- Each browser keeps the finalized chain in an encrypted vault and re-executes every block it receives. A late member syncs the chain from any member and verifies every vote.
-- Content travels directly between browsers over WebRTC and is kept by the members chosen for it by rendezvous hashing, so it outlives any one device. Members fetch it from those holders when they need it.
-- A validator that stays away is reported by the leader and suspended so the Garden keeps finalizing; it resumes when it returns. While the host is away the Garden is frozen: nothing new becomes final until the host returns. When the last member leaves, the Garden retires.
-- Invitations carry the chain id, the genesis hash, the invite token and the members to reach first. Any member can invite; with host approval, newcomers wait until the host admits them.
-- The public PeerJS rendezvous only introduces two browsers the first time. Introductions are signed end to end and are also relayed by connected members, and every channel is authenticated against the Garden's invite key and both DTLS fingerprints.
+- **Keys.** Each device makes its validator key (Ed25519) and its storage key (AES-GCM) with Web Crypto as non-extractable keys and keeps them in IndexedDB. Every stored record is sealed with the storage key and bound to its name. Ending a Garden deletes its records and then its keys.
+- **Chain.** A message, post or photo is a signed transaction that names only its content id. The leader of the round, which rotates between the active validators, proposes a block; the validators execute and sign it, and the host signs last. A block is final with the host and more than two thirds of the validators. A late member syncs from any member and verifies every vote.
+- **Storage (B.U.D. Garden profile).** Content is sealed into a B.U.D. object with the Garden's content key (deflate when it helps, Padme padding, HKDF keys, chunked AES-GCM, HMAC digest), cut into segments of up to 32 symbols of 1 KiB, and coded with a systematic Cauchy Reed-Solomon code. Every symbol is a Merkle leaf; the recipe of the segment roots is the content id. Every active validator holds the symbols the placement gives it, ranked by rendezvous hashing, so the sudden loss of up to a third of the validators loses nothing. When the validator set changes, every validator repairs its share from the others, checking each symbol against the recipe. Validators audit each other's symbols.
+- **QR video and text.** Any object plays as a QR video, one symbol per frame, and saves as a canonical text form; both read back into the object and are checked against the chain.
+- **Invitations.** Any validator signs an invitation for a number of people and a time. One binary record of at most 512 bytes travels as a link, a QR code and shared text; the chain counts its uses and checks its owner, expiry and protocol, and the joiner sees why a refused invitation was refused.
+- **No central service.** A PeerJS rendezvous only introduces two browsers, any relay can be named in the invitation, connected members relay introductions, and two devices can pair directly by exchanging QR codes. Every channel is authenticated against the Garden's invite key and both DTLS fingerprints.
+- **Budlum.** A Garden is a sovereign PoA domain of Budlum with the bridge off. The status screen exports its domain record and the finality packet of each block, and reads a Budlum node's view of the domain over RPC.
 
-Use a current browser over HTTPS, keep your passphrase, and export backups before clearing browser data. Garden Web does not accept Android Garden invitations and does not connect to a public testnet.
+The status screen shows the device self-test, the three validator counters (symbols held, blocks executed, symbols served), the storage share (a tenth of the free space, at most 512 MiB) and the B.U.D. part counters. Garden installs as an app and opens offline after its first visit.
 
-Browser integration tests use a local discovery fixture with real WebRTC data channels, Web Crypto and IndexedDB. Test infrastructure is not included in the published site.
+Browser integration tests in `tests/garden` run every member in its own browser context with real WebRTC data channels, Web Crypto and IndexedDB, and a local discovery server. `node scripts/garden-gates.mjs` runs the repository gates (`tree_is_english`, `no_unicode_dashes` and the Garden gates).
 
 ## Development
 
@@ -33,6 +34,7 @@ npm run dev
 ```bash
 npm run build
 npm run preview
+node scripts/garden-gates.mjs
 npm test
 npm run test:built
 npx playwright install --with-deps chromium
@@ -43,7 +45,7 @@ The production site is generated in `dist/`. The preview runs on port 8787.
 
 ## Deployment
 
-The Website workflow tests the application and publishes `dist/` to GitHub Pages when changes reach `main`. It can also be run manually from Actions.
+The Website workflow runs the gates, tests the application on every pull request and every night, and publishes `dist/` to GitHub Pages when changes reach `main`. It can also be run manually from Actions.
 
 The site domain is `budlum.com`. `PAGES_BASE_PATH` supports project-path deployments. Brand and metadata settings are in `site.config.json`.
 
