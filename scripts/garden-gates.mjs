@@ -19,6 +19,8 @@
  *                          with an integrity hash.
  *   content_policy         Every built page is given a content security policy.
  *   no_secrets             No private key or token is committed.
+ *   new_dependencies       Against GATE_BASE (a commit): no package added or
+ *                          changed in the lockfile brings a new install script.
  *
  * `node scripts/garden-gates.mjs` runs them all; a gate name runs one.
  */
@@ -56,6 +58,8 @@ const ACCEPTANCE = [
   'garden_readback_video_and_text', 'garden_no_server_storage', 'garden_pairing_serverless',
 ];
 const WORKFLOWS = '.github/workflows/';
+/** Packages whose install scripts are known; npm ci runs with --ignore-scripts all the same. */
+const INSTALL_SCRIPTS = new Set(['node_modules/esbuild', 'node_modules/fsevents']);
 
 const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter((file) => file && !BINARY.test(file) && file !== 'package-lock.json');
 const text = new Map(files.map((file) => { try { return [file, readFileSync(file, 'utf8')]; } catch { return [file, '']; } }));
@@ -164,6 +168,23 @@ const gates = {
     if (!/http-equiv="Content-Security-Policy"/.test(source)) found.push('scripts/prerender.mjs: pages are built without a content security policy');
     if (!/"script-src 'self'"/.test(source)) found.push("scripts/prerender.mjs: script-src is not 'self' alone");
     if (/unsafe-eval/.test(source)) found.push('scripts/prerender.mjs: the policy allows eval');
+    return found;
+  },
+  new_dependencies() {
+    const base = process.env.GATE_BASE;
+    if (!base) { console.log('     GATE_BASE is not set: nothing to compare'); return []; }
+    let old = {};
+    try { old = JSON.parse(execFileSync('git', ['show', `${base}:package-lock.json`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })).packages ?? {}; }
+    catch { console.log(`     ${base} has no package-lock.json: every package is new`); }
+    const now = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages ?? {};
+    const found = [];
+    for (const [path, entry] of Object.entries(now)) {
+      if (!path || entry.link) continue;
+      const before = old[path];
+      if (before && before.version === entry.version && before.integrity === entry.integrity) continue;
+      console.log(`     ${before ? 'changed' : 'added'} ${path} ${entry.version}`);
+      if (entry.hasInstallScript && !INSTALL_SCRIPTS.has(path)) found.push(`${path}: brings an install script`);
+    }
     return found;
   },
   no_secrets() {

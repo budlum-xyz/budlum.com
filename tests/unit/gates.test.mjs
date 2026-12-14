@@ -58,3 +58,20 @@ test('the workflow gates pass a workflow written by the rules', () => {
     assert.equal(result.status, 0, `${gate}:\n${result.stdout}`);
   }
 });
+
+test('gate new_dependencies rejects a package that adds an install script, and passes one that does not', () => {
+  const lock = (packages) => JSON.stringify({ packages: { '': {}, ...packages } });
+  const root = repository({ 'package-lock.json': lock({ 'node_modules/a': { version: '1.0.0', integrity: 'sha512-a' } }) });
+  execFileSync('git', ['-c', 'user.email=gate@example.invalid', '-c', 'user.name=gate', 'commit', '-qm', 'base'], { cwd: root });
+  const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  const check = (packages) => {
+    writeFileSync(join(root, 'package-lock.json'), lock(packages));
+    return spawnSync(process.execPath, [script, 'new_dependencies'], { cwd: root, encoding: 'utf8', env: { ...process.env, GATE_BASE: base } });
+  };
+  const bad = check({ 'node_modules/a': { version: '1.0.0', integrity: 'sha512-a' }, 'node_modules/b': { version: '1.0.0', integrity: 'sha512-b', hasInstallScript: true } });
+  assert.equal(bad.status, 1, bad.stdout);
+  assert.match(bad.stdout, /node_modules\/b: brings an install script/);
+  const good = check({ 'node_modules/a': { version: '1.0.1', integrity: 'sha512-c' } });
+  assert.equal(good.status, 0, good.stdout);
+  assert.match(good.stdout, /changed node_modules\/a 1\.0\.1/);
+});
