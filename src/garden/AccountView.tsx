@@ -72,6 +72,7 @@ export function AccountSettings({ vault, onClose, onName }: { vault: GardenVault
     <form onSubmit={(event) => { void save(event); }}>
       <label className="gd-label">Display name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={32} required /></label>
       <button className="gd-button gd-button--primary" type="submit" disabled={busy}>Save name</button>
+      <p className="gd-small">Gardens you join from now on use this name. A Garden you already joined keeps the name its chain recorded.</p>
     </form>
     <div className="gd-divider" />
     <h3>Your backup</h3><p className="gd-muted">Keep a private copy of your profile, Gardens and shared content. Backups are encrypted with your passphrase.</p>

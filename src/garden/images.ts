@@ -1,7 +1,7 @@
-import { MAX_IMAGE_BYTES, type ImageAsset } from './types.ts';
+import { MAX_IMAGE_BYTES, type ImageMime } from './types.ts';
 import { toBuffer } from './crypto.ts';
 
-export function imageType(bytes: Uint8Array): ImageAsset['mime'] | null {
+export function imageType(bytes: Uint8Array): ImageMime | null {
   if (bytes.length >= 24 && [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value)) return 'image/png';
   if (bytes.length >= 4 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
   if (bytes.length >= 12 && new TextDecoder().decode(bytes.slice(0, 4)) === 'RIFF' && new TextDecoder().decode(bytes.slice(8, 12)) === 'WEBP') return 'image/webp';

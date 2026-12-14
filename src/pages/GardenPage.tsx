@@ -5,10 +5,11 @@ import { AccountSettings, AccountView } from '../garden/AccountView';
 import { Avatar, ErrorNotice, Spinner, dateLabel, friendly } from '../garden/components';
 import { secureBrowserAvailable } from '../garden/crypto';
 import { GardenVault, deleteSavedData, savedProfile } from '../garden/vault';
-import { createGarden, GardenSession, joinGarden } from '../garden/session';
-import { CreateGardenDialog, InviteDialog, JoinGardenDialog, RemoveGardenDialog } from '../garden/RoomDialogs';
+import { createGarden, GardenNode, joinGarden } from '../garden/node';
+import { CreateGardenDialog, InviteDialog, JoinGardenDialog, LeaveGardenDialog, RemoveGardenDialog } from '../garden/RoomDialogs';
 import { RoomWorkspace } from '../garden/RoomWorkspace';
-import type { Invitation, Profile, RoomRecord } from '../garden/types';
+import type { Invite } from '../garden/invite';
+import type { GardenRecord, Profile } from '../garden/types';
 import '../garden/garden.css';
 
 const emptySubscribe = () => () => {};
@@ -18,15 +19,16 @@ export function GardenPage() {
   const [supported, setSupported] = useState(true);
   const [saved, setSaved] = useState<Profile | null>(null);
   const [vault, setVault] = useState<GardenVault | null>(null);
-  const [rooms, setRooms] = useState<RoomRecord[]>([]);
-  const [session, setSession] = useState<GardenSession | null>(null);
+  const [rooms, setRooms] = useState<GardenRecord[]>([]);
+  const [legacy, setLegacy] = useState(0);
+  const [session, setSession] = useState<GardenNode | null>(null);
   const [screen, setScreen] = useState<'library' | 'room'>('library');
-  const [modal, setModal] = useState<'create' | 'join' | 'account' | 'invite' | null>(null);
+  const [modal, setModal] = useState<'create' | 'join' | 'account' | 'invite' | 'leave' | null>(null);
   const [pendingInvite, setPendingInvite] = useState('');
-  const [removing, setRemoving] = useState<RoomRecord | null>(null);
+  const [removing, setRemoving] = useState<GardenRecord | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const activeRef = useRef<GardenSession | null>(null);
+  const activeRef = useRef<GardenNode | null>(null);
   const readSnapshot = useCallback(() => session?.snapshot || null, [session]);
   const live = useSyncExternalStore(session?.subscribe || emptySubscribe, readSnapshot, () => null);
 
@@ -35,7 +37,7 @@ export function GardenPage() {
     if (!secureBrowserAvailable()) { setSupported(false); setBooting(false); return; }
     const fragment = new URLSearchParams(location.hash.slice(1)).get('invite');
     if (fragment) {
-      setPendingInvite('garden-web:' + fragment);
+      setPendingInvite(fragment);
       history.replaceState(null, '', location.pathname + location.search);
     }
     void savedProfile().then((profile) => { if (alive) setSaved(profile); }).catch(() => { if (alive) setError('Saved Garden data could not be opened. You can restore an encrypted backup in a fresh browser.'); }).finally(() => { if (alive) setBooting(false); });
@@ -50,18 +52,18 @@ export function GardenPage() {
   }, []);
   useEffect(() => { activeRef.current = session; return () => { session?.stop(); }; }, [session]);
 
-  const refreshRooms = async (current = vault) => { if (current) setRooms(await current.rooms()); };
+  const refreshRooms = async (current = vault) => { if (current) { setRooms(await current.gardens()); setLegacy(await current.legacyCount()); } };
   const unlocked = async (current: GardenVault) => {
-    const records = await current.rooms();
-    setVault(current); setSaved({ ...current.profile }); setRooms(records); setError('');
+    const records = await current.gardens();
+    setVault(current); setSaved({ ...current.profile }); setRooms(records); setLegacy(await current.legacyCount()); setError('');
     if (pendingInvite) setModal('join');
   };
-  const open = async (record: RoomRecord) => {
+  const open = async (record: GardenRecord) => {
     if (!vault) return;
-    if (session?.snapshot.room.id === record.invitation.room.id) { setScreen('room'); return; }
-    if (session?.isHost && session.snapshot.members.some((member) => member.online && member.publicKey !== vault.profile.publicKey) && !window.confirm('Switch Gardens? The people in your current Garden will wait while you host another.')) return;
+    if (session?.snapshot.chainId === record.chainId) { setScreen('room'); return; }
+    if (session?.isHost && session.snapshot.validators.some((validator) => validator.present && validator.key !== vault.profile.publicKey) && !window.confirm('Switch Gardens? Nothing new becomes final in your current Garden while you, its host, are away.')) return;
     session?.stop(); setBusy(true); setError('');
-    const next = new GardenSession(vault, record);
+    const next = new GardenNode(vault, record);
     setSession(next); activeRef.current = next; setScreen('room');
     try { await next.start(); }
     catch (cause) { next.stop(); setSession(null); activeRef.current = null; setScreen('library'); setError(friendly(cause)); }
@@ -72,30 +74,31 @@ export function GardenPage() {
     const record = await createGarden(vault, name, approval);
     await refreshRooms(); setModal(null); await open(record);
   };
-  const join = async (invitation: Invitation) => {
+  const join = async (invite: Invite) => {
     if (!vault) return;
-    const record = await joinGarden(vault, invitation);
+    const record = await joinGarden(vault, invite);
     await refreshRooms(); setModal(null); setPendingInvite(''); await open(record);
   };
   const lock = () => {
     session?.stop(); activeRef.current = null; setSession(null); setVault(null); setRooms([]);
     setModal(null); setScreen('library'); setPendingInvite(''); setError('');
   };
-  const leave = () => {
-    if (session?.isHost && !window.confirm('Pause hosting? Your people can read their saved content and reconnect when you return.')) return;
-    session?.stop(); activeRef.current = null; setSession(null); setScreen('library');
-    void refreshRooms().catch((cause) => setError(friendly(cause)));
+  const leave = async () => {
+    if (!session) return;
+    const finalized = await session.leave();
+    activeRef.current = null; setSession(null); setModal(null); setScreen('library');
+    if (!finalized) setError('This Garden was removed from this device. The other members did not record your departure yet; they will see you as away.');
+    await refreshRooms();
   };
   const goBack = () => { setScreen('library'); void refreshRooms().catch((cause) => setError(friendly(cause))); };
   const remove = async () => {
     if (!removing || !vault) return;
-    if (session?.snapshot.room.id === removing.invitation.room.id) { session.stop(); setSession(null); activeRef.current = null; }
-    await vault.removeRoom(removing.invitation.room.id); setRemoving(null); await refreshRooms();
+    if (session?.snapshot.chainId === removing.chainId) { session.stop(); setSession(null); activeRef.current = null; }
+    await vault.removeGarden(removing.chainId); setRemoving(null); await refreshRooms();
   };
   const rename = async (name: string) => {
     if (!vault) return;
-    if (session) await session.changeProfile(name);
-    else await vault.renameProfile(name);
+    await vault.renameProfile(name);
     setSaved({ ...vault.profile });
   };
   const clearCorruptData = async () => {
@@ -113,22 +116,25 @@ export function GardenPage() {
     {booting ? <main id="main-content" tabIndex={-1} className="gd-boot"><Leaf size={40} /><Spinner label="Opening Garden…" /><noscript>Enable JavaScript to use Garden.</noscript></main>
       : !supported ? <main id="main-content" tabIndex={-1} className="gd-boot"><LockKeyhole size={36} /><h1>Open Garden securely.</h1><p>Garden needs HTTPS and a browser with private storage and Web Crypto.</p><a className="gd-button gd-button--primary" href="https://budlum.com/garden/">Open the secure site</a></main>
         : !vault ? <main id="main-content" tabIndex={-1}>{error && <div className="gd-boot-error"><ErrorNotice>{error}</ErrorNotice><button className="gd-text-button gd-danger-text" onClick={() => { void clearCorruptData(); }}>Remove unusable local data</button></div>}<AccountView saved={saved} onUnlocked={unlocked} /></main>
-          : screen === 'room' && session ? <main id="main-content" tabIndex={-1} className="gd-workspace-shell"><RoomWorkspace session={session} onBack={goBack} onLeave={leave} onInvite={() => setModal('invite')} /></main>
+          : screen === 'room' && session ? <main id="main-content" tabIndex={-1} className="gd-workspace-shell"><RoomWorkspace node={session} onBack={goBack} onLeave={() => setModal('leave')} onInvite={() => setModal('invite')} /></main>
             : <main id="main-content" tabIndex={-1} className="gd-library">
               <div className="gd-library-hero"><div><span className="gd-eyebrow">YOUR GARDENS</span><h1>Good things<br /><em>grow together.</em></h1><p>Your people, your conversations, your shared space.</p><div className="gd-library-actions"><button className="gd-button gd-button--primary" onClick={() => setModal('create')} disabled={busy}><Plus size={18} />Create a Garden</button><button className="gd-button gd-button--secondary" onClick={() => { setPendingInvite(''); setModal('join'); }} disabled={busy}><Link2 size={18} />Join a Garden</button></div></div><div className="gd-library-art" aria-hidden="true"><img src={asset('hero-art-1536.webp')} alt="" /></div></div>
               {error && <ErrorNotice onClose={() => setError('')}>{error}</ErrorNotice>}
               <div className="gd-library-heading"><h2>Your spaces</h2><span>{rooms.length ? `${rooms.length} saved on this device` : 'A little room to begin'}</span></div>
+              {legacy > 0 && <div className="gd-room-notice" role="status">This browser still holds {legacy === 1 ? 'a space' : `${legacy} spaces`} from the earlier Garden Web, which depended on one host's browser. They cannot join the new decentralized Gardens. <button className="gd-text-button" onClick={() => { void vault.removeLegacy().then(() => refreshRooms()).catch((cause) => setError(friendly(cause))); }}>Remove old spaces</button></div>}
               {rooms.length ? <div className="gd-gardens">{rooms.map((record) => {
-                const room = record.invitation.room;
-                const active = live?.room.id === room.id && live.connection === 'online';
-                return <article className="gd-garden-card" key={room.id}><div className="gd-garden-card-cover"><Leaf size={36} /><span>{active ? <><i className="gd-dot is-online" />Active now</> : room.owner === vault.profile.publicKey ? 'YOUR GARDEN' : 'INVITED SPACE'}</span><button className="gd-icon-button" aria-label={`Remove ${room.name} from this device`} onClick={() => setRemoving(record)}><Trash2 size={17} /></button></div><div className="gd-garden-card-body"><h3>{room.name}</h3><p><Users size={15} />{room.owner === vault.profile.publicKey ? 'Hosted by you' : 'Member'}<span>Opened {dateLabel(record.updatedAt)}</span></p><button className="gd-open-garden" onClick={() => { void open(record); }} disabled={busy}>Open Garden<ArrowUpRight size={19} /></button></div></article>;
+                const title = record.title || 'Garden ' + record.chainId.slice(0, 8);
+                const hosted = record.genesis?.host === vault.profile.publicKey;
+                const active = live?.chainId === record.chainId && live.connection === 'online';
+                return <article className="gd-garden-card" key={record.chainId}><div className="gd-garden-card-cover"><Leaf size={36} /><span>{active ? <><i className="gd-dot is-online" />Active now</> : hosted ? 'YOUR GARDEN' : 'INVITED SPACE'}</span><button className="gd-icon-button" aria-label={`Remove ${title} from this device`} onClick={() => setRemoving(record)}><Trash2 size={17} /></button></div><div className="gd-garden-card-body"><h3>{title}</h3><p><Users size={15} />{hosted ? 'Hosted by you' : record.genesis ? 'Member' : 'Invitation saved'}<span>Opened {dateLabel(record.updatedAt)}</span></p><button className="gd-open-garden" onClick={() => { void open(record); }} disabled={busy}>Open Garden<ArrowUpRight size={19} /></button></div></article>;
               })}</div> : <div className="gd-library-empty"><div className="gd-empty-leaf"><Leaf size={30} /></div><h3>Make a little space.</h3><p>Create a Garden for your circle, or open an invitation from someone you know.</p><button className="gd-text-button" onClick={() => setModal('create')}>Create your first Garden<ArrowUpRight size={17} /></button></div>}
-              <p className="gd-library-foot">Garden Web connects browser sessions. Your profile and saved content stay on this device.</p>
+              <p className="gd-library-foot">Every member's browser keeps the Garden's chain and validates it. There is no Garden server.</p>
             </main>}
     {vault && modal === 'create' && <CreateGardenDialog onClose={() => setModal(null)} onCreate={create} />}
     {vault && modal === 'join' && <JoinGardenDialog initial={pendingInvite} onClose={() => { setModal(null); setPendingInvite(''); }} onJoin={join} />}
     {vault && modal === 'account' && <AccountSettings vault={vault} onClose={() => setModal(null)} onName={rename} />}
-    {session && modal === 'invite' && <InviteDialog session={session} onClose={() => setModal(null)} />}
-    {vault && removing && <RemoveGardenDialog room={removing} onClose={() => setRemoving(null)} onRemove={remove} />}
+    {session && modal === 'invite' && <InviteDialog node={session} onClose={() => setModal(null)} />}
+    {session && modal === 'leave' && <LeaveGardenDialog node={session} onClose={() => setModal(null)} onLeave={leave} />}
+    {vault && removing && <RemoveGardenDialog garden={removing} onClose={() => setRemoving(null)} onRemove={remove} />}
   </div>;
 }

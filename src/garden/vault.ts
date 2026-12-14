@@ -1,9 +1,19 @@
 import { z } from 'zod';
-import { validateBackupContents } from './backup.ts';
-import { nameSchema, roomRecordSchema } from './protocol.ts';
+import { validateBackupContents, gardenRecordSchema } from './backup.ts';
 import { decode64, encode64, hash, passwordKey, randomBytes, seal, sign, toBuffer, unseal, verify } from './crypto.ts';
-import type { CipherBox, Entry, Profile, RoomRecord } from './types.ts';
+import type { Commit, SignedTx, State } from './chain.ts';
+import type { CipherBox, GardenRecord, Profile } from './types.ts';
 import { MAX_LOCAL_BYTES } from './types.ts';
+
+/** Saved profile names: what earlier versions accepted stays readable. */
+const savedNameSchema = z.string().trim().min(1).max(32).refine((value) => !/[\u0000-\u001f\u007f]/.test(value));
+/** New names are what a Garden validator record accepts: 32 bytes of plain text. */
+export const nameSchema = z.string().trim().min(1).max(32).refine((value) => new TextEncoder().encode(value).length <= 32 && !/[\u0000-\u001f\u007f-\u009f/\\]/.test(value) && value !== '.' && value !== '..', 'Use a name of up to 32 bytes without control characters or slashes.');
+/** Record keys a vault holds. The first group is the earlier Garden Web
+ * edition: kept, unlocked and backed up, but no longer opened. */
+export const RECORD_KEY = /^(@profile|room:[a-f0-9]{32}|members:[a-f0-9]{32}|entry:[a-f0-9]{32}:[a-f0-9]{64}|asset:[a-f0-9]{32}:[a-f0-9]{64}|garden:4741[a-f0-9]{12}|state:4741[a-f0-9]{12}|pool:4741[a-f0-9]{12}|commit:4741[a-f0-9]{12}:\d{10}|object:4741[a-f0-9]{12}:[a-f0-9]{64})$/;
+const LEGACY = /^(room|members|entry|asset):/;
+export const commitKey = (chainId: string, height: number) => `commit:${chainId}:${String(height).padStart(10, '0')}`;
 
 const DATABASE = 'budlum-garden-web';
 const STORE = 'records';
@@ -11,7 +21,7 @@ type VaultMeta = { version: 1; profile: Profile; salt: string; iterations: numbe
 type Stored = { key: string; value: unknown };
 const metaSchema = z.object({
   version: z.literal(1), iterations: z.literal(600000), salt: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
-  profile: z.object({ id: z.string().regex(/^[a-f0-9]{64}$/), publicKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/), name: nameSchema }).strict(),
+  profile: z.object({ id: z.string().regex(/^[a-f0-9]{64}$/), publicKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/), name: savedNameSchema }).strict(),
   identity: z.object({ v: z.literal(1), iv: z.string().regex(/^[A-Za-z0-9_-]{16}$/), data: z.string().max(4096) }).strict(),
 }).strict();
 export class GardenStorageError extends Error {}
@@ -39,9 +49,32 @@ async function getRaw(key: string) {
 async function rawEntries(prefix = ''): Promise<Stored[]> {
   const db = await database();
   return new Promise((resolve, reject) => {
-    const range = prefix ? IDBKeyRange.bound(prefix, prefix + '￿') : undefined;
+    const range = prefix ? IDBKeyRange.bound(prefix, prefix + '\uffff') : undefined;
     const request = db.transaction(STORE).objectStore(STORE).getAll(range);
     request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(new GardenStorageError('Saved data could not be read.'));
+  });
+}
+async function rawKeys(prefix = ''): Promise<string[]> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const range = prefix ? IDBKeyRange.bound(prefix, prefix + '\uffff') : undefined;
+    const request = db.transaction(STORE).objectStore(STORE).getAllKeys(range);
+    request.onsuccess = () => resolve(request.result as string[]);
+    request.onerror = () => reject(new GardenStorageError('Saved data could not be read.'));
+  });
+}
+async function rawSize(): Promise<number> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    const request = db.transaction(STORE).objectStore(STORE).openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) { resolve(total); return; }
+      total += JSON.stringify(cursor.value).length;
+      cursor.continue();
+    };
     request.onerror = () => reject(new GardenStorageError('Saved data could not be read.'));
   });
 }
@@ -60,7 +93,7 @@ async function putRaw(records: Stored[], remove: string[] = [], insertOnly = fal
     transaction.onabort = () => reject(new GardenStorageError('The change could not be saved.'));
   });
 }
-function validName(value: unknown): value is string { return typeof value === 'string' && value.trim().length > 0 && value.length <= 32 && !/[\u0000-\u001f\u007f]/.test(value); }
+function validName(value: unknown): value is string { return typeof value === 'string' && nameSchema.safeParse(value).success; }
 function validateMeta(value: unknown): VaultMeta {
   const parsed = metaSchema.safeParse(value);
   if (!parsed.success) throw new Error('The saved profile is invalid.');
@@ -110,7 +143,7 @@ export class GardenVault {
     return task;
   }
   static async create(name: string, password: string) {
-    if (!validName(name.trim())) throw new Error('Choose a display name with up to 32 characters.');
+    if (!validName(name.trim())) throw new Error('Choose a display name of up to 32 characters, without slashes.');
     if (await savedProfile()) throw new Error('This browser already has a Garden profile. Unlock it instead.');
     if (password.length < 10 || password.length > 1024) throw new Error('Use a passphrase with at least 10 characters.');
     const keys = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as CryptoKeyPair;
@@ -140,7 +173,7 @@ export class GardenVault {
   }
   async write(key: string, value: unknown) { await this.writeMany([{ key, value }]); }
   async writeMany(records: Stored[]) {
-    if (records.some((record) => record.key === '@profile') || new Set(records.map((record) => record.key)).size !== records.length) throw new Error('Invalid storage update.');
+    if (records.some((record) => record.key === '@profile' || !RECORD_KEY.test(record.key)) || new Set(records.map((record) => record.key)).size !== records.length) throw new Error('Invalid storage update.');
     return this.mutate(async () => {
       const encrypted = await Promise.all(records.map(async ({ key, value }) => ({ key, value: await seal(value, this.storageKey, 'garden-web:record:' + key) })));
       let size = await this.usage();
@@ -156,31 +189,45 @@ export class GardenVault {
   async list<T>(prefix: string): Promise<T[]> {
     return Promise.all((await rawEntries(prefix)).map(async (record) => await unseal(record.value as CipherBox, this.storageKey, 'garden-web:record:' + record.key) as T));
   }
-  async rooms() { return (await this.list<RoomRecord>('room:')).map((room) => roomRecordSchema.parse(room)).sort((a, b) => b.updatedAt - a.updatedAt); }
-  async saveRoom(room: RoomRecord) { await this.write('room:' + room.invitation.room.id, room); }
-  async entries(roomId: string) { return this.list<Entry>('entry:' + roomId + ':'); }
-  async saveEntry(roomId: string, entry: Entry) { await this.write(`entry:${roomId}:${entry.id}`, entry); }
-  async hasAsset(roomId: string, id: string) { return Boolean(await getRaw(`asset:${roomId}:${id}`)); }
-  async asset(roomId: string, id: string) {
-    const value = await this.read<{ bytes: string }>(`asset:${roomId}:${id}`);
-    return value ? decode64(value.bytes, 4 * 1024 * 1024) : null;
+  async gardens() { return (await this.list<GardenRecord>('garden:')).map((record) => gardenRecordSchema.parse(record) as GardenRecord).sort((a, b) => b.updatedAt - a.updatedAt); }
+  async saveGarden(record: GardenRecord) { await this.write('garden:' + record.chainId, record); }
+  async commits(chainId: string) {
+    const commits = await this.list<Commit>('commit:' + chainId + ':');
+    return commits.sort((a, b) => a.block.header.height - b.block.header.height);
   }
-  async saveAsset(roomId: string, id: string, bytes: Uint8Array) {
-    if (await this.hasAsset(roomId, id)) return;
-    await this.write(`asset:${roomId}:${id}`, { bytes: encode64(bytes) });
+  async snapshot(chainId: string) { return this.read<{ state: State }>('state:' + chainId); }
+  async pool(chainId: string) { return (await this.read<SignedTx[]>('pool:' + chainId)) || []; }
+  async hasObject(chainId: string, contentId: string) { return Boolean(await getRaw(`object:${chainId}:${contentId}`)); }
+  async objectKeys(chainId: string) {
+    return (await rawKeys('object:' + chainId + ':')).map((key) => key.slice(`object:${chainId}:`.length));
+  }
+  async object(chainId: string, contentId: string) {
+    const value = await this.read<{ bytes: string }>(`object:${chainId}:${contentId}`);
+    return value ? decode64(value.bytes, 16 * 1024 * 1024) : null;
+  }
+  async saveObject(chainId: string, contentId: string, bytes: Uint8Array) {
+    if (await this.hasObject(chainId, contentId)) return;
+    await this.write(`object:${chainId}:${contentId}`, { bytes: encode64(bytes) });
+  }
+  async removeObject(chainId: string, contentId: string) {
+    return this.mutate(async () => { await putRaw([], [`object:${chainId}:${contentId}`]); this.sizeCache = null; });
+  }
+  async legacyCount() { return (await rawKeys()).filter((key) => key.startsWith('room:')).length; }
+  async removeLegacy() {
+    return this.mutate(async () => { await putRaw([], (await rawKeys()).filter((key) => LEGACY.test(key))); this.sizeCache = null; });
   }
   async usage() {
-    if (this.sizeCache === null) this.sizeCache = (await rawEntries()).reduce((total, item) => total + JSON.stringify(item).length, 0);
+    if (this.sizeCache === null) this.sizeCache = await rawSize();
     return this.sizeCache;
   }
-  async removeRoom(id: string) {
+  async removeGarden(chainId: string) {
     return this.mutate(async () => {
-      const keys = (await rawEntries()).filter((item) => item.key === 'room:' + id || item.key.startsWith('entry:' + id + ':') || item.key.startsWith('asset:' + id + ':') || item.key === 'members:' + id).map((item) => item.key);
+      const keys = (await rawKeys()).filter((key) => key === 'garden:' + chainId || key === 'state:' + chainId || key === 'pool:' + chainId || key.startsWith('commit:' + chainId + ':') || key.startsWith('object:' + chainId + ':'));
       await putRaw([], keys); this.sizeCache = null;
     });
   }
   async renameProfile(name: string) {
-    if (!validName(name.trim())) throw new Error('Choose a display name with up to 32 characters.');
+    if (!validName(name.trim())) throw new Error('Choose a display name of up to 32 characters, without slashes.');
     return this.mutate(async () => {
       const meta = validateMeta(await getRaw('@profile'));
       const profile = { ...this.profile, name: name.trim() };
@@ -194,12 +241,12 @@ export class GardenVault {
   }
   static async restore(file: File, password: string) {
     if (await savedProfile()) throw new Error('Restore a backup in a browser without an existing Garden profile.');
-    if (file.size > 80 * 1024 * 1024) throw new Error('This backup is too large.');
+    if (file.size > MAX_LOCAL_BYTES * 1.5) throw new Error('This backup is too large.');
     let backup: { records: Stored[] };
     try {
-      backup = z.object({ format: z.literal('budlum-garden-backup'), version: z.literal(1), createdAt: z.number().int().nonnegative(), records: z.array(z.object({ key: z.string().max(180), value: z.unknown() }).strict()).max(20000) }).strict().parse(JSON.parse(await file.text()));
+      backup = z.object({ format: z.literal('budlum-garden-backup'), version: z.literal(1), createdAt: z.number().int().nonnegative(), records: z.array(z.object({ key: z.string().max(180), value: z.unknown() }).strict()).max(200000) }).strict().parse(JSON.parse(await file.text()));
     } catch { throw new Error('Choose a valid Garden backup file.'); }
-    if (JSON.stringify(backup.records).length > MAX_LOCAL_BYTES + 10000) throw new Error('This backup is too large.');
+    if (JSON.stringify(backup.records).length > MAX_LOCAL_BYTES + 100000) throw new Error('This backup is too large.');
     const profileRecord = backup.records.find((record) => record.key === '@profile');
     if (!profileRecord) throw new Error('The backup profile is missing.');
     let values;
@@ -207,7 +254,7 @@ export class GardenVault {
     catch { throw new Error('The backup could not be unlocked. Check its passphrase.'); }
     const decoded = new Map<string, unknown>();
     for (const record of backup.records) {
-      if (decoded.has(record.key) || !/^(@profile|room:[a-f0-9]{32}|members:[a-f0-9]{32}|entry:[a-f0-9]{32}:[a-f0-9]{64}|asset:[a-f0-9]{32}:[a-f0-9]{64})$/.test(record.key)) throw new Error('The backup contains an invalid record.');
+      if (decoded.has(record.key) || !RECORD_KEY.test(record.key)) throw new Error('The backup contains an invalid record.');
       decoded.set(record.key, record.key === '@profile' ? values.meta : await unseal(record.value as CipherBox, values.storageKey, 'garden-web:record:' + record.key));
     }
     try { await validateBackupContents(decoded, values.meta.profile); }

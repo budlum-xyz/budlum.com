@@ -232,6 +232,11 @@
 .gd-settings-card p{font-size:13px;line-height:1.8;color:#90a67d;margin:12px 0 20px}
 .gd-settings-card p:last-child{margin-bottom:0}
 .gd-about p{font-size:12px}
+.gd-trace{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:9px 18px;margin:0 0 14px;font-size:12px;line-height:1.5}
+.gd-trace dt{color:var(--gd-muted);font-size:10px;letter-spacing:.06em;text-transform:uppercase;padding-top:2px}
+.gd-trace dd{margin:0;min-width:0;overflow-wrap:anywhere;color:#e3ead9}
+.gd-trace code{font-size:11px;word-break:break-all}
+.gd-final{color:#b5cf94}
 @media(min-width:1500px){.gd-room-main .gd-messages,.gd-room-main .gd-posts{padding-left:max(30px,calc((100vw - 1250px)/2));padding-right:max(30px,calc((100vw - 1250px)/2))}}
 @media(max-width:1100px){.gd-gate-layout{grid-template-columns:minmax(0,1fr) 380px;gap:35px}.gd-gate{padding-left:28px;padding-right:28px}.gd-gate-intro h1{font-size:54px}.gd-gate-art{left:-130px;top:320px}.gd-sidebar{width:205px}.gd-gardens{grid-template-columns:repeat(2,minmax(0,1fr))}.gd-library-art{right:-180px;opacity:.5}.gd-photos{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){

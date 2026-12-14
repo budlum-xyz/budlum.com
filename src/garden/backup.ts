@@ -1,51 +1,62 @@
 import { z } from 'zod';
-import { decode64, hash } from './crypto.ts';
-import { imageType } from './images.ts';
-import { memberSchema, roomRecordSchema, validCertificate, validateEntry, validateInvitation } from './protocol.ts';
-import { MAX_ENTRIES, MAX_IMAGE_BYTES, MAX_MEMBERS, type Entry, type Profile, type RoomRecord } from './types.ts';
+import { canonical, decode64, hash } from './crypto.ts';
+import { chainIdSchema, commitSchema, genesisHash, genesisSchema, inviteKeyPair, keySchema, Ledger, signedTxSchema, verifyGenesis } from './chain.ts';
+import type { Profile } from './types.ts';
 
+export const gardenRecordSchema = z.object({
+  v: z.literal(2), chainId: chainIdSchema, genesisHash: z.string().regex(/^[a-f0-9]{64}$/), token: z.string().regex(/^[a-f0-9]{64}$/),
+  peers: z.array(keySchema).min(1).max(8), genesis: genesisSchema.nullable(), title: z.string().max(256),
+  joinedAt: z.number().int().nonnegative(), updatedAt: z.number().int().nonnegative(),
+}).strict();
+
+/** Check every Garden record of a decrypted backup before any of it is stored:
+ * the genesis matches its invite, the chain replays from genesis with every
+ * signature and vote checked, and every object hashes to its id. */
 export async function validateBackupContents(records: Map<string, unknown>, profile: Profile) {
-  const rooms = new Map<string, RoomRecord>();
-  const entries = new Map<string, Entry[]>();
-  const assets = new Map<string, Uint8Array>();
+  const gardens = new Map<string, z.infer<typeof gardenRecordSchema>>();
   for (const [key, value] of records) {
-    if (!key.startsWith('room:')) continue;
-    const record = roomRecordSchema.parse(value);
-    const invitation = await validateInvitation(record.invitation, false);
-    if (key !== 'room:' + invitation.room.id || record.revoked.includes(invitation.room.owner)) throw new Error('The backup contains an invalid Garden.');
-    if (record.certificate && !await validCertificate(record.certificate, invitation.room, profile.publicKey)) throw new Error('The backup membership could not be verified.');
-    rooms.set(invitation.room.id, record);
+    if (!key.startsWith('garden:')) continue;
+    const record = gardenRecordSchema.parse(value);
+    if (key !== 'garden:' + record.chainId) throw new Error('The backup contains an invalid Garden.');
+    if (record.genesis) {
+      await verifyGenesis(record.genesis);
+      if (record.genesis.chainId !== record.chainId || await genesisHash(record.genesis) !== record.genesisHash || (await inviteKeyPair(record.token)).publicKey !== record.genesis.inviteKey) throw new Error('The backup contains an invalid Garden.');
+    }
+    gardens.set(record.chainId, record);
   }
+  const commits = new Map<string, z.infer<typeof commitSchema>[]>();
+  const snapshots = new Map<string, unknown>();
   for (const [key, value] of records) {
-    if (key === '@profile' || key.startsWith('room:')) continue;
-    const [kind, roomId, contentId] = key.split(':');
-    const record = rooms.get(roomId);
-    if (!record) throw new Error('The backup contains content without a Garden.');
-    const room = record.invitation.room;
-    if (kind === 'members') {
-      const members = z.array(memberSchema).max(MAX_MEMBERS).parse(value);
-      const seen = new Set<string>();
-      for (const member of members) {
-        if (seen.has(member.publicKey) || !await validCertificate(member.certificate, room, member.publicKey)) throw new Error('The backup contains an invalid member.');
-        seen.add(member.publicKey);
-      }
-    } else if (kind === 'entry') {
-      const entry = await validateEntry(value, room);
-      if (entry.id !== contentId || (!entry.receipt && entry.payload.author !== profile.publicKey)) throw new Error('The backup contains an invalid message.');
-      const saved = entries.get(roomId) || [];
-      if (saved.length >= MAX_ENTRIES || (entry.receipt && (entry.receipt.sequence > record.sequence || saved.some((item) => item.receipt?.sequence === entry.receipt!.sequence)))) throw new Error('The backup sharing history is inconsistent.');
-      saved.push(entry); entries.set(roomId, saved);
-    } else if (kind === 'asset') {
-      const asset = z.object({ bytes: z.string().max(Math.ceil(MAX_IMAGE_BYTES * 1.4)) }).strict().parse(value);
-      const bytes = decode64(asset.bytes, MAX_IMAGE_BYTES);
-      if (!imageType(bytes) || await hash(bytes) !== contentId) throw new Error('A backup image could not be verified.');
-      assets.set(key, bytes);
+    const [kind, chainId, item] = key.split(':');
+    if (!['commit', 'state', 'pool', 'object'].includes(kind)) continue;
+    const garden = gardens.get(chainId);
+    if (!garden) throw new Error('The backup contains content without a Garden.');
+    if (kind === 'commit') {
+      const commit = commitSchema.parse(value);
+      if (commit.block.header.chainId !== chainId || commit.block.header.height !== Number(item)) throw new Error('The backup chain is inconsistent.');
+      commits.set(chainId, [...(commits.get(chainId) || []), commit]);
+    } else if (kind === 'state') snapshots.set(chainId, value);
+    else if (kind === 'pool') {
+      const pool = z.array(signedTxSchema).max(4096).parse(value);
+      if (pool.some((signed) => signed.tx.chainId !== chainId || signed.tx.sender !== profile.publicKey)) throw new Error('The backup contains invalid pending content.');
+    } else {
+      const bytes = decode64(z.object({ bytes: z.string() }).strict().parse(value).bytes, 16 * 1024 * 1024);
+      if (await hash(bytes) !== item) throw new Error('A backup object could not be verified.');
     }
   }
-  for (const [roomId, saved] of entries) for (const entry of saved) {
-    const asset = entry.payload.asset;
-    if (!asset) continue;
-    const bytes = assets.get(`asset:${roomId}:${asset.hash}`);
-    if (bytes && (bytes.length !== asset.size || imageType(bytes) !== asset.mime)) throw new Error('A backup image does not match its message.');
+  for (const [chainId, garden] of gardens) {
+    const chain = (commits.get(chainId) || []).sort((a, b) => a.block.header.height - b.block.header.height);
+    const snapshot = snapshots.get(chainId);
+    if ((chain.length || snapshot) && !garden.genesis) throw new Error('The backup chain has no genesis.');
+    if (!garden.genesis) continue;
+    const ledger = await Ledger.create(garden.genesis);
+    let matched = !snapshot;
+    const wanted = snapshot ? z.object({ state: z.object({ height: z.number().int().nonnegative() }).passthrough() }).strict().parse(snapshot) : null;
+    for (const commit of chain) {
+      await ledger.append(commit);
+      if (wanted && ledger.state.height === wanted.state.height) matched = canonical(ledger.state) === canonical(wanted.state);
+    }
+    if (wanted && wanted.state.height === 0) matched = canonical(ledger.state) === canonical(wanted.state);
+    if (!matched) throw new Error('The backup chain state could not be verified.');
   }
 }

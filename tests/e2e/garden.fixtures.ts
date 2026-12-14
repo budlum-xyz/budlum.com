@@ -22,7 +22,10 @@ export const test = base.extend<{ gardens: Gardens }, { signaling: Signaling }>(
       newContext: async (options = {}) => {
         const context = await browser.newContext({ baseURL, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, reducedMotion: 'reduce', ...options });
         contexts.push(context);
+        if (process.env.GARDEN_DEBUG) context.on('console', (message) => console.log(`[${contexts.indexOf(context)}] ${message.type()}: ${message.text()}`));
+        if (process.env.GARDEN_DEBUG) context.on('weberror', (error) => console.log(`[${contexts.indexOf(context)}] pageerror: ${error.error().stack}`));
         // Only discovery is local. Native WebRTC, application cryptography and IndexedDB remain real.
+        if (process.env.GARDEN_DEBUG) await context.addInitScript(() => { try { localStorage.setItem('garden-debug', '1'); } catch { /* opaque origin */ } });
         await context.addInitScript(() => {
           const NativeConnection = window.RTCPeerConnection;
           window.RTCPeerConnection = class extends NativeConnection {
