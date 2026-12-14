@@ -498,14 +498,16 @@ async function selectTxs(state: State, pool: SignedTx[], room: number, time: num
 
 /** The transactions the leader `me` puts in the next block: what the pool
  * offers, and a report for each validator in `absent`. Reports are counted
- * first so a full pool never pushes one out, and written last. */
+ * first so a full pool never pushes one out, and written last. With an empty
+ * pool the block carries the reports alone. */
 export async function assemble(state: State, pool: SignedTx[], me: Key, absent: Key[], signReport: (tx: Tx) => Promise<SignedTx | null>, time: number) {
   const hostKey = host(state);
   const wanted = [...new Set(absent)].filter((key) => key !== hostKey && key !== me && isActive(state, key)).sort(compare);
   const blockRoom = state.genesis.limits.maxBlockTxs;
   const reserved = Math.min(wanted.length, blockRoom - 1);
   const { chosen, dead, next } = await selectTxs(state, pool, blockRoom - reserved, time);
-  if (!chosen.length || next.status !== 'Active' || !isActive(next, me)) return { txs: chosen, dead };
+  // A block may carry only absence reports: an idle Garden still drops a validator that went away, so its share is repaired.
+  if ((!chosen.length && !wanted.length) || next.status !== 'Active' || !isActive(next, me)) return { txs: chosen, dead };
   const height = state.height + 1;
   for (const target of wanted.slice(0, reserved)) {
     if (!isActive(next, target)) continue;

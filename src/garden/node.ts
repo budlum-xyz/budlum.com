@@ -1158,14 +1158,16 @@ export class GardenNode {
   /** Propose a block when this node leads the current round. */
   private async tryPropose() {
     const state = this.state!;
-    if (state.status === 'Retired' || !this.mempool.size || this.hostVoted) return;
+    if (state.status === 'Retired' || this.hostVoted) return;
     if (!this.isHost && !this.hostPresent()) return;
+    const host = state.genesis.host;
+    // A validator whose presence stopped is absent; the leader reports it even when nothing else is pending.
+    const absent = active(state).filter((key) => key !== host && key !== this.me && this.silentFor(key, state.genesis.limits.suspendAfterMs));
+    if (!this.mempool.size && !absent.length) return;
     const round = this.localRound();
     if (leader(state, round) !== this.me || this.proposedRounds.has(round)) return;
-    const host = state.genesis.host;
     const sorted = [...this.mempool.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, tx]) => tx);
     const pool = [...sorted.filter((tx) => tx.tx.sender === host), ...sorted.filter((tx) => tx.tx.sender !== host)];
-    const absent = active(state).filter((key) => key !== host && this.silentFor(key, state.genesis.limits.suspendAfterMs));
     const time = blockTime(state, Date.now());
     const { txs, dead } = await assemble(state, pool, this.me, absent, async (tx) => { try { return await signTx(tx, this.key, this.me); } catch { return null; } }, time);
     if (dead.length) {

@@ -181,8 +181,9 @@ test('garden_storage_shrink: eight validators upload, seven drop out one by one,
   const members: Member[] = [first];
   for (let i = 1; i < 8; i++) members.push(await join(gardens, link));
   for (const [index, member] of members.entries()) await send(member.page, `Object ${index}`);
-  const ids = await node(first.page, (view) => view.snapshot.entries.filter((item) => item.stage === 'final').map((item) => item.contentId));
-  expect(ids).toHaveLength(8);
+  const finalIds = () => node(first.page, (view) => view.snapshot.entries.filter((item) => item.stage === 'final').map((item) => item.contentId));
+  await expect.poll(async () => (await finalIds()).length, { timeout: 30_000 }).toBe(8);
+  const ids = await finalIds();
   const settled = async (alive: Member[]) => {
     for (const member of alive) await expect.poll(() => node(member.page, (view) => view.settled), { timeout: 90_000 }).toBe(true);
   };
@@ -192,7 +193,7 @@ test('garden_storage_shrink: eight validators upload, seven drop out one by one,
     const key = await node(leaving.page, (view) => view.snapshot.me);
     await leaving.context.close();
     const alive = [first, ...members.slice(gone + 1)];
-    await expect.poll(() => node(first.page, (view) => view.snapshot.validators.find((validator) => validator.key === key)?.status), { timeout: 60_000 }).toBe('Suspended');
+    await expect.poll(() => first.page.evaluate((target) => window.__gardenNode!.snapshot.validators.find((validator) => validator.key === target)?.status, key), { timeout: 60_000 }).toBe('Suspended');
     await settled(alive);
     for (const cid of ids) {
       const text = await first.page.evaluate((id) => window.__gardenNode!.objectText(id), cid);
