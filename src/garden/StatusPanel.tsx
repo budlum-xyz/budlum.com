@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, CircleDashed, Download, LogOut, RefreshCw, XCircle } from 'lucide-react';
 import type { GardenNode } from './node';
 import type { GardenSnapshot } from './types';
+import type { Invite } from './invite';
+import { JoinPanel } from './RoomDialogs';
 import { partCounts } from './bud/index';
 import { readDomain, type DomainView } from './settlement';
 import { runSelfTest, type SelfTestStep } from './selftest';
@@ -15,7 +17,7 @@ export function SelfTestList({ steps }: { steps: SelfTestStep[] }) {
 }
 
 /** The status screen: what this validator does, keeps and serves, and its link to Budlum. */
-export function StatusPanel({ node, snapshot, onLeave, name, onName }: { node: GardenNode; snapshot: GardenSnapshot; onLeave: () => void; name: string; onName: (name: string) => void }) {
+export function StatusPanel({ node, snapshot, onLeave, name, onName, onSwitch }: { node: GardenNode; snapshot: GardenSnapshot; onLeave: () => void; name: string; onName: (name: string) => void; onSwitch: (invite: Invite) => Promise<void> }) {
   const [steps, setSteps] = useState<SelfTestStep[]>([]);
   const [testing, setTesting] = useState(false);
   const [draft, setDraft] = useState(name);
@@ -72,6 +74,7 @@ export function StatusPanel({ node, snapshot, onLeave, name, onName }: { node: G
       {domain && <p className="gd-small" role="status">{domain.known ? `Budlum records this Garden: ${domain.status ?? 'unknown status'}, final to block ${domain.lastCommittedHeight ?? '?'}${domain.configMatches === false ? ', but with another genesis' : ''}.` : 'This Budlum node does not record this Garden.'}</p>}
     </div>
     {error && <ErrorNotice onClose={() => setError('')}>{error}</ErrorNotice>}
+    {snapshot.isHost && snapshot.height === 0 && <JoinPanel initial={null} onJoin={onSwitch} />}
     <div className="gd-settings-card"><h3>Leave this Garden</h3><p>Sign a departure for the other members, then delete this Garden from your device.</p><button className="gd-button gd-button--danger" onClick={onLeave}><LogOut size={16} />Leave Garden</button></div>
   </div></div>;
 }

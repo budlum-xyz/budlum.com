@@ -5,7 +5,7 @@ import { ErrorNotice, Spinner, friendly } from '../garden/components';
 import { secureBrowserAvailable } from '../garden/crypto';
 import { GardenVault, STALE_GARDEN_MS, deviceName, legacyDataPresent, removeLegacyData, sweepOrphans } from '../garden/vault';
 import { createGarden, GardenNode, joinGarden } from '../garden/node';
-import { parseInvite, type Invite } from '../garden/invite';
+import { looksLikeInvite, parseInvite, type Invite } from '../garden/invite';
 import { InviteDialog, JoinPanel, LeaveGardenDialog, PairingDialog } from '../garden/RoomDialogs';
 import { RoomWorkspace } from '../garden/RoomWorkspace';
 import { SelfTestList } from '../garden/StatusPanel';
@@ -13,6 +13,14 @@ import { runSelfTest, type SelfTestStep } from '../garden/selftest';
 import '../garden/garden.css';
 
 const emptySubscribe = () => () => {};
+type TestHooks = { __gardenLimits?: Record<string, unknown> };
+/** Limits a test harness sets before the page loads; a real visitor never has them. */
+const testLimits = () => (window as unknown as TestHooks).__gardenLimits;
+/** A Garden this device started that nobody joined and nothing was shared in: it can give way to an invitation. */
+async function untouched(vault: GardenVault) {
+  const record = await vault.garden();
+  return Boolean(record?.genesis && record.genesis.host === vault.publicKey && (await vault.keys('commit/')).length === 0);
+}
 type Phase = 'boot' | 'unsupported' | 'welcome' | 'join' | 'garden';
 
 /** Read an invitation from the address, then take it out of the address bar and history. */
@@ -40,6 +48,7 @@ export function GardenPage() {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [clipboard, setClipboard] = useState<Invite | null>(null);
   const activeRef = useRef<GardenNode | null>(null);
   const readSnapshot = useCallback(() => session?.snapshot || null, [session]);
   const live = useSyncExternalStore(session?.subscribe || emptySubscribe, readSnapshot, () => null);
@@ -71,7 +80,8 @@ export function GardenPage() {
       setLegacy(await legacyDataPresent().catch(() => false));
       const vault = await GardenVault.current();
       await sweepOrphans();
-      if (vault) {
+      if (vault && taken.invite && taken.invite.chainId !== vault.chainId && await untouched(vault)) await vault.destroy();
+      else if (vault) {
         const record = await vault.garden();
         // A member nobody could reach for a week treats its Garden as over; the host keeps its own Garden.
         if (record && record.genesis?.host !== vault.publicKey && Date.now() - record.lastContact > STALE_GARDEN_MS) {
@@ -86,7 +96,14 @@ export function GardenPage() {
       if (!alive) return;
       setInvite(taken.invite);
       setPhase(taken.invite ? 'join' : 'welcome');
-      void selfTest();
+      const passed = await selfTest();
+      // Opened without an invitation and bound to nothing: start a Garden and show its invitation.
+      if (alive && passed && !taken.invite && !(await GardenVault.current())) {
+        const created = await createGarden(label, { limits: testLimits() });
+        if (!alive) return;
+        await open(created, label);
+        setModal('invite');
+      }
     })().catch((cause) => { if (alive) { setError(friendly(cause)); setPhase('welcome'); } });
     const close = () => activeRef.current?.stop();
     const network = () => activeRef.current?.networkChanged();
@@ -117,7 +134,7 @@ export function GardenPage() {
     event.preventDefault(); setBusy(true); setError(''); setNotice('');
     try {
       if (testPassed === false) throw new Error('This device did not pass its self-test, so it cannot keep a Garden.');
-      const vault = await createGarden(name, { title: title.trim() || undefined, approval });
+      const vault = await createGarden(name, { title: title.trim() || undefined, approval, limits: testLimits() });
       await open(vault, name);
     } catch (cause) { setError(friendly(cause)); } finally { setBusy(false); }
   };
@@ -127,6 +144,33 @@ export function GardenPage() {
     const vault = await joinGarden(chosen);
     await open(vault, name);
   };
+  /** Join another Garden from inside an untouched Garden of this device's own. */
+  const switchTo = async (chosen: Invite) => {
+    const current = activeRef.current;
+    if (!current || !await untouched(current.vault)) throw new Error('This device already belongs to a Garden. Leave it first to join another one.');
+    current.stop(); activeRef.current = null; setSession(null); setModal(null); setClipboard(null);
+    await current.vault.destroy();
+    setPhase('boot');
+    try { await join(chosen); } catch (cause) { setPhase('welcome'); setError(friendly(cause)); }
+  };
+  useEffect(() => {
+    // The clipboard is read when the page comes forward, only where the browser already allows it.
+    const check = async () => {
+      if (document.visibilityState !== 'visible' || !navigator.clipboard?.readText || !navigator.permissions?.query) return;
+      try {
+        const permission = await navigator.permissions.query({ name: 'clipboard-read' as PermissionName });
+        if (permission.state !== 'granted') return;
+        const text = await navigator.clipboard.readText();
+        if (!looksLikeInvite(text)) return;
+        const found = parseInvite(text);
+        if (found.chainId !== activeRef.current?.vault.chainId) setClipboard(found);
+      } catch { /* Nothing else on the clipboard is read or kept. */ }
+    };
+    void check();
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    return () => { window.removeEventListener('focus', check); document.removeEventListener('visibilitychange', check); };
+  }, []);
   const leave = async () => {
     const node = session;
     if (!node) return;
@@ -146,7 +190,9 @@ export function GardenPage() {
       : phase === 'unsupported' ? <main id="main-content" tabIndex={-1} className="gd-boot"><LockKeyhole size={36} /><h1>Open Garden securely.</h1><p>Garden needs HTTPS and a browser with private storage, Web Crypto and peer connections.</p><a className="gd-button gd-button--primary" href="https://budlum.com/garden/">Open the secure site</a></main>
         : phase === 'garden' && session ? <main id="main-content" tabIndex={-1} className="gd-workspace-shell">
           {notice && <div className="gd-room-notice" role="status">{notice}</div>}
-          <RoomWorkspace node={session} name={name} onName={setName} onBack={() => { location.href = pageHref(); }} onLeave={() => setModal('leave')} onInvite={() => setModal('invite')} />
+          {clipboard && <div className="gd-room-notice" role="status">The clipboard holds an invitation to Garden {clipboard.chainId}. <button className="gd-text-button" onClick={() => { const chosen = clipboard; setClipboard(null); void switchTo(chosen).catch((cause) => setError(friendly(cause))); }}>Join it</button> <button className="gd-text-button" onClick={() => setClipboard(null)}>Dismiss</button></div>}
+          {error && <ErrorNotice onClose={() => setError('')}>{error}</ErrorNotice>}
+          <RoomWorkspace node={session} name={name} onName={setName} onSwitch={switchTo} onBack={() => { location.href = pageHref(); }} onLeave={() => setModal('leave')} onInvite={() => setModal('invite')} />
         </main>
           : <main id="main-content" tabIndex={-1} className="gd-library">
             <div className="gd-library-hero"><div><span className="gd-eyebrow">GARDEN</span><h1>A network<br /><em>of your own.</em></h1><p>Start a Garden and everyone you invite becomes a validator. What you share is kept by your members, on their devices, never on a server.</p></div><div className="gd-library-art" aria-hidden="true"><img src={asset('hero-art-1536.webp')} alt="" /></div></div>
@@ -154,6 +200,7 @@ export function GardenPage() {
             {error && <ErrorNotice onClose={() => setError('')}>{error}</ErrorNotice>}
             {legacy && <div className="gd-room-notice" role="status">This browser still holds data from the earlier Garden Web, which kept spaces behind a passphrase. It cannot join the new Gardens. <button className="gd-text-button" onClick={() => { void removeLegacyData().then(() => setLegacy(false)).catch((cause) => setError(friendly(cause))); }}>Remove the old data</button></div>}
             <div className="gd-welcome">
+              {clipboard && phase !== 'join' && <div className="gd-room-notice" role="status">The clipboard holds a Garden invitation. <button className="gd-text-button" onClick={() => { setInvite(clipboard); setClipboard(null); setPhase('join'); }}>Use it</button></div>}
               {phase === 'join' ? <JoinPanel initial={invite} onJoin={join} onCancel={() => { setInvite(null); setPhase('welcome'); }} />
                 : <section className="gd-panel" aria-label="Start a Garden">
                   <h2>Start a Garden</h2>

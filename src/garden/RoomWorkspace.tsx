@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } fro
 import { Activity, ArrowLeft, Blocks, Boxes, Clock3, Download, ImagePlus, Images, Leaf, MessageCircle, Plus, Reply, ScanLine, Search, Send, ShieldCheck, UserPlus, Users, X } from 'lucide-react';
 import type { FeedEntry, GardenSnapshot } from './types';
 import type { GardenNode } from './node';
+import type { Invite } from './invite';
 import { Avatar, Dialog, ErrorNotice, Spinner, bytesLabel, dateLabel, download, friendly, timeLabel } from './components';
 import { ObjectDialog, ReadBackDialog, TraceDialog } from './RoomDialogs';
 import { StatusPanel } from './StatusPanel';
@@ -97,7 +98,7 @@ function PostDialog({ node, onClose }: { node: GardenNode; onClose: () => void }
 
 function statusLabel(status: string) { return status === 'Active' ? 'Validator' : status === 'Suspended' ? 'Away' : status === 'Left' ? 'Left' : 'Waiting for approval'; }
 
-export function RoomWorkspace({ node, onBack, onLeave, onInvite, name, onName }: { node: GardenNode; onBack: () => void; onLeave: () => void; onInvite: () => void; name: string; onName: (name: string) => void }) {
+export function RoomWorkspace({ node, onBack, onLeave, onInvite, name, onName, onSwitch }: { node: GardenNode; onBack: () => void; onLeave: () => void; onInvite: () => void; name: string; onName: (name: string) => void; onSwitch: (invite: Invite) => Promise<void> }) {
   const snapshot = useSyncExternalStore(node.subscribe, () => node.snapshot, () => node.snapshot);
   const [tab, setTab] = useState<Tab>('chat');
   const [search, setSearch] = useState('');
@@ -198,7 +199,7 @@ export function RoomWorkspace({ node, onBack, onLeave, onInvite, name, onName }:
         </dl></div>
         <div className="gd-settings-card gd-about"><h3>How this Garden works</h3><p>Every member is a validator. A message is a signed transaction; a leader that rotates between members proposes it in a block, the members sign the block, and the host signs last. A block is final with the host and more than two thirds of the validators.</p><p>Content is kept with B.U.D.: sealed with the Garden's key, cut into segments and coded into symbols. Every active validator holds its share, the chain names only the content id, and any validators holding enough symbols rebuild it, so it outlives any one device. There is no Garden server: a relay only introduces two browsers, members relay introductions too, and two devices can pair directly by QR code.</p></div>
       </div></div>}
-      {tab === 'status' && <StatusPanel node={node} snapshot={snapshot} onLeave={onLeave} name={name} onName={onName} />}
+      {tab === 'status' && <StatusPanel node={node} snapshot={snapshot} onLeave={onLeave} name={name} onName={onName} onSwitch={onSwitch} />}
       <input ref={file} className="gd-hidden" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { chooseFile(event.target.files?.[0]); event.target.value = ''; }} />
     </section>
     {postOpen && <PostDialog node={node} onClose={() => setPostOpen(false)} />}
