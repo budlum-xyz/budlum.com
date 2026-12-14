@@ -80,6 +80,72 @@ const OPENED_BUDGET = 48 * 1024 * 1024;
 const METERED_SERVE_BYTES_PER_MINUTE = 2 * 1024 * 1024;
 const MAX_PLAIN_BYTES = MAX_IMAGE_BYTES + 4096;
 const MAX_PACK_CHARS = Math.ceil(16 * 1024 * 1024 * 1.4);
+const MAX_DEPOSITS_PER_OBJECT = 3;
+/** A proposal older than this is not signed; its leader proposes again with a fresh time. */
+const MAX_TIMESTAMP_BEHIND_MS = 10 * 60 * 1000;
+const REQUESTS_PER_SECOND = 40;
+const SERVED_BYTES_PER_PEER_MINUTE = 96 * 1024 * 1024;
+/** Messages that make this device read its storage or answer at length. */
+const REQUESTS = new Set(['genesis?', 'commits?', 'recipe?', 'shares?', 'audit?', 'admission?']);
+type Deposit = { recipe: Uint8Array; pack: Uint8Array; from: Key };
+export type RequestBudget = { at: number; used: number; bytesAt: number; bytes: number };
+export function newBudget(now: number): RequestBudget { return { at: now, used: 0, bytesAt: now, bytes: 0 }; }
+/**
+ * Spend from a peer's budget: one request when `bytes` is 0, else that many
+ * served bytes. Requests refill each second and bytes each minute.
+ */
+export function spendBudget(budget: RequestBudget, now: number, bytes: number) {
+  if (now - budget.at >= 1000) { budget.at = now; budget.used = 0; }
+  if (now - budget.bytesAt >= 60000) { budget.bytesAt = now; budget.bytes = 0; }
+  if (bytes === 0) {
+    if (budget.used >= REQUESTS_PER_SECOND) return false;
+    budget.used += 1;
+    return true;
+  }
+  if (budget.bytes + bytes > SERVED_BYTES_PER_PEER_MINUTE) return false;
+  budget.bytes += bytes;
+  return true;
+}
+
+/**
+ * Whether a presence signal under this device's own key came from another
+ * device. Windows are clock times; a window from before this session began
+ * is this device's own signal from an earlier session, echoed back by a peer
+ * after a reload, and says nothing about another device.
+ */
+export function presenceFromAnotherDevice(window: number, sessionStart: number, mine: Set<number>) {
+  return window >= sessionStart && !mine.has(window);
+}
+/**
+ * A block's timestamp is signed only when it is at most `aheadMs` ahead of this
+ * device's clock and at most `behindMs` behind it.
+ */
+export function timestampAcceptable(timestamp: number, now: number, aheadMs: number, behindMs: number) {
+  return timestamp <= now + aheadMs && timestamp >= now - behindMs;
+}
+/**
+ * Keep a deposit: at most three per object, one per sender, and within the
+ * count and byte ceilings over all objects. The oldest objects give way first.
+ */
+export function keepDeposit(deposits: Map<string, Deposit[]>, cid: string, deposit: Deposit) {
+  const out = new Map<string, Deposit[]>([...deposits].map(([id, list]) => [id, [...list]]));
+  const list = (out.get(cid) ?? []).filter((item) => item.from !== deposit.from);
+  list.push(deposit);
+  out.delete(cid);
+  out.set(cid, list.slice(-MAX_DEPOSITS_PER_OBJECT));
+  const all = () => [...out].flatMap(([id, items]) => items.map((item) => ({ id, item })));
+  const remove = (id: string, item: Deposit) => {
+    const rest = out.get(id)!.filter((other) => other !== item);
+    if (rest.length) out.set(id, rest); else out.delete(id);
+  };
+  // A sender over its share gives up its own oldest deposits, never another member's.
+  for (let mine = all().filter(({ item }) => item.from === deposit.from); mine.length > MAX_DEPOSITS_PER_PEER; mine = mine.slice(1)) remove(mine[0].id, mine[0].item);
+  const size = () => all().reduce((sum, { item }) => sum + item.pack.length + item.recipe.length, 0);
+  const dropOldest = () => { const [first] = out.keys(); if (first === undefined || first === cid) return false; out.delete(first); return true; };
+  while (out.size > MAX_DEPOSITS && dropOldest());
+  while (size() > MAX_DEPOSIT_BYTES && dropOldest());
+  return out;
+}
 
 const gossipItem = z.discriminatedUnion('k', [
   z.object({ k: z.literal('tx'), tx: signedTxSchema }).strict(),
@@ -213,7 +279,8 @@ export class GardenNode {
   private staged = new Set<string>();
   private stagedAcks = new Map<string, Set<Key>>();
   private finalAt = new Map<string, number>();
-  private deposits = new Map<string, { recipe: Uint8Array; pack: Uint8Array; from: Key }>();
+  private deposits = new Map<string, Deposit[]>();
+  private requestBudget = new WeakMap<Link, RequestBudget>();
   private jobs = new Map<string, Job>();
   private balanced = new Set<string>();
   private wantRecipes = new Set<string>();
@@ -292,8 +359,8 @@ export class GardenNode {
           closed: () => { this.touch(); },
           broker: (state) => {
             this.rendezvous = state;
-            if (state === 'taken') this.blocked = 'This Garden is open on another device. Close it there, then try again.';
-            else if (this.blocked?.startsWith('This Garden is open on another device')) this.blocked = null;
+            // An address still held by the rendezvous (a page that was just reloaded) is not
+            // another device: the validator key cannot leave this browser. Presence decides that.
             this.publishView(true);
           },
         },
@@ -426,6 +493,7 @@ export class GardenNode {
     if (!parsed.success) return;
     const message = parsed.data;
     const state = this.state;
+    if (REQUESTS.has(message.t) && !this.allowRequest(link)) return;
     debug('in', message.t, link.key.slice(0, 6), message.t === 'gossip' ? message.item.k : '');
     switch (message.t) {
       case 'genesis?':
@@ -542,7 +610,7 @@ export class GardenNode {
       case 'presence': {
         const signal = item.presence;
         if (signal.validator === this.me) {
-          if (!this.myWindows.has(signal.window) && await verifyPresence(signal, state.genesis.chainId)) {
+          if (presenceFromAnotherDevice(signal.window, this.started, this.myWindows) && await verifyPresence(signal, state.genesis.chainId)) {
             this.blocked = 'This Garden is active on another device. Close it there before continuing here.';
             this.touch();
           }
@@ -676,7 +744,9 @@ export class GardenNode {
     if (!block || this.stopped || this.blocked) return;
     const voters = await electorate(state, block.txs);
     if (!voters.includes(this.me)) return;
-    if (block.header.timestamp > Date.now() + MAX_TIMESTAMP_AHEAD_MS) return;
+    // A block is signed only while its clock is near this device's: an old timestamp would
+    // let a leader admit an invitation that has already expired.
+    if (!timestampAcceptable(block.header.timestamp, Date.now(), MAX_TIMESTAMP_AHEAD_MS, MAX_TIMESTAMP_BEHIND_MS)) return;
     const grace = this.limits().suspendAfterMs / 2;
     if (block.txs.some((tx) => tx.tx.kind.type === 'suspend' && !this.silentFor(tx.tx.kind.target, grace))) return;
     if (block.header.round > this.localRound() + 1) return;
@@ -840,8 +910,7 @@ export class GardenNode {
       this.jobs.set(cid, job);
       // What this device already has: its own share, its staging copy, a deposit.
       for (const key of ['share/' + cid, 'staging/' + cid]) { const pack = await this.readPack(key); if (pack) await this.collect(job, pack); }
-      const deposit = this.deposits.get(cid);
-      if (deposit) { try { await this.collect(job, unpackShares(deposit.pack, SYMBOL_SIZE)); } catch { /* A broken deposit is ignored. */ } }
+      for (const deposit of this.deposits.get(cid) ?? []) { try { await this.collect(job, unpackShares(deposit.pack, SYMBOL_SIZE)); } catch { /* A broken deposit is ignored. */ } }
       this.touch();
     } else if (purpose === 'hold') job.purpose = 'hold';
     if (waiter) job.waiters.push(waiter);
@@ -971,6 +1040,7 @@ export class GardenNode {
       if (this.servedWindow.bytes + symbols * SYMBOL_SIZE > METERED_SERVE_BYTES_PER_MINUTE) { await this.send(link, { t: 'shares', cid, pack: null }); return; }
       this.servedWindow.bytes += symbols * SYMBOL_SIZE;
     }
+    if (!this.allowRequest(link, symbols * SYMBOL_SIZE)) { await this.send(link, { t: 'shares', cid, pack: null }); return; }
     if (await this.send(link, { t: 'shares', cid, pack: b64(packShares(pack)) })) { this.served += symbols; this.touch(); }
   }
   private async onDeposit(link: Link, cid: string, recipe: string, pack: string) {
@@ -978,13 +1048,21 @@ export class GardenNode {
     let recipeBytes: Uint8Array, packBytes: Uint8Array;
     try { recipeBytes = unb64(recipe, 8192); packBytes = unb64(pack, 16 * 1024 * 1024); } catch { return; }
     if (packBytes.length > MAX_DEPOSIT_BYTES / 4) return;
-    const fromPeer = [...this.deposits.entries()].filter(([, deposit]) => deposit.from === link.key);
-    if (fromPeer.length >= MAX_DEPOSITS_PER_PEER) this.deposits.delete(fromPeer[0][0]);
-    if (this.deposits.size >= MAX_DEPOSITS) this.deposits.delete(this.deposits.keys().next().value!);
-    const held = () => [...this.deposits.values()].reduce((sum, deposit) => sum + deposit.pack.length + deposit.recipe.length, 0);
-    while (this.deposits.size && held() + packBytes.length > MAX_DEPOSIT_BYTES) this.deposits.delete(this.deposits.keys().next().value!);
-    this.deposits.set(cid, { recipe: recipeBytes, pack: packBytes, from: link.key });
+    // A deposit is kept only when its recipe is the one the content id commits to, so a
+    // member cannot push out the author's deposit with a recipe of its own.
+    try { if (await recipeId(decodeRecipe(recipeBytes)) !== cid) return; } catch { return; }
+    this.deposits = keepDeposit(this.deposits, cid, { recipe: recipeBytes, pack: packBytes, from: link.key });
     if (holdsContent(this.state, cid)) { await this.acceptRecipe(cid, recipeBytes); this.balanced.delete(cid); }
+  }
+  /**
+   * Counts a request from a peer (bytes 0) or the symbol bytes about to be served to it,
+   * and says whether that stays within its budget.
+   */
+  private allowRequest(link: Link, bytes = 0) {
+    const budget = this.requestBudget.get(link) ?? newBudget(Date.now());
+    const allowed = spendBudget(budget, Date.now(), bytes);
+    this.requestBudget.set(link, budget);
+    return allowed;
   }
 
   // Content: audits. Every validator asks the others for symbols they should hold and checks them.
@@ -1051,7 +1129,7 @@ export class GardenNode {
       this.lastPresence = now;
       this.myWindow = Math.max(this.myWindow + 1, now);
       this.myWindows.add(this.myWindow);
-      if (this.myWindows.size > 64) this.myWindows.delete(this.myWindows.values().next().value!);
+      if (this.myWindows.size > 4096) this.myWindows.delete(this.myWindows.values().next().value!);
       const signal = await signPresence(state.genesis.chainId, this.myWindow, this.key, this.me);
       this.markSeen(`presence:${this.me}:${this.myWindow}`);
       this.gossip({ k: 'presence', presence: signal }, null);
@@ -1084,7 +1162,7 @@ export class GardenNode {
     const mesh = this.mesh!;
     const links = mesh.ready().filter((link) => this.seated(link.key));
     for (const cid of [...this.wantRecipes].slice(0, 8)) {
-      const deposit = this.deposits.get(cid);
+      const deposit = this.deposits.get(cid)?.[0];
       if (deposit && await this.acceptRecipe(cid, deposit.recipe)) continue;
       for (const link of links.slice(0, 2)) await this.send(link, { t: 'recipe?', cid });
     }
