@@ -8,7 +8,17 @@ const dist = resolve(root, 'dist');
 const template = await readFile(resolve(dist, 'index.html'), 'utf8');
 const bodyMarker = '<div id="root"></div>';
 const headMarker = '<!--site-metadata-->';
-if (!template.includes(bodyMarker) || !template.includes(headMarker)) throw new Error('Missing HTML template markers.');
+if (!template.includes(bodyMarker) || !template.includes(headMarker) || !/<meta charset="UTF-8" \/>/i.test(template)) throw new Error('Missing HTML template markers.');
+/**
+ * The content security policy of every page. Scripts come only from the site;
+ * Garden may open WebRTC, its rendezvous socket and a Budlum RPC the user
+ * names, and nothing may frame, post forms to or rebase the page.
+ */
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "media-src 'self' blob:",
+  "font-src 'self' data:", "connect-src 'self' https: wss:", "worker-src 'self'", "manifest-src 'self'", "object-src 'none'",
+  "base-uri 'self'", "form-action 'self'",
+].join('; ');
 const escape = (value) => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 for (const path of renderPaths) {
@@ -33,7 +43,9 @@ for (const path of renderPaths) {
     `<meta name="twitter:image" content="${escape(site.url + site.socialImage)}" />`,
     `<script type="application/ld+json">${JSON.stringify(schema).replaceAll('<', '\\u003c')}</script>`,
   ].join('\n    ');
-  const html = template.replace(/<title>[\s\S]*?<\/title>/, `<title>${escape(metadata.title)}</title>`)
+  // The policy comes first in the head, so it covers every script and style after it.
+  const html = template.replace(/<meta charset="UTF-8" \/>/i, (charset) => `${charset}\n    <meta http-equiv="Content-Security-Policy" content="${escape(CONTENT_SECURITY_POLICY)}" />\n    <meta name="referrer" content="strict-origin-when-cross-origin" />`)
+    .replace(/<title>[\s\S]*?<\/title>/, `<title>${escape(metadata.title)}</title>`)
     .replace(headMarker, tags).replace(bodyMarker, `<div id="root">${render(path)}</div>`);
   const destination = path === '/' ? resolve(dist, 'index.html') : path === '/404' ? resolve(dist, '404.html') : resolve(dist, path.slice(1), 'index.html');
   await mkdir(dirname(destination), { recursive: true });
