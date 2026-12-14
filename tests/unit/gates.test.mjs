@@ -1,0 +1,77 @@
+/**
+ * Canaries for the repository gates: each gate is run on a small repository
+ * that breaks it on purpose and must fail there. A gate that passes a tree it
+ * was written to reject proves nothing when it passes the real one.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const script = fileURLToPath(new URL('../../scripts/garden-gates.mjs', import.meta.url));
+
+function repository(files) {
+  const root = mkdtempSync(join(tmpdir(), 'gates-'));
+  for (const [path, content] of Object.entries({ 'package-lock.json': '{"packages":{}}', ...files })) {
+    mkdirSync(join(root, path, '..'), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  execFileSync('git', ['add', '-A'], { cwd: root });
+  return root;
+}
+const run = (root, gate) => spawnSync(process.execPath, [script, gate], { cwd: root, encoding: 'utf8' });
+
+const workflow = (body) => `name: x\non: push\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n${body}`;
+const pinned = '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n';
+
+const canaries = [
+  ['actions_pinned', { '.github/workflows/a.yml': workflow('      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n') }],
+  ['workflow_permissions', { '.github/workflows/a.yml': 'name: x\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n' }],
+  ['checkout_no_credentials', { '.github/workflows/a.yml': workflow('      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n      - run: true\n') }],
+  ['no_pull_request_target', { '.github/workflows/a.yml': workflow(pinned).replace('on: push', 'on: pull_request_target') }],
+  ['lockfile_integrity', { 'package-lock.json': JSON.stringify({ packages: { '': {}, 'node_modules/x': { resolved: 'https://evil.example/x.tgz', integrity: 'sha1-abc' } } }) }],
+  ['content_policy', { 'scripts/prerender.mjs': 'const tags = [];\n' }],
+  // Assembled here, so this file itself carries no secret-looking line and no Turkish word.
+  ['no_secrets', { 'notes.txt': ['-----BEGIN OPENSSH', 'PRIVATE KEY-----'].join(' ') + '\n' }],
+  ['no_unicode_dashes', { 'notes.txt': 'a \u2014 b\n' }],
+  ['tree_is_english', { 'notes.txt': ['bu', 'dosya', 'ic' + 'in'].join(' ') + '\n' }],
+  ['garden_no_service', { 'src/garden/x.ts': "const url = 'https://tracker.example.net/collect';\n" }],
+  ['garden_test_names', { 'tests/garden/x.test.mjs': "test('unnamed', () => {});\n" }],
+];
+
+for (const [gate, files] of canaries) {
+  test(`gate ${gate} rejects a tree that breaks it`, () => {
+    const bad = run(repository(files), gate);
+    assert.equal(bad.status, 1, `${gate} passed a broken tree:\n${bad.stdout}`);
+    assert.match(bad.stdout, new RegExp(`FAIL ${gate}`));
+  });
+}
+
+test('the workflow gates pass a workflow written by the rules', () => {
+  const root = repository({ '.github/workflows/a.yml': workflow(pinned), 'scripts/prerender.mjs': "\"script-src 'self'\"\n<meta http-equiv=\"Content-Security-Policy\" />\n" });
+  for (const gate of ['actions_pinned', 'workflow_permissions', 'checkout_no_credentials', 'no_pull_request_target', 'lockfile_integrity', 'content_policy', 'no_secrets']) {
+    const result = run(root, gate);
+    assert.equal(result.status, 0, `${gate}:\n${result.stdout}`);
+  }
+});
+
+test('gate new_dependencies rejects a package that adds an install script, and passes one that does not', () => {
+  const lock = (packages) => JSON.stringify({ packages: { '': {}, ...packages } });
+  const root = repository({ 'package-lock.json': lock({ 'node_modules/a': { version: '1.0.0', integrity: 'sha512-a' } }) });
+  execFileSync('git', ['-c', 'user.email=gate@example.invalid', '-c', 'user.name=gate', 'commit', '-qm', 'base'], { cwd: root });
+  const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  const check = (packages) => {
+    writeFileSync(join(root, 'package-lock.json'), lock(packages));
+    return spawnSync(process.execPath, [script, 'new_dependencies'], { cwd: root, encoding: 'utf8', env: { ...process.env, GATE_BASE: base } });
+  };
+  const bad = check({ 'node_modules/a': { version: '1.0.0', integrity: 'sha512-a' }, 'node_modules/b': { version: '1.0.0', integrity: 'sha512-b', hasInstallScript: true } });
+  assert.equal(bad.status, 1, bad.stdout);
+  assert.match(bad.stdout, /node_modules\/b: brings an install script/);
+  const good = check({ 'node_modules/a': { version: '1.0.1', integrity: 'sha512-c' } });
+  assert.equal(good.status, 0, good.stdout);
+  assert.match(good.stdout, /changed node_modules\/a 1\.0\.1/);
+});

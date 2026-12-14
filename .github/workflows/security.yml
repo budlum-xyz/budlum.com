@@ -1,0 +1,192 @@
+name: Security
+
+# The security gates of the Budlum repository, for this website and Garden.
+# Every tool runs pinned (action by commit, binary by sha256) and a tool whose
+# clean report decides a gate first proves on a canary that it finds what it
+# is there to find: a clean report from a tool that finds nothing proves nothing.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly: new advisories against unchanged dependencies.
+    - cron: '41 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  actionlint:
+    name: actionlint (workflow syntax and shell)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install actionlint v1.7.12 (sha256 pinned)
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/actionlint-bin
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp/actionlint-bin actionlint
+          /tmp/actionlint-bin/actionlint --version
+      - name: actionlint canary (does the tool reject a broken workflow)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/actionlint-canary/.github/workflows
+          cat > /tmp/actionlint-canary/.github/workflows/bad.yml <<'EOF'
+          on: push
+          jobs:
+            bad:
+              runs-on: ubuntu-latest
+              steps:
+                - run: true
+                  shell: bassh
+          EOF
+          set +e
+          /tmp/actionlint-bin/actionlint /tmp/actionlint-canary/.github/workflows/bad.yml > /tmp/actionlint-canary.log 2>&1
+          status=$?
+          set -e
+          # It must fail for the planted reason, not for any reason.
+          if [ "$status" -ne 1 ] || ! grep -q 'shell-name' /tmp/actionlint-canary.log; then
+            echo "CANARY FAILED: actionlint did not reject a workflow with an unknown shell." >&2
+            cat /tmp/actionlint-canary.log >&2
+            exit 1
+          fi
+          echo "canary OK: actionlint rejects a broken workflow."
+      - name: actionlint
+        run: /tmp/actionlint-bin/actionlint -color
+
+  zizmor:
+    name: zizmor (workflow security)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install zizmor 1.29.0
+        run: pipx install zizmor==1.29.0
+      - name: zizmor canary (does the tool find a template injection)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/zizmor-canary/.github/workflows
+          printf 'name: canary\non:\n  issues:\n    types: [opened]\npermissions: {}\njobs:\n  bad:\n    runs-on: ubuntu-latest\n    steps:\n' \
+            > /tmp/zizmor-canary/.github/workflows/bad.yml
+          # The expression is assembled in the shell, so GitHub does not expand it here.
+          dollar="$(printf '\044')"; ob="$(printf '\173')"; cb="$(printf '\175')"
+          printf '      - run: echo "%s%s%s github.event.issue.title %s%s"\n' "$dollar" "$ob" "$ob" "$cb" "$cb" \
+            >> /tmp/zizmor-canary/.github/workflows/bad.yml
+          grep -q 'github.event.issue.title' /tmp/zizmor-canary/.github/workflows/bad.yml
+          set +e
+          zizmor --no-progress --offline /tmp/zizmor-canary > /tmp/zizmor-canary.log 2>&1
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ] || ! grep -q 'template-injection' /tmp/zizmor-canary.log; then
+            echo "CANARY FAILED: zizmor did not report a deliberate template injection." >&2
+            cat /tmp/zizmor-canary.log >&2
+            exit 1
+          fi
+          echo "canary OK: zizmor finds a template injection."
+      - name: zizmor (persona regular, zero findings)
+        run: zizmor --no-progress --offline --persona regular .github/workflows
+
+  codeql:
+    name: CodeQL (JavaScript and TypeScript)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          queries: security-extended
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+
+  dependency-review:
+    name: Dependency review (what a pull request adds to the lockfile)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      # Every package the pull request adds or changes comes from the registry with
+      # a hash, and none brings an install script that was not there before.
+      - name: New and changed packages
+        env:
+          GATE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/garden-gates.mjs new_dependencies
+
+  npm-audit:
+    name: npm audit (known vulnerabilities in the lockfile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      # What ships to browsers: no known vulnerability of any severity above low.
+      - name: Shipped dependencies
+        run: npm audit --omit=dev --audit-level=moderate
+      # What builds and tests it: nothing high or critical.
+      - name: All dependencies
+        run: npm audit --audit-level=high
+      - name: Lockfile integrity (every package from the npm registry, with a hash)
+        run: node scripts/garden-gates.mjs lockfile_integrity
+
+  typos:
+    name: typos (whole-tree spell check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install typos v1.48.0 (sha256 pinned)
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/typos.tar.gz \
+            https://github.com/crate-ci/typos/releases/download/v1.48.0/typos-v1.48.0-x86_64-unknown-linux-musl.tar.gz
+          echo "72a930c9a94fc3914aa56835c5b859c892a797d40c1c42638b98d93f16ff519c  /tmp/typos.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/typos-bin
+          tar -xzf /tmp/typos.tar.gz -C /tmp/typos-bin ./typos
+          /tmp/typos-bin/typos --version
+      - name: typos canary (does the tool find a misspelling)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/typos-canary
+          printf 'The validator recieves a block.\n' > /tmp/typos-canary/canary.md
+          if /tmp/typos-bin/typos /tmp/typos-canary > /tmp/typos-canary.log 2>&1 || ! grep -q recieves /tmp/typos-canary.log; then
+            echo "CANARY FAILED: typos did not report a deliberate misspelling." >&2
+            cat /tmp/typos-canary.log >&2
+            exit 1
+          fi
+          echo "canary OK: typos finds a misspelling."
+      - name: typos
+        run: /tmp/typos-bin/typos

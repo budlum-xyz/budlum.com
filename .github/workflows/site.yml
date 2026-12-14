@@ -4,7 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+  schedule:
+    # Nightly: the Garden scenarios against a fresh checkout, so a change in a
+    # browser or a dependency that breaks them is seen within a day.
+    - cron: '17 2 * * *'
   workflow_dispatch:
 
 permissions:
@@ -15,9 +18,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  gates:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: tree_is_english, no_unicode_dashes and the Garden gates
+        run: node scripts/garden-gates.mjs
+
+  build:
+    needs: gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       pages: read
@@ -44,7 +61,7 @@ jobs:
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
       - name: Upload website
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist
@@ -60,7 +77,7 @@ jobs:
           retention-days: 3
 
   deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event_name != 'schedule'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -59,3 +59,24 @@ test('artwork and social sharing assets are present', async () => {
   assert.equal(png.readUInt32BE(16), 1200);
   assert.equal(png.readUInt32BE(20), 630);
 });
+
+test('every built page carries a content security policy before any script or style', async () => {
+  const pages = ['index.html', '404.html', 'docs/index.html', 'garden/index.html'];
+  for (const page of pages) {
+    const html = await text(page);
+    const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/.exec(html);
+    assert.ok(policy, `${page} has no content security policy`);
+    const directives = new Map(policy[1].split(';').map((part) => part.trim().split(/\s+/)).map(([name, ...values]) => [name, values]));
+    assert.deepEqual(directives.get('script-src'), ["'self'"], `${page}: scripts come only from the site`);
+    assert.deepEqual(directives.get('object-src'), ["'none'"]);
+    assert.deepEqual(directives.get('base-uri'), ["'self'"]);
+    assert.ok(!policy[1].includes('unsafe-eval'), `${page}: no eval`);
+    const at = policy.index;
+    for (const tag of ['<script', '<link rel="stylesheet"', '<style']) {
+      const found = html.indexOf(tag);
+      if (found >= 0) assert.ok(found > at, `${page}: ${tag} comes before the policy`);
+    }
+    // Inline scripts would be blocked; only data blocks are inline.
+    for (const match of html.matchAll(/<script(?![^>]*\bsrc=)([^>]*)>/g)) assert.match(match[1], /type="application\/ld\+json"/, `${page}: inline script`);
+  }
+});

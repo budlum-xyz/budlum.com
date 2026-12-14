@@ -35,8 +35,8 @@ test('the main call to action opens the usable Garden application', async ({ pag
   await expect(page.getByRole('link', { name: 'Open Garden', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Grow and cultivate. Open Garden.' }).click();
   await expect(page).toHaveURL(/\/garden\/$/);
-  await expect(page.getByRole('heading', { name: 'Make yourself at home.' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Create my profile' })).toBeVisible();
+  // A first visit tests the device, starts its own Garden and shows the invitation.
+  await expect(page.getByRole('dialog', { name: 'Invite your people' }).getByLabel('Invitation link')).toHaveValue(/#join=/, { timeout: 30_000 });
 });
 
 test('public pages contain product resources rather than internal status or deployment notes', async ({ page }) => {
