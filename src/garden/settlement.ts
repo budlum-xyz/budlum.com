@@ -68,14 +68,32 @@ export type DomainView = { known: boolean; status: DomainStatus | null; lastComm
  * identity counts: chain id, PoA kind, no bridge, the Garden adapter and the
  * genesis hash, never the 31-bit domain id alone.
  */
+/** Reads a response body, giving up as soon as it passes the cap: a hostile node cannot fill the page's memory. */
+async function readCapped(response: Response, cap: number) {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > cap) { await reader.cancel().catch(() => undefined); throw new Error('The Budlum node answered too much.'); }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { all.set(chunk, offset); offset += chunk.length; }
+  return new TextDecoder().decode(all);
+}
+
 export async function readDomain(endpoint: string, genesis: Genesis, genesisHashValue: string, fetcher: typeof fetch = fetch): Promise<DomainView> {
   const url = new URL(endpoint);
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))) throw new Error('Use an HTTPS Budlum RPC endpoint.');
   const id = await gardenDomainId(genesis.chainId);
-  const response = await fetcher(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'bud_getDomainInfo', params: [id] }) });
+  const response = await fetcher(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'bud_getDomainInfo', params: [id] }), signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw new Error(`The Budlum node answered ${response.status}.`);
-  const text = await response.text();
-  if (text.length > 65536) throw new Error('The Budlum node answered too much.');
+  const text = await readCapped(response, 65536);
   const body = JSON.parse(text) as { result?: Record<string, unknown> | null };
   const domain = body.result;
   if (!domain || typeof domain !== 'object') return { known: false, status: null, lastCommittedHeight: null, configMatches: null };

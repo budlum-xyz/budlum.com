@@ -15,7 +15,7 @@ import {
 } from '../../src/garden/bud/index.ts';
 import { decodeContent, encodeContent } from '../../src/garden/content.ts';
 import { GardenVault, packShares, storedRecordCount, sweepOrphans, unpackShares } from '../../src/garden/vault.ts';
-import { finalityPacket, domainRecord, settlementBundle } from '../../src/garden/settlement.ts';
+import { finalityPacket, domainRecord, readDomain, settlementBundle } from '../../src/garden/settlement.ts';
 
 async function identity(name) {
   const keys = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
@@ -232,6 +232,12 @@ test('garden_settlement: the Budlum domain record and finality packets follow th
   assert.equal(bundle.packets[1].proof.signatures.length, ledger.commits[1].votes.length);
   await assert.rejects(finalityPacket(ledger.commits[1], [host.key]), /electorate/);
   assert.equal((await settlementBundle(ledger.state, ledger.commits, ledger.electorates, false)).record.status, 'Frozen');
+  const { genesis, genesisHash } = ledger.state;
+  const answer = (body) => async () => new Response(body);
+  const view = await readDomain('https://rpc.example/', genesis, genesisHash, answer(JSON.stringify({ result: { domain_chain_id: genesis.chainId, kind: 'PoA', finality_adapter: 'poa-authority-quorum', bridge_enabled: false, status: 'Active', last_committed_height: 2, config_hash: '0x' + genesisHash } })));
+  assert.deepEqual(view, { known: true, status: 'Active', lastCommittedHeight: 2, configMatches: true });
+  await assert.rejects(readDomain('https://rpc.example/', genesis, genesisHash, answer('x'.repeat(70000))), /too much/);
+  await assert.rejects(readDomain('http://rpc.example/', genesis, genesisHash, answer('{}')), /HTTPS/);
 });
 
 test('garden_content: messages and images round trip and a record of another kind is refused', () => {
