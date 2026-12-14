@@ -5,7 +5,9 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 type Signaling = { port: number };
-export type Gardens = { newContext: (options?: BrowserContextOptions) => Promise<BrowserContext> };
+/** What one device sent to the rendezvous: everything a server ever saw from it. */
+export type RendezvousTraffic = { context: BrowserContext; message: string };
+export type Gardens = { newContext: (options?: BrowserContextOptions) => Promise<BrowserContext>; rendezvous: RendezvousTraffic[] };
 
 export const test = base.extend<{ gardens: Gardens }, { signaling: Signaling }>({
   signaling: [async ({}, use) => {
@@ -18,7 +20,9 @@ export const test = base.extend<{ gardens: Gardens }, { signaling: Signaling }>(
   gardens: async ({ browser, baseURL, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, signaling }, use) => {
     const contexts: BrowserContext[] = [];
     const sockets = new Set<WebSocket>();
+    const rendezvous: RendezvousTraffic[] = [];
     await use({
+      rendezvous,
       newContext: async (options = {}) => {
         const context = await browser.newContext({ baseURL, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, reducedMotion: 'reduce', ...options });
         contexts.push(context);
@@ -44,6 +48,7 @@ export const test = base.extend<{ gardens: Gardens }, { signaling: Signaling }>(
           const pending: (string | Buffer)[] = [];
           let closed = false;
           route.onMessage((message) => {
+            rendezvous.push({ context, message: typeof message === 'string' ? message : message.toString('utf8') });
             if (socket.readyState === WebSocket.OPEN) socket.send(message);
             else if (socket.readyState === WebSocket.CONNECTING) pending.push(message);
           });

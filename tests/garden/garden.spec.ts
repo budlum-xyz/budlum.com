@@ -1,4 +1,5 @@
 import type { BrowserContext, Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import jsQR from 'jsqr';
 import { test, expect, type Gardens } from './garden.fixtures';
@@ -205,4 +206,147 @@ test('garden_storage_shrink: eight validators upload, seven drop out one by one,
   await first.page.getByRole('dialog', { name: 'Leave this Garden?' }).getByRole('button', { name: 'Leave Garden' }).click();
   await expect(first.page.getByText(/Nothing of it remains on this device/)).toBeVisible({ timeout: 60_000 });
   expect(await storedRecords(first.page)).toBe(0);
+});
+
+/** A camera that films whatever QR images are put in front of it, as a real camera films another screen. */
+async function fakeCamera(context: BrowserContext) {
+  await context.addInitScript(() => {
+    const shown: HTMLImageElement[] = [];
+    (window as unknown as { __showToCamera: (urls: string[]) => Promise<void> }).__showToCamera = async (urls) => {
+      for (const url of urls) { const image = new Image(); image.src = url; await image.decode(); shown.push(image); }
+    };
+    const canvas = document.createElement('canvas');
+    canvas.width = 640; canvas.height = 640;
+    const context2d = canvas.getContext('2d')!;
+    let index = 0;
+    setInterval(() => {
+      context2d.fillStyle = '#fff'; context2d.fillRect(0, 0, canvas.width, canvas.height);
+      if (shown.length) context2d.drawImage(shown[index++ % shown.length], 40, 40, 560, 560);
+    }, 150);
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => canvas.captureStream(10) } });
+  });
+}
+
+test('garden_readback_video_and_text: content is rebuilt on another device from its QR video by camera and from its text form', async ({ gardens }) => {
+  const first = await host(gardens);
+  const ada = await device(gardens);
+  await fakeCamera(ada.context);
+  await ada.page.goto(await invitation(first, 'One person'));
+  await ada.page.getByRole('button', { name: 'Join Garden', exact: true }).click();
+  await expect(status(ada.page)).toHaveText('Connected', { timeout: 45_000 });
+  await send(first.page, 'Read me back from a screen');
+  const card = entry(first.page, 'Read me back from a screen');
+  await card.getByRole('button', { name: 'How this is kept' }).click();
+  const dialog = first.page.getByRole('dialog', { name: 'How this is kept' });
+  await dialog.getByRole('button', { name: 'Play QR video' }).click();
+  // Film the host's screen: every frame of its playing QR video, as images.
+  const frame = dialog.getByRole('img', { name: /^QR video frame/ });
+  await expect(frame).toBeVisible({ timeout: 30_000 });
+  const total = Number((await frame.getAttribute('aria-label'))!.match(/of (\d+)$/)![1]);
+  const filmed = new Map<string, string>();
+  await expect.poll(async () => {
+    const shot = await frame.evaluate((canvas: HTMLCanvasElement) => ({ index: canvas.dataset.frame!, url: canvas.toDataURL('image/png') }));
+    filmed.set(shot.index, shot.url);
+    return filmed.size;
+  }, { timeout: 60_000, intervals: [50] }).toBe(total);
+  await ada.page.evaluate((urls) => (window as unknown as { __showToCamera: (urls: string[]) => Promise<void> }).__showToCamera(urls), [...filmed.values()]);
+  await ada.page.getByRole('button', { name: 'Read content back' }).click();
+  const reading = ada.page.getByRole('dialog', { name: 'Read content back' });
+  await expect(reading.getByRole('status')).toContainText('Read me back from a screen', { timeout: 60_000 });
+  await expect(reading.getByRole('status')).toContainText("Rebuilt and checked against this Garden's chain.");
+  await reading.getByRole('button', { name: 'Close dialog' }).click();
+  // The text form travels as a file and is read on the other device.
+  const saving = first.page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Save text form' }).click();
+  const saved = await (await saving).path();
+  await ada.page.getByRole('button', { name: 'Read content back' }).click();
+  await reading.getByRole('button', { name: 'Text form' }).click();
+  await reading.getByLabel('Open a text form file').setInputFiles(saved);
+  await expect(reading.getByLabel('Text form')).toHaveValue(/^BUD-OBJECT 1/);
+  await reading.getByRole('button', { name: 'Read' }).click();
+  await expect(reading.getByRole('status')).toContainText('Read me back from a screen', { timeout: 30_000 });
+  // A text form altered by one character is refused.
+  await reading.getByRole('button', { name: 'Close dialog' }).click();
+  await ada.page.getByRole('button', { name: 'Read content back' }).click();
+  await reading.getByRole('button', { name: 'Text form' }).click();
+  const original = readFileSync(saved, 'utf8');
+  const lines = original.split('\n');
+  const body = lines.findIndex((line, index) => index > 3 && line.length > 0 && !/^(segment|end) /.test(line));
+  lines[body] = (lines[body][0] === 'A' ? 'B' : 'A') + lines[body].slice(1);
+  await reading.getByLabel('Text form').fill(lines.join('\n'));
+  await reading.getByRole('button', { name: 'Read' }).click();
+  await expect(reading.getByRole('alert')).toBeVisible({ timeout: 30_000 });
+  await expect(reading.getByRole('status')).toHaveCount(0);
+});
+
+test('garden_no_server_storage: content stays on the validators; a server only ever sees signed introductions', async ({ gardens }) => {
+  const requests: { method: string; url: string; body: string }[] = [];
+  const watch = (context: BrowserContext) => context.on('request', (request) => { requests.push({ method: request.method(), url: request.url(), body: request.postData() ?? '' }); });
+  const first = await host(gardens);
+  watch(first.context);
+  const link = await invitation(first, 'One person');
+  const ada = await device(gardens);
+  watch(ada.context);
+  await ada.page.goto(link);
+  await ada.page.getByRole('button', { name: 'Join Garden', exact: true }).click();
+  await expect(status(ada.page)).toHaveText('Connected', { timeout: 45_000 });
+  const marker = `kept-only-by-validators-${Date.now()}`;
+  await send(ada.page, marker);
+  await expect(entry(first.page, marker)).toBeVisible({ timeout: 30_000 });
+  for (const member of [first, ada]) await expect.poll(() => node(member.page, (view) => view.settled), { timeout: 60_000 }).toBe(true);
+  const site = new URL(first.page.url()).origin;
+  // Over HTTP, the devices only load the site itself; they send nothing.
+  for (const request of requests.filter((item) => !/^wss?:/.test(item.url))) {
+    expect(request.method, request.url).toBe('GET');
+    expect(new URL(request.url).origin, request.url).toBe(site);
+  }
+  // The rendezvous saw introductions, never the content or its key.
+  const token = await node(first.page, () => (window as unknown as { __gardenNode: { record: { token: string } } }).__gardenNode.record.token);
+  expect(gardens.rendezvous.length).toBeGreaterThan(0);
+  for (const { message } of gardens.rendezvous) {
+    expect(message).not.toContain(marker);
+    expect(message).not.toContain(token);
+  }
+  // Each validator keeps the content on its own device.
+  for (const member of [first, ada]) {
+    expect(await storedRecords(member.page)).toBeGreaterThan(0);
+    expect(await node(member.page, (view) => view.snapshot.counters.heldSymbols)).toBeGreaterThan(0);
+  }
+});
+
+test('garden_pairing_serverless: with the rendezvous off, a new member joins by direct pairing and no server hears from either device', async ({ gardens }) => {
+  const first = await host(gardens);
+  await first.page.getByRole('button', { name: 'Status', exact: true }).click();
+  const toggle = first.page.getByLabel('Use the public rendezvous for first contact');
+  await expect(toggle).toBeChecked();
+  await toggle.uncheck();
+  await expect(toggle).not.toBeChecked();
+  const link = await invitation(first, 'One person');
+  const before = gardens.rendezvous.length;
+  const ada = await device(gardens);
+  await ada.page.goto(link);
+  await ada.page.getByRole('button', { name: 'Join Garden', exact: true }).click();
+  // The joiner has nobody to reach yet, so it pairs directly with the host.
+  await ada.page.getByRole('button', { name: 'Pair directly' }).click();
+  const theirs = ada.page.getByRole('dialog', { name: 'Pair directly' });
+  await theirs.getByRole('button', { name: 'Show my code' }).click();
+  await expect(theirs.getByLabel('Your pairing code')).toHaveValue(/^GP1\./, { timeout: 30_000 });
+  const offer = await theirs.getByLabel('Your pairing code').inputValue();
+  await first.page.getByRole('button', { name: 'Status', exact: true }).click();
+  await first.page.locator('.gd-settings-card').filter({ hasText: 'Connections' }).getByRole('button', { name: 'Pair directly' }).click();
+  const mine = first.page.getByRole('dialog', { name: 'Pair directly' });
+  await mine.getByRole('button', { name: 'Answer a code' }).click();
+  await mine.getByLabel('Their pairing code').fill(offer);
+  await mine.getByRole('button', { name: 'Connect' }).click();
+  await expect(mine.getByLabel('Your pairing code')).toHaveValue(/^GP1\./, { timeout: 30_000 });
+  const answer = await mine.getByLabel('Your pairing code').inputValue();
+  await theirs.getByLabel('Their pairing code').fill(answer);
+  await theirs.getByRole('button', { name: 'Connect' }).click();
+  await expect(theirs.getByText('Paired. The devices connect in a moment.')).toBeVisible();
+  await theirs.getByRole('button', { name: 'Close dialog' }).click();
+  await mine.getByRole('button', { name: 'Close dialog' }).click();
+  await expect(status(ada.page)).toHaveText('Connected', { timeout: 45_000 });
+  await send(ada.page, 'Joined without any server');
+  await expect(entry(first.page, 'Joined without any server')).toBeVisible({ timeout: 30_000 });
+  expect(gardens.rendezvous.slice(before).filter((item) => item.context === first.context || item.context === ada.context)).toEqual([]);
 });

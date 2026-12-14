@@ -123,6 +123,10 @@ export function presenceFromAnotherDevice(window: number, sessionStart: number, 
 export function timestampAcceptable(timestamp: number, now: number, aheadMs: number, behindMs: number) {
   return timestamp <= now + aheadMs && timestamp >= now - behindMs;
 }
+/** Whether a deposited recipe is the one a content id names. */
+export async function depositMatches(cid: string, recipe: Uint8Array) {
+  try { return await recipeId(decodeRecipe(recipe)) === cid; } catch { return false; }
+}
 /**
  * Keep a deposit: at most three per object, one per sender, and within the
  * count and byte ceilings over all objects. The oldest objects give way first.
@@ -1050,7 +1054,7 @@ export class GardenNode {
     if (packBytes.length > MAX_DEPOSIT_BYTES / 4) return;
     // A deposit is kept only when its recipe is the one the content id commits to, so a
     // member cannot push out the author's deposit with a recipe of its own.
-    try { if (await recipeId(decodeRecipe(recipeBytes)) !== cid) return; } catch { return; }
+    if (!await depositMatches(cid, recipeBytes)) return;
     this.deposits = keepDeposit(this.deposits, cid, { recipe: recipeBytes, pack: packBytes, from: link.key });
     if (holdsContent(this.state, cid)) { await this.acceptRecipe(cid, recipeBytes); this.balanced.delete(cid); }
   }
