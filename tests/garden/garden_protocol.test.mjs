@@ -7,6 +7,7 @@ import {
 } from '../../src/garden/chain.ts';
 import { DEFAULT_RELAY, MAX_QR_BYTES, MAX_RECORD_BYTES, encodeRecord, fitInvite, inviteLink, inviteProblem, parseInvite, shareText, ticketOf } from '../../src/garden/invite.ts';
 import { utf8 } from '../../src/garden/bud/bytes.ts';
+import { encodeFrame } from '../../src/garden/bud/frame.ts';
 import { decodeSegment, encodeSymbol } from '../../src/garden/bud/erasure.ts';
 import {
   VideoReader, assigned, encodeObject, gardenContentKey, objectText, openObject, partCounts, PARTS, qrPixels, rankHolders, readObjectText, readQr, rebuildSegment,
@@ -184,6 +185,9 @@ test('garden_bud_video_and_text: content turns into a QR video and a text form a
     reader.add(readQr(image.pixels, image.width, image.height));
   }
   assert.ok(reader.complete());
+  const stray = encodeFrame({ index: 99, length: 1024, k: 1 }, 0, new Uint8Array(1024));
+  assert.equal(reader.add(stray), false, 'a frame for a segment the object does not have is refused');
+  assert.equal(reader.segments.has(99), false);
   assert.deepEqual(decodeContent(await openObject(await reader.rebuild(encoded.recipe), key, 1 << 20), 'post'), { kind: 'post', text: 'Seeds for the spring', replyTo: null });
   const text = objectText(object, encoded.recipe, encoded.id);
   const read = await readObjectText(text, 1 << 20);
