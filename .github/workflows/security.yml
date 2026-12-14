@@ -46,11 +46,12 @@ jobs:
           printf 'on: push\njobs:\n  bad:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo "$UNDEFINED_ON_PURPOSE" | grep -q x\n        shell: bassh\n' \
             > /tmp/actionlint-canary/.github/workflows/bad.yml
           set +e
-          (cd /tmp/actionlint-canary && /tmp/actionlint-bin/actionlint) > /tmp/actionlint-canary.log 2>&1
+          /tmp/actionlint-bin/actionlint /tmp/actionlint-canary/.github/workflows/bad.yml > /tmp/actionlint-canary.log 2>&1
           status=$?
           set -e
-          if [ "$status" -eq 0 ]; then
-            echo "CANARY FAILED: actionlint accepted a workflow with an unknown shell." >&2
+          # It must fail for the planted reason, not for any reason.
+          if [ "$status" -ne 1 ] || ! grep -q 'shell-name' /tmp/actionlint-canary.log; then
+            echo "CANARY FAILED: actionlint did not reject a workflow with an unknown shell." >&2
             cat /tmp/actionlint-canary.log >&2
             exit 1
           fi
@@ -167,11 +168,11 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/typos-canary
           printf 'The validator recieves a block.\n' > /tmp/typos-canary/canary.md
-          if /tmp/typos-bin/typos /tmp/typos-canary > /tmp/typos-canary.log 2>&1; then
+          if /tmp/typos-bin/typos /tmp/typos-canary > /tmp/typos-canary.log 2>&1 || ! grep -q recieves /tmp/typos-canary.log; then
             echo "CANARY FAILED: typos did not report a deliberate misspelling." >&2
+            cat /tmp/typos-canary.log >&2
             exit 1
           fi
-          grep -q recieves /tmp/typos-canary.log
           echo "canary OK: typos finds a misspelling."
       - name: typos
         run: /tmp/typos-bin/typos
