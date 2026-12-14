@@ -1,4 +1,3 @@
-import type { CipherBox } from './types.ts';
 
 const encoder = new TextEncoder();
 /** Every Garden Web signature carries this prefix and a per-purpose tag, so a
@@ -98,23 +97,6 @@ export async function keyPairFromSeed(seed: Uint8Array) {
   return { publicKey: jwk.x, privateKey };
 }
 
-export async function passwordKey(password: string, salt: string, iterations = 600000) {
-  const material = await crypto.subtle.importKey('raw', toBuffer(encoder.encode(password.normalize('NFKC'))), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: toBuffer(decode64(salt, 16)), iterations, hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-}
-export async function seal(value: unknown, key: CryptoKey, context: string): Promise<CipherBox> {
-  const iv = randomBytes(12);
-  const bytes = encoder.encode(JSON.stringify(value));
-  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: toBuffer(iv), additionalData: toBuffer(encoder.encode(context)) }, key, toBuffer(bytes));
-  return { v: 1, iv: encode64(iv), data: encode64(new Uint8Array(encrypted)) };
-}
-export async function unseal(box: CipherBox, key: CryptoKey, context: string, maximum = 12 * 1024 * 1024): Promise<unknown> {
-  if (!box || box.v !== 1 || typeof box.iv !== 'string' || typeof box.data !== 'string') throw new Error('Invalid encrypted data.');
-  const iv = decode64(box.iv, 12);
-  if (iv.length !== 12) throw new Error('Invalid encrypted data.');
-  const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: toBuffer(iv), additionalData: toBuffer(encoder.encode(context)) }, key, toBuffer(decode64(box.data, maximum)));
-  return JSON.parse(new TextDecoder().decode(decrypted));
-}
 export function secureBrowserAvailable() {
   return typeof window !== 'undefined' && window.isSecureContext && Boolean(window.crypto?.subtle) && typeof indexedDB !== 'undefined' && Boolean(navigator.locks) && typeof RTCPeerConnection === 'function' && typeof WebSocket === 'function' && typeof createImageBitmap === 'function';
 }

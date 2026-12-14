@@ -186,8 +186,10 @@ export class GardenVault {
     const bytes = await this.readBytes(key);
     return bytes ? parse<T>(bytes) : undefined;
   }
+  /** The keys under `prefix`, which names one kind of record, such as `share/`. */
   async keys(prefix: string) {
-    const full = this.name(prefix);
+    if (!/^[a-z]+\/$/.test(prefix)) throw new Error('Invalid storage prefix.');
+    const full = `${this.chainId}/${prefix}`;
     const keys = await run<IDBValidKey[]>(RECORDS, 'readonly', (store) => store.getAllKeys(range(full)));
     return (keys as string[]).map((key) => key.slice(this.chainId.length + 1));
   }

@@ -51,6 +51,7 @@ import { DEFAULT_INVITE_TTL_MS, DEFAULT_RELAY, fitInvite, inviteAccepts, MAX_INV
 import { Mesh, debug, type Link } from './net.ts';
 import { GardenStorageError, GardenVault, commitKey, packShares, unpackShares } from './vault.ts';
 import { validateImage } from './images.ts';
+import { settlementBundle } from './settlement.ts';
 import type { BlockTrace, Counters, FeedEntry, GardenRecord, GardenSnapshot, Membership, StorageView } from './types.ts';
 
 const TICK_MS = 200;
@@ -430,7 +431,7 @@ export class GardenNode {
         return;
       case 'genesis': {
         if (this.ledger) return;
-        try { await inviteAccepts(this.record, message.genesis); }
+        try { await inviteAccepts({ chainId: this.record.chainId, genesis: this.record.genesisHash, token: this.record.token }, message.genesis); }
         catch { if (!link.closed) this.mesh?.close(link); return; }
         this.record = { ...this.record, genesis: message.genesis, title: message.genesis.title, updatedAt: Date.now() };
         await this.vault.saveGarden(this.record);
@@ -1440,6 +1441,14 @@ export class GardenNode {
   }
   /** The finalized commits this device holds, newest last, for the chain view and the Budlum link. */
   commits(from = 1, to?: number) { return this.ledger ? this.ledger.commits.slice(Math.max(0, from - 1), to) : []; }
+  /** The Budlum domain record and the finality packets of the blocks this device executed. */
+  async settlement(from = 1) {
+    return this.run(async () => {
+      const ledger = this.ledger;
+      if (!ledger) throw new Error('Wait until this Garden has connected once.');
+      return settlementBundle(ledger.state, ledger.commits, ledger.electorates, this.hostPresent(), from);
+    });
+  }
   /** What this device holds of `cid`: per segment the symbol ids. */
   async holdings(cid: string) {
     const pack = await this.readPack('share/' + cid);

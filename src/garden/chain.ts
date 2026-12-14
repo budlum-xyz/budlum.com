@@ -623,7 +623,8 @@ export class Ledger {
     let start = 0;
     if (saved && saved.height <= commits.length && saved.genesisHash === ledger.state.genesisHash
       && (saved.height === 0 || await headerHash(commits[saved.height - 1].block.header) === saved.lastHash)) {
-      for (const commit of commits.slice(0, saved.height)) await ledger.record(commit);
+      // Blocks under the saved state are not executed again, so their electorates are not known here.
+      for (const commit of commits.slice(0, saved.height)) await ledger.record(commit, null);
       ledger.state = cloneState(saved);
       start = saved.height;
     }
@@ -637,7 +638,7 @@ export class Ledger {
   executed = 0;
   async append(commit: Commit) {
     const next = await applyCommit(this.state, commit);
-    await this.record(commit);
+    await this.record(commit, await electorate(this.state, commit.block.txs));
     this.state = next;
     this.executed += 1;
   }
@@ -645,10 +646,13 @@ export class Ledger {
    * execution is repeated so the state is rebuilt, not trusted. */
   async replay(commit: Commit) {
     const next = await runBlock(this.state, commit.block);
-    await this.record(commit);
+    await this.record(commit, await electorate(this.state, commit.block.txs));
     this.state = next;
   }
-  private async record(commit: Commit) {
+  /** The electorate of every block, as Budlum's PoA adapter needs it; null when it is not known on this device. */
+  electorates: (Key[] | null)[] = [];
+  private async record(commit: Commit, voters: Key[] | null) {
+    this.electorates.push(voters);
     for (const [index, signed] of commit.block.txs.entries()) this.index.set(await txId(signed.tx), { height: commit.block.header.height, index });
     this.commits.push(commit);
   }
