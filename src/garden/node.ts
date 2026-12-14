@@ -68,6 +68,8 @@ const SNAPSHOT_EVERY = 32;
 const MAX_TURNED_AWAY = 4096;
 const MAX_DEPOSITS = 64;
 const MAX_DEPOSITS_PER_PEER = 8;
+/** Deposits wait in memory until their publication is final; together they never take more than this. */
+const MAX_DEPOSIT_BYTES = 48 * 1024 * 1024;
 const JOB_FANOUT = 4;
 const JOB_RETRY_MS = 4000;
 const MAX_JOBS = 4;
@@ -948,12 +950,16 @@ export class GardenNode {
   }
   private async serveShares(link: Link, cid: string) {
     if (!this.state || !this.mayRead(link.key) || !this.seated(link.key)) { await this.send(link, { t: 'shares', cid, pack: null }); return; }
+    // At most k symbols of a segment go out in one answer: enough to rebuild it, and always within one message.
+    const recipe = this.recipes.get(cid);
+    const shapes = recipe ? shapesOf(recipe) : [];
     const merged = new Map<number, Pack[number]>();
     for (const key of ['share/' + cid, 'staging/' + cid]) {
       for (const segment of await this.readPack(key) ?? []) {
-        const into = merged.get(segment.index);
-        if (!into) merged.set(segment.index, { index: segment.index, leaves: segment.leaves, symbols: new Map(segment.symbols) });
-        else for (const [esi, data] of segment.symbols) into.symbols.set(esi, data);
+        const k = shapes[segment.index]?.k ?? 0;
+        const into = merged.get(segment.index) ?? { index: segment.index, leaves: segment.leaves, symbols: new Map<number, Uint8Array>() };
+        merged.set(segment.index, into);
+        for (const [esi, data] of segment.symbols) if (into.symbols.size < k) into.symbols.set(esi, data);
       }
     }
     const pack = [...merged.values()];
@@ -971,9 +977,12 @@ export class GardenNode {
     if (!this.state || !this.seated(link.key) || this.recipes.has(cid) && this.held.has(cid)) return;
     let recipeBytes: Uint8Array, packBytes: Uint8Array;
     try { recipeBytes = unb64(recipe, 8192); packBytes = unb64(pack, 16 * 1024 * 1024); } catch { return; }
+    if (packBytes.length > MAX_DEPOSIT_BYTES / 4) return;
     const fromPeer = [...this.deposits.entries()].filter(([, deposit]) => deposit.from === link.key);
     if (fromPeer.length >= MAX_DEPOSITS_PER_PEER) this.deposits.delete(fromPeer[0][0]);
     if (this.deposits.size >= MAX_DEPOSITS) this.deposits.delete(this.deposits.keys().next().value!);
+    const held = () => [...this.deposits.values()].reduce((sum, deposit) => sum + deposit.pack.length + deposit.recipe.length, 0);
+    while (this.deposits.size && held() + packBytes.length > MAX_DEPOSIT_BYTES) this.deposits.delete(this.deposits.keys().next().value!);
     this.deposits.set(cid, { recipe: recipeBytes, pack: packBytes, from: link.key });
     if (holdsContent(this.state, cid)) { await this.acceptRecipe(cid, recipeBytes); this.balanced.delete(cid); }
   }

@@ -72,7 +72,9 @@ export class VideoReader {
       return true;
     }
     const symbol = parsed.symbol;
-    if (symbol.segment > 1 << 20) return false;
+    // A stray or hostile code cannot grow the reader without bound: 16 MiB of symbols at most.
+    if (symbol.segment > 1 << 20 || this.frames >= 16 * 1024) return false;
+    if (this.lead && symbol.segment >= segmentShapes(this.lead.length, this.lead.spaceExtra).length) return false;
     const held = this.segments.get(symbol.segment) ?? new Map<number, Uint8Array>();
     if (held.has(symbol.esi)) return true;
     held.set(symbol.esi, symbol.data);
