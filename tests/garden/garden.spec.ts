@@ -252,8 +252,8 @@ test('garden_readback_video_and_text: content is rebuilt on another device from 
   await ada.page.evaluate((urls) => (window as unknown as { __showToCamera: (urls: string[]) => Promise<void> }).__showToCamera(urls), [...filmed.values()]);
   await ada.page.getByRole('button', { name: 'Read content back' }).click();
   const reading = ada.page.getByRole('dialog', { name: 'Read content back' });
-  await expect(reading.getByRole('status')).toContainText('Read me back from a screen', { timeout: 60_000 });
-  await expect(reading.getByRole('status')).toContainText("Rebuilt and checked against this Garden's chain.");
+  await expect(reading.locator('.gd-readback')).toContainText('Read me back from a screen', { timeout: 60_000 });
+  await expect(reading.locator('.gd-readback')).toContainText("Rebuilt and checked against this Garden's chain.");
   await reading.getByRole('button', { name: 'Close dialog' }).click();
   // The text form travels as a file and is read on the other device.
   const saving = first.page.waitForEvent('download');
@@ -262,9 +262,9 @@ test('garden_readback_video_and_text: content is rebuilt on another device from 
   await ada.page.getByRole('button', { name: 'Read content back' }).click();
   await reading.getByRole('button', { name: 'Text form' }).click();
   await reading.getByLabel('Open a text form file').setInputFiles(saved);
-  await expect(reading.getByLabel('Text form')).toHaveValue(/^BUD-OBJECT 1/);
+  await expect(reading.getByRole('textbox', { name: 'Text form' })).toHaveValue(/^BUD-OBJECT 1/);
   await reading.getByRole('button', { name: 'Read' }).click();
-  await expect(reading.getByRole('status')).toContainText('Read me back from a screen', { timeout: 30_000 });
+  await expect(reading.locator('.gd-readback')).toContainText('Read me back from a screen', { timeout: 30_000 });
   // A text form altered by one character is refused.
   await reading.getByRole('button', { name: 'Close dialog' }).click();
   await ada.page.getByRole('button', { name: 'Read content back' }).click();
@@ -273,10 +273,10 @@ test('garden_readback_video_and_text: content is rebuilt on another device from 
   const lines = original.split('\n');
   const body = lines.findIndex((line, index) => index > 3 && line.length > 0 && !/^(segment|end) /.test(line));
   lines[body] = (lines[body][0] === 'A' ? 'B' : 'A') + lines[body].slice(1);
-  await reading.getByLabel('Text form').fill(lines.join('\n'));
+  await reading.getByRole('textbox', { name: 'Text form' }).fill(lines.join('\n'));
   await reading.getByRole('button', { name: 'Read' }).click();
   await expect(reading.getByRole('alert')).toBeVisible({ timeout: 30_000 });
-  await expect(reading.getByRole('status')).toHaveCount(0);
+  await expect(reading.locator('.gd-readback')).toHaveCount(0);
 });
 
 test('garden_no_server_storage: content stays on the validators; a server only ever sees signed introductions', async ({ gardens }) => {
@@ -347,6 +347,7 @@ test('garden_pairing_serverless: with the rendezvous off, a new member joins by 
   await mine.getByRole('button', { name: 'Close dialog' }).click();
   await expect(status(ada.page)).toHaveText('Connected', { timeout: 45_000 });
   await send(ada.page, 'Joined without any server');
+  await first.page.getByRole('button', { name: 'Chat', exact: true }).click();
   await expect(entry(first.page, 'Joined without any server')).toBeVisible({ timeout: 30_000 });
   expect(gardens.rendezvous.slice(before).filter((item) => item.context === first.context || item.context === ada.context)).toEqual([]);
 });

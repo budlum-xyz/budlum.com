@@ -25,6 +25,7 @@ export function StatusPanel({ node, snapshot, onLeave, onPair, name, onName, onS
   const [endpoint, setEndpoint] = useState('');
   const [domain, setDomain] = useState<DomainView | null>(null);
   const [error, setError] = useState('');
+  const [rendezvous, setRendezvous] = useState(node.usesRendezvous);
   const [parts, setParts] = useState(partCounts());
   useEffect(() => { const timer = setInterval(() => setParts(partCounts()), 2000); return () => clearInterval(timer); }, []);
   const test = async () => { setTesting(true); try { await runSelfTest(setSteps); } finally { setTesting(false); } };
@@ -57,7 +58,7 @@ export function StatusPanel({ node, snapshot, onLeave, onPair, name, onName, onS
     </dl></div>
     <div className="gd-settings-card"><h3>Connections</h3>
       <p className="gd-small">Members connect browser to browser. The public rendezvous only introduces two browsers by their signed keys; it never sees content. Without it, members already connected introduce each other, and two devices can pair directly by QR code.</p>
-      <label className="gd-check-row"><input type="checkbox" aria-label="Use the public rendezvous for first contact" checked={node.usesRendezvous} onChange={(event) => { setError(''); void node.setRendezvous(event.target.checked).catch((cause) => setError(friendly(cause))); }} /><span>Use the public rendezvous for first contact</span></label>
+      <label className="gd-check-row"><input type="checkbox" aria-label="Use the public rendezvous for first contact" checked={rendezvous} onChange={(event) => { const on = event.target.checked; setError(''); setRendezvous(on); void node.setRendezvous(on).catch((cause) => { setRendezvous(!on); setError(friendly(cause)); }); }} /><span>Use the public rendezvous for first contact</span></label>
       <button className="gd-button gd-button--secondary" onClick={onPair}><QrCode size={16} />Pair directly</button>
     </div>
     <div className="gd-settings-card"><h3>Device self-test</h3>

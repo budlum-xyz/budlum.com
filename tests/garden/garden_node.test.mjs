@@ -6,7 +6,8 @@
 import 'fake-indexeddb/auto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes, toHex } from '../../src/garden/crypto.ts';
+import { encode64, randomBytes, toHex } from '../../src/garden/crypto.ts';
+import { deriveChainId } from '../../src/garden/chain.ts';
 import { encodeObject, encodeRecipe, gardenContentKey, sealObject } from '../../src/garden/bud/index.ts';
 import { DEFAULT_RELAY, MAX_QR_BYTES, MAX_RECORD_BYTES, encodeRecord, fitInvite, inviteLink } from '../../src/garden/invite.ts';
 import { utf8 } from '../../src/garden/bud/bytes.ts';
@@ -76,9 +77,11 @@ test('garden_audit_request_budget: a peer\'s requests and served bytes are limit
   assert.equal(spendBudget(budget, 61_100, 1024), true);
 });
 
+const KEY = encode64(new Uint8Array(await crypto.subtle.exportKey('raw', (await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify'])).publicKey)));
+const CHAIN = await deriveChainId(KEY, '0'.repeat(16));
 const invite = (relays) => ({
-  version: 3, chainId: '4741' + '0'.repeat(60), genesis: '1'.repeat(64), token: '2'.repeat(64), owner: 'A'.repeat(43) + '=', host: 'A'.repeat(43) + '=',
-  expiresAt: Date.now() + 3_600_000, uses: 4, salt: '3'.repeat(16), proof: 'B'.repeat(86) + '==', peers: ['A'.repeat(43) + '='], relays,
+  version: 3, chainId: CHAIN, genesis: '1'.repeat(64), token: '2'.repeat(64), owner: KEY, host: KEY,
+  expiresAt: Date.now() + 3_600_000, uses: 4, salt: '3'.repeat(16), proof: encode64(new Uint8Array(64)), peers: [KEY], relays,
 });
 
 test('garden_audit_serverless_invite: an invitation keeps its only relay, and one with none stays without', () => {
