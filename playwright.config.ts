@@ -5,7 +5,8 @@ const localURL = `http://127.0.0.1:8787/${path ? path + '/' : ''}`;
 const baseURL = process.env.WEBSITE_URL ? process.env.WEBSITE_URL.replace(/\/?$/, '/') : localURL;
 
 export default defineConfig({
-  testDir: './tests/e2e',
+  testDir: './tests',
+  testMatch: ['e2e/**/*.spec.ts', 'garden/**/*.spec.ts'],
   timeout: 30_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,

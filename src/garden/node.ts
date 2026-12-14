@@ -1456,6 +1456,11 @@ export class GardenNode {
     const holders = this.state && recipe ? await rankHolders(cid, active(this.state)) : [];
     return { recipe, holders, segments: (pack ?? []).map((segment) => ({ index: segment.index, esis: [...segment.symbols.keys()].sort((a, b) => a - b) })), shapes: recipe ? shapesOf(recipe) as SegmentShape[] : [] };
   }
+  /** Whether this validator holds exactly its share of every object, with no repair pending. */
+  get settled() {
+    const state = this.state;
+    return Boolean(state) && contentIds(state!).every((cid) => this.balanced.has(cid)) && ![...this.jobs.values()].some((job) => job.purpose === 'hold');
+  }
   counters(): Counters {
     return { heldSymbols: [...this.held.values()].reduce((sum, value) => sum + value, 0), executedBlocks: this.ledger?.executed ?? 0, servedSymbols: this.served };
   }

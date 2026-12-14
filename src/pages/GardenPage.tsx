@@ -59,6 +59,8 @@ export function GardenPage() {
     const node = new GardenNode(vault, record, deviceLabel);
     activeRef.current?.stop();
     activeRef.current = node; setSession(node); setPhase('garden');
+    // The test harness, and only it, reads the node directly.
+    if (testLimits()) (window as unknown as { __gardenNode?: GardenNode }).__gardenNode = node;
     await node.start();
   }, []);
   const selfTest = useCallback(async () => {

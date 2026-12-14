@@ -5,7 +5,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 type Signaling = { port: number };
-type Gardens = { newContext: (options?: BrowserContextOptions) => Promise<BrowserContext> };
+export type Gardens = { newContext: (options?: BrowserContextOptions) => Promise<BrowserContext> };
 
 export const test = base.extend<{ gardens: Gardens }, { signaling: Signaling }>({
   signaling: [async ({}, use) => {
