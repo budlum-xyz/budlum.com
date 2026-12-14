@@ -1,10 +1,12 @@
 /**
- * The Garden Web validator runtime.
+ * The Garden validator runtime.
  *
- * One node owns everything a member holds: its key, the finalized chain, the
- * pending transactions, the content it keeps and its peer channels. It
+ * One node owns everything this device does for its Garden: its validator
+ * key, the finalized chain, the pending transactions, the recipes, the
+ * B.U.D. symbols it holds and its peer channels. Every member runs one: it
  * proposes when it leads a round, executes and votes on the proposals of the
- * others, and serves blocks and content to the other members.
+ * others, holds its share of every object, serves symbols, audits the other
+ * holders and repairs when the validator set changes.
  *
  * How a block becomes final:
  * 1. The leader of `(height, round)` proposes a block. A leader that stays
@@ -14,44 +16,68 @@
  *    that completes more than two thirds. The host signs one block per
  *    height, so two blocks never become final at the same height.
  *
- * The host has no other power over blocks: it cannot finalize a block the
- * others did not sign, and it proposes only in its own turn.
+ * How content is kept (B.U.D.):
+ * 1. The author seals its content into an object, codes it into segments
+ *    and symbols, commits the recipe, and hands every active validator its
+ *    share before the chain names the content id.
+ * 2. When the publication is final, every active validator makes sure it
+ *    holds exactly the symbols the placement gives it, fetching and
+ *    rebuilding what it lacks from the others. Every symbol is checked
+ *    against the recipe the content id commits to.
+ * 3. When the validator set changes, the placement changes and every
+ *    validator repairs its share. The author's staging copy goes once every
+ *    holder has confirmed its share.
+ * 4. A reader collects `k` checked symbols per segment from any holders,
+ *    rebuilds the object on its own device, opens it and checks its digest.
  */
 import { z } from 'zod';
 import {
-  accountsFor, active, assemble, blockSchema, buildHeader, checkHeader, checkTx, checkTxShape, commitSchema,
-  defaultLimits, electorate, genesisHash, genesisSchema, hasRoom, headerHash, holders as placementHolders, holdsContent, inviteKeyPair, isActive,
-  isSafeLabel, leader, Ledger, makeGenesis, MAX_CAPTION_BYTES, MAX_NAME_BYTES, nextNonce, presenceSchema, publications, quorum,
-  runBlock, signBlock, signedTxSchema, signJoin, signPresence, signTx, signVote, TEXT_MIME, txId, utf8Length, verifyJoin, verifyPresence,
-  verifyTx, verifyVote, voteSchema, waiting as waitingCount, type Block, type Commit, type ContentKind, type Genesis, type Key,
-  type SignedTx, type State, type TxKind, type Vote,
+  active, assemble, blockSchema, blockTime, buildHeader, checkHeader, checkTx, checkTxShape, commitSchema, contentIds, defaultLimits,
+  deriveChainId, electorate, GARDEN_PROTOCOL, genesisHash, genesisSchema, hasRoom, headerHash, holdsContent, inviteKeyPair, isActive, isSafeLabel,
+  leader, Ledger, makeGenesis, MAX_NAME_BYTES, nextNonce, presenceSchema, publications, quorum, runBlock, signBlock, signedTxSchema, signJoin,
+  signPresence, signTicket, signTx, signVote, ticketProblem, txId, utf8Length, verifyJoin, verifyPresence, verifyTx, verifyVote, voteSchema,
+  waiting as waitingCount, type Block, type Commit, type ContentKind, type Genesis, type Key, type SignedTx, type State, type TxKind, type Vote,
 } from './chain.ts';
-import { decode64, encode64, hash, randomBytes, toHex } from './crypto.ts';
-import { inviteAccepts, MAX_INVITE_PEERS, type Invite } from './invite.ts';
+import { decode64, encode64, randomBytes, toHex } from './crypto.ts';
+import { b64, unb64, unhex } from './bud/bytes.ts';
+import {
+  assigned, decodeRecipe, encodeObject, encodeRecipe, gardenContentKey, leavesMatch, openObject, rankHolders, rebuildSegment, recipeId,
+  sealObject, shapesOf, sourcesFromBytes, spaceSymbols, symbolMatches, SYMBOL_SIZE, Tiering, videoFrames, VideoReader, objectText, readObjectText,
+  type Recipe, type SegmentShape,
+} from './bud/index.ts';
+import { count } from './bud/parts.ts';
+import { decodeContent, encodeContent, MAX_IMAGE_BYTES, type Content } from './content.ts';
+import { DEFAULT_INVITE_TTL_MS, DEFAULT_RELAY, fitInvite, inviteAccepts, MAX_INVITE_PEERS, ticketOf, type Invite } from './invite.ts';
 import { Mesh, debug, type Link } from './net.ts';
-import { GardenStorageError, GardenVault, commitKey } from './vault.ts';
+import { GardenStorageError, GardenVault, commitKey, packShares, unpackShares } from './vault.ts';
 import { validateImage } from './images.ts';
-import { MAX_IMAGE_BYTES, MAX_TEXT_BYTES, type BlockTrace, type FeedEntry, type GardenRecord, type GardenSnapshot, type Membership } from './types.ts';
+import type { BlockTrace, Counters, FeedEntry, GardenRecord, GardenSnapshot, Membership, StorageView } from './types.ts';
 
 const TICK_MS = 200;
 const MAX_MEMPOOL = 4096;
-const MAX_TX_BYTES = 1024;
+const MAX_TX_BYTES = 1200;
 const MAX_PROPOSALS = 32;
 const MAX_ORPHAN_VOTES = 256;
 const MAX_SEEN = 16384;
 const MAX_SYNC_COMMITS = 32;
 const MAX_SYNC_BYTES = 6 * 1024 * 1024;
-const MAX_UNREFERENCED = 64;
-const MAX_UNREFERENCED_PER_PEER = 8;
 const MAX_TIMESTAMP_AHEAD_MS = 120000;
-const FETCH_TIMEOUT = 25000;
-const FETCH_FANOUT = 4;
 const UNJOINED_GRACE = 90000;
 const SNAPSHOT_EVERY = 32;
 const MAX_TURNED_AWAY = 4096;
-const textEncoder = new TextEncoder();
+const MAX_DEPOSITS = 64;
+const MAX_DEPOSITS_PER_PEER = 8;
+const JOB_FANOUT = 4;
+const JOB_RETRY_MS = 4000;
+const MAX_JOBS = 4;
+const AUDIT_EVERY_MS = 6000;
+const AUDIT_TIMEOUT_MS = 15000;
+const STAGING_GRACE_MS = 30 * 60 * 1000;
+const OPENED_BUDGET = 48 * 1024 * 1024;
+const METERED_SERVE_BYTES_PER_MINUTE = 2 * 1024 * 1024;
+const MAX_PLAIN_BYTES = MAX_IMAGE_BYTES + 4096;
+const MAX_PACK_CHARS = Math.ceil(16 * 1024 * 1024 * 1.4);
 
-const textSchema = z.object({ v: z.literal(1), text: z.string(), replyTo: z.string().regex(/^[a-f0-9]{64}$/).nullable() }).strict();
 const gossipItem = z.discriminatedUnion('k', [
   z.object({ k: z.literal('tx'), tx: signedTxSchema }).strict(),
   z.object({ k: z.literal('proposal'), block: blockSchema }).strict(),
@@ -61,15 +87,21 @@ const gossipItem = z.discriminatedUnion('k', [
 ]);
 type GossipItem = z.infer<typeof gossipItem>;
 const hex64 = z.string().regex(/^[a-f0-9]{64}$/);
+const b64Schema = (max: number) => z.string().regex(/^[A-Za-z0-9_-]*$/).max(max);
 const wireSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('genesis?') }).strict(),
   z.object({ t: z.literal('genesis'), genesis: genesisSchema, height: z.number().int().nonnegative() }).strict(),
   z.object({ t: z.literal('gossip'), item: gossipItem }).strict(),
   z.object({ t: z.literal('commits?'), from: z.number().int().positive(), max: z.number().int().min(1).max(MAX_SYNC_COMMITS) }).strict(),
   z.object({ t: z.literal('commits'), from: z.number().int().positive(), commits: z.array(commitSchema).max(MAX_SYNC_COMMITS) }).strict(),
-  z.object({ t: z.literal('object?'), contentId: hex64 }).strict(),
-  z.object({ t: z.literal('object'), contentId: hex64, bytes: z.string().max(Math.ceil(16 * 1024 * 1024 * 1.4)).nullable() }).strict(),
-  z.object({ t: z.literal('deposit'), bytes: z.string().max(Math.ceil(16 * 1024 * 1024 * 1.4)) }).strict(),
+  z.object({ t: z.literal('recipe?'), cid: hex64 }).strict(),
+  z.object({ t: z.literal('recipe'), cid: hex64, recipe: b64Schema(8192).nullable() }).strict(),
+  z.object({ t: z.literal('shares?'), cid: hex64 }).strict(),
+  z.object({ t: z.literal('shares'), cid: hex64, pack: b64Schema(MAX_PACK_CHARS).nullable() }).strict(),
+  z.object({ t: z.literal('deposit'), cid: hex64, recipe: b64Schema(8192), pack: b64Schema(MAX_PACK_CHARS) }).strict(),
+  z.object({ t: z.literal('stored'), cid: hex64 }).strict(),
+  z.object({ t: z.literal('audit?'), cid: hex64, segment: z.number().int().nonnegative(), esi: z.number().int().min(0).max(254), nonce: z.string().regex(/^[a-f0-9]{16}$/) }).strict(),
+  z.object({ t: z.literal('audit'), nonce: z.string().regex(/^[a-f0-9]{16}$/), data: b64Schema(2048).nullable() }).strict(),
   z.object({ t: z.literal('admission?') }).strict(),
   z.object({ t: z.literal('admission'), state: z.enum(['pending', 'waiting', 'seated', 'turned-away']) }).strict(),
 ]);
@@ -82,35 +114,50 @@ export function validatorName(name: string) {
   return isSafeLabel(value, MAX_NAME_BYTES) ? value : 'Member';
 }
 
-export async function createGarden(vault: GardenVault, title: string, approval = false): Promise<GardenRecord> {
-  const clean = title.trim();
-  if (!isSafeLabel(clean, 64)) throw new Error('Use a Garden name of up to 64 bytes without slashes or control characters.');
+/** Create a Garden on this device: it becomes the host and the first validator. */
+export async function createGarden(name: string, options: { title?: string; approval?: boolean; limits?: Partial<ReturnType<typeof defaultLimits>> } = {}): Promise<GardenVault> {
+  const hostName = validatorName(name);
+  const title = (options.title ?? `${hostName}'s Garden`).trim().slice(0, 64);
+  if (!isSafeLabel(title, 64)) throw new Error('Use a Garden name of up to 64 bytes without slashes or control characters.');
   const token = toHex(randomBytes(32));
-  const genesis = await makeGenesis({ title: clean, host: vault.profile.publicKey, hostName: validatorName(vault.profile.name), createdAt: Date.now(), nonce: toHex(randomBytes(8)), token, limits: defaultLimits(approval ? 'host_approval' : 'direct') });
-  const record: GardenRecord = { v: 2, chainId: genesis.chainId, genesisHash: await genesisHash(genesis), token, peers: [genesis.host], genesis, title: genesis.title, joinedAt: Date.now(), updatedAt: Date.now() };
-  await vault.saveGarden(record);
-  return record;
+  const nonce = toHex(randomBytes(8));
+  const vault = await GardenVault.bind((publicKey) => deriveChainId(publicKey, nonce));
+  try {
+    const now = Date.now();
+    const genesis = await makeGenesis({ title, host: vault.publicKey, hostName, createdAt: now, nonce, token, limits: { ...defaultLimits(options.approval ? 'host_approval' : 'direct'), ...options.limits } });
+    const record: GardenRecord = { v: 3, chainId: genesis.chainId, genesisHash: await genesisHash(genesis), token, invite: null, peers: [genesis.host], relays: [DEFAULT_RELAY], genesis, title: genesis.title, joinedAt: now, updatedAt: now, lastContact: now };
+    await vault.saveGarden(record);
+    return vault;
+  } catch (error) { await vault.destroy(); throw error; }
 }
-export async function joinGarden(vault: GardenVault, invite: Invite): Promise<GardenRecord> {
-  const saved = await vault.read<GardenRecord>('garden:' + invite.chainId);
-  if (saved && (saved.genesisHash !== invite.genesis || saved.token !== invite.token)) throw new Error('This invitation does not match the Garden saved on this device.');
-  const peers = [...new Set([...invite.peers, ...(saved?.peers || [])])].filter((peer) => peer !== vault.profile.publicKey).slice(0, MAX_INVITE_PEERS);
-  const record: GardenRecord = saved ? { ...saved, peers: peers.length ? peers : saved.peers, updatedAt: Date.now() } : { v: 2, chainId: invite.chainId, genesisHash: invite.genesis, token: invite.token, peers: invite.peers, genesis: null, title: '', joinedAt: Date.now(), updatedAt: Date.now() };
+/** Bind this device to the Garden an invitation opens. */
+export async function joinGarden(invite: Invite): Promise<GardenVault> {
+  const vault = await GardenVault.bind(async () => invite.chainId);
+  const now = Date.now();
+  const record: GardenRecord = { v: 3, chainId: invite.chainId, genesisHash: invite.genesis, token: invite.token, invite, peers: invite.peers, relays: invite.relays.length ? invite.relays : [DEFAULT_RELAY], genesis: null, title: '', joinedAt: now, updatedAt: now, lastContact: now };
   await vault.saveGarden(record);
-  return record;
+  return vault;
 }
 
-type Fetch = { started: number; asked: Set<Key>; keep: boolean; waiters: { resolve: (bytes: Uint8Array) => void; reject: (error: Error) => void }[] };
+type Job = {
+  cid: string; purpose: 'hold' | 'read'; started: number; askedAt: number; asked: Set<Key>;
+  leaves: Map<number, Uint8Array[]>; symbols: Map<number, Map<number, Uint8Array>>;
+  waiters: { resolve: (content: Content) => void; reject: (error: Error) => void }[];
+};
 type Leaving = { txId: string | null; deadline: number; sealed: boolean; resolve: (finalized: boolean) => void };
+type Audit = { peer: Key; cid: string; segment: number; esi: number; at: number };
+type Pack = ReturnType<typeof unpackShares>;
 
 export class GardenNode {
   readonly vault: GardenVault;
   record: GardenRecord;
+  readonly me: Key;
+  name: string;
   private ledger: Ledger | null = null;
   private mesh: Mesh | null = null;
   private key: CryptoKey;
-  readonly me: Key;
   private proof = '';
+  private contentKey: Uint8Array | null = null;
   private listeners = new Set<() => void>();
   private current: GardenSnapshot;
   private stopped = false;
@@ -126,6 +173,7 @@ export class GardenNode {
   private rendezvous: GardenSnapshot['rendezvous'] = 'connecting';
   private error: string | null = null;
   private notice: string | null = null;
+  private ended: 'left' | 'retired' | null = null;
   // Consensus.
   private mempool = new Map<string, SignedTx>();
   private myNextNonce = 0;
@@ -154,28 +202,44 @@ export class GardenNode {
   private remoteAdmission: 'pending' | 'waiting' | 'seated' | 'turned-away' | null = null;
   private turnedAway = false;
   private turnedAwayKeys = new Set<Key>();
+  private refusal: string | null = null;
   private leaving: Leaving | null = null;
-  // Content.
-  private stored = new Set<string>();
-  private wanted = new Set<string>();
-  private fetches = new Map<string, Fetch>();
-  private deposits = new Map<string, { bytes: Uint8Array; from: Key }>();
-  private texts = new Map<string, { text: string; replyTo: string | null } | 'invalid'>();
-  private recent = new Map<string, Uint8Array>();
-  private transfers = 0;
+  // Content (B.U.D.).
+  private recipes = new Map<string, Recipe>();
+  private held = new Map<string, number>();
+  private staged = new Set<string>();
+  private stagedAcks = new Map<string, Set<Key>>();
+  private finalAt = new Map<string, number>();
+  private deposits = new Map<string, { recipe: Uint8Array; pack: Uint8Array; from: Key }>();
+  private jobs = new Map<string, Job>();
+  private balanced = new Set<string>();
+  private wantRecipes = new Set<string>();
+  private opened = new Map<string, Content | 'invalid'>();
+  private openedBytes = 0;
+  private reading = new Set<string>();
+  private tiering = new Tiering();
+  private audits = new Map<string, Audit>();
+  private auditScore = new Map<Key, { passed: number; failed: number }>();
+  private lastAudit = 0;
+  private served = 0;
+  private servedWindow = { at: 0, bytes: 0 };
+  private usedBytes = 0;
+  private quotaBytes = 0;
 
-  constructor(vault: GardenVault, record: GardenRecord) {
-    this.vault = vault; this.record = record; this.me = vault.profile.publicKey; this.key = vault.privateKey;
+  constructor(vault: GardenVault, record: GardenRecord, name: string) {
+    this.vault = vault; this.record = record; this.me = vault.publicKey; this.key = vault.privateKey; this.name = validatorName(name);
     this.current = this.view();
   }
   get isHost() { return this.record.genesis?.host === this.me; }
   get snapshot() { return this.current; }
   get state(): State | null { return this.ledger?.state ?? null; }
+  get hasEnded() { return this.ended; }
   get canPublish() {
     const state = this.state;
     return Boolean(state && this.hasLease && !this.stopped && !this.blocked && !this.leaving && state.status === 'Active' && isActive(state, this.me));
   }
   get canManage() { return Boolean(this.isHost && this.hasLease && !this.stopped && !this.blocked && this.state?.status === 'Active'); }
+  get canInvite() { const status = this.state?.validators[this.me]?.status; return Boolean(this.state && status && status !== 'Waiting' && this.state.status !== 'Retired'); }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private touch() { this.dirty = true; }
   private publishView(force = false) {
@@ -199,33 +263,34 @@ export class GardenNode {
     if (this.starting || this.hasLease || this.stopped) return;
     this.starting = true;
     try {
-      const saved = await this.vault.read<GardenRecord>('garden:' + this.record.chainId);
+      const saved = await this.vault.garden();
       if (saved) this.record = saved;
       if (navigator.locks) {
         const acquired = await new Promise<boolean>((resolve) => {
-          void navigator.locks.request('garden-web:' + this.vault.profile.id, { ifAvailable: true }, async (lock) => {
+          void navigator.locks.request('budlum-garden', { ifAvailable: true }, async (lock) => {
             if (!lock) { resolve(false); return; }
             await new Promise<void>((release) => { this.releaseLock = release; resolve(true); });
           });
         });
-        if (!acquired) { this.blocked = 'Garden is already open in another tab. Close that session first.'; this.publishView(true); return; }
+        if (!acquired) { this.blocked = 'Garden is already open in another tab. Close that tab first.'; this.publishView(true); return; }
       }
       if (this.stopped) { this.releaseLock?.(); return; }
       this.hasLease = true;
       this.proof = await signJoin(this.record.token, this.record.chainId, this.me);
+      this.contentKey = await gardenContentKey(unhex(this.record.token), unhex(this.record.genesisHash));
       if (this.record.genesis) await this.loadLedger(this.record.genesis);
-      for (const id of await this.vault.objectKeys(this.record.chainId)) this.stored.add(id);
+      await this.loadContent();
       if (this.stopped) return;
       this.mesh = new Mesh({
-        chainId: this.record.chainId, me: this.me, privateKey: this.key, inviteKey: (await inviteKeyPair(this.record.token)).publicKey, proof: this.proof,
+        chainId: this.record.chainId, me: this.me, privateKey: this.key, inviteKey: (await inviteKeyPair(this.record.token)).publicKey, proof: this.proof, relays: this.record.relays,
         events: {
           ready: (link) => { void this.run(() => this.onReady(link)); },
-          message: (link, message) => { void this.run(() => this.onMessage(link, message)).catch(() => {}); },
+          message: (link, message) => { void this.run(() => this.onMessage(link, message)).catch((error) => debug('message failed', (error as Error)?.stack)); },
           closed: () => { this.touch(); },
           broker: (state) => {
             this.rendezvous = state;
-            if (state === 'taken') this.blocked = 'This profile is open on another device. Close Garden there, then try again.';
-            else if (this.blocked?.startsWith('This profile is open on another device')) this.blocked = null;
+            if (state === 'taken') this.blocked = 'This Garden is open on another device. Close it there, then try again.';
+            else if (this.blocked?.startsWith('This Garden is open on another device')) this.blocked = null;
             this.publishView(true);
           },
         },
@@ -240,18 +305,38 @@ export class GardenNode {
     } finally { this.starting = false; }
   }
   private async loadLedger(genesis: Genesis) {
-    const commits = await this.vault.commits(this.record.chainId);
-    const saved = await this.vault.snapshot(this.record.chainId);
+    const commits = await this.vault.commits();
+    const saved = await this.vault.snapshot();
     this.ledger = await Ledger.load(genesis, commits, saved?.state ?? null);
     this.myNextNonce = nextNonce(this.ledger.state, this.me);
     this.heightStarted = Date.now();
-    for (const signed of await this.vault.pool(this.record.chainId)) {
-      if (this.admitTx(signed)) this.markSeen('tx:' + await txId(signed.tx));
-    }
+    for (const signed of await this.vault.pool()) if (this.admitTx(signed)) this.markSeen('tx:' + await txId(signed.tx));
     this.myNextNonce = Math.max(this.myNextNonce, ...[...this.mempool.values()].filter((tx) => tx.tx.sender === this.me).map((tx) => tx.tx.nonce + 1));
-    for (const id of await this.vault.objectKeys(this.record.chainId)) this.stored.add(id);
-    if (this.isHost && this.ledger.state.height >= 0) this.synced = this.ledger.state.validators[this.me] !== undefined;
+    if (this.isHost) this.synced = this.ledger.state.validators[this.me] !== undefined;
     this.touch();
+  }
+  /** Read what this device keeps, and check every symbol it holds against its committed leaf. */
+  private async loadContent() {
+    for (const key of await this.vault.keys('recipe/')) {
+      const bytes = await this.vault.readBytes(key);
+      if (!bytes) continue;
+      try { const recipe = decodeRecipe(bytes); if (await recipeId(recipe) === key.slice(7)) this.recipes.set(key.slice(7), recipe); } catch { /* A damaged recipe is fetched again. */ }
+    }
+    for (const key of await this.vault.keys('share/')) {
+      const cid = key.slice(6);
+      const pack = await this.readPack(key);
+      if (!pack) continue;
+      const checked = await this.checkedPack(cid, pack);
+      const total = checked.reduce((sum, segment) => sum + segment.symbols.size, 0);
+      if (total !== pack.reduce((sum, segment) => sum + segment.symbols.size, 0)) await this.vault.writeBytes(key, packShares(checked));
+      this.held.set(cid, total);
+    }
+    for (const key of await this.vault.keys('staging/')) this.staged.add(key.slice(8));
+    await this.refreshUsage();
+  }
+  private async refreshUsage() {
+    this.usedBytes = await this.vault.usage();
+    this.quotaBytes = await this.vault.quota();
   }
 
   stop() {
@@ -259,16 +344,23 @@ export class GardenNode {
     this.stopped = true; this.hasLease = false;
     if (this.ticker) clearInterval(this.ticker);
     this.mesh?.stop(); this.mesh = null;
-    for (const fetch of this.fetches.values()) for (const waiter of fetch.waiters) waiter.reject(new Error('This Garden session has closed.'));
-    this.fetches.clear(); this.listeners.clear();
+    for (const job of this.jobs.values()) for (const waiter of job.waiters) waiter.reject(new Error('This Garden session has closed.'));
+    this.jobs.clear(); this.listeners.clear();
     this.leaving?.resolve(false); this.leaving = null;
     this.releaseLock?.(); this.releaseLock = null;
+    this.contentKey?.fill(0);
   }
   retry() {
     this.error = null;
     if (!this.hasLease && !this.stopped) { this.blocked = null; void this.start().catch(() => this.fail('This Garden could not be opened.')); }
     this.dials.clear(); this.lastDial = 0;
     this.publishView(true);
+  }
+  /** The device moved between networks or came back online. */
+  networkChanged() {
+    this.mesh?.networkChanged();
+    this.dials.clear(); this.lastDial = 0;
+    this.touch();
   }
 
   // Helpers over the chain.
@@ -303,7 +395,6 @@ export class GardenNode {
   }
   /** Who may read the chain: seated keys, and under direct admission every invite holder. */
   private mayRead(key: Key) { return this.seated(key) || this.state?.genesis.limits.admission === 'direct'; }
-  private async holders(contentId: string) { return placementHolders(this.state!.genesis.placement, contentId, active(this.state!)); }
   private send(link: Link, message: Wire) { return this.mesh?.send(link, message) ?? Promise.resolve(false); }
   private gossip(item: GossipItem, except: Link | null) {
     if (!this.mesh) return;
@@ -312,9 +403,14 @@ export class GardenNode {
       void this.send(link, { t: 'gossip', item });
     }
   }
+  private get metered() {
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; type?: string } }).connection;
+    return Boolean(connection?.saveData || connection?.type === 'cellular');
+  }
 
   private async onReady(link: Link) {
     this.dials.delete(link.key);
+    if (this.record.lastContact < Date.now() - 60000) { this.record = { ...this.record, lastContact: Date.now() }; await this.vault.saveGarden(this.record); }
     this.touch();
     if (!this.ledger) { await this.send(link, { t: 'genesis?' }); return; }
     if (this.state!.genesis.limits.admission === 'host_approval' && !this.seated(this.me)) await this.send(link, { t: 'admission?' });
@@ -334,8 +430,8 @@ export class GardenNode {
         return;
       case 'genesis': {
         if (this.ledger) return;
-        try { await inviteAccepts({ chainId: this.record.chainId, genesis: this.record.genesisHash, token: this.record.token, peers: this.record.peers }, message.genesis); }
-        catch { link.closed || this.mesh?.close(link); return; }
+        try { await inviteAccepts(this.record, message.genesis); }
+        catch { if (!link.closed) this.mesh?.close(link); return; }
         this.record = { ...this.record, genesis: message.genesis, title: message.genesis.title, updatedAt: Date.now() };
         await this.vault.saveGarden(this.record);
         await this.loadLedger(message.genesis);
@@ -376,14 +472,27 @@ export class GardenNode {
         else if (this.state!.height + 1 > message.from + message.commits.length - 1) { this.synced = true; this.touch(); }
         return;
       }
-      case 'object?': {
-        if (!state || !this.mayRead(link.key)) { await this.send(link, { t: 'object', contentId: message.contentId, bytes: null }); return; }
-        const bytes = await this.localBytes(message.contentId);
-        await this.send(link, { t: 'object', contentId: message.contentId, bytes: bytes ? encode64(bytes) : null });
+      case 'recipe?': {
+        const recipe = this.recipes.get(message.cid);
+        await this.send(link, { t: 'recipe', cid: message.cid, recipe: recipe && this.mayRead(link.key) ? b64(encodeRecipe(recipe)) : null });
         return;
       }
-      case 'object': await this.onObject(link, message.contentId, message.bytes); return;
-      case 'deposit': await this.onDeposit(link, message.bytes); return;
+      case 'recipe': {
+        if (!message.recipe || this.recipes.has(message.cid) || !this.wantRecipes.has(message.cid)) return;
+        await this.acceptRecipe(message.cid, unb64(message.recipe, 8192));
+        return;
+      }
+      case 'shares?': await this.serveShares(link, message.cid); return;
+      case 'shares': await this.onShares(link, message.cid, message.pack); return;
+      case 'deposit': await this.onDeposit(link, message.cid, message.recipe, message.pack); return;
+      case 'stored': {
+        if (!this.staged.has(message.cid) || !this.seated(link.key)) return;
+        const acks = this.stagedAcks.get(message.cid) ?? new Set<Key>();
+        acks.add(link.key); this.stagedAcks.set(message.cid, acks);
+        return;
+      }
+      case 'audit?': await this.answerAudit(link, message); return;
+      case 'audit': await this.onAudit(link, message.nonce, message.data); return;
       case 'admission?': {
         if (!state) return;
         const status = state.validators[link.key]?.status;
@@ -431,7 +540,7 @@ export class GardenNode {
         const signal = item.presence;
         if (signal.validator === this.me) {
           if (!this.myWindows.has(signal.window) && await verifyPresence(signal, state.genesis.chainId)) {
-            this.blocked = 'This profile is active on another device in this Garden. Close it there before continuing here.';
+            this.blocked = 'This Garden is active on another device. Close it there before continuing here.';
             this.touch();
           }
           return;
@@ -454,30 +563,33 @@ export class GardenNode {
     if (this.pendingSince === null) this.pendingSince = Date.now();
     this.touch();
   }
-  /** The keys and kinds a sender may keep pending, as the native node allows. */
-  private async senderMayPool(tx: SignedTx) {
+  /** Why a sender may not keep this transaction pending, or null when it may. */
+  private async poolProblem(tx: SignedTx): Promise<string | null> {
     const state = this.state!;
     const kind = tx.tx.kind;
     switch (kind.type) {
       case 'join': {
-        if (state.validators[tx.tx.sender] || tx.tx.nonce !== nextNonce(state, tx.tx.sender)) return false;
+        if (state.validators[tx.tx.sender]) return 'already recorded';
+        if (tx.tx.nonce !== nextNonce(state, tx.tx.sender)) return 'stale nonce';
+        if (kind.protocol !== state.genesis.protocol) return `this device speaks Garden protocol ${kind.protocol}, this Garden speaks ${state.genesis.protocol}`;
         const max = state.genesis.limits.maxValidators;
         const room = state.genesis.limits.admission === 'direct' ? hasRoom(state) : waitingCount(state) < max;
-        if (!room) return false;
-        if ([...this.mempool.values()].filter((queued) => queued.tx.kind.type === 'join').length >= max) return false;
-        return verifyJoin(state.genesis, tx.tx.sender, kind.inviteSignature);
+        if (!room) return `this Garden is full: it holds at most ${max} validators`;
+        if ([...this.mempool.values()].filter((queued) => queued.tx.kind.type === 'join').length >= max) return 'too many people are joining at once';
+        if (!await verifyJoin(state.genesis, tx.tx.sender, kind.inviteSignature)) return 'the join is not signed by the invitation';
+        return ticketProblem(state, kind.ticket, Date.now());
       }
-      case 'leave': case 'resume': { const status = state.validators[tx.tx.sender]?.status; return status !== undefined && status !== 'Waiting'; }
-      case 'publish': return isActive(state, tx.tx.sender);
-      case 'admit': return tx.tx.sender === state.genesis.host;
-      case 'suspend': return false;
+      case 'leave': case 'resume': { const status = state.validators[tx.tx.sender]?.status; return status !== undefined && status !== 'Waiting' ? null : 'not a validator'; }
+      case 'publish': return isActive(state, tx.tx.sender) ? null : 'not an active validator';
+      case 'admit': return tx.tx.sender === state.genesis.host ? null : 'only the host admits';
+      case 'suspend': return 'absence reports are written by the leader';
     }
   }
   private async canAdmitTx(tx: SignedTx) {
     const state = this.state;
     if (!state || JSON.stringify(tx).length > MAX_TX_BYTES) return false;
     try { checkTxShape(state, tx); } catch { return false; }
-    if (tx.tx.kind.type === 'suspend' || !await this.senderMayPool(tx)) return false;
+    if (await this.poolProblem(tx)) return false;
     if (tx.tx.nonce < nextNonce(state, tx.tx.sender) || this.mempool.size >= MAX_MEMPOOL || this.mempool.has(this.slot(tx))) return false;
     const held = [...this.mempool.values()].filter((queued) => queued.tx.sender === tx.tx.sender).length;
     if (held >= state.genesis.limits.maxSenderTxsPerBlock * 4) return false;
@@ -491,13 +603,16 @@ export class GardenNode {
     return true;
   }
   private ownPending() { return [...this.mempool.values()].filter((tx) => tx.tx.sender === this.me); }
-  private async savePool() { await this.vault.write('pool:' + this.record.chainId, this.ownPending()); }
+  private async savePool() { await this.vault.write('pool', this.ownPending()); }
   private async submit(kind: TxKind) {
     const state = this.state!;
     const signed = await signTx({ chainId: state.genesis.chainId, sender: this.me, nonce: this.myNextNonce, kind }, this.key, this.me);
     const id = await txId(signed.tx);
     this.markSeen('tx:' + id);
-    if (!await this.canAdmitTx(signed)) throw new Error('This device has too many messages waiting. Try again shortly.');
+    if (!await this.canAdmitTx(signed)) {
+      const problem = await this.poolProblem(signed);
+      throw new Error(problem ? problem[0].toUpperCase() + problem.slice(1) + '.' : 'This device has too many messages waiting. Try again shortly.');
+    }
     this.insertTx(signed);
     this.myNextNonce += 1;
     await this.savePool();
@@ -597,13 +712,13 @@ export class GardenNode {
   /** Append a finalized block, store it, then pass it on. False when the chain refuses it. */
   private async applyCommit(commit: Commit, from: Link | null, spread: boolean) {
     const ledger = this.ledger!;
-    const before = active(ledger.state);
+    const before = active(ledger.state).join();
     try { await ledger.append(commit); } catch (error) { debug('commit refused', commit.block.header.height, (error as Error).message); return false; }
     const hash = await headerHash(commit.block.header);
     this.markSeen('commit:' + hash);
     const state = ledger.state;
-    const records = [{ key: commitKey(state.genesis.chainId, state.height), value: commit }];
-    if (state.height % SNAPSHOT_EVERY === 0) records.push({ key: 'state:' + state.genesis.chainId, value: { state } as never });
+    const records: { key: string; value: unknown }[] = [{ key: commitKey(state.genesis.chainId, state.height).slice(state.genesis.chainId.length + 1), value: commit }];
+    if (state.height % SNAPSHOT_EVERY === 0) records.push({ key: 'state', value: { state } });
     // A block is stored before it is passed on: the host never shows a block it could lose.
     await this.vault.writeMany(records);
     this.proposals.clear(); this.candidateRounds.clear(); this.votes.clear(); this.orphanVotes = [];
@@ -614,14 +729,7 @@ export class GardenNode {
     this.myNextNonce = Math.max(this.myNextNonce, nextNonce(state, this.me));
     for (const signed of commit.block.txs) {
       const kind = signed.tx.kind;
-      if (kind.type === 'publish') {
-        for (const [cid, deposit] of this.deposits) if (cid === kind.contentId && deposit.bytes.length !== kind.size) this.deposits.delete(cid);
-        const mine = (await this.holders(kind.contentId)).includes(this.me);
-        if (signed.tx.sender !== this.me && !mine && this.stored.has(kind.contentId) && !this.ownPending().some((tx) => tx.tx.kind.type === 'publish' && tx.tx.kind.contentId === kind.contentId)) {
-          const keep = publications(state, kind.contentId).some((object) => object.author === this.me);
-          if (!keep) { this.stored.delete(kind.contentId); await this.vault.removeObject(state.genesis.chainId, kind.contentId); }
-        }
-      }
+      if (kind.type === 'publish') { this.finalAt.set(kind.contentId, Date.now()); this.balanced.delete(kind.contentId); }
       if (kind.type === 'join' || kind.type === 'resume') this.lastSeen.set(signed.tx.sender, Date.now());
       if (kind.type === 'admit') {
         this.lastSeen.set(kind.target, Date.now());
@@ -633,125 +741,286 @@ export class GardenNode {
         }
       }
     }
-    const changed = before.join() !== active(state).join();
-    for (const signed of commit.block.txs) if (signed.tx.kind.type === 'publish' && !changed) await this.wantIfHolder(signed.tx.kind.contentId);
-    if (changed) for (const id of new Set(Object.values(state.objects).map((object) => object.contentId))) await this.wantIfHolder(id);
+    if (before !== active(state).join()) {
+      // The validator set changed: the placement of every object changes with it.
+      count('repairTrigger');
+      this.balanced.clear();
+    }
     if (poolChanged) await this.savePool();
     if (spread) this.gossip({ k: 'commit', commit }, from);
     if (this.leaving?.txId && ledger.locate(this.leaving.txId) && !this.leaving.sealed) {
       this.leaving.sealed = true;
       this.leaving.deadline = Date.now() + Math.max(1500, this.limits().roundMs);
     }
+    if (state.status === 'Retired' && !this.leaving) await this.end('retired');
     this.touch();
     return true;
   }
 
-  // Content.
-  private async wantIfHolder(contentId: string) {
+  // Content: recipes.
+  private async acceptRecipe(cid: string, bytes: Uint8Array) {
+    try {
+      const recipe = decodeRecipe(bytes);
+      if (await recipeId(recipe) !== cid || !holdsContent(this.state!, cid) || recipe.spaceExtra !== this.state!.genesis.placement.spaceExtra) return false;
+      const size = publications(this.state!, cid)[0]?.size;
+      if (size !== recipe.length) return false;
+      await this.vault.writeBytes('recipe/' + cid, bytes);
+      this.recipes.set(cid, recipe); this.wantRecipes.delete(cid);
+      count('recipe');
+      this.touch();
+      return true;
+    } catch { return false; }
+  }
+
+  // Content: what this validator holds.
+  private async readPack(key: string): Promise<Pack | null> {
+    const bytes = await this.vault.readBytes(key);
+    if (!bytes) return null;
+    try { return unpackShares(bytes, SYMBOL_SIZE); } catch { return null; }
+  }
+  /** Keep only the leaves that match the recipe and the symbols that match their leaves. */
+  private async checkedPack(cid: string, pack: Pack): Promise<Pack> {
+    const recipe = this.recipes.get(cid);
+    if (!recipe) return pack;
+    const shapes = shapesOf(recipe);
+    const out: Pack = [];
+    for (const segment of pack) {
+      const shape = shapes[segment.index];
+      if (!shape || !await leavesMatch(recipe, shape, segment.leaves)) continue;
+      const symbols = new Map<number, Uint8Array>();
+      for (const [esi, data] of segment.symbols) if (await symbolMatches(shape, segment.leaves, esi, data)) symbols.set(esi, data);
+      out.push({ index: segment.index, leaves: segment.leaves, symbols });
+    }
+    return out;
+  }
+  /** The symbols the placement gives this validator, per segment. */
+  private async assignment(cid: string, recipe: Recipe) {
     const state = this.state!;
-    if (this.stored.has(contentId)) return;
-    const deposit = this.deposits.get(contentId);
-    if (deposit && accountsFor(state, contentId, deposit.bytes.length) && (await this.holders(contentId)).includes(this.me)) {
-      await this.keep(contentId, deposit.bytes); this.deposits.delete(contentId); return;
-    }
-    if ((await this.holders(contentId)).includes(this.me)) this.wanted.add(contentId);
+    const holders = await rankHolders(cid, active(state));
+    const rank = holders.indexOf(this.me);
+    return shapesOf(recipe).map((shape) => ({ shape, esis: rank < 0 ? [] : assigned(shape, rank, holders.length) }));
   }
-  private async keep(contentId: string, bytes: Uint8Array) {
-    if (this.stored.has(contentId)) return;
-    await this.vault.saveObject(this.record.chainId, contentId, bytes);
-    this.stored.add(contentId); this.wanted.delete(contentId); this.touch();
-  }
-  private remember(contentId: string, bytes: Uint8Array) {
-    this.recent.delete(contentId); this.recent.set(contentId, bytes);
-    let total = 0;
-    for (const value of this.recent.values()) total += value.length;
-    while (this.recent.size > 1 && (this.recent.size > 256 || total > 48 * 1024 * 1024)) {
-      const [oldest, value] = this.recent.entries().next().value!;
-      this.recent.delete(oldest); total -= value.length;
-    }
-  }
-  private async localBytes(contentId: string) {
-    if (this.recent.has(contentId)) return this.recent.get(contentId)!;
-    if (this.stored.has(contentId)) {
-      const bytes = await this.vault.object(this.record.chainId, contentId);
-      if (bytes) { this.remember(contentId, bytes); return bytes; }
-      this.stored.delete(contentId);
-    }
-    return this.deposits.get(contentId)?.bytes ?? null;
-  }
-  private async onDeposit(link: Link, encoded: string) {
-    const state = this.state;
-    if (!state || !this.seated(link.key)) return;
-    let bytes: Uint8Array;
-    try { bytes = decode64(encoded, state.genesis.limits.maxObjectBytes); } catch { return; }
-    if (!bytes.length) return;
-    const contentId = await hash(bytes);
-    if (this.stored.has(contentId) || this.deposits.has(contentId)) return;
-    if (holdsContent(state, contentId)) {
-      if (accountsFor(state, contentId, bytes.length) && (await this.holders(contentId)).includes(this.me)) await this.keep(contentId, bytes);
+  /** Make sure this validator holds exactly its share of `cid`; start a repair when it does not. */
+  private async balance(cid: string) {
+    const state = this.state!;
+    const recipe = this.recipes.get(cid);
+    if (!recipe) { this.wantRecipes.add(cid); return; }
+    if (!isActive(state, this.me)) { this.balanced.add(cid); return; }
+    const wanted = await this.assignment(cid, recipe);
+    const pack = await this.readPack('share/' + cid) ?? [];
+    const have = new Map(pack.map((segment) => [segment.index, segment]));
+    const complete = wanted.every(({ shape, esis }) => esis.every((esi) => have.get(shape.index)?.symbols.has(esi)));
+    if (complete) {
+      const trimmed: Pack = wanted.map(({ shape, esis }) => {
+        const segment = have.get(shape.index)!;
+        return { index: shape.index, leaves: segment.leaves, symbols: new Map(esis.map((esi) => [esi, segment.symbols.get(esi)!])) };
+      });
+      const total = trimmed.reduce((sum, segment) => sum + segment.symbols.size, 0);
+      if (total !== (this.held.get(cid) ?? 0)) { await this.vault.writeBytes('share/' + cid, packShares(trimmed)); this.held.set(cid, total); await this.refreshUsage(); }
+      this.balanced.add(cid);
+      this.acknowledge(cid, state);
       return;
     }
-    const fromPeer = [...this.deposits.entries()].filter(([, deposit]) => deposit.from === link.key);
-    if (fromPeer.length >= MAX_UNREFERENCED_PER_PEER) this.deposits.delete(fromPeer[0][0]);
-    if (this.deposits.size >= MAX_UNREFERENCED) this.deposits.delete(this.deposits.keys().next().value!);
-    this.deposits.set(contentId, { bytes, from: link.key });
+    if (!this.jobs.has(cid) && this.jobs.size < (this.metered ? 1 : MAX_JOBS)) await this.startJob(cid, 'hold');
   }
-  private objectIsValid(contentId: string, bytes: Uint8Array, digestValue: string) {
-    return digestValue === contentId && accountsFor(this.state!, contentId, bytes.length);
+  private acknowledge(cid: string, state: State) {
+    const author = publications(state, cid)[0]?.author;
+    const link = author && author !== this.me ? this.mesh?.linkTo(author) : null;
+    if (link) void this.send(link, { t: 'stored', cid });
   }
-  private async onObject(link: Link, contentId: string, encoded: string | null) {
-    const fetch = this.fetches.get(contentId);
-    if (!fetch || !fetch.asked.has(link.key) || !this.state) return;
-    fetch.asked.delete(link.key);
-    if (encoded) {
-      let bytes: Uint8Array | null = null;
-      try { bytes = decode64(encoded, this.state.genesis.limits.maxObjectBytes); } catch { bytes = null; }
-      if (bytes && this.objectIsValid(contentId, bytes, await hash(bytes))) {
-        this.fetches.delete(contentId);
-        this.transfers = Math.max(0, this.transfers - 1);
-        this.remember(contentId, bytes);
-        if (fetch.keep && (await this.holders(contentId)).includes(this.me)) await this.keep(contentId, bytes);
-        else this.wanted.delete(contentId);
-        for (const waiter of fetch.waiters) waiter.resolve(bytes);
-        this.touch();
-        return;
+
+  // Content: collecting symbols, for a repair or a read.
+  private async startJob(cid: string, purpose: Job['purpose'], waiter?: Job['waiters'][number]) {
+    let job = this.jobs.get(cid);
+    if (!job) {
+      job = { cid, purpose, started: Date.now(), askedAt: 0, asked: new Set(), leaves: new Map(), symbols: new Map(), waiters: [] };
+      this.jobs.set(cid, job);
+      // What this device already has: its own share, its staging copy, a deposit.
+      for (const key of ['share/' + cid, 'staging/' + cid]) { const pack = await this.readPack(key); if (pack) await this.collect(job, pack); }
+      const deposit = this.deposits.get(cid);
+      if (deposit) { try { await this.collect(job, unpackShares(deposit.pack, SYMBOL_SIZE)); } catch { /* A broken deposit is ignored. */ } }
+      this.touch();
+    } else if (purpose === 'hold') job.purpose = 'hold';
+    if (waiter) job.waiters.push(waiter);
+    if (!await this.finishJob(job)) await this.askForShares(job);
+  }
+  private async collect(job: Job, pack: Pack) {
+    const recipe = this.recipes.get(job.cid);
+    if (!recipe) return;
+    const shapes = shapesOf(recipe);
+    for (const segment of pack) {
+      const shape = shapes[segment.index];
+      if (!shape) continue;
+      let leaves = job.leaves.get(shape.index);
+      if (!leaves) {
+        if (!await leavesMatch(recipe, shape, segment.leaves)) continue;
+        leaves = segment.leaves; job.leaves.set(shape.index, leaves);
+      }
+      const symbols = job.symbols.get(shape.index) ?? new Map<number, Uint8Array>();
+      for (const [esi, data] of segment.symbols) {
+        if (symbols.size >= shape.k && job.purpose === 'read') break;
+        if (!symbols.has(esi) && await symbolMatches(shape, leaves, esi, data)) symbols.set(esi, data);
+      }
+      job.symbols.set(shape.index, symbols);
+    }
+  }
+  private jobReady(job: Job, recipe: Recipe) { return shapesOf(recipe).every((shape) => (job.symbols.get(shape.index)?.size ?? 0) >= shape.k && job.leaves.has(shape.index)); }
+  private async askForShares(job: Job) {
+    const mesh = this.mesh, state = this.state;
+    if (!mesh || !state) return;
+    const now = Date.now();
+    if (now - job.askedAt < JOB_RETRY_MS && job.asked.size) return;
+    if (now - job.askedAt >= JOB_RETRY_MS) job.asked.clear();
+    const links = mesh.ready().filter((link) => this.seated(link.key) && !job.asked.has(link.key));
+    const holders = new Set(active(state));
+    links.sort((a, b) => Number(holders.has(b.key)) - Number(holders.has(a.key)));
+    for (const link of links.slice(0, JOB_FANOUT)) { job.asked.add(link.key); await this.send(link, { t: 'shares?', cid: job.cid }); }
+    job.askedAt = now;
+  }
+  private async onShares(link: Link, cid: string, encoded: string | null) {
+    const job = this.jobs.get(cid);
+    if (!job || !job.asked.has(link.key) || !encoded) return;
+    let pack: Pack;
+    try { pack = unpackShares(unb64(encoded, 16 * 1024 * 1024), SYMBOL_SIZE); } catch { return; }
+    await this.collect(job, pack);
+    await this.finishJob(job);
+  }
+  /** Rebuild what a job collected: store this validator's share, or open the content. */
+  private async finishJob(job: Job) {
+    const recipe = this.recipes.get(job.cid);
+    const state = this.state;
+    if (!recipe || !state || !this.jobReady(job, recipe)) return false;
+    const segments = shapesOf(recipe).map((shape) => ({ shape, bytes: rebuildSegment(shape, job.symbols.get(shape.index)!) }));
+    if (job.purpose === 'hold' && isActive(state, this.me)) {
+      const wanted = await this.assignment(job.cid, recipe);
+      const pack: Pack = [];
+      for (const { shape, esis } of wanted) {
+        const bytes = segments[shape.index].bytes;
+        const leaves = job.leaves.get(shape.index)!;
+        const sources = sourcesFromBytes(bytes, shape);
+        const symbols = new Map<number, Uint8Array>();
+        const all = spaceSymbols(sources, Math.max(...esis, 0) + 1);
+        for (const esi of esis) {
+          // A rebuilt symbol is kept only when it is the committed one.
+          if (!await symbolMatches(shape, leaves, esi, all[esi])) throw new Error('a rebuilt symbol does not match its commitment');
+          symbols.set(esi, all[esi]);
+        }
+        pack.push({ index: shape.index, leaves, symbols });
+      }
+      const total = pack.reduce((sum, segment) => sum + segment.symbols.size, 0);
+      await this.vault.writeBytes('share/' + job.cid, packShares(pack));
+      this.held.set(job.cid, total);
+      this.balanced.add(job.cid);
+      this.acknowledge(job.cid, state);
+      await this.refreshUsage();
+    }
+    this.jobs.delete(job.cid);
+    this.deposits.delete(job.cid);
+    const object = new Uint8Array(recipe.length);
+    for (const { shape, bytes } of segments) object.set(bytes, shape.offset);
+    await this.openContent(job.cid, object, job.waiters);
+    this.touch();
+    return true;
+  }
+  private async openContent(cid: string, object: Uint8Array, waiters: Job['waiters']) {
+    const kind = publications(this.state!, cid)[0]?.kind ?? this.ownPublish(cid)?.kind;
+    let content: Content | 'invalid' = 'invalid';
+    try { if (kind) content = decodeContent(await openObject(object, this.contentKey!, MAX_PLAIN_BYTES), kind); } catch { content = 'invalid'; }
+    this.keepOpened(cid, content);
+    for (const waiter of waiters) content === 'invalid' ? waiter.reject(new Error('This content does not open with this Garden\'s key.')) : waiter.resolve(content);
+  }
+  private ownPublish(cid: string) {
+    for (const tx of this.ownPending()) if (tx.tx.kind.type === 'publish' && tx.tx.kind.contentId === cid) return tx.tx.kind;
+    return null;
+  }
+  private keepOpened(cid: string, content: Content | 'invalid') {
+    const size = (value: Content | 'invalid') => value !== 'invalid' && value.kind === 'image' ? value.image.length : 256;
+    const previous = this.opened.get(cid);
+    if (previous) this.openedBytes -= size(previous);
+    this.opened.delete(cid); this.opened.set(cid, content); this.openedBytes += size(content);
+    // The Living Threshold decides what stays decoded: cold images go first.
+    for (const [id, value] of [...this.opened]) {
+      if (this.openedBytes <= OPENED_BUDGET) break;
+      if (id === cid || value === 'invalid' || value.kind !== 'image' || this.tiering.tier(id) === 'hot') continue;
+      this.opened.delete(id); this.openedBytes -= size(value);
+    }
+  }
+  private async serveShares(link: Link, cid: string) {
+    if (!this.state || !this.mayRead(link.key) || !this.seated(link.key)) { await this.send(link, { t: 'shares', cid, pack: null }); return; }
+    const merged = new Map<number, Pack[number]>();
+    for (const key of ['share/' + cid, 'staging/' + cid]) {
+      for (const segment of await this.readPack(key) ?? []) {
+        const into = merged.get(segment.index);
+        if (!into) merged.set(segment.index, { index: segment.index, leaves: segment.leaves, symbols: new Map(segment.symbols) });
+        else for (const [esi, data] of segment.symbols) into.symbols.set(esi, data);
       }
     }
-    if (!fetch.asked.size) await this.askMore(contentId, fetch);
+    const pack = [...merged.values()];
+    const symbols = pack.reduce((sum, segment) => sum + segment.symbols.size, 0);
+    if (!symbols) { await this.send(link, { t: 'shares', cid, pack: null }); return; }
+    if (this.metered) {
+      const now = Date.now();
+      if (now - this.servedWindow.at > 60000) this.servedWindow = { at: now, bytes: 0 };
+      if (this.servedWindow.bytes + symbols * SYMBOL_SIZE > METERED_SERVE_BYTES_PER_MINUTE) { await this.send(link, { t: 'shares', cid, pack: null }); return; }
+      this.servedWindow.bytes += symbols * SYMBOL_SIZE;
+    }
+    if (await this.send(link, { t: 'shares', cid, pack: b64(packShares(pack)) })) { this.served += symbols; this.touch(); }
   }
-  private async askMore(contentId: string, fetch: Fetch) {
-    const mesh = this.mesh;
-    if (!mesh || !this.state) return;
-    const preferred = new Set(await this.holders(contentId));
-    for (const object of publications(this.state, contentId)) preferred.add(object.author);
-    const links = mesh.ready().filter((link) => (this.seated(link.key) || link.key === this.state!.genesis.host) && !fetch.asked.has(link.key));
-    links.sort((a, b) => Number(preferred.has(b.key)) - Number(preferred.has(a.key)));
-    for (const link of links.slice(0, FETCH_FANOUT)) { fetch.asked.add(link.key); await this.send(link, { t: 'object?', contentId }); }
+  private async onDeposit(link: Link, cid: string, recipe: string, pack: string) {
+    if (!this.state || !this.seated(link.key) || this.recipes.has(cid) && this.held.has(cid)) return;
+    let recipeBytes: Uint8Array, packBytes: Uint8Array;
+    try { recipeBytes = unb64(recipe, 8192); packBytes = unb64(pack, 16 * 1024 * 1024); } catch { return; }
+    const fromPeer = [...this.deposits.entries()].filter(([, deposit]) => deposit.from === link.key);
+    if (fromPeer.length >= MAX_DEPOSITS_PER_PEER) this.deposits.delete(fromPeer[0][0]);
+    if (this.deposits.size >= MAX_DEPOSITS) this.deposits.delete(this.deposits.keys().next().value!);
+    this.deposits.set(cid, { recipe: recipeBytes, pack: packBytes, from: link.key });
+    if (holdsContent(this.state, cid)) { await this.acceptRecipe(cid, recipeBytes); this.balanced.delete(cid); }
   }
-  /** Get the bytes of published content: from this device, or from the members that hold it. */
-  async resolve(contentId: string): Promise<Uint8Array> {
-    // The fetch is started inside the node's queue and awaited outside it:
-    // the answer that completes it is handled by that same queue.
-    const pending = await this.run(async () => {
-      const state = this.state;
-      if (!state || !holdsContent(state, contentId) && !this.ownPending().some((tx) => tx.tx.kind.type === 'publish' && tx.tx.kind.contentId === contentId)) throw new Error('This content is not published in the Garden.');
-      const local = await this.localBytes(contentId);
-      if (local) return { local };
-      let waiter!: Fetch['waiters'][number];
-      const arrived = new Promise<Uint8Array>((resolve, reject) => { waiter = { resolve, reject }; });
-      await this.startFetch(contentId, false, waiter);
-      return { arrived };
-    });
-    return pending.local ?? pending.arrived!;
+
+  // Content: audits. Every validator asks the others for symbols they should hold and checks them.
+  private async startAudit() {
+    const state = this.state, mesh = this.mesh;
+    if (!state || !mesh || !isActive(state, this.me)) return;
+    const candidates = [...this.held.keys()].filter((cid) => this.recipes.has(cid) && holdsContent(state, cid));
+    const peers = mesh.ready().filter((link) => isActive(state, link.key));
+    if (!candidates.length || !peers.length) return;
+    const cid = candidates[Math.floor(Math.random() * candidates.length)];
+    const link = peers[Math.floor(Math.random() * peers.length)];
+    const recipe = this.recipes.get(cid)!;
+    const holders = await rankHolders(cid, active(state));
+    const rank = holders.indexOf(link.key);
+    const pack = await this.readPack('share/' + cid);
+    if (rank < 0 || !pack?.length) return;
+    const segment = pack[Math.floor(Math.random() * pack.length)];
+    const shape = shapesOf(recipe)[segment.index];
+    const esis = assigned(shape, rank, holders.length);
+    if (!esis.length) return;
+    const nonce = toHex(randomBytes(8));
+    this.audits.set(nonce, { peer: link.key, cid, segment: shape.index, esi: esis[Math.floor(Math.random() * esis.length)], at: Date.now() });
+    const audit = this.audits.get(nonce)!;
+    await this.send(link, { t: 'audit?', cid, segment: audit.segment, esi: audit.esi, nonce });
   }
-  private async startFetch(contentId: string, keep: boolean, waiter: Fetch['waiters'][number] | null) {
-    let fetch = this.fetches.get(contentId);
-    if (!fetch) {
-      fetch = { started: Date.now(), asked: new Set(), keep, waiters: [] };
-      this.fetches.set(contentId, fetch); this.transfers += 1; this.touch();
-      await this.askMore(contentId, fetch);
-    } else if (keep) fetch.keep = true;
-    if (waiter) fetch.waiters.push(waiter);
+  private async answerAudit(link: Link, message: Extract<Wire, { t: 'audit?' }>) {
+    if (!this.state || !this.seated(link.key)) return;
+    const pack = await this.readPack('share/' + message.cid);
+    const data = pack?.find((segment) => segment.index === message.segment)?.symbols.get(message.esi) ?? null;
+    if (await this.send(link, { t: 'audit', nonce: message.nonce, data: data ? b64(data) : null }) && data) { this.served += 1; this.touch(); }
+  }
+  private async onAudit(link: Link, nonce: string, data: string | null) {
+    const audit = this.audits.get(nonce);
+    if (!audit || audit.peer !== link.key) return;
+    this.audits.delete(nonce);
+    const recipe = this.recipes.get(audit.cid);
+    const pack = await this.readPack('share/' + audit.cid);
+    const leaves = pack?.find((segment) => segment.index === audit.segment)?.leaves;
+    if (!recipe || !leaves) return;
+    let passed = false;
+    try { passed = Boolean(data) && await symbolMatches(shapesOf(recipe)[audit.segment], leaves, audit.esi, unb64(data!, 2048)); } catch { passed = false; }
+    const score = this.auditScore.get(link.key) ?? { passed: 0, failed: 0 };
+    if (passed) score.passed++; else score.failed++;
+    this.auditScore.set(link.key, score);
+    // A holder that cannot show what it should hold is repaired by itself once its set is checked again.
+    this.touch();
   }
 
   // The periodic work, one tick at a time.
@@ -786,45 +1055,57 @@ export class GardenNode {
         const target = links.find((link) => link.key === state.genesis.host) ?? links[0];
         if (target) await this.send(target, { t: 'admission?' });
       } else await this.requestSync(null);
-      const fetching = [...this.fetches.values()].filter((fetch) => fetch.keep).length;
-      for (const id of [...this.wanted].filter((id) => !this.fetches.has(id)).slice(0, Math.max(0, FETCH_FANOUT - fetching))) await this.startFetch(id, true, null);
-      for (const [id, fetch] of this.fetches) if (!fetch.asked.size) await this.askMore(id, fetch);
+      if (state) await this.contentWork(state);
     }
     if (now - this.lastDial >= Math.max(roundMs, 1000)) await this.dialKnown();
-    for (const [id, fetch] of [...this.fetches]) {
-      if (now - fetch.started < FETCH_TIMEOUT) continue;
-      this.fetches.delete(id); this.transfers = Math.max(0, this.transfers - 1); this.touch();
-      for (const waiter of fetch.waiters) waiter.reject(new Error('This content could not be fetched from the members online.'));
-    }
     if (state && !this.blocked) {
       await this.ensureMembership();
       await this.renewDeparture();
       await this.tryPropose();
       for (const hash of [...this.proposals.keys()]) await this.consider(hash);
+      if (now - this.lastAudit >= AUDIT_EVERY_MS) { this.lastAudit = now; await this.startAudit(); }
     }
+    for (const [nonce, audit] of this.audits) if (now - audit.at > AUDIT_TIMEOUT_MS) this.audits.delete(nonce);
     if (this.leaving && now >= this.leaving.deadline) await this.finishLeave();
-    if (this.texts.size < 100000 && state) await this.readTexts();
     this.publishView();
   }
-  private async readTexts() {
-    const state = this.state!;
-    const missing = Object.values(state.objects).filter((object) => object.kind !== 'image' && !this.texts.has(object.contentId));
-    for (const signed of this.ownPending()) if (signed.tx.kind.type === 'publish' && signed.tx.kind.kind !== 'image' && !this.texts.has(signed.tx.kind.contentId)) missing.push({ contentId: signed.tx.kind.contentId } as never);
-    let started = 0;
-    for (const object of missing) {
-      const local = await this.localBytes(object.contentId);
-      if (local) { this.decodeText(object.contentId, local); continue; }
-      if (this.fetches.has(object.contentId) || started >= FETCH_FANOUT) continue;
-      started++;
-      await this.startFetch(object.contentId, false, { resolve: (bytes) => this.decodeText(object.contentId, bytes), reject: () => {} });
+  /** Recipes, shares, repairs, staging and the texts the feed shows. */
+  private async contentWork(state: State) {
+    const mesh = this.mesh!;
+    const links = mesh.ready().filter((link) => this.seated(link.key));
+    for (const cid of [...this.wantRecipes].slice(0, 8)) {
+      const deposit = this.deposits.get(cid);
+      if (deposit && await this.acceptRecipe(cid, deposit.recipe)) continue;
+      for (const link of links.slice(0, 2)) await this.send(link, { t: 'recipe?', cid });
     }
-  }
-  private decodeText(contentId: string, bytes: Uint8Array) {
-    try {
-      const value = textSchema.parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
-      this.texts.set(contentId, { text: value.text, replyTo: value.replyTo });
-    } catch { this.texts.set(contentId, 'invalid'); }
-    this.touch();
+    let started = 0;
+    for (const cid of contentIds(state)) {
+      if (this.balanced.has(cid) || this.jobs.has(cid)) continue;
+      await this.balance(cid);
+      if (++started >= 8) break;
+    }
+    for (const job of [...this.jobs.values()]) if (!await this.finishJob(job)) await this.askForShares(job);
+    // The staging copy goes once every holder confirmed, or after a grace with no one left to confirm.
+    for (const cid of [...this.staged]) {
+      if (!holdsContent(state, cid)) continue;
+      const others = active(state).filter((key) => key !== this.me);
+      const acks = this.stagedAcks.get(cid) ?? new Set<Key>();
+      const finalAt = this.finalAt.get(cid) ?? Date.now();
+      if (!this.finalAt.has(cid)) this.finalAt.set(cid, finalAt);
+      if (others.length && (others.every((key) => acks.has(key)) || Date.now() - finalAt > STAGING_GRACE_MS && acks.size >= others.length - Math.floor(others.length / 3))) {
+        await this.vault.remove(['staging/' + cid]);
+        this.staged.delete(cid); this.stagedAcks.delete(cid);
+        await this.refreshUsage();
+      }
+    }
+    // Texts are shown in the feed, so they are read as soon as they are known.
+    let reads = 0;
+    for (const object of Object.values(state.objects)) {
+      if (object.kind === 'image' || this.opened.has(object.contentId) || this.reading.has(object.contentId) || !this.recipes.has(object.contentId)) continue;
+      if (reads++ >= 4) break;
+      this.reading.add(object.contentId);
+      void this.content(object.contentId).catch(() => {}).finally(() => this.reading.delete(object.contentId));
+    }
   }
   private async dialKnown() {
     const mesh = this.mesh!;
@@ -850,13 +1131,13 @@ export class GardenNode {
     const state = this.state!;
     if (this.leaving || state.status === 'Retired') return;
     const record = state.validators[this.me];
-    if (record?.status === 'Active' || record?.status === 'Waiting') return;
+    if (record?.status === 'Active' || record?.status === 'Waiting') { this.refusal = null; return; }
     let kind: TxKind;
     if (!record) {
       if (this.turnedAway || this.observedStatus() !== 'Active') return;
       if (state.genesis.limits.admission === 'direct' ? !this.synced : this.remoteAdmission !== 'pending') return;
-      if (this.remoteAdmission === 'waiting') return;
-      kind = { type: 'join', name: validatorName(this.vault.profile.name), inviteSignature: this.proof };
+      if (this.remoteAdmission === 'waiting' || !this.record.invite) return;
+      kind = { type: 'join', name: this.name, protocol: GARDEN_PROTOCOL, inviteSignature: this.proof, ticket: ticketOf(this.record.invite) };
     } else {
       if (!this.synced && !this.isHost) return;
       if (state.status === 'Frozen' && !this.isHost) return;
@@ -866,7 +1147,12 @@ export class GardenNode {
     this.myNextNonce = nextNonce(state, this.me);
     for (const [slot, tx] of this.mempool) if (tx.tx.sender === this.me) this.mempool.delete(slot);
     debug('membership', kind.type);
-    try { await this.submit(kind); } catch (error) { debug('membership failed', (error as Error).message); }
+    try { await this.submit(kind); this.refusal = null; }
+    catch (error) {
+      // The joiner sees why it cannot enter: a full Garden, an expired or used-up invitation, another protocol.
+      this.refusal = (error as Error).message;
+      this.touch();
+    }
   }
   /** Propose a block when this node leads the current round. */
   private async tryPropose() {
@@ -879,7 +1165,8 @@ export class GardenNode {
     const sorted = [...this.mempool.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, tx]) => tx);
     const pool = [...sorted.filter((tx) => tx.tx.sender === host), ...sorted.filter((tx) => tx.tx.sender !== host)];
     const absent = active(state).filter((key) => key !== host && this.silentFor(key, state.genesis.limits.suspendAfterMs));
-    const { txs, dead } = await assemble(state, pool, this.me, absent, async (tx) => { try { return await signTx(tx, this.key, this.me); } catch { return null; } });
+    const time = blockTime(state, Date.now());
+    const { txs, dead } = await assemble(state, pool, this.me, absent, async (tx) => { try { return await signTx(tx, this.key, this.me); } catch { return null; } }, time);
     if (dead.length) {
       let own = false;
       for (const [slot, tx] of this.mempool) if (dead.includes(await txId(tx.tx))) { this.mempool.delete(slot); own ||= tx.tx.sender === this.me; }
@@ -887,7 +1174,7 @@ export class GardenNode {
     }
     if (!txs.length) { if (!this.mempool.size) this.pendingSince = null; return; }
     let built;
-    try { built = await buildHeader(state, txs, this.me, round, Date.now()); } catch (error) { debug('propose failed', (error as Error).message); return; }
+    try { built = await buildHeader(state, txs, this.me, round, time); } catch (error) { debug('propose failed', (error as Error).message); return; }
     const block: Block = { header: built.header, txs, signature: await signBlock(built.header, this.key) };
     const hash = await headerHash(block.header);
     this.proposedRounds.add(round);
@@ -899,40 +1186,149 @@ export class GardenNode {
   }
 
   // Commands from the interface.
+  /**
+   * Share a message, a post or an image. The content is sealed, coded and
+   * committed on this device; every active validator receives its share
+   * before the chain names the content id.
+   */
   async publish(kind: ContentKind, text: string, file?: File, replyTo: string | null = null) {
+    // Coding a photo takes a moment; it runs before the node's queue so consensus keeps going.
+    let content: Content;
+    if (kind === 'image') {
+      if (!file || file.size === 0 || file.size > MAX_IMAGE_BYTES) throw new Error('Choose an image smaller than 4 MB.');
+      const image = new Uint8Array(await file.arrayBuffer());
+      content = { kind: 'image', mime: await validateImage(image), caption: text.trim(), replyTo, image };
+    } else content = { kind, text, replyTo };
+    const plain = encodeContent(content);
+    if (!this.contentKey || !this.state) throw new Error('Open this Garden before sharing.');
+    const object = await sealObject(plain, this.contentKey);
+    const encoded = await encodeObject(object, this.state.genesis.placement.spaceExtra);
     return this.run(async () => {
       if (!this.canPublish) throw new Error(this.state && !isActive(this.state, this.me) ? 'You can share once you are an active member of this Garden.' : 'Open this Garden in its active session before sending.');
       const state = this.state!;
-      let bytes: Uint8Array, mime: string, caption = '';
-      if (kind === 'image') {
-        if (!file || file.size === 0 || file.size > Math.min(MAX_IMAGE_BYTES, state.genesis.limits.maxObjectBytes)) throw new Error('Choose an image smaller than 4 MB.');
-        bytes = new Uint8Array(await file.arrayBuffer());
-        mime = await validateImage(bytes);
-        caption = text.trim();
-        if (utf8Length(caption) > MAX_CAPTION_BYTES || /[\u0000-\u001f\u007f-\u009f]/.test(caption)) throw new Error('Use a caption of up to 128 bytes on one line.');
-      } else {
-        const body = text.trim();
-        if (!body) throw new Error('Write something first.');
-        if (textEncoder.encode(body).length > MAX_TEXT_BYTES) throw new Error('This message is too long.');
-        bytes = textEncoder.encode(JSON.stringify({ v: 1, text: body, replyTo }));
-        mime = TEXT_MIME;
-      }
-      const contentId = await hash(bytes);
-      const txKind: TxKind = { type: 'publish', kind, contentId, size: bytes.length, mime, caption };
+      const txKind: TxKind = { type: 'publish', kind, contentId: encoded.id, size: object.length };
       const probe = await signTx({ chainId: state.genesis.chainId, sender: this.me, nonce: nextNonce(state, this.me), kind: txKind }, this.key, this.me);
-      await checkTx(state, probe);
-      if (this.ownPending().some((tx) => tx.tx.kind.type === 'publish' && tx.tx.kind.contentId === contentId)) throw new Error('This content is already waiting to be shared.');
-      await this.keep(contentId, bytes);
-      this.remember(contentId, bytes);
-      if (kind !== 'image') this.decodeText(contentId, bytes);
-      // Hand the bytes to the validators that will hold them before the chain names them.
-      const holderKeys = await this.holders(contentId);
-      for (const link of this.mesh?.ready() || []) if (holderKeys.includes(link.key)) void this.send(link, { t: 'deposit', bytes: encode64(bytes) });
+      await checkTx(state, probe, Date.now());
+      if (this.ownPublish(encoded.id)) throw new Error('This content is already waiting to be shared.');
+      const recipeBytes = encodeRecipe(encoded.recipe);
+      // The staging copy: every source symbol and every leaf, until the holders confirm.
+      const staging = packShares(encoded.segments.map((segment) => ({ index: segment.shape.index, leaves: segment.leaves, symbols: new Map(segment.symbols.slice(0, segment.shape.k).map((data, esi) => [esi, data])) })));
+      const holders = await rankHolders(encoded.id, active(state));
+      const shareOf = (rank: number) => packShares(encoded.segments.map((segment) => ({ index: segment.shape.index, leaves: segment.leaves, symbols: new Map(assigned(segment.shape, rank, holders.length).map((esi) => [esi, segment.symbols[esi]])) })));
+      const mine = holders.indexOf(this.me);
+      const records = [{ key: 'recipe/' + encoded.id, bytes: recipeBytes }, { key: 'staging/' + encoded.id, bytes: staging }];
+      if (mine >= 0) records.push({ key: 'share/' + encoded.id, bytes: shareOf(mine) });
+      await this.vault.writeMany(records, [], true);
+      this.recipes.set(encoded.id, encoded.recipe);
+      this.staged.add(encoded.id);
+      if (mine >= 0) this.held.set(encoded.id, encoded.segments.reduce((sum, segment) => sum + assigned(segment.shape, mine, holders.length).length, 0));
+      await this.refreshUsage();
+      this.keepOpened(encoded.id, content);
+      // Hand every other validator its share before the chain names the content.
+      for (const link of this.mesh?.ready() || []) {
+        const rank = holders.indexOf(link.key);
+        if (rank >= 0) void this.send(link, { t: 'deposit', cid: encoded.id, recipe: b64(recipeBytes), pack: b64(shareOf(rank)) });
+      }
       await this.submit(txKind);
       if (!this.hostPresent()) this.notice = 'Saved on this device. It is finalized when the host is back.';
       this.publishView(true);
+      return encoded.id;
     });
   }
+  /** Open shared content on this device, from the symbols the validators hold. */
+  async content(cid: string): Promise<Content> {
+    const pending = await this.run(async () => {
+      const state = this.state;
+      if (!state || !holdsContent(state, cid) && !this.ownPublish(cid)) throw new Error('This content is not published in the Garden.');
+      this.tiering.touch(cid);
+      const opened = this.opened.get(cid);
+      if (opened && opened !== 'invalid') { this.opened.delete(cid); this.opened.set(cid, opened); return { local: opened }; }
+      if (opened === 'invalid') throw new Error('This content does not open with this Garden\'s key.');
+      if (!this.recipes.has(cid)) { this.wantRecipes.add(cid); }
+      let waiter!: Job['waiters'][number];
+      const arrived = new Promise<Content>((resolve, reject) => { waiter = { resolve, reject }; });
+      if (this.recipes.has(cid)) await this.startJob(cid, 'read', waiter);
+      else this.recipeWaiters(cid, waiter);
+      return { arrived };
+    });
+    if (pending.local) return pending.local;
+    return withTimeout(pending.arrived!, 30000, 'This content could not be gathered from the members online.');
+  }
+  private recipeWaiters(cid: string, waiter: Job['waiters'][number]) {
+    const started = Date.now();
+    const poll = () => {
+      if (this.stopped) { waiter.reject(new Error('This Garden session has closed.')); return; }
+      if (this.recipes.has(cid)) { void this.run(() => this.startJob(cid, 'read', waiter)); return; }
+      if (Date.now() - started > 30000) { waiter.reject(new Error('The recipe of this content is not available yet.')); return; }
+      setTimeout(poll, 500);
+    };
+    setTimeout(poll, 500);
+  }
+  async image(cid: string) {
+    const content = await this.content(cid);
+    if (content.kind !== 'image') throw new Error('This is not an image.');
+    return new Blob([new Uint8Array(content.image)], { type: content.mime });
+  }
+  /** The sealed object of `cid`, rebuilt from the validators' symbols: what the QR video and the text form show. */
+  async object(cid: string) {
+    await this.content(cid);
+    return this.run(async () => {
+      const recipe = this.recipes.get(cid);
+      if (!recipe) throw new Error('The recipe of this content is not here yet.');
+      const job: Job = { cid, purpose: 'read', started: Date.now(), askedAt: 0, asked: new Set(), leaves: new Map(), symbols: new Map(), waiters: [] };
+      for (const key of ['share/' + cid, 'staging/' + cid]) { const pack = await this.readPack(key); if (pack) await this.collect(job, pack); }
+      if (!this.jobReady(job, recipe)) {
+        this.jobs.set(cid, job);
+        await this.askForShares(job);
+        return { recipe, pending: job };
+      }
+      return { recipe, bytes: this.assemble(recipe, job) };
+    }).then(async (result) => {
+      if ('bytes' in result) return { recipe: result.recipe, object: result.bytes! };
+      const recipe = result.recipe;
+      const job = result.pending!;
+      const deadline = Date.now() + 30000;
+      while (!this.jobReady(job, recipe)) {
+        if (Date.now() > deadline || this.stopped) throw new Error('The symbols of this content could not be gathered.');
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+      return { recipe, object: this.assemble(recipe, job) };
+    });
+  }
+  private assemble(recipe: Recipe, job: Job) {
+    const object = new Uint8Array(recipe.length);
+    for (const shape of shapesOf(recipe)) object.set(rebuildSegment(shape, job.symbols.get(shape.index)!), shape.offset);
+    return object;
+  }
+  /** The QR video of shared content: every frame, lead first. */
+  async qrVideo(cid: string) {
+    const { recipe, object } = await this.object(cid);
+    return videoFrames(object, { length: object.length, spaceExtra: recipe.spaceExtra, contentId: cid });
+  }
+  /** The canonical text of shared content. */
+  async objectText(cid: string) {
+    const { recipe, object } = await this.object(cid);
+    return objectText(object, recipe, cid);
+  }
+  /** Read content back from scanned QR frames, checked against the recipe the chain commits to. */
+  async readVideo(reader: VideoReader): Promise<{ cid: string; content: Content }> {
+    if (!reader.lead) throw new Error('No Garden QR video was read yet.');
+    const cid = reader.lead.contentId;
+    const recipe = this.recipes.get(cid);
+    if (!recipe || !this.state || !holdsContent(this.state, cid)) throw new Error('This QR video is not content of this Garden.');
+    const object = await reader.rebuild(recipe);
+    const kind = publications(this.state, cid)[0].kind;
+    return { cid, content: decodeContent(await openObject(object, this.contentKey!, MAX_PLAIN_BYTES), kind) };
+  }
+  /** Read content back from its text form, checked against the chain. */
+  async readText(text: string): Promise<{ cid: string; content: Content }> {
+    if (!this.state) throw new Error('Open this Garden first.');
+    const read = await readObjectText(text, this.state.genesis.limits.maxObjectBytes);
+    if (!holdsContent(this.state, read.contentId)) throw new Error('This object is not content of this Garden.');
+    const kind = publications(this.state, read.contentId)[0].kind;
+    return { cid: read.contentId, content: decodeContent(await openObject(read.object, this.contentKey!, MAX_PLAIN_BYTES), kind) };
+  }
+
   async admit(target: Key, accept: boolean) {
     return this.run(async () => {
       if (!this.canManage) throw new Error('Only the host of this Garden admits people who wait.');
@@ -940,12 +1336,12 @@ export class GardenNode {
       if (state.validators[target]?.status !== 'Waiting') throw new Error('This person is not waiting to join.');
       if (this.ownPending().some((tx) => tx.tx.kind.type === 'admit' && tx.tx.kind.target === target)) throw new Error('This request is already being answered.');
       const probe = await signTx({ chainId: state.genesis.chainId, sender: this.me, nonce: nextNonce(state, this.me), kind: { type: 'admit', target, accept } }, this.key, this.me);
-      await checkTx(state, probe);
+      await checkTx(state, probe, Date.now());
       await this.submit({ type: 'admit', target, accept });
       this.publishView(true);
     });
   }
-  /** Sign a departure, wait for its block, then wipe this Garden from the device. */
+  /** Sign a departure, wait for its block, then remove this Garden from the device. */
   async leave(): Promise<boolean> {
     let resolve!: (finalized: boolean) => void;
     const done = new Promise<boolean>((settle) => { resolve = settle; });
@@ -977,29 +1373,48 @@ export class GardenNode {
     if (!leaving) return;
     this.leaving = null;
     const finalized = Boolean(leaving.txId && this.ledger?.locate(leaving.txId));
-    await this.vault.removeGarden(this.record.chainId).catch(() => {});
-    this.stop();
+    await this.end('left');
     leaving.resolve(finalized);
   }
-  async invite(): Promise<Invite> {
+  /** The Garden is over for this device: wipe it, keys last. */
+  private async end(reason: 'left' | 'retired') {
+    if (this.ended) return;
+    this.ended = reason;
+    // Others still need what this validator held for a moment: the departure is final, so the repair has started.
+    await this.vault.destroy().catch(() => {});
+    const listeners = [...this.listeners];
+    this.publishView(true);
+    this.stop();
+    for (const listener of listeners) listener();
+  }
+
+  /** A signed invitation from this validator: any validator invites. */
+  async invite(options: { uses?: number; ttlMs?: number; base?: string } = {}): Promise<Invite> {
     return this.run(async () => {
       const state = this.state;
       if (!state) throw new Error('Wait until this Garden has connected once.');
+      if (!this.canInvite) throw new Error('Only a validator of this Garden can invite.');
+      const limits = state.genesis.limits;
+      const uses = Math.max(1, Math.min(options.uses ?? limits.maxValidators, limits.maxValidators));
+      const expiresAt = Date.now() + Math.max(60000, Math.min(options.ttlMs ?? DEFAULT_INVITE_TTL_MS, 7 * DEFAULT_INVITE_TTL_MS));
+      const ticket = await signTicket(state.genesis, state.genesisHash, { owner: this.me, expiresAt, uses, salt: toHex(randomBytes(8)) }, this.key);
       const peers: Key[] = [];
       const host = state.validators[state.genesis.host];
       if (host && host.status !== 'Left') peers.push(host.key);
-      if (state.validators[this.me]?.status === 'Active' && !peers.includes(this.me)) peers.push(this.me);
+      if (!peers.includes(this.me)) peers.push(this.me);
       for (const validator of Object.values(state.validators)) {
-        if (peers.length >= MAX_INVITE_PEERS) break;
-        if (validator.status === 'Active' && !peers.includes(validator.key) && (this.mesh?.linkTo(validator.key) || !this.silentFor(validator.key, state.genesis.limits.hostTimeoutMs))) peers.push(validator.key);
+        if (peers.length >= MAX_INVITE_PEERS - 1) break;
+        if (validator.status === 'Active' && !peers.includes(validator.key) && (this.mesh?.linkTo(validator.key) || !this.silentFor(validator.key, limits.hostTimeoutMs))) peers.push(validator.key);
       }
-      if (!peers.length) peers.push(state.genesis.host);
-      return { chainId: state.genesis.chainId, genesis: state.genesisHash, token: this.record.token, peers };
+      const invite: Invite = { version: GARDEN_PROTOCOL, chainId: state.genesis.chainId, genesis: state.genesisHash, token: this.record.token, owner: this.me, host: state.genesis.host, expiresAt, uses: ticket.uses, salt: ticket.salt, proof: ticket.proof, peers, relays: this.record.relays.length ? this.record.relays : [DEFAULT_RELAY] };
+      return fitInvite(invite, options.base ?? 'https://budlum.com/garden/');
     });
   }
-  async image(contentId: string, mime: string) {
-    return new Blob([new Uint8Array(await this.resolve(contentId)).buffer], { type: mime });
-  }
+  /** Direct pairing without any rendezvous: the code to show, and how to finish it. */
+  pairingOffer() { if (!this.mesh) throw new Error('Open this Garden first.'); return this.mesh.pairingOffer(); }
+  acceptPairing(text: string) { if (!this.mesh) throw new Error('Open this Garden first.'); return this.mesh.acceptPairing(text); }
+  completePairing(text: string) { if (!this.mesh) throw new Error('Open this Garden first.'); return this.mesh.completePairing(text); }
+
   async trace(id: string): Promise<BlockTrace | null> {
     return this.run(async () => {
       const ledger = this.ledger;
@@ -1008,8 +1423,7 @@ export class GardenNode {
       const nameOf = (key: Key) => state.validators[key]?.name ?? '';
       const location = ledger.locate(id);
       if (!location) {
-        const pending = [...this.mempool.values()];
-        for (const tx of pending) if (await txId(tx.tx) === id) return { txId: id, stage: 'pending', kind: tx.tx.kind.type === 'publish' ? tx.tx.kind.kind : tx.tx.kind.type, sender: tx.tx.sender, senderName: nameOf(tx.tx.sender), nonce: tx.tx.nonce };
+        for (const tx of this.mempool.values()) if (await txId(tx.tx) === id) return { txId: id, stage: 'pending', kind: tx.tx.kind.type === 'publish' ? tx.tx.kind.kind : tx.tx.kind.type, sender: tx.tx.sender, senderName: nameOf(tx.tx.sender), nonce: tx.tx.nonce };
         return null;
       }
       const commit = ledger.commitAt(location.height)!;
@@ -1024,6 +1438,18 @@ export class GardenNode {
       };
     });
   }
+  /** The finalized commits this device holds, newest last, for the chain view and the Budlum link. */
+  commits(from = 1, to?: number) { return this.ledger ? this.ledger.commits.slice(Math.max(0, from - 1), to) : []; }
+  /** What this device holds of `cid`: per segment the symbol ids. */
+  async holdings(cid: string) {
+    const pack = await this.readPack('share/' + cid);
+    const recipe = this.recipes.get(cid) ?? null;
+    const holders = this.state && recipe ? await rankHolders(cid, active(this.state)) : [];
+    return { recipe, holders, segments: (pack ?? []).map((segment) => ({ index: segment.index, esis: [...segment.symbols.keys()].sort((a, b) => a - b) })), shapes: recipe ? shapesOf(recipe) as SegmentShape[] : [] };
+  }
+  counters(): Counters {
+    return { heldSymbols: [...this.held.values()].reduce((sum, value) => sum + value, 0), executedBlocks: this.ledger?.executed ?? 0, servedSymbols: this.served };
+  }
 
   private view(): GardenSnapshot {
     const state = this.state;
@@ -1034,29 +1460,32 @@ export class GardenNode {
     const own = state?.validators[this.me]?.status;
     if (own) membership = own;
     else if (this.turnedAway) membership = 'turned-away';
+    else if (this.refusal) membership = 'refused';
     else if (this.remoteAdmission === 'waiting') membership = 'waiting';
     else if (this.ownPending().some((tx) => tx.tx.kind.type === 'join') || this.record.genesis === null || state) membership = 'joining';
     const entries: FeedEntry[] = [];
+    const describe = (cid: string) => {
+      const content = this.opened.get(cid);
+      if (!content || content === 'invalid') return { text: null, caption: null, mime: null, replyTo: null, ready: false };
+      return content.kind === 'image'
+        ? { text: null, caption: content.caption, mime: content.mime, replyTo: content.replyTo, ready: true }
+        : { text: content.text, caption: null, mime: null, replyTo: content.replyTo, ready: true };
+    };
     if (state && this.ledger) {
       for (const object of Object.values(state.objects)) {
         const location = this.ledger.locate(object.txId);
-        const text = this.texts.get(object.contentId);
         const commit = location ? this.ledger.commitAt(location.height) : null;
         entries.push({
-          id: object.txId, contentId: object.contentId, kind: object.kind, author: object.author, name: state.validators[object.author]?.name ?? 'Member',
-          size: object.size, mime: object.mime, caption: object.caption, stage: 'final', height: object.height, index: location?.index ?? 0,
-          time: commit?.block.header.timestamp ?? 0, text: text && text !== 'invalid' ? text.text : null, replyTo: text && text !== 'invalid' ? text.replyTo : null,
-          ready: this.stored.has(object.contentId) || this.recent.has(object.contentId),
+          id: object.txId, contentId: object.contentId, kind: object.kind, author: object.author, name: state.validators[object.author]?.name ?? 'Member', size: object.size,
+          stage: 'final', height: object.height, index: location?.index ?? 0, time: commit?.block.header.timestamp ?? 0, ...describe(object.contentId),
         });
       }
       for (const signed of this.ownPending()) {
         const kind = signed.tx.kind;
         if (kind.type !== 'publish') continue;
-        const text = this.texts.get(kind.contentId);
         entries.push({
-          id: 'pending:' + signed.tx.nonce, contentId: kind.contentId, kind: kind.kind, author: this.me, name: state.validators[this.me]?.name ?? validatorName(this.vault.profile.name),
-          size: kind.size, mime: kind.mime, caption: kind.caption, stage: 'pending', height: null, index: signed.tx.nonce, time: Number.MAX_SAFE_INTEGER,
-          text: text && text !== 'invalid' ? text.text : null, replyTo: text && text !== 'invalid' ? text.replyTo : null, ready: this.stored.has(kind.contentId),
+          id: 'pending:' + signed.tx.nonce, contentId: kind.contentId, kind: kind.kind, author: this.me, name: state.validators[this.me]?.name ?? this.name, size: kind.size,
+          stage: 'pending', height: null, index: signed.tx.nonce, time: Number.MAX_SAFE_INTEGER, ...describe(kind.contentId),
         });
       }
       entries.sort((a, b) => (a.height ?? Number.MAX_SAFE_INTEGER) - (b.height ?? Number.MAX_SAFE_INTEGER) || (a.index ?? 0) - (b.index ?? 0));
@@ -1066,6 +1495,7 @@ export class GardenNode {
       key: validator.key, name: validator.name, status: validator.status, host: validator.key === state.genesis.host,
       present: validator.key === this.me ? !this.blocked : !this.silentFor(validator.key, presence) && this.lastSeen.has(validator.key),
       connected: validator.key === this.me || connected.has(validator.key), joinedHeight: validator.joinedHeight, publishedBytes: state.published[validator.key] ?? 0,
+      audits: this.auditScore.get(validator.key) ?? { passed: 0, failed: 0 },
     })).sort((a, b) => Number(b.host) - Number(a.host) || a.joinedHeight - b.joinedHeight || (a.key < b.key ? -1 : 1)) : [];
     const error = this.blocked ?? this.error;
     let connection: GardenSnapshot['connection'] = 'connecting';
@@ -1073,24 +1503,38 @@ export class GardenNode {
     else if (this.hasLease && (ready.length || (this.isHost && state))) connection = 'online';
     else if (this.hasLease && this.rendezvous === 'offline' && !ready.length) connection = 'offline';
     let notice = this.notice;
-    if (!error && state) {
+    if (this.ended) notice = this.ended === 'retired' ? 'This Garden has ended. Everyone has left, and nothing of it remains on this device.' : 'You left this Garden. Nothing of it remains on this device.';
+    else if (!error && state) {
       if (state.status === 'Retired') notice = 'This Garden has ended. Everyone has left.';
+      else if (membership === 'refused') notice = `This device cannot join: ${this.refusal}`;
       else if (membership === 'waiting') notice = 'Waiting for the host to approve your request.';
       else if (membership === 'turned-away') notice = 'The host declined this request.';
       else if (state.status === 'Frozen') notice = 'The host left this Garden. It is frozen until the host returns.';
       else if (!this.hostPresent()) notice = 'The host is away. New messages wait until the host is back.';
       else if (membership === 'Suspended') notice = 'You were away for a while. Rejoining the validators…';
       else if (membership === 'joining' || membership === 'none') notice = 'Joining the Garden…';
+      else if (this.usedBytes > this.quotaBytes && this.quotaBytes) notice = 'This Garden has used its share of this device. New uploads are refused.';
       else if (notice && this.hostPresent() && !this.ownPending().length) notice = null;
     } else if (!error && !state) notice = ready.length ? 'Receiving the Garden genesis…' : 'Looking for members of this Garden…';
     if (notice !== this.notice && state && this.notice && this.hostPresent() && !this.ownPending().length) this.notice = null;
+    const storage: StorageView = {
+      objects: state ? contentIds(state).length : 0, recipes: this.recipes.size, heldSymbols: this.counters().heldSymbols, usedBytes: this.usedBytes,
+      quotaBytes: this.quotaBytes, repairing: [...this.jobs.values()].filter((job) => job.purpose === 'hold').length, staging: this.staged.size,
+    };
     return {
       chainId: this.record.chainId, title: state?.genesis.title || this.record.title || 'Garden', host: this.hostKey(), me: this.me, isHost: this.isHost,
       status: this.observedStatus(), chainStatus: state?.status ?? 'Unknown', hostPresent: this.hostPresent(), height: state?.height ?? 0,
-      admission: state?.genesis.limits.admission ?? null, connection, rendezvous: this.rendezvous, membership, validators,
-      connectedPeers: ready.length, entries, pending: this.ownPending().length, transfer: this.transfers, storedBytes: this.stored.size,
-      error, notice,
+      admission: state?.genesis.limits.admission ?? null, connection, rendezvous: this.rendezvous, membership, refusal: this.refusal, validators,
+      connectedPeers: ready.length, entries, pending: this.ownPending().length, transfer: this.jobs.size,
+      counters: this.counters(), storage, metered: this.metered, error, notice,
     };
   }
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string) {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then((value) => { clearTimeout(timer); resolve(value); }, (error) => { clearTimeout(timer); reject(error); });
+  });
+}
+export { decode64, encode64 };

@@ -8,8 +8,12 @@
  *
  * * through the members already connected, each of which relays a signal
  *   one hop to the validator it names, and
- * * through a public WebRTC rendezvous (PeerJS Cloud), which a member needs
- *   only for its first contact and which never sees Garden content.
+ * * through the rendezvous services the invite record names (the public
+ *   PeerJS service unless the record says otherwise), which a member needs
+ *   only for its first contact and which never see Garden content, and
+ * * with no service at all: a direct pairing carries the offer and the
+ *   answer as a QR code or a line of text from one screen to the other,
+ *   so two devices on the same network meet without the internet.
  *
  * Each side of a channel proves its validator key and the invite before
  * anything else is answered. The proof signs the DTLS fingerprints both
@@ -17,6 +21,9 @@
  */
 import { addressOf, signatureSchema, TAG, type Key } from './chain.ts';
 import { encode64, randomBytes, randomId, sign, verify } from './crypto.ts';
+import { b64, unb64, utf8 } from './bud/bytes.ts';
+import { deflate, inflateUpTo } from './bud/object.ts';
+import { DEFAULT_RELAY } from './invite.ts';
 import { z } from 'zod';
 
 const FRAME_LIMIT = 60000;
@@ -27,7 +34,15 @@ const CONNECT_TIMEOUT = 25000;
 const IDLE_TIMEOUT = 30000;
 const SIGNAL_MAX_AGE = 120000;
 const SIGNALS_PER_SECOND = 60;
-export const BROKER = { host: '0.peerjs.com', key: 'peerjs', version: '1.5.5' };
+const PAIRING_TIMEOUT = 5 * 60 * 1000;
+const PAIRING_PREFIX = 'GP1.';
+const PEERJS_VERSION = '1.5.5';
+/** Where a `peerjs://host[:port]/path?key=k` relay listens. */
+export function relayEndpoint(relay: string) {
+  const url = new URL(relay);
+  const path = url.pathname.replace(/\/+$/, '');
+  return { origin: `wss://${url.host}${path}/peerjs`, key: url.searchParams.get('key') || 'peerjs' };
+}
 export const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
@@ -43,6 +58,11 @@ type Envelope = z.infer<typeof envelopeSchema>;
 const helloSchema = z.object({ t: z.literal('hello'), v: z.literal(2), chainId: z.string(), key: keyPattern, nonce: z.string().regex(/^[A-Za-z0-9_-]{22}$/), proof: signatureSchema }).strict();
 const authSchema = z.object({ t: z.literal('auth'), signature: signatureSchema }).strict();
 const relaySchema = z.object({ t: z.literal('signal'), envelope: envelopeSchema, ttl: z.number().int().min(0).max(1) }).strict();
+const pairingSchema = z.object({
+  v: z.literal(1), chainId: z.string().regex(/^4741[a-f0-9]{12}$/), kind: z.enum(['offer', 'answer']), from: keyPattern, to: keyPattern.nullable(),
+  cid: z.string().regex(/^[a-f0-9]{32}$/), sdp: z.string().max(16000), at: z.number().int().nonnegative(), signature: signatureSchema,
+}).strict();
+type Pairing = z.infer<typeof pairingSchema>;
 
 export type Link = {
   readonly id: string; key: Key; readonly initiator: boolean; ready: boolean;
@@ -52,6 +72,8 @@ export type Link = {
   parts: Map<string, { count: number; got: Map<number, string>; size: number }>;
   pendingCandidates: RTCIceCandidateInit[]; timer: ReturnType<typeof setTimeout> | null; closed: boolean;
   signalBudget: { at: number; used: number };
+  /** Opened by a direct pairing: the peer's key is learnt from its answer or its hello. */
+  manual: boolean;
 };
 export type MeshEvents = {
   ready(link: Link): void;
@@ -62,6 +84,8 @@ export type MeshEvents = {
 export type MeshOptions = {
   chainId: string; me: Key; privateKey: CryptoKey; inviteKey: Key; proof: string;
   events: MeshEvents; iceServers?: RTCIceServer[];
+  /** Rendezvous services, as `peerjs://` URLs. */
+  relays?: string[];
 };
 
 /** Diagnostics, off unless `localStorage['garden-debug']` is set on this device. */
@@ -76,6 +100,8 @@ function fingerprint(sdp: string | undefined) {
 /** A connection to the public rendezvous. It relays signed signals and nothing else. */
 class Broker {
   private socket: WebSocket | null = null;
+  readonly relay: string;
+  private readonly endpoint: { origin: string; key: string };
   private token = randomId();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
@@ -85,14 +111,23 @@ class Broker {
   private readonly id: string;
   private readonly onEnvelope: (payload: unknown) => void;
   private readonly onState: (state: Broker['state']) => void;
-  constructor(id: string, onEnvelope: (payload: unknown) => void, onState: (state: Broker['state']) => void) { this.id = id; this.onEnvelope = onEnvelope; this.onState = onState; }
+  constructor(relay: string, id: string, onEnvelope: (payload: unknown) => void, onState: (state: Broker['state']) => void) {
+    this.relay = relay; this.endpoint = relayEndpoint(relay); this.id = id; this.onEnvelope = onEnvelope; this.onState = onState;
+  }
   start() { this.open(); }
+  /** The network came back: try at once instead of waiting out the backoff. */
+  wake() {
+    if (this.stopped || this.state === 'online' || this.state === 'taken') return;
+    if (this.retry) { clearTimeout(this.retry); this.retry = null; }
+    this.attempts = 0;
+    if (!this.socket) this.open();
+  }
   private set(state: Broker['state']) { if (this.state !== state) { debug('broker', state); this.state = state; this.onState(state); } }
   private open() {
     if (this.stopped) return;
     this.set(this.state === 'taken' ? 'taken' : 'connecting');
     let socket: WebSocket;
-    try { socket = new WebSocket(`wss://${BROKER.host}/peerjs?key=${BROKER.key}&id=${this.id}&token=${this.token}&version=${BROKER.version}`); }
+    try { socket = new WebSocket(`${this.endpoint.origin}?key=${encodeURIComponent(this.endpoint.key)}&id=${this.id}&token=${this.token}&version=${PEERJS_VERSION}`); }
     catch { this.schedule(); return; }
     this.socket = socket;
     socket.onmessage = (event) => {
@@ -138,7 +173,7 @@ class Broker {
 
 export class Mesh {
   readonly links = new Map<string, Link>();
-  private broker: Broker | null = null;
+  private brokers: Broker[] = [];
   private seen = new Map<string, number>();
   private stopped = false;
   private sweeper: ReturnType<typeof setInterval> | null = null;
@@ -146,20 +181,30 @@ export class Mesh {
   private envelopes: Promise<void> = Promise.resolve();
   private readonly options: MeshOptions;
   constructor(options: MeshOptions) { this.options = options; }
-  get brokerState() { return this.broker?.state ?? 'offline'; }
+  /** The best state of any rendezvous: online if one is. */
+  get brokerState(): Broker['state'] {
+    const states = this.brokers.map((broker) => broker.state);
+    return states.includes('online') ? 'online' : states.includes('connecting') ? 'connecting' : states.includes('taken') ? 'taken' : 'offline';
+  }
 
   async start() {
     const address = await addressOf(this.options.chainId, this.options.me);
     if (this.stopped) return;
-    this.broker = new Broker(address, (payload) => { void this.onEnvelope(payload, null); }, (state) => this.options.events.broker(state));
-    this.broker.start();
+    const relays = [...new Set(this.options.relays?.length ? this.options.relays : [DEFAULT_RELAY])].slice(0, 4);
+    this.brokers = relays.map((relay) => new Broker(relay, address, (payload) => { void this.onEnvelope(payload, null); }, () => this.options.events.broker(this.brokerState)));
+    for (const broker of this.brokers) broker.start();
     this.sweeper = setInterval(() => this.sweep(), 5000);
   }
   stop() {
     this.stopped = true;
     if (this.sweeper) clearInterval(this.sweeper);
-    this.broker?.stop();
+    for (const broker of this.brokers) broker.stop();
     for (const link of [...this.links.values()]) this.close(link);
+  }
+  /** The device changed networks (Wi-Fi and mobile data) or came back online. */
+  networkChanged() {
+    for (const broker of this.brokers) broker.wake();
+    for (const link of [...this.links.values()]) if (!link.ready) this.close(link);
   }
   /** Ready links, one per validator key. */
   ready() { return [...this.links.values()].filter((link) => link.ready && !link.closed); }
@@ -172,16 +217,16 @@ export class Mesh {
     if (!value) { value = await addressOf(this.options.chainId, key); if (this.addresses.size > 512) this.addresses.clear(); this.addresses.set(key, value); }
     return value;
   }
-  private createLink(id: string, key: Key, initiator: boolean): Link {
+  private createLink(id: string, key: Key, initiator: boolean, manual = false): Link {
     const pc = new RTCPeerConnection({ iceServers: this.options.iceServers ?? ICE_SERVERS });
     const link: Link = {
       id, key, initiator, ready: false, pc, dc: null, nonce: encode64(randomBytes(16)), peerNonce: null, peerKey: null, authSent: false, helloSent: false,
       lastSeen: Date.now(), opened: Date.now(), queue: Promise.resolve(), queued: 0, sending: Promise.resolve(), parts: new Map(),
-      pendingCandidates: [], timer: null, closed: false, signalBudget: { at: 0, used: 0 },
+      pendingCandidates: [], timer: null, closed: false, signalBudget: { at: 0, used: 0 }, manual,
     };
     this.links.set(id, link);
-    link.timer = setTimeout(() => { if (!link.ready) this.close(link); }, CONNECT_TIMEOUT);
-    pc.onicecandidate = (event) => { if (event.candidate) void this.signal(link, 'candidate', JSON.stringify(event.candidate.toJSON())); };
+    link.timer = setTimeout(() => { if (!link.ready) this.close(link); }, manual ? PAIRING_TIMEOUT : CONNECT_TIMEOUT);
+    pc.onicecandidate = (event) => { if (event.candidate && !link.manual) void this.signal(link, 'candidate', JSON.stringify(event.candidate.toJSON())); };
     pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed' || pc.connectionState === 'closed') this.close(link); };
     pc.ondatachannel = (event) => { if (!initiator && !link.dc && event.channel.label === 'garden-web-v2') this.attachChannel(link, event.channel); else event.channel.close(); };
     return link;
@@ -204,7 +249,9 @@ export class Mesh {
     const body = { v: 1 as const, chainId: this.options.chainId, from: this.options.me, to: link.key, cid: link.id, kind, data, at: Date.now() };
     const envelope: Envelope = { ...body, signature: await sign(body, this.options.privateKey, TAG.signal) };
     this.remember(envelope.signature);
-    let carried = this.broker?.send(await this.address(link.key), kind, envelope) ?? false;
+    const address = await this.address(link.key);
+    let carried = false;
+    for (const broker of this.brokers) carried = broker.send(address, kind, envelope) || carried;
     debug('signal out', kind, link.key.slice(0, 6), carried, this.ready().length);
     for (const other of this.ready()) if (other !== link && other.key !== link.key) { this.send(other, { t: 'signal', envelope, ttl: 1 }); carried = true; }
     return carried;
@@ -330,6 +377,7 @@ export class Mesh {
     const hello = helloSchema.safeParse(message);
     if (hello.success) {
       const value = hello.data;
+      if (link.manual && !link.key) link.key = value.key;
       if (link.peerKey || value.chainId !== this.options.chainId || value.key !== link.key || value.key === this.options.me) { debug('hello refused'); this.close(link); return; }
       if (!await verify({ chainId: this.options.chainId, joiner: value.key }, value.proof, this.options.inviteKey, TAG.join)) { debug('hello proof refused'); this.close(link); return; }
       link.peerKey = value.key; link.peerNonce = value.nonce;
@@ -393,6 +441,64 @@ export class Mesh {
     link.sending = work.then(() => {}, () => {});
     return work.catch(() => false);
   }
+  /** Wait until the browser has gathered its addresses, so one offer or answer carries them all. */
+  private gathered(pc: RTCPeerConnection) {
+    if (pc.iceGatheringState === 'complete') return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(done, 4000);
+      function done() { clearTimeout(timer); pc.removeEventListener('icegatheringstatechange', check); resolve(); }
+      function check() { if (pc.iceGatheringState === 'complete') done(); }
+      pc.addEventListener('icegatheringstatechange', check);
+    });
+  }
+  private async pairingText(body: Omit<Pairing, 'signature'>) {
+    const signed: Pairing = { ...body, signature: await sign(body, this.options.privateKey, TAG.pairing) };
+    return PAIRING_PREFIX + b64(await deflate(utf8(JSON.stringify(signed))));
+  }
+  private async readPairing(text: string, kind: Pairing['kind']) {
+    const value = text.trim();
+    if (!value.startsWith(PAIRING_PREFIX) || value.length > 24000) throw new Error('This is not a Garden pairing code.');
+    let pairing: Pairing;
+    try { pairing = pairingSchema.parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await inflateUpTo(unb64(value.slice(PAIRING_PREFIX.length), 16000), 20000)))); }
+    catch { throw new Error('This pairing code is damaged.'); }
+    if (pairing.chainId !== this.options.chainId) throw new Error('This pairing code is for another Garden.');
+    if (pairing.kind !== kind) throw new Error(kind === 'offer' ? 'This is a pairing answer; scan it on the device that showed the first code.' : 'This is a pairing offer, not an answer.');
+    if (Math.abs(Date.now() - pairing.at) > PAIRING_TIMEOUT) throw new Error('This pairing code has expired. Make a new one.');
+    if (pairing.from === this.options.me) throw new Error('This pairing code came from this device.');
+    const { signature, ...body } = pairing;
+    if (!await verify(body, signature, pairing.from, TAG.pairing)) throw new Error('This pairing code is not signed by its sender.');
+    return pairing;
+  }
+  /** Start a direct pairing: the code to show the other device. */
+  async pairingOffer() {
+    const link = this.createLink(randomId(), '', true, true);
+    this.attachChannel(link, link.pc.createDataChannel('garden-web-v2', { ordered: true }));
+    await link.pc.setLocalDescription(await link.pc.createOffer());
+    await this.gathered(link.pc);
+    return { cid: link.id, text: await this.pairingText({ v: 1, chainId: this.options.chainId, kind: 'offer', from: this.options.me, to: null, cid: link.id, sdp: link.pc.localDescription!.sdp, at: Date.now() }) };
+  }
+  /** Answer a pairing offer shown by another device: the code to show back. */
+  async acceptPairing(text: string) {
+    const offer = await this.readPairing(text, 'offer');
+    if (this.links.has(offer.cid)) throw new Error('This pairing is already open.');
+    const link = this.createLink(offer.cid, offer.from, false, true);
+    try {
+      await link.pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
+      await link.pc.setLocalDescription(await link.pc.createAnswer());
+      await this.gathered(link.pc);
+    } catch (error) { this.close(link); throw error; }
+    return this.pairingText({ v: 1, chainId: this.options.chainId, kind: 'answer', from: this.options.me, to: offer.from, cid: offer.cid, sdp: link.pc.localDescription!.sdp, at: Date.now() });
+  }
+  /** Finish a pairing this device started, with the answer the other device shows. */
+  async completePairing(text: string) {
+    const answer = await this.readPairing(text, 'answer');
+    const link = this.links.get(answer.cid);
+    if (!link || !link.manual || !link.initiator || answer.to !== this.options.me) throw new Error('This answer is for another pairing. Start again.');
+    if (link.pc.signalingState !== 'have-local-offer') throw new Error('This pairing is already complete.');
+    link.key = answer.from;
+    await link.pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+  }
+
   close(link: Link) {
     if (link.closed) return;
     debug('close', link.key.slice(0, 6), link.ready);

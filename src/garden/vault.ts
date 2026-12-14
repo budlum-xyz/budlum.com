@@ -1,35 +1,49 @@
+/**
+ * Where a Garden lives on this device.
+ *
+ * The browser's key store plays the part of Android Keystore: the validator
+ * key (Ed25519) and the storage key (AES-GCM) of a Garden are generated here,
+ * cannot be exported, and are kept as `CryptoKey` objects in IndexedDB.
+ * Nobody types, sees or keeps a secret.
+ *
+ * A device belongs to one Garden at a time. Everything the Garden leaves on
+ * the device is Garden data: the chain, the recipes, the symbols this
+ * validator holds, its pending transactions, the staging copy of its own
+ * uploads, its keys. All of it sits under the Garden's chain id, every
+ * record is sealed with the Garden's storage key, and ending the Garden
+ * deletes the records and the keys together, so even a record a crash left
+ * behind can no longer be read.
+ */
 import { z } from 'zod';
-import { validateBackupContents, gardenRecordSchema } from './backup.ts';
-import { decode64, encode64, hash, passwordKey, randomBytes, seal, sign, toBuffer, unseal, verify } from './crypto.ts';
+import { buffer, concat, Reader, u32 } from './bud/bytes.ts';
+import { encode64, randomBytes } from './crypto.ts';
 import type { Commit, SignedTx, State } from './chain.ts';
-import type { CipherBox, GardenRecord, Profile } from './types.ts';
-import { MAX_LOCAL_BYTES } from './types.ts';
+import type { GardenRecord } from './types.ts';
 
-/** Saved profile names: what earlier versions accepted stays readable. */
-const savedNameSchema = z.string().trim().min(1).max(32).refine((value) => !/[\u0000-\u001f\u007f]/.test(value));
-/** New names are what a Garden validator record accepts: 32 bytes of plain text. */
-export const nameSchema = z.string().trim().min(1).max(32).refine((value) => new TextEncoder().encode(value).length <= 32 && !/[\u0000-\u001f\u007f-\u009f/\\]/.test(value) && value !== '.' && value !== '..', 'Use a name of up to 32 bytes without control characters or slashes.');
-/** Record keys a vault holds. The first group is the earlier Garden Web
- * edition: kept, unlocked and backed up, but no longer opened. */
-export const RECORD_KEY = /^(@profile|room:[a-f0-9]{32}|members:[a-f0-9]{32}|entry:[a-f0-9]{32}:[a-f0-9]{64}|asset:[a-f0-9]{32}:[a-f0-9]{64}|garden:4741[a-f0-9]{12}|state:4741[a-f0-9]{12}|pool:4741[a-f0-9]{12}|commit:4741[a-f0-9]{12}:\d{10}|object:4741[a-f0-9]{12}:[a-f0-9]{64})$/;
-const LEGACY = /^(room|members|entry|asset):/;
-export const commitKey = (chainId: string, height: number) => `commit:${chainId}:${String(height).padStart(10, '0')}`;
+const DATABASE = 'budlum-garden';
+const LEGACY_DATABASE = 'budlum-garden-web';
+const KEYS = 'keys';
+const RECORDS = 'records';
+/** The largest share of the device a Garden takes. */
+export const MAX_GARDEN_BYTES = 512 * 1024 * 1024;
+/** A Garden nobody could reach for this long is treated as over. */
+export const STALE_GARDEN_MS = 7 * 24 * 60 * 60 * 1000;
 
-const DATABASE = 'budlum-garden-web';
-const STORE = 'records';
-type VaultMeta = { version: 1; profile: Profile; salt: string; iterations: number; identity: CipherBox };
-type Stored = { key: string; value: unknown };
-const metaSchema = z.object({
-  version: z.literal(1), iterations: z.literal(600000), salt: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
-  profile: z.object({ id: z.string().regex(/^[a-f0-9]{64}$/), publicKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/), name: savedNameSchema }).strict(),
-  identity: z.object({ v: z.literal(1), iv: z.string().regex(/^[A-Za-z0-9_-]{16}$/), data: z.string().max(4096) }).strict(),
-}).strict();
 export class GardenStorageError extends Error {}
+export const nameSchema = z.string().trim().min(1).max(32).refine((value) => new TextEncoder().encode(value).length <= 32 && !/[\u0000-\u001f\u007f-\u009f/\\]/.test(value) && value !== '.' && value !== '..', 'Use a name of up to 32 bytes without control characters or slashes.');
+
+type Binding = { id: 'binding'; chainId: string; publicKey: string; privateKey: CryptoKey; storageKey: CryptoKey; boundAt: number };
+type Settings = { id: 'settings'; name: string };
+
 let connection: Promise<IDBDatabase> | null = null;
 function database() {
   if (!connection) connection = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DATABASE, 1);
-    request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE, { keyPath: 'key' }); };
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(KEYS)) db.createObjectStore(KEYS, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(RECORDS)) db.createObjectStore(RECORDS, { keyPath: 'key' });
+    };
     request.onsuccess = () => {
       request.result.onversionchange = () => { request.result.close(); connection = null; };
       resolve(request.result);
@@ -38,228 +52,228 @@ function database() {
   });
   return connection;
 }
-async function getRaw(key: string) {
-  const db = await database();
-  return new Promise<unknown>((resolve, reject) => {
-    const request = db.transaction(STORE).objectStore(STORE).get(key);
-    request.onsuccess = () => resolve((request.result as Stored | undefined)?.value);
-    request.onerror = () => reject(new GardenStorageError('Saved data could not be read.'));
-  });
-}
-async function rawEntries(prefix = ''): Promise<Stored[]> {
-  const db = await database();
-  return new Promise((resolve, reject) => {
-    const range = prefix ? IDBKeyRange.bound(prefix, prefix + '\uffff') : undefined;
-    const request = db.transaction(STORE).objectStore(STORE).getAll(range);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(new GardenStorageError('Saved data could not be read.'));
-  });
-}
-async function rawKeys(prefix = ''): Promise<string[]> {
-  const db = await database();
-  return new Promise((resolve, reject) => {
-    const range = prefix ? IDBKeyRange.bound(prefix, prefix + '\uffff') : undefined;
-    const request = db.transaction(STORE).objectStore(STORE).getAllKeys(range);
-    request.onsuccess = () => resolve(request.result as string[]);
-    request.onerror = () => reject(new GardenStorageError('Saved data could not be read.'));
-  });
-}
-async function rawSize(): Promise<number> {
-  const db = await database();
-  return new Promise((resolve, reject) => {
-    let total = 0;
-    const request = db.transaction(STORE).objectStore(STORE).openCursor();
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (!cursor) { resolve(total); return; }
-      total += JSON.stringify(cursor.value).length;
-      cursor.continue();
-    };
-    request.onerror = () => reject(new GardenStorageError('Saved data could not be read.'));
-  });
-}
-async function putRaw(records: Stored[], remove: string[] = [], insertOnly = false) {
-  const db = await database();
-  return new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction(STORE, 'readwrite');
-    const store = transaction.objectStore(STORE);
-    for (const key of remove) store.delete(key);
-    for (const record of records) {
-      if (insertOnly) store.add(record);
-      else store.put(record);
-    }
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(new GardenStorageError('There is not enough storage to save this change.'));
+function run<T>(store: string, mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T> | void): Promise<T> {
+  return database().then((db) => new Promise<T>((resolve, reject) => {
+    const transaction = db.transaction(store, mode);
+    const request = work(transaction.objectStore(store));
+    transaction.oncomplete = () => resolve(request ? request.result : undefined as T);
+    transaction.onerror = () => reject(new GardenStorageError(mode === 'readwrite' ? 'There is not enough storage to save this change.' : 'Saved data could not be read.'));
     transaction.onabort = () => reject(new GardenStorageError('The change could not be saved.'));
+  }));
+}
+const range = (prefix: string) => IDBKeyRange.bound(prefix, prefix + '￿');
+
+/** Read several records in one transaction. */
+async function getMany(names: string[]) {
+  const db = await database();
+  return new Promise<({ key: string; value: Uint8Array } | undefined)[]>((resolve, reject) => {
+    const transaction = db.transaction(RECORDS, 'readonly');
+    const store = transaction.objectStore(RECORDS);
+    const requests = names.map((name) => store.get(name) as IDBRequest<{ key: string; value: Uint8Array } | undefined>);
+    transaction.oncomplete = () => resolve(requests.map((request) => request.result));
+    transaction.onerror = () => reject(new GardenStorageError('Saved data could not be read.'));
   });
 }
-function validName(value: unknown): value is string { return typeof value === 'string' && nameSchema.safeParse(value).success; }
-function validateMeta(value: unknown): VaultMeta {
-  const parsed = metaSchema.safeParse(value);
-  if (!parsed.success) throw new Error('The saved profile is invalid.');
-  return parsed.data;
+async function readKey<T>(id: string) { return run<T | undefined>(KEYS, 'readonly', (store) => store.get(id) as IDBRequest<T | undefined>); }
+
+/** The display name of this device's validator. It is a setting of the device, not Garden data. */
+export async function deviceName() {
+  const settings = await readKey<Settings>('settings');
+  if (settings && nameSchema.safeParse(settings.name).success) return settings.name;
+  const name = 'Member ' + encode64(randomBytes(3)).replace(/[-_]/g, 'x').slice(0, 4).toUpperCase();
+  await run(KEYS, 'readwrite', (store) => { store.put({ id: 'settings', name } satisfies Settings); });
+  return name;
 }
-async function unlockMeta(value: unknown, password: string) {
-  const meta = validateMeta(value);
-  if (password.length > 1024) throw new Error('The passphrase is too long.');
-  if (await hash(decode64(meta.profile.publicKey, 32)) !== meta.profile.id) throw new Error('The saved profile is invalid.');
-  const storageKey = await passwordKey(password, meta.salt, meta.iterations);
-  const identity = await unseal(meta.identity, storageKey, 'garden-web:identity:' + meta.profile.id) as { publicKey: string; privateKey: string };
-  if (!identity || identity.publicKey !== meta.profile.publicKey || typeof identity.privateKey !== 'string') throw new Error('Invalid identity.');
-  const bytes = decode64(identity.privateKey, 512);
-  const privateKey = await crypto.subtle.importKey('pkcs8', toBuffer(bytes), 'Ed25519', false, ['sign']);
-  bytes.fill(0);
-  const challenge = { unlock: encode64(randomBytes(16)) };
-  if (!await verify(challenge, await sign(challenge, privateKey), meta.profile.publicKey)) throw new Error('Invalid identity.');
-  return { meta, storageKey, privateKey };
+export async function setDeviceName(name: string) {
+  const clean = name.trim();
+  if (!nameSchema.safeParse(clean).success) throw new Error('Choose a name of up to 32 characters, without slashes.');
+  await run(KEYS, 'readwrite', (store) => { store.put({ id: 'settings', name: clean } satisfies Settings); });
+  return clean;
 }
-export async function savedProfile(): Promise<Profile | null> {
-  const meta = await getRaw('@profile');
-  return meta ? validateMeta(meta).profile : null;
+
+/** Whether the earlier Garden Web left a passphrase profile in this browser. */
+export async function legacyDataPresent() {
+  if (typeof indexedDB.databases !== 'function') return false;
+  return (await indexedDB.databases()).some((info) => info.name === LEGACY_DATABASE);
 }
-export async function deleteSavedData() {
-  if (connection) (await connection).close();
-  connection = null;
-  await new Promise<void>((resolve, reject) => {
-    const request = indexedDB.deleteDatabase(DATABASE);
+export function removeLegacyData() {
+  return new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(LEGACY_DATABASE);
     request.onsuccess = () => resolve();
-    request.onerror = () => reject(new Error('Garden data could not be removed.'));
+    request.onerror = () => reject(new Error('The earlier Garden Web data could not be removed.'));
     request.onblocked = () => reject(new Error('Close other Garden tabs before removing data.'));
   });
 }
 
+/** Seal one record: AES-GCM under the Garden storage key, bound to the record's name. */
+async function seal(key: CryptoKey, name: string, plain: Uint8Array) {
+  const iv = randomBytes(12);
+  const data = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: buffer(iv), additionalData: buffer(new TextEncoder().encode('garden-record:' + name)) }, key, buffer(plain)));
+  return concat(iv, data);
+}
+async function unseal(key: CryptoKey, name: string, sealed: Uint8Array) {
+  if (!(sealed instanceof Uint8Array) || sealed.length < 28) throw new GardenStorageError('A saved record is damaged.');
+  try { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buffer(sealed.subarray(0, 12)), additionalData: buffer(new TextEncoder().encode('garden-record:' + name)) }, key, buffer(sealed.subarray(12)))); }
+  catch { throw new GardenStorageError('A saved record does not open with this Garden\'s key.'); }
+}
+const json = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+const parse = <T>(bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes)) as T;
+
+export const commitKey = (chainId: string, height: number) => `${chainId}/commit/${String(height).padStart(10, '0')}`;
+
+/** The storage of the one Garden this device belongs to. */
 export class GardenVault {
-  profile: Profile;
+  readonly chainId: string;
+  readonly publicKey: string;
   readonly privateKey: CryptoKey;
   private readonly storageKey: CryptoKey;
-  private sizeCache: number | null = null;
   private writes: Promise<void> = Promise.resolve();
-  private constructor(profile: Profile, storageKey: CryptoKey, privateKey: CryptoKey) {
-    this.profile = profile; this.storageKey = storageKey; this.privateKey = privateKey;
+  private used: number | null = null;
+  private constructor(binding: Binding) {
+    this.chainId = binding.chainId; this.publicKey = binding.publicKey; this.privateKey = binding.privateKey; this.storageKey = binding.storageKey;
   }
-  private mutate<T>(operation: () => Promise<T>): Promise<T> {
-    const task = this.writes.then(operation);
+
+  /** The Garden this device is bound to, if any. */
+  static async current(): Promise<GardenVault | null> {
+    const binding = await readKey<Binding>('binding');
+    return binding ? new GardenVault(binding) : null;
+  }
+  /**
+   * Bind this device to a new Garden: fresh validator and storage keys.
+   * A device in a Garden must leave it first.
+   */
+  static async bind(chainIdFor: (publicKey: string) => Promise<string>): Promise<GardenVault> {
+    if (await readKey<Binding>('binding')) throw new Error('This device already belongs to a Garden. Leave it first.');
+    const pair = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']) as CryptoKeyPair;
+    const publicKey = encode64(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
+    const storageKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const binding: Binding = { id: 'binding', chainId: await chainIdFor(publicKey), publicKey, privateKey: pair.privateKey, storageKey, boundAt: Date.now() };
+    await run(KEYS, 'readwrite', (store) => { store.add(binding); });
+    return new GardenVault(binding);
+  }
+
+  private mutate<T>(work: () => Promise<T>): Promise<T> {
+    const task = this.writes.then(work);
     this.writes = task.then(() => {}, () => {});
     return task;
   }
-  static async create(name: string, password: string) {
-    if (!validName(name.trim())) throw new Error('Choose a display name of up to 32 characters, without slashes.');
-    if (await savedProfile()) throw new Error('This browser already has a Garden profile. Unlock it instead.');
-    if (password.length < 10 || password.length > 1024) throw new Error('Use a passphrase with at least 10 characters.');
-    const keys = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as CryptoKeyPair;
-    const publicBytes = new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey));
-    const privateBytes = new Uint8Array(await crypto.subtle.exportKey('pkcs8', keys.privateKey));
-    const profile = { id: await hash(publicBytes), name: name.trim(), publicKey: encode64(publicBytes) };
-    const salt = encode64(randomBytes(16));
-    const storageKey = await passwordKey(password, salt);
-    const identity = await seal({ publicKey: profile.publicKey, privateKey: encode64(privateBytes) }, storageKey, 'garden-web:identity:' + profile.id);
-    const privateKey = await crypto.subtle.importKey('pkcs8', toBuffer(privateBytes), 'Ed25519', false, ['sign']);
-    privateBytes.fill(0);
-    const meta: VaultMeta = { version: 1, profile, salt, iterations: 600000, identity };
-    await putRaw([{ key: '@profile', value: meta }], [], true);
-    return new GardenVault(profile, storageKey, privateKey);
+  private name(key: string) {
+    if (!/^[a-z]+(?:\/[A-Za-z0-9_-]{1,80}){0,2}$/.test(key)) throw new Error('Invalid storage key.');
+    return `${this.chainId}/${key}`;
   }
-  static async unlock(password: string) {
-    const meta = await getRaw('@profile');
-    if (!meta) throw new Error('This browser has no saved Garden profile.');
+  /** Bytes this Garden keeps on the device. */
+  async usage() {
+    if (this.used === null) {
+      const values = await run<{ key: string; value: Uint8Array }[]>(RECORDS, 'readonly', (store) => store.getAll(range(this.chainId + '/')));
+      this.used = values.reduce((sum, record) => sum + record.key.length + record.value.length, 0);
+    }
+    return this.used;
+  }
+  /** The share of the device this Garden may take: a tenth of the free space, at most 512 MiB. */
+  async quota() {
     try {
-      const values = await unlockMeta(meta, password);
-      return new GardenVault(values.meta.profile, values.storageKey, values.privateKey);
-    } catch { throw new Error('Could not unlock Garden. Check your passphrase.'); }
+      const estimate = await navigator.storage?.estimate?.();
+      if (estimate?.quota) return Math.max(16 * 1024 * 1024, Math.min(MAX_GARDEN_BYTES, Math.floor((estimate.quota - (estimate.usage ?? 0)) / 10) + await this.usage()));
+    } catch { /* Fall back to the fixed share. */ }
+    return MAX_GARDEN_BYTES;
+  }
+  async readBytes(key: string) {
+    const name = this.name(key);
+    const record = await run<{ key: string; value: Uint8Array } | undefined>(RECORDS, 'readonly', (store) => store.get(name));
+    return record ? unseal(this.storageKey, name, record.value) : null;
   }
   async read<T>(key: string): Promise<T | undefined> {
-    const box = await getRaw(key) as CipherBox | undefined;
-    return box ? await unseal(box, this.storageKey, 'garden-web:record:' + key) as T : undefined;
+    const bytes = await this.readBytes(key);
+    return bytes ? parse<T>(bytes) : undefined;
   }
-  async write(key: string, value: unknown) { await this.writeMany([{ key, value }]); }
-  async writeMany(records: Stored[]) {
-    if (records.some((record) => record.key === '@profile' || !RECORD_KEY.test(record.key)) || new Set(records.map((record) => record.key)).size !== records.length) throw new Error('Invalid storage update.');
+  async keys(prefix: string) {
+    const full = this.name(prefix);
+    const keys = await run<IDBValidKey[]>(RECORDS, 'readonly', (store) => store.getAllKeys(range(full)));
+    return (keys as string[]).map((key) => key.slice(this.chainId.length + 1));
+  }
+  /** Write records in one transaction. `limit` refuses a write that would take the Garden past its share. */
+  async writeMany(records: { key: string; value?: unknown; bytes?: Uint8Array }[], remove: string[] = [], limit = false) {
+    const names = records.map((record) => this.name(record.key));
+    const removed = remove.map((key) => this.name(key));
     return this.mutate(async () => {
-      const encrypted = await Promise.all(records.map(async ({ key, value }) => ({ key, value: await seal(value, this.storageKey, 'garden-web:record:' + key) })));
-      let size = await this.usage();
-      for (const record of encrypted) {
-        const previous = await getRaw(record.key);
-        if (previous !== undefined) size -= JSON.stringify({ key: record.key, value: previous }).length;
-        size += JSON.stringify(record).length;
-      }
-      if (size > MAX_LOCAL_BYTES) throw new GardenStorageError('Storage is full. Export a backup or remove an unused Garden.');
-      await putRaw(encrypted); this.sizeCache = size;
+      const sealed = await Promise.all(records.map(async (record, index) => ({ key: names[index], value: await seal(this.storageKey, names[index], record.bytes ?? json(record.value)) })));
+      const before = await this.usage();
+      const previous = await getMany([...new Set([...names, ...removed])]);
+      const freed = previous.reduce((sum, record) => sum + (record ? record.key.length + record.value.length : 0), 0);
+      const after = before - freed + sealed.reduce((sum, record) => sum + record.key.length + record.value.length, 0);
+      if (limit && after > before && after > await this.quota()) throw new GardenStorageError('This Garden has used its share of this device. New uploads are refused until space is freed.');
+      await run(RECORDS, 'readwrite', (store) => { for (const name of removed) store.delete(name); for (const record of sealed) store.put(record); });
+      this.used = after;
     });
   }
-  async list<T>(prefix: string): Promise<T[]> {
-    return Promise.all((await rawEntries(prefix)).map(async (record) => await unseal(record.value as CipherBox, this.storageKey, 'garden-web:record:' + record.key) as T));
+  write(key: string, value: unknown) { return this.writeMany([{ key, value }]); }
+  writeBytes(key: string, bytes: Uint8Array, limit = false) { return this.writeMany([{ key, bytes }], [], limit); }
+  remove(keys: string[]) { return keys.length ? this.writeMany([], keys) : Promise.resolve(); }
+
+  async garden() { return this.read<GardenRecord>('garden'); }
+  saveGarden(record: GardenRecord) { return this.write('garden', record); }
+  async commits() {
+    const out: Commit[] = [];
+    for (const key of (await this.keys('commit/')).sort()) { const commit = await this.read<Commit>(key); if (commit) out.push(commit); }
+    return out;
   }
-  async gardens() { return (await this.list<GardenRecord>('garden:')).map((record) => gardenRecordSchema.parse(record) as GardenRecord).sort((a, b) => b.updatedAt - a.updatedAt); }
-  async saveGarden(record: GardenRecord) { await this.write('garden:' + record.chainId, record); }
-  async commits(chainId: string) {
-    const commits = await this.list<Commit>('commit:' + chainId + ':');
-    return commits.sort((a, b) => a.block.header.height - b.block.header.height);
-  }
-  async snapshot(chainId: string) { return this.read<{ state: State }>('state:' + chainId); }
-  async pool(chainId: string) { return (await this.read<SignedTx[]>('pool:' + chainId)) || []; }
-  async hasObject(chainId: string, contentId: string) { return Boolean(await getRaw(`object:${chainId}:${contentId}`)); }
-  async objectKeys(chainId: string) {
-    return (await rawKeys('object:' + chainId + ':')).map((key) => key.slice(`object:${chainId}:`.length));
-  }
-  async object(chainId: string, contentId: string) {
-    const value = await this.read<{ bytes: string }>(`object:${chainId}:${contentId}`);
-    return value ? decode64(value.bytes, 16 * 1024 * 1024) : null;
-  }
-  async saveObject(chainId: string, contentId: string, bytes: Uint8Array) {
-    if (await this.hasObject(chainId, contentId)) return;
-    await this.write(`object:${chainId}:${contentId}`, { bytes: encode64(bytes) });
-  }
-  async removeObject(chainId: string, contentId: string) {
-    return this.mutate(async () => { await putRaw([], [`object:${chainId}:${contentId}`]); this.sizeCache = null; });
-  }
-  async legacyCount() { return (await rawKeys()).filter((key) => key.startsWith('room:')).length; }
-  async removeLegacy() {
-    return this.mutate(async () => { await putRaw([], (await rawKeys()).filter((key) => LEGACY.test(key))); this.sizeCache = null; });
-  }
-  async usage() {
-    if (this.sizeCache === null) this.sizeCache = await rawSize();
-    return this.sizeCache;
-  }
-  async removeGarden(chainId: string) {
-    return this.mutate(async () => {
-      const keys = (await rawKeys()).filter((key) => key === 'garden:' + chainId || key === 'state:' + chainId || key === 'pool:' + chainId || key.startsWith('commit:' + chainId + ':') || key.startsWith('object:' + chainId + ':'));
-      await putRaw([], keys); this.sizeCache = null;
-    });
-  }
-  async renameProfile(name: string) {
-    if (!validName(name.trim())) throw new Error('Choose a display name of up to 32 characters, without slashes.');
-    return this.mutate(async () => {
-      const meta = validateMeta(await getRaw('@profile'));
-      const profile = { ...this.profile, name: name.trim() };
-      await putRaw([{ key: '@profile', value: { ...meta, profile } }]);
-      this.profile = profile; this.sizeCache = null;
-    });
-  }
-  async exportBackup() {
+  async snapshot() { return this.read<{ state: State }>('state'); }
+  async pool() { return (await this.read<SignedTx[]>('pool')) || []; }
+
+  /**
+   * End this Garden on this device: delete every record and then the keys.
+   * Deleting the keys last means a record that survived a crash between the
+   * two steps can never be opened again.
+   */
+  async destroy() {
     await this.writes;
-    return new Blob([JSON.stringify({ format: 'budlum-garden-backup', version: 1, createdAt: Date.now(), records: await rawEntries() })], { type: 'application/json' });
+    await run(RECORDS, 'readwrite', (store) => { store.delete(range(this.chainId + '/')); });
+    await run(KEYS, 'readwrite', (store) => { store.delete('binding'); });
+    this.used = 0;
   }
-  static async restore(file: File, password: string) {
-    if (await savedProfile()) throw new Error('Restore a backup in a browser without an existing Garden profile.');
-    if (file.size > MAX_LOCAL_BYTES * 1.5) throw new Error('This backup is too large.');
-    let backup: { records: Stored[] };
-    try {
-      backup = z.object({ format: z.literal('budlum-garden-backup'), version: z.literal(1), createdAt: z.number().int().nonnegative(), records: z.array(z.object({ key: z.string().max(180), value: z.unknown() }).strict()).max(200000) }).strict().parse(JSON.parse(await file.text()));
-    } catch { throw new Error('Choose a valid Garden backup file.'); }
-    if (JSON.stringify(backup.records).length > MAX_LOCAL_BYTES + 100000) throw new Error('This backup is too large.');
-    const profileRecord = backup.records.find((record) => record.key === '@profile');
-    if (!profileRecord) throw new Error('The backup profile is missing.');
-    let values;
-    try { values = await unlockMeta(profileRecord.value, password); }
-    catch { throw new Error('The backup could not be unlocked. Check its passphrase.'); }
-    const decoded = new Map<string, unknown>();
-    for (const record of backup.records) {
-      if (decoded.has(record.key) || !RECORD_KEY.test(record.key)) throw new Error('The backup contains an invalid record.');
-      decoded.set(record.key, record.key === '@profile' ? values.meta : await unseal(record.value as CipherBox, values.storageKey, 'garden-web:record:' + record.key));
-    }
-    try { await validateBackupContents(decoded, values.meta.profile); }
-    catch { throw new Error('The backup contains content that could not be verified. No data was restored.'); }
-    await putRaw(backup.records, [], true);
-    return new GardenVault(values.meta.profile, values.storageKey, values.privateKey);
+}
+
+/**
+ * Remove every Garden record this device holds whose keys are gone: what a
+ * Garden that ended while the device was closed, or a crash, left behind.
+ */
+export async function sweepOrphans() {
+  const binding = await readKey<Binding>('binding');
+  const keys = await run<IDBValidKey[]>(RECORDS, 'readonly', (store) => store.getAllKeys());
+  const stray = (keys as string[]).filter((key) => !binding || !key.startsWith(binding.chainId + '/'));
+  if (stray.length) await run(RECORDS, 'readwrite', (store) => { for (const key of stray) store.delete(key); });
+  return stray.length;
+}
+/** Every byte any Garden keeps in this browser, for the tests and the cleanup check. */
+export async function storedRecordCount() {
+  const keys = await run<IDBValidKey[]>(RECORDS, 'readonly', (store) => store.getAllKeys());
+  const binding = await readKey<Binding>('binding');
+  return { records: keys.length, bound: Boolean(binding) };
+}
+
+/** Pack held symbols: per segment its index, its committed leaves, and the symbols. */
+export function packShares(segments: { index: number; leaves: Uint8Array[]; symbols: Map<number, Uint8Array> }[]) {
+  const parts: Uint8Array[] = [u32(segments.length)];
+  for (const segment of segments) {
+    parts.push(u32(segment.index), Uint8Array.of(segment.leaves.length), ...segment.leaves, Uint8Array.of(segment.symbols.size));
+    for (const [esi, data] of [...segment.symbols].sort((a, b) => a[0] - b[0])) parts.push(Uint8Array.of(esi), data);
   }
+  return concat(...parts);
+}
+export function unpackShares(bytes: Uint8Array, symbolSize: number) {
+  const reader = new Reader(bytes);
+  const total = reader.u32();
+  if (total > 1 << 16) throw new Error('too many segments');
+  const segments: { index: number; leaves: Uint8Array[]; symbols: Map<number, Uint8Array> }[] = [];
+  for (let i = 0; i < total; i++) {
+    const index = reader.u32();
+    const leafCount = reader.u8();
+    const leaves = Array.from({ length: leafCount }, () => reader.take(32).slice());
+    const symbolCount = reader.u8();
+    const symbols = new Map<number, Uint8Array>();
+    for (let j = 0; j < symbolCount; j++) { const esi = reader.u8(); symbols.set(esi, reader.take(symbolSize).slice()); }
+    segments.push({ index, leaves, symbols });
+  }
+  reader.end();
+  return segments;
 }

@@ -24,13 +24,16 @@ export const TAG = {
   chainId: 'garden-chain-id', domain: 'garden-domain', genesis: 'garden-genesis', tx: 'garden-tx', block: 'garden-block',
   vote: 'garden-vote', invite: 'garden-invite', join: 'garden-join', presence: 'garden-presence', placement: 'garden-placement',
   state: 'garden-state', content: 'garden-content-root', object: 'garden-object', txRoot: 'garden-tx-root', authority: 'garden-authority',
-  address: 'garden-address', hello: 'garden-hello', signal: 'garden-signal',
+  address: 'garden-address', hello: 'garden-hello', signal: 'garden-signal', ticket: 'garden-ticket', pairing: 'garden-pairing',
 } as const;
+
+/** The Garden protocol version. A join must name it, and an invite record carries it. */
+export const GARDEN_PROTOCOL = 3;
+/** The most validators a Garden can hold. */
+export const MAX_GARDEN_VALIDATORS = 64;
 
 export const MAX_NAME_BYTES = 32;
 export const MAX_TITLE_BYTES = 64;
-export const MAX_MIME_BYTES = 64;
-export const MAX_CAPTION_BYTES = 128;
 export const MIN_PUBLICATION_CHARGE = 4096;
 const MAX_PUBLISHED_SHARE = 64 * 1024 * 1024 * 1024;
 const MAX_BLOCK_TIMESTAMP_STEP_MS = 365 * 24 * 60 * 60 * 1000;
@@ -42,7 +45,6 @@ const MAX_ORPHAN_NONCES_PER_SEAT = 4;
 const GARDEN_CHAIN_PREFIX = '4741';
 /** Chain ids of the primary Budlum networks, where Garden transactions are closed. */
 const PRIMARY_CHAINS: Record<string, string> = { mainnet: (45260).toString(16).padStart(16, '0'), testnet: (45261).toString(16).padStart(16, '0'), devnet: (45262).toString(16).padStart(16, '0') };
-export const TEXT_MIME = 'application/vnd.budlum.garden-text+json';
 
 const encoder = new TextEncoder();
 export const utf8Length = (value: string) => encoder.encode(value).length;
@@ -67,10 +69,13 @@ export const limitsSchema = z.object({
   maxPublishedBytesPerValidator: count, admission: z.enum(['direct', 'host_approval']),
 }).strict();
 export type Limits = z.infer<typeof limitsSchema>;
-export const placementSchema = z.array(z.object({ upTo: count, holders: count }).strict()).min(1).max(16);
-export type PlacementRow = z.infer<typeof placementSchema>[number];
+/** The Garden's own placement table (B.U.D. profile G0): every active
+ * validator holds a share of every object, the symbol space of a segment is
+ * `2 (k + 2) + spaceExtra`, and one loss is tolerated from two holders on. */
+export const placementSchema = z.object({ profile: z.literal('G0'), symbolSize: z.literal(1024), kMax: z.literal(32), spaceExtra: count, minTolerated: z.literal(1) }).strict();
+export type Placement = z.infer<typeof placementSchema>;
 export const genesisSchema = z.object({
-  v: z.literal(2), chainId: chainIdSchema, title: z.string().max(256), host: keySchema, hostName: z.string().max(128),
+  v: z.literal(3), protocol: z.literal(GARDEN_PROTOCOL), chainId: chainIdSchema, title: z.string().max(256), host: keySchema, hostName: z.string().max(128),
   createdAt: timestamp, nonce: z.string().regex(/^[a-f0-9]{16}$/), limits: limitsSchema, placement: placementSchema, inviteKey: keySchema,
 }).strict();
 export type Genesis = z.infer<typeof genesisSchema>;
@@ -80,12 +85,17 @@ export type Validator = { key: Key; name: string; status: ValidatorStatus; joine
 export type ContentKind = 'message' | 'post' | 'image';
 export type DomainStatus = 'Active' | 'Frozen' | 'Retired';
 
+/** The part of an invite record the chain checks: who handed it out, until
+ * when and for how many people, signed by that validator. The invite secret
+ * is not in it: the chain sees only the public invite key of the genesis. */
+export const ticketSchema = z.object({ owner: keySchema, expiresAt: timestamp, uses: z.number().int().min(1).max(MAX_GARDEN_VALIDATORS), salt: z.string().regex(/^[a-f0-9]{16}$/), proof: signatureSchema }).strict();
+export type Ticket = z.infer<typeof ticketSchema>;
 export const txKindSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('join'), name: z.string().max(128), inviteSignature: signatureSchema }).strict(),
+  z.object({ type: z.literal('join'), name: z.string().max(128), protocol: z.number().int().nonnegative(), inviteSignature: signatureSchema, ticket: ticketSchema }).strict(),
   z.object({ type: z.literal('leave') }).strict(),
   z.object({ type: z.literal('resume') }).strict(),
   z.object({ type: z.literal('suspend'), target: keySchema }).strict(),
-  z.object({ type: z.literal('publish'), kind: z.enum(['message', 'post', 'image']), contentId: hashSchema, size: count, mime: z.string().max(256), caption: z.string().max(512) }).strict(),
+  z.object({ type: z.literal('publish'), kind: z.enum(['message', 'post', 'image']), contentId: hashSchema, size: count }).strict(),
   z.object({ type: z.literal('admit'), target: keySchema, accept: z.boolean() }).strict(),
 ]);
 export type TxKind = z.infer<typeof txKindSchema>;
@@ -108,23 +118,25 @@ export type Commit = z.infer<typeof commitSchema>;
 export const presenceSchema = z.object({ chainId: chainIdSchema, validator: keySchema, window: count, signature: signatureSchema }).strict();
 export type Presence = z.infer<typeof presenceSchema>;
 
-export type GardenObject = { contentId: string; kind: ContentKind; author: Key; size: number; mime: string; caption: string; txId: string; height: number; leaf: string };
+export type GardenObject = { contentId: string; kind: ContentKind; author: Key; size: number; txId: string; height: number; leaf: string };
 export type State = {
   genesis: Genesis; genesisHash: string; status: DomainStatus; height: number; lastHash: string; lastTimestamp: number;
   validators: Record<Key, Validator>; nonces: Record<Key, number>; orphans: Key[];
   objects: Record<string, GardenObject>; published: Record<Key, number>;
+  /** How many keys each invite ticket admitted. */
+  tickets: Record<string, number>;
 };
 
 export function defaultLimits(admission: Admission = 'direct'): Limits {
   return {
-    maxValidators: 32, maxObjectBytes: 4 * 1024 * 1024, maxBlockTxs: 64, maxSenderTxsPerBlock: 8,
+    maxValidators: 32, maxObjectBytes: 5 * 1024 * 1024, maxBlockTxs: 64, maxSenderTxsPerBlock: 8,
     roundMs: 2000, presenceIntervalMs: 2000, hostTimeoutMs: 8000, suspendAfterMs: 20000,
     maxPublishedBytesPerValidator: 256 * 1024 * 1024, admission,
   };
 }
 export function validateLimits(limits: Limits) {
   const fail = (message: string) => { throw new Error(message); };
-  if (limits.maxValidators < 1 || limits.maxValidators > 256) fail('max_validators must be in 1..=256');
+  if (limits.maxValidators < 1 || limits.maxValidators > MAX_GARDEN_VALIDATORS) fail(`max_validators must be in 1..=${MAX_GARDEN_VALIDATORS}`);
   if (limits.maxObjectBytes < 1 || limits.maxObjectBytes > 16 * 1024 * 1024) fail('max_object_bytes must be in 1..=16 MiB');
   if (limits.maxBlockTxs < 1 || limits.maxBlockTxs > 1024) fail('max_block_txs must be in 1..=1024');
   if (limits.maxSenderTxsPerBlock < 1 || limits.maxSenderTxsPerBlock > limits.maxBlockTxs) fail('max_sender_txs_per_block must be in 1..=max_block_txs');
@@ -135,29 +147,12 @@ export function validateLimits(limits: Limits) {
   if (limits.suspendAfterMs <= limits.presenceIntervalMs) fail('suspend_after_ms must exceed presence_interval_ms');
   if (limits.maxPublishedBytesPerValidator < limits.maxObjectBytes || limits.maxPublishedBytesPerValidator > MAX_PUBLISHED_SHARE) fail('max_published_bytes_per_validator must be in max_object_bytes..=64 GiB');
 }
-/** One holder for one validator, two for two, three from then on. */
-export function smallNetworkPlacement(maxValidators: number): PlacementRow[] {
-  return [{ upTo: 1, holders: 1 }, { upTo: 2, holders: 2 }, { upTo: Math.max(3, maxValidators), holders: 3 }];
+/** The placement table a Garden of `maxValidators` carries in its genesis. */
+export function gardenPlacement(maxValidators: number): Placement {
+  return { profile: 'G0', symbolSize: 1024, kMax: 32, spaceExtra: maxValidators, minTolerated: 1 };
 }
-function validatePlacement(rows: PlacementRow[]) {
-  let previous = 0;
-  for (const row of rows) {
-    if (row.upTo <= previous) throw new Error('placement rows must be strictly increasing');
-    if (row.holders === 0 || row.holders > row.upTo) throw new Error('placement holders must be in 1..=validators_up_to');
-    previous = row.upTo;
-  }
-}
-export function holdersFor(rows: PlacementRow[], active: number) {
-  const row = rows.find((item) => active <= item.upTo) || rows[rows.length - 1];
-  return Math.min(row ? row.holders : 1, active);
-}
-/** The validators that hold `contentId`, chosen by rendezvous hashing. Every
- * validator derives the same holders; survivors keep their place when the
- * network shrinks. */
-export async function holders(rows: PlacementRow[], contentId: string, active: Key[]) {
-  const scored = await Promise.all(active.map(async (key) => [await digest(TAG.placement, { contentId, key }), key] as const));
-  scored.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : 1);
-  return scored.slice(0, holdersFor(rows, active.length)).map(([, key]) => key);
+function validatePlacement(placement: Placement, limits: Limits) {
+  if (placement.spaceExtra !== limits.maxValidators) throw new Error('placement space must cover every validator seat');
 }
 
 export function isPrimaryBudlumChain(chainId: string) { return Object.values(PRIMARY_CHAINS).includes(chainId); }
@@ -184,6 +179,25 @@ export async function signJoin(token: string, chainId: string, joiner: Key) {
 export function verifyJoin(genesis: Genesis, joiner: Key, signature: string) {
   return verify(joinMessage(genesis.chainId, joiner), signature, genesis.inviteKey, TAG.join);
 }
+/** What a ticket's proof signs. */
+export const ticketBody = (genesis: Genesis, genesisHashValue: string, ticket: Omit<Ticket, 'proof'>) => ({
+  chainId: genesis.chainId, genesis: genesisHashValue, host: genesis.host, owner: ticket.owner, expiresAt: ticket.expiresAt, uses: ticket.uses, salt: ticket.salt,
+});
+export async function signTicket(genesis: Genesis, genesisHashValue: string, ticket: Omit<Ticket, 'proof'>, key: CryptoKey): Promise<Ticket> {
+  return { ...ticket, proof: await sign(ticketBody(genesis, genesisHashValue, ticket), key, TAG.ticket) };
+}
+export const ticketId = (ticket: Ticket) => digest(TAG.ticket, ticket);
+/** Why a ticket cannot admit anyone at `time`, or null when it can. */
+export async function ticketProblem(state: State, ticket: Ticket, time: number): Promise<string | null> {
+  if (!ticketSchema.safeParse(ticket).success) return 'this invitation is malformed';
+  const owner = state.validators[ticket.owner];
+  if (!owner || owner.status === 'Waiting') return 'this invitation was not handed out by a validator of this Garden';
+  if (!await verify(ticketBody(state.genesis, state.genesisHash, ticket), ticket.proof, ticket.owner, TAG.ticket)) return 'this invitation is forged';
+  if (ticket.uses > state.genesis.limits.maxValidators) return 'this invitation admits more people than the Garden holds';
+  if (time > ticket.expiresAt) return 'this invitation has expired';
+  if ((state.tickets[await ticketId(ticket)] ?? 0) >= ticket.uses) return 'this invitation has been used up';
+  return null;
+}
 /** The signalling address of a validator. It is derived from the chain id
  * and the key, so every member can reach every validator without a list. */
 export async function addressOf(chainId: string, key: Key) {
@@ -198,14 +212,14 @@ export async function verifyGenesis(genesis: Genesis) {
   if (!isSafeLabel(genesis.title, MAX_TITLE_BYTES)) throw new Error('garden title must be 1..=64 bytes without control characters');
   if (!isSafeLabel(genesis.hostName, MAX_NAME_BYTES)) throw new Error('garden host name must be 1..=32 bytes without control characters');
   validateLimits(genesis.limits);
-  validatePlacement(genesis.placement);
+  validatePlacement(genesis.placement, genesis.limits);
   if (decode64(genesis.host, 32).length !== 32 || decode64(genesis.inviteKey, 32).length !== 32) throw new Error('garden genesis keys are invalid');
 }
 export const genesisHash = (genesis: Genesis) => digest(TAG.genesis, genesis);
 export async function makeGenesis(input: { title: string; host: Key; hostName: string; createdAt: number; nonce: string; token: string; limits: Limits }) {
   const genesis: Genesis = {
-    v: 2, chainId: await deriveChainId(input.host, input.nonce), title: input.title.trim(), host: input.host, hostName: input.hostName,
-    createdAt: input.createdAt, nonce: input.nonce, limits: input.limits, placement: smallNetworkPlacement(input.limits.maxValidators),
+    v: 3, protocol: GARDEN_PROTOCOL, chainId: await deriveChainId(input.host, input.nonce), title: input.title.trim(), host: input.host, hostName: input.hostName,
+    createdAt: input.createdAt, nonce: input.nonce, limits: input.limits, placement: gardenPlacement(input.limits.maxValidators),
     inviteKey: (await inviteKeyPair(input.token)).publicKey,
   };
   await verifyGenesis(genesis);
@@ -252,7 +266,7 @@ export function cloneState(state: State): State {
   return {
     ...state,
     validators: Object.fromEntries(Object.entries(state.validators).map(([key, value]) => [key, { ...value }])),
-    nonces: { ...state.nonces }, orphans: [...state.orphans], objects: { ...state.objects }, published: { ...state.published },
+    nonces: { ...state.nonces }, orphans: [...state.orphans], objects: { ...state.objects }, published: { ...state.published }, tickets: { ...state.tickets },
   };
 }
 export async function genesisState(genesis: Genesis): Promise<State> {
@@ -261,7 +275,7 @@ export async function genesisState(genesis: Genesis): Promise<State> {
   return {
     genesis, genesisHash: hash, status: 'Active', height: 0, lastHash: hash, lastTimestamp: genesis.createdAt,
     validators: { [genesis.host]: { key: genesis.host, name: genesis.hostName, status: 'Active', joinedHeight: 0 } },
-    nonces: {}, orphans: [], objects: {}, published: {},
+    nonces: {}, orphans: [], objects: {}, published: {}, tickets: {},
   };
 }
 
@@ -344,7 +358,8 @@ export async function contentRoot(state: State) {
 async function stateRootOver(state: State, content: string) {
   const validators = Object.values(state.validators).sort((a, b) => compare(a.key, b.key)).map((v) => [v.key, v.name, v.status, v.joinedHeight]);
   const nonces = Object.keys(state.nonces).sort(compare).map((key) => [key, state.nonces[key]]);
-  return digest(TAG.state, { genesis: state.genesisHash, status: state.status, validators, nonces, orphans: state.orphans, content });
+  const tickets = Object.keys(state.tickets).sort(compare).map((key) => [key, state.tickets[key]]);
+  return digest(TAG.state, { genesis: state.genesisHash, status: state.status, validators, nonces, orphans: state.orphans, tickets, content });
 }
 
 /** Field checks before any signature runs. Pool admission and block execution both use it. */
@@ -357,19 +372,18 @@ export function checkTxShape(state: State, signed: SignedTx) {
   if (kind.type === 'publish') {
     const max = state.genesis.limits.maxObjectBytes;
     if (kind.size === 0 || kind.size > max) throw new Error(`object size ${kind.size} is outside 1..=${max} bytes`);
-    if (utf8Length(kind.mime) > MAX_MIME_BYTES || hasControl(kind.mime)) throw new Error('object MIME type is invalid');
-    if (utf8Length(kind.caption) > MAX_CAPTION_BYTES || hasControl(kind.caption)) throw new Error('object caption is invalid');
   }
 }
-export async function checkTx(state: State, signed: SignedTx) {
+export async function checkTx(state: State, signed: SignedTx, time: number) {
   if (state.status === 'Retired') throw new Error('garden is retired; it has no next block');
-  await applyTx(cloneState(state), signed, state.height + 1, null);
+  await applyTx(cloneState(state), signed, state.height + 1, null, time);
 }
 
 /** Apply one transaction. Every refusal happens before anything changes, so
  * a refused transaction leaves `state` as it was. `leader` is the proposer
- * of the block the transaction stands in, null outside a block. */
-export async function applyTx(state: State, signed: SignedTx, height: number, leaderKey: Key | null) {
+ * of the block the transaction stands in, null outside a block; `time` is
+ * the block's timestamp, or the local clock outside a block. */
+export async function applyTx(state: State, signed: SignedTx, height: number, leaderKey: Key | null, time: number) {
   checkTxShape(state, signed);
   await verifyTx(signed, state.genesis.chainId);
   const sender = signed.tx.sender;
@@ -382,9 +396,12 @@ export async function applyTx(state: State, signed: SignedTx, height: number, le
   switch (kind.type) {
     case 'join': {
       if (state.status !== 'Active') throw new Error('garden is not running; nobody can join now');
+      if (kind.protocol !== state.genesis.protocol) throw new Error(`this device speaks Garden protocol ${kind.protocol}, this Garden speaks ${state.genesis.protocol}`);
       if (senderStatus === 'Waiting') throw new Error('this key already asked to join; the host has not answered');
       if (senderStatus) throw new Error('this key already joined; use resume to return');
       if (!await verifyJoin(state.genesis, sender, kind.inviteSignature)) throw new Error('join request is not signed by the invite');
+      const problem = await ticketProblem(state, kind.ticket, time);
+      if (problem) throw new Error(problem);
       let status: ValidatorStatus;
       if (limits.admission === 'direct') { canTakeSeat(state); takeSeat(state); status = 'Active'; }
       else {
@@ -392,6 +409,8 @@ export async function applyTx(state: State, signed: SignedTx, height: number, le
         status = 'Waiting';
       }
       state.validators[sender] = { key: sender, name: kind.name, status, joinedHeight: height };
+      const ticket = await ticketId(kind.ticket);
+      state.tickets[ticket] = (state.tickets[ticket] ?? 0) + 1;
       break;
     }
     case 'admit': {
@@ -441,7 +460,7 @@ export async function applyTx(state: State, signed: SignedTx, height: number, le
       const after = used + Math.max(kind.size, MIN_PUBLICATION_CHARGE);
       if (after > limits.maxPublishedBytesPerValidator) throw new Error(`this validator used ${used} of its share of ${limits.maxPublishedBytesPerValidator} bytes; the publication does not fit`);
       const id = await txId(signed.tx);
-      const object = { contentId: kind.contentId, kind: kind.kind, author: sender, size: kind.size, mime: kind.mime, caption: kind.caption, txId: id, height };
+      const object = { contentId: kind.contentId, kind: kind.kind, author: sender, size: kind.size, txId: id, height };
       state.published[sender] = after;
       state.objects[key] = { ...object, leaf: await objectLeaf(object) };
       break;
@@ -453,7 +472,7 @@ export async function applyTx(state: State, signed: SignedTx, height: number, le
 
 /** Choose the next block's transactions from `pool`, in pool order. Returns
  * the chosen ones, the ids that can never be valid again, and the state after. */
-async function selectTxs(state: State, pool: SignedTx[], room: number) {
+async function selectTxs(state: State, pool: SignedTx[], room: number, time: number) {
   const limits = state.genesis.limits;
   const height = state.height + 1;
   const scratch = cloneState(state);
@@ -467,7 +486,7 @@ async function selectTxs(state: State, pool: SignedTx[], room: number) {
     const expected = nextNonce(scratch, signed.tx.sender);
     if (signed.tx.nonce > expected) continue;
     try {
-      await applyTx(scratch, signed, height, null);
+      await applyTx(scratch, signed, height, null, time);
       perSender.set(signed.tx.sender, used + 1);
       chosen.push(signed);
     } catch {
@@ -480,25 +499,25 @@ async function selectTxs(state: State, pool: SignedTx[], room: number) {
 /** The transactions the leader `me` puts in the next block: what the pool
  * offers, and a report for each validator in `absent`. Reports are counted
  * first so a full pool never pushes one out, and written last. */
-export async function assemble(state: State, pool: SignedTx[], me: Key, absent: Key[], signReport: (tx: Tx) => Promise<SignedTx | null>) {
+export async function assemble(state: State, pool: SignedTx[], me: Key, absent: Key[], signReport: (tx: Tx) => Promise<SignedTx | null>, time: number) {
   const hostKey = host(state);
   const wanted = [...new Set(absent)].filter((key) => key !== hostKey && key !== me && isActive(state, key)).sort(compare);
   const blockRoom = state.genesis.limits.maxBlockTxs;
   const reserved = Math.min(wanted.length, blockRoom - 1);
-  const { chosen, dead, next } = await selectTxs(state, pool, blockRoom - reserved);
+  const { chosen, dead, next } = await selectTxs(state, pool, blockRoom - reserved, time);
   if (!chosen.length || next.status !== 'Active' || !isActive(next, me)) return { txs: chosen, dead };
   const height = state.height + 1;
   for (const target of wanted.slice(0, reserved)) {
     if (!isActive(next, target)) continue;
     const report = await signReport({ chainId: state.genesis.chainId, sender: me, nonce: nextNonce(next, me), kind: { type: 'suspend', target } });
     if (!report) continue;
-    try { await applyTx(next, report, height, me); chosen.push(report); } catch { /* A report the block cannot carry is left out. */ }
+    try { await applyTx(next, report, height, me, time); chosen.push(report); } catch { /* A report the block cannot carry is left out. */ }
   }
   return { txs: chosen, dead };
 }
 
 /** Run the block-level rules and every transaction on a copy. */
-async function execute(state: State, txs: SignedTx[], leaderKey: Key) {
+async function execute(state: State, txs: SignedTx[], leaderKey: Key, time: number) {
   const limits = state.genesis.limits;
   if (state.status === 'Retired') throw new Error('garden is retired; it has no next block');
   if (state.status === 'Frozen') {
@@ -520,19 +539,22 @@ async function execute(state: State, txs: SignedTx[], leaderKey: Key) {
       perSender.set(signed.tx.sender, used);
       if (used > limits.maxSenderTxsPerBlock) throw new Error(`one sender has more than ${limits.maxSenderTxsPerBlock} transactions in a block`);
     }
-    await applyTx(next, signed, height, leaderKey);
+    await applyTx(next, signed, height, leaderKey, time);
   }
   if (!(await electorate(state, txs)).length) throw new Error('block leaves nobody to finalize it');
   return next;
 }
 
 /** Execute `txs` on a copy and build the header that commits to the result. */
+/** The timestamp a block proposed at `time` carries: after the last block, and never far past it. */
+export const blockTime = (state: State, time: number) => Math.min(Math.max(time, state.lastTimestamp + 1), state.lastTimestamp + MAX_BLOCK_TIMESTAMP_STEP_MS);
 export async function buildHeader(state: State, txs: SignedTx[], proposer: Key, round: number, time: number) {
-  const next = await execute(state, txs, proposer);
+  const timestamp = blockTime(state, time);
+  const next = await execute(state, txs, proposer, timestamp);
   const content = await contentRoot(next);
   const header: Header = {
     chainId: state.genesis.chainId, height: state.height + 1, round, parent: state.lastHash, proposer,
-    timestamp: Math.min(Math.max(time, state.lastTimestamp + 1), state.lastTimestamp + MAX_BLOCK_TIMESTAMP_STEP_MS),
+    timestamp,
     txRoot: await txRoot(txs), stateRoot: await stateRootOver(next, content), contentRoot: content,
     authoritySet: await authoritySetHash(state.genesis.chainId, await electorate(state, txs)),
     nextAuthoritySet: await authoritySetHash(state.genesis.chainId, active(next)), statusAfter: next.status,
@@ -611,10 +633,13 @@ export class Ledger {
     }
     return ledger;
   }
+  /** Blocks this device executed and checked itself, from votes to state root. */
+  executed = 0;
   async append(commit: Commit) {
     const next = await applyCommit(this.state, commit);
     await this.record(commit);
     this.state = next;
+    this.executed += 1;
   }
   /** Append a commit this device verified before and stored encrypted. Its
    * execution is repeated so the state is rebuilt, not trusted. */

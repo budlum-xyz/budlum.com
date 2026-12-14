@@ -1,4 +1,6 @@
-import { MAX_IMAGE_BYTES, type ImageMime } from './types.ts';
+import { MAX_IMAGE_BYTES } from './content.ts';
+
+export type ImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
 import { toBuffer } from './crypto.ts';
 
 export function imageType(bytes: Uint8Array): ImageMime | null {
