@@ -31,7 +31,7 @@ async function gardenGenesis(overrides = {}) {
 }
 async function ticket(ledger, owner, options = {}) {
   const state = ledger.state;
-  return signTicket(state.genesis, state.genesisHash, { owner: owner.key, expiresAt: options.expiresAt ?? START + 86_400_000, uses: options.uses ?? 4, salt: options.salt ?? toHex(randomBytes(8)) }, owner.privateKey);
+  return signTicket(state.genesis, state.genesisHash, { owner: owner.key, expiresAt: options.expiresAt ?? START + 86_400_000, uses: options.uses ?? 2, salt: options.salt ?? toHex(randomBytes(8)) }, owner.privateKey);
 }
 async function tx(ledger, person, kind) {
   const state = ledger.state;
@@ -95,7 +95,7 @@ test('garden_invite_rejected: forged, expired and used-up invitations, another p
   // Used up: the same one-person invitation a second time.
   await assert.rejects(finalize(ledger, [await joinTx(ledger, bo, once)]), /used up/);
   // Forged: the proof does not belong to the ticket.
-  const forged = { ...(await ticket(ledger, host)), uses: 2 };
+  const forged = { ...(await ticket(ledger, host)), uses: 1 };
   await assert.rejects(finalize(ledger, [await joinTx(ledger, bo, forged)]), /forged/);
   // Handed out by somebody who is not a validator.
   await assert.rejects(finalize(ledger, [await joinTx(ledger, bo, await ticket(ledger, dee))]), /not handed out by a validator/);
@@ -139,7 +139,7 @@ test('garden_bud_erasure: any k of a segment\'s symbols rebuild it', () => {
 
 test('garden_bud_placement: every object survives the sudden loss of the tolerated validators for every Garden size', async () => {
   const key = await gardenContentKey(randomBytes(32), randomBytes(32));
-  const plain = randomBytes(70_000);
+  const plain = Uint8Array.from({ length: 70_000 }, (_, i) => (i * 2654435761) >>> 24);
   const object = await sealObject(plain, key);
   for (let n = 1; n <= 10; n++) {
     const encoded = await encodeObject(object, 10);

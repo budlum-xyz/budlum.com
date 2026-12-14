@@ -193,7 +193,7 @@ export function RoomWorkspace({ node, onBack, onLeave, onInvite, name, onName, o
           <dt>Height</dt><dd>{snapshot.height}</dd>
           <dt>Chain id</dt><dd><code>{snapshot.chainId}</code></dd>
           <dt>Validators</dt><dd>{snapshot.validators.filter((validator) => validator.status === 'Active').length} active · {snapshot.connectedPeers} connected to this device</dd>
-          <dt>Admission</dt><dd>{snapshot.admission === 'host_approval' ? 'The host approves new members' : snapshot.admission === 'direct' ? 'The invitation is enough' : '—'}</dd>
+          <dt>Admission</dt><dd>{snapshot.admission === 'host_approval' ? 'The host approves new members' : snapshot.admission === 'direct' ? 'The invitation is enough' : 'Unknown'}</dd>
           <dt>Rendezvous</dt><dd>{snapshot.rendezvous === 'online' ? 'Reachable for first contact' : snapshot.rendezvous === 'taken' ? 'In use by another device' : 'Unavailable; members relay connections'}</dd>
           <dt>Content</dt><dd>{snapshot.storage.objects} objects · {snapshot.counters.heldSymbols} symbols held here</dd>
         </dl></div>

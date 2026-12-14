@@ -15,8 +15,8 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-const TURKISH_CHARS = /[şğıçöüŞĞİÇÖÜ]/;
-const PROPER_NOUNS = ['Gröbner', 'Schrödinger', 'Poincaré', 'Ångström', 'Erdős'];
+const TURKISH_CHARS = /[\u015f\u011f\u0131\u00e7\u00f6\u00fc\u015e\u011e\u0130\u00c7\u00d6\u00dc]/;
+const PROPER_NOUNS = ['Gr\u00f6bner', 'Schr\u00f6dinger', 'Poincar\u00e9', '\u00c5ngstr\u00f6m', 'Erd\u0151s'];
 /** Turkish words that do not collide with English, from the Budlum tree_is_english gate. */
 const TURKISH_WORDS = [
   'acikca', 'acikken', 'acikla', 'adresleme', 'agac', 'alinir', 'altinda', 'anahtar', 'anlasma', 'arasinda', 'artik', 'asagidaki', 'ayirma',
@@ -34,7 +34,7 @@ const TURKISH_WORDS = [
 ];
 /** English words that begin with a word of the list above. */
 const ENGLISH_COLLISIONS = ['satire', 'satires', 'satirical', 'satirically', 'satirist', 'satirists', 'satirize', 'satirized', 'icing', 'hanging', 'hangings'];
-const DASHES = /[‐-―−⸺⸻﹘﹣－]/;
+const DASHES = /[\u2010-\u2015\u2212\u2e3a\u2e3b\ufe58\ufe63\uff0d]/;
 const BINARY = /\.(png|jpe?g|webp|gif|ico|woff2?|ttf|otf|pdf|zip|gz|apk)$/i;
 const ACCEPTANCE = [
   'garden_invite_same_record', 'garden_invite_any_validator', 'garden_invite_rejected', 'garden_invite_size', 'garden_invite_host_moves',
@@ -94,7 +94,8 @@ const gates = {
     const allowed = /^https?:\/\/(budlum\.com|rpc\.example|www\.w3\.org)\b|^peerjs:\/\/0\.peerjs\.com\//;
     for (const file of files.filter((name) => name.startsWith('src/garden/') || name === 'public/garden/sw.js')) {
       lines(file).forEach((line, index) => {
-        for (const match of line.matchAll(/(?:https?|wss?|peerjs):\/\/[^\s'"`)<>]+/g)) if (!allowed.test(match[0])) found.push(`${file}:${index + 1}: names ${match[0]}`);
+        // Placeholders in comments and templates, such as `peerjs://host[:port]/path`, name no host.
+        for (const match of line.matchAll(/(?:https?|wss?|peerjs):\/\/[^\s'"`)<>]+/g)) if (!allowed.test(match[0]) && !/[[$]/.test(match[0])) found.push(`${file}:${index + 1}: names ${match[0]}`);
       });
     }
     return found;
