@@ -10,12 +10,14 @@ const bodyMarker = '<div id="root"></div>';
 const headMarker = '<!--site-metadata-->';
 if (!template.includes(bodyMarker) || !template.includes(headMarker) || !/<meta charset="UTF-8" \/>/i.test(template)) throw new Error('Missing HTML template markers.');
 /**
- * The content security policy of every page. Scripts come only from the site;
- * Garden may open WebRTC, its rendezvous socket and a Budlum RPC the user
- * names, and nothing may frame, post forms to or rebase the page.
+ * The content security policy of every page. Scripts come only from the site,
+ * and the one extra source, 'wasm-unsafe-eval', lets the site's own Garden
+ * core (WebAssembly from the site) compile; JavaScript eval stays refused.
+ * Garden may open WebRTC, a rendezvous socket and a Budlum RPC the members
+ * name, and nothing may frame, post forms to or rebase the page.
  */
 const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "media-src 'self' blob:",
+  "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "media-src 'self' blob:",
   "font-src 'self' data:", "connect-src 'self' https: wss:", "worker-src 'self'", "manifest-src 'self'", "object-src 'none'",
   "base-uri 'self'", "form-action 'self'",
 ].join('; ');

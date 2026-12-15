@@ -35,6 +35,7 @@ const canaries = [
   ['no_pull_request_target', { '.github/workflows/a.yml': workflow(pinned).replace('on: push', 'on: pull_request_target') }],
   ['lockfile_integrity', { 'package-lock.json': JSON.stringify({ packages: { '': {}, 'node_modules/x': { resolved: 'https://evil.example/x.tgz', integrity: 'sha1-abc' } } }) }],
   ['content_policy', { 'scripts/prerender.mjs': 'const tags = [];\n' }],
+  ['content_policy', { 'scripts/prerender.mjs': "\"script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'\"\n<meta http-equiv=\"Content-Security-Policy\" />\n" }],
   // Assembled here, so this file itself carries no secret-looking line and no Turkish word.
   ['no_secrets', { 'notes.txt': ['-----BEGIN OPENSSH', 'PRIVATE KEY-----'].join(' ') + '\n' }],
   ['no_unicode_dashes', { 'notes.txt': 'a \u2014 b\n' }],
@@ -54,7 +55,7 @@ for (const [gate, files] of canaries) {
 }
 
 test('the workflow gates pass a workflow written by the rules', () => {
-  const root = repository({ '.github/workflows/a.yml': workflow(pinned), 'scripts/prerender.mjs': "\"script-src 'self'\"\n<meta http-equiv=\"Content-Security-Policy\" />\n" });
+  const root = repository({ '.github/workflows/a.yml': workflow(pinned), 'scripts/prerender.mjs': "\"script-src 'self' 'wasm-unsafe-eval'\"\n<meta http-equiv=\"Content-Security-Policy\" />\n" });
   for (const gate of ['actions_pinned', 'workflow_permissions', 'checkout_no_credentials', 'no_pull_request_target', 'lockfile_integrity', 'content_policy', 'no_secrets']) {
     const result = run(root, gate);
     assert.equal(result.status, 0, `${gate}:\n${result.stdout}`);

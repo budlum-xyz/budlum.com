@@ -17,7 +17,9 @@
  *                          the repository's token.
  *   lockfile_integrity     Every locked package comes from the npm registry
  *                          with an integrity hash.
- *   content_policy         Every built page is given a content security policy.
+ *   content_policy         Every built page is given a content security policy
+ *                          whose script-src is exactly 'self' and
+ *                          'wasm-unsafe-eval', never 'unsafe-eval'.
  *   no_secrets             No private key or token is committed.
  *   no_planning_files      No tracked file is named as a plan, a list of
  *                          things to do, notes, a specification, a design or
@@ -186,8 +188,10 @@ const gates = {
     const source = text.get('scripts/prerender.mjs') ?? '';
     const found = [];
     if (!/http-equiv="Content-Security-Policy"/.test(source)) found.push('scripts/prerender.mjs: pages are built without a content security policy');
-    if (!/"script-src 'self'"/.test(source)) found.push("scripts/prerender.mjs: script-src is not 'self' alone");
-    if (/unsafe-eval/.test(source)) found.push('scripts/prerender.mjs: the policy allows eval');
+    const script = /"script-src ([^"]*)"/.exec(source)?.[1];
+    if (script !== "'self' 'wasm-unsafe-eval'") found.push("scripts/prerender.mjs: script-src is not exactly 'self' 'wasm-unsafe-eval'");
+    if (/'unsafe-eval'/.test(source)) found.push("scripts/prerender.mjs: the policy allows eval ('unsafe-eval')");
+    if (/'unsafe-inline'/.test(script ?? '')) found.push("scripts/prerender.mjs: script-src allows inline scripts ('unsafe-inline')");
     return found;
   },
   new_dependencies() {

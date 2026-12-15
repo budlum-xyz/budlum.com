@@ -67,10 +67,10 @@ test('every built page carries a content security policy before any script or st
     const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/.exec(html);
     assert.ok(policy, `${page} has no content security policy`);
     const directives = new Map(policy[1].split(';').map((part) => part.trim().split(/\s+/)).map(([name, ...values]) => [name, values]));
-    assert.deepEqual(directives.get('script-src'), ["'self'"], `${page}: scripts come only from the site`);
+    assert.deepEqual(directives.get('script-src'), ["'self'", "'wasm-unsafe-eval'"], `${page}: scripts come only from the site, and only its WebAssembly compiles`);
     assert.deepEqual(directives.get('object-src'), ["'none'"]);
     assert.deepEqual(directives.get('base-uri'), ["'self'"]);
-    assert.ok(!policy[1].includes('unsafe-eval'), `${page}: no eval`);
+    assert.ok(!policy[1].split(/[\s;]+/).includes("'unsafe-eval'"), `${page}: no eval`);
     const at = policy.index;
     for (const tag of ['<script', '<link rel="stylesheet"', '<style']) {
       const found = html.indexOf(tag);
