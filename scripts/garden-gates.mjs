@@ -22,6 +22,9 @@
  *                          whose script-src is exactly 'self' and
  *                          'wasm-unsafe-eval', never 'unsafe-eval'.
  *   no_secrets             No private key or token is committed.
+ *   garden_core_pinned     The committed Garden core (public/garden/core) is
+ *                          exactly the build garden-core.lock.json pins; a
+ *                          site without its core fails.
  *   garden_release_signed  When release/keys.json lists release keys, the
  *                          package version has committed signatures by at
  *                          least two distinct listed keys.
@@ -38,7 +41,8 @@
  * `node scripts/garden-gates.mjs` runs them all; a gate name runs one.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 
 const TURKISH_CHARS = /[\u015f\u011f\u0131\u00e7\u00f6\u00fc\u015e\u011e\u0130\u00c7\u00d6\u00dc]/;
 const PROPER_NOUNS = ['Gr\u00f6bner', 'Schr\u00f6dinger', 'Poincar\u00e9', '\u00c5ngstr\u00f6m', 'Erd\u0151s'];
@@ -214,6 +218,22 @@ const gates = {
       if (before && before.version === entry.version && before.integrity === entry.integrity) continue;
       console.log(`     ${before ? 'changed' : 'added'} ${path} ${entry.version}`);
       if (entry.hasInstallScript && !INSTALL_SCRIPTS.has(path)) found.push(`${path}: brings an install script`);
+    }
+    return found;
+  },
+  garden_core_pinned() {
+    if (!existsSync('garden-core.lock.json')) return ['garden-core.lock.json: missing; the Garden core is not shipped (build it with scripts/build-garden-core.mjs)'];
+    let lock;
+    try { lock = JSON.parse(readFileSync('garden-core.lock.json', 'utf8')); } catch { return ['garden-core.lock.json: not JSON']; }
+    const found = [];
+    if (!/^[0-9a-f]{40}$/.test(lock.budlum_commit ?? '')) found.push('garden-core.lock.json: budlum_commit is not a full commit id');
+    if (lock.rust !== '1.97.1') found.push('garden-core.lock.json: rust is not 1.97.1');
+    if (lock.wasm_bindgen !== '0.2.130') found.push('garden-core.lock.json: wasm_bindgen is not 0.2.130');
+    for (const [name, key] of [['garden_wasm_bg.wasm', 'wasm_sha256'], ['garden_wasm.js', 'js_sha256']]) {
+      const path = `public/garden/core/${name}`;
+      if (!existsSync(path)) { found.push(`${path}: missing`); continue; }
+      const digest = createHash('sha256').update(readFileSync(path)).digest('hex');
+      if (digest !== lock[key]) found.push(`${path}: SHA-256 ${digest} is not the pinned ${lock[key]}`);
     }
     return found;
   },

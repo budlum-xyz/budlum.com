@@ -46,6 +46,7 @@ const canaries = [
   ['garden_test_names', { 'tests/garden/x.test.mjs': "test('unnamed', () => {});\n" }],
   ['no_planning_files', { 'docs/GARDEN_PLAN.md': 'x\n' }],
   ['no_new_documents', { 'docs/notes.md': 'x\n' }],
+  ['garden_core_pinned', { 'garden-core.lock.json': JSON.stringify({ budlum_commit: 'a'.repeat(40), rust: '1.97.1', wasm_bindgen: '0.2.130', wasm_sha256: '0'.repeat(64), js_sha256: '0'.repeat(64) }), 'public/garden/core/garden_wasm_bg.wasm': 'x', 'public/garden/core/garden_wasm.js': 'x' }],
   ['garden_release_signed', { 'package.json': '{"version":"4.0.0"}', 'release/keys.json': JSON.stringify([{ key_id: '0011223344556677', public_key: '00'.repeat(32) }]) }],
 ];
 
