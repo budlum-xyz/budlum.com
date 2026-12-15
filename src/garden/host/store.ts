@@ -50,15 +50,18 @@ export class GardenStore {
   static async open(chainId: string) {
     if (!/^[0-9a-f]{16}$/.test(chainId)) throw new GardenStoreError('A Garden chain id is 16 lowercase hex characters.');
     const db = await openDatabase();
-    const tx = db.transaction(KEYS, 'readwrite');
-    const keys = tx.objectStore(KEYS);
     const name = `${chainId}/${STORAGE_KEY}`;
-    let sealing = await request(keys.get(name)) as CryptoKey | undefined;
+    const read = () => request(db.transaction(KEYS).objectStore(KEYS).get(name)) as Promise<CryptoKey | undefined>;
+    let sealing = await read();
     if (!sealing) {
-      sealing = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-      keys.put(sealing, name);
+      // The key is generated outside any transaction (an await would end it), then added only if no other tab added one first.
+      const fresh = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      const tx = db.transaction(KEYS, 'readwrite');
+      tx.objectStore(KEYS).add(fresh, name);
+      await done(tx).catch(() => undefined);
+      sealing = await read();
+      if (!sealing) throw new GardenStoreError('This device could not keep a storage key for the Garden.');
     }
-    await done(tx);
     return new GardenStore(db, chainId, sealing);
   }
 

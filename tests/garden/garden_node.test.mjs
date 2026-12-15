@@ -12,11 +12,11 @@ import { encodeObject, encodeRecipe, gardenContentKey, sealObject } from '../../
 import { MAX_QR_BYTES, MAX_RECORD_BYTES, encodeRecord, fitInvite, inviteLink } from '../../src/garden/invite.ts';
 import { utf8 } from '../../src/garden/bud/bytes.ts';
 import {
+  depositMatches, joinGarden, keepDeposit, newBudget, presenceFromAnotherDevice, spendBudget, timestampAcceptable,
+} from '../../src/garden/node.ts';
 
 /** A rendezvous the members chose; Garden compiles in none. */
 const RELAY = 'peerjs://relay0.example.org/?key=garden';
-  depositMatches, joinGarden, keepDeposit, newBudget, presenceFromAnotherDevice, spendBudget, timestampAcceptable,
-} from '../../src/garden/node.ts';
 
 const MINUTE = 60_000;
 
