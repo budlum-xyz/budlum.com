@@ -23,7 +23,6 @@ import { addressOf, signatureSchema, TAG, type Key } from './chain.ts';
 import { encode64, randomBytes, randomId, sign, verify } from './crypto.ts';
 import { b64, unb64, utf8 } from './bud/bytes.ts';
 import { deflate, inflateUpTo } from './bud/object.ts';
-import { DEFAULT_RELAY } from './invite.ts';
 import { z } from 'zod';
 
 const FRAME_LIMIT = 60000;
@@ -43,10 +42,6 @@ export function relayEndpoint(relay: string) {
   const path = url.pathname.replace(/\/+$/, '');
   return { origin: `wss://${url.host}${path}/peerjs`, key: url.searchParams.get('key') || 'peerjs' };
 }
-export const ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
-];
 
 const keyPattern = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const envelopeSchema = z.object({
@@ -189,7 +184,8 @@ export class Mesh {
   }
 
   async start() {
-    await this.setRelays(this.options.relays ?? [DEFAULT_RELAY]);
+    // No helper by default: a rendezvous is used only when the members named one.
+    await this.setRelays(this.options.relays ?? []);
     if (this.stopped) return;
     this.sweeper = setInterval(() => this.sweep(), 5000);
   }
@@ -229,7 +225,8 @@ export class Mesh {
     return value;
   }
   private createLink(id: string, key: Key, initiator: boolean, manual = false): Link {
-    const pc = new RTCPeerConnection({ iceServers: this.options.iceServers ?? ICE_SERVERS });
+    // ICE servers come only from the members' own settings: none by default, so only host candidates are offered.
+    const pc = new RTCPeerConnection({ iceServers: this.options.iceServers ?? [] });
     const link: Link = {
       id, key, initiator, ready: false, pc, dc: null, nonce: encode64(randomBytes(16)), peerNonce: null, peerKey: null, authSent: false, helloSent: false,
       lastSeen: Date.now(), opened: Date.now(), queue: Promise.resolve(), queued: 0, sending: Promise.resolve(), parts: new Map(),

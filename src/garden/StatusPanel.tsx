@@ -25,7 +25,12 @@ export function StatusPanel({ node, snapshot, onLeave, onPair, name, onName, onS
   const [endpoint, setEndpoint] = useState('');
   const [domain, setDomain] = useState<DomainView | null>(null);
   const [error, setError] = useState('');
-  const [rendezvous, setRendezvous] = useState(node.usesRendezvous);
+  const [rendezvous, setRendezvous] = useState(node.rendezvous);
+  const [rendezvousDraft, setRendezvousDraft] = useState('');
+  const chooseRendezvous = (next: string[]) => {
+    setError('');
+    void node.setRendezvous(next).then(() => { setRendezvous(node.rendezvous); setRendezvousDraft(''); }, (cause) => setError(friendly(cause)));
+  };
   const [parts, setParts] = useState(partCounts());
   useEffect(() => { const timer = setInterval(() => setParts(partCounts()), 2000); return () => clearInterval(timer); }, []);
   const test = async () => { setTesting(true); try { await runSelfTest(setSteps); } finally { setTesting(false); } };
@@ -57,8 +62,10 @@ export function StatusPanel({ node, snapshot, onLeave, onPair, name, onName, onS
       <dt>Network</dt><dd>{snapshot.metered ? 'Metered: serving is limited' : 'Unmetered'} · {snapshot.connectedPeers} peers connected</dd>
     </dl></div>
     <div className="gd-settings-card"><h3>Connections</h3>
-      <p className="gd-small">Members connect browser to browser. The public rendezvous only introduces two browsers by their signed keys; it never sees content. Without it, members already connected introduce each other, and two devices can pair directly by QR code.</p>
-      <label className="gd-check-row"><input type="checkbox" aria-label="Use the public rendezvous for first contact" checked={rendezvous} onChange={(event) => { const on = event.target.checked; setError(''); setRendezvous(on); void node.setRendezvous(on).catch((cause) => { setRendezvous(!on); setError(friendly(cause)); }); }} /><span>Use the public rendezvous for first contact</span></label>
+      <p className="gd-small">Members connect device to device. No helper is used unless the members choose one: members already connected introduce each other, and two devices can always pair directly by QR code. A rendezvous you add here introduces devices by their signed keys; it learns their network addresses and when they are online, never content or the Garden key.</p>
+      {rendezvous.length ? <ul className="gd-helper-list">{rendezvous.map((relay) => <li key={relay}><code>{relay}</code> <button className="gd-button gd-button--secondary" aria-label={`Stop using ${relay}`} onClick={() => chooseRendezvous(rendezvous.filter((item) => item !== relay))}>Remove</button></li>)}</ul> : <p className="gd-small">No rendezvous: nothing leaves this device for a server.</p>}
+      <label className="gd-field"><span>Rendezvous address</span><input aria-label="Rendezvous address" placeholder="peerjs://[host]/[path]?key=[key]" value={rendezvousDraft} onChange={(event) => setRendezvousDraft(event.target.value)} /></label>
+      <button className="gd-button gd-button--secondary" disabled={!rendezvousDraft.trim()} onClick={() => chooseRendezvous([...rendezvous, rendezvousDraft])}>Use this rendezvous</button>
       <button className="gd-button gd-button--secondary" onClick={onPair}><QrCode size={16} />Pair directly</button>
     </div>
     <div className="gd-settings-card"><h3>Device self-test</h3>

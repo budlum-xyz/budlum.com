@@ -26,8 +26,6 @@ const KEYS = 'keys';
 const RECORDS = 'records';
 /** The largest share of the device a Garden takes. */
 export const MAX_GARDEN_BYTES = 512 * 1024 * 1024;
-/** A Garden nobody could reach for this long is treated as over. */
-export const STALE_GARDEN_MS = 7 * 24 * 60 * 60 * 1000;
 
 export class GardenStorageError extends Error {}
 export const nameSchema = z.string().trim().min(1).max(32).refine((value) => new TextEncoder().encode(value).length <= 32 && !/[\u0000-\u001f\u007f-\u009f/\\]/.test(value) && value !== '.' && value !== '..', 'Use a name of up to 32 bytes without control characters or slashes.');

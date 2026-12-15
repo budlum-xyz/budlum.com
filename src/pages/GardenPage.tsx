@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, Leaf, Link2, LockKeyhole, Sprout } from 'lucide-
 import { asset, pageHref } from '../metadata';
 import { ErrorNotice, Spinner, friendly } from '../garden/components';
 import { secureBrowserAvailable } from '../garden/crypto';
-import { GardenVault, STALE_GARDEN_MS, deviceName, legacyDataPresent, removeLegacyData, sweepOrphans } from '../garden/vault';
+import { GardenVault, deviceName, legacyDataPresent, removeLegacyData, sweepOrphans } from '../garden/vault';
 import { createGarden, GardenNode, joinGarden } from '../garden/node';
 import { looksLikeInvite, parseInvite, type Invite } from '../garden/invite';
 import { InviteDialog, JoinPanel, LeaveGardenDialog, PairingDialog } from '../garden/RoomDialogs';
@@ -13,9 +13,11 @@ import { runSelfTest, type SelfTestStep } from '../garden/selftest';
 import '../garden/garden.css';
 
 const emptySubscribe = () => () => {};
-type TestHooks = { __gardenLimits?: Record<string, unknown> };
+type TestHooks = { __gardenLimits?: Record<string, unknown>; __gardenRendezvous?: string[] };
 /** Limits a test harness sets before the page loads; a real visitor never has them. */
 const testLimits = () => (window as unknown as TestHooks).__gardenLimits;
+/** The rendezvous a test harness chose for the Gardens it creates; a real visitor chooses its own in Status. */
+const testRendezvous = () => (window as unknown as TestHooks).__gardenRendezvous;
 /** A Garden this device started that nobody joined and nothing was shared in: it can give way to an invitation. */
 async function untouched(vault: GardenVault) {
   const record = await vault.garden();
@@ -84,16 +86,10 @@ export function GardenPage() {
       await sweepOrphans();
       if (vault && taken.invite && taken.invite.chainId !== vault.chainId && await untouched(vault)) await vault.destroy();
       else if (vault) {
-        const record = await vault.garden();
-        // A member nobody could reach for a week treats its Garden as over; the host keeps its own Garden.
-        if (record && record.genesis?.host !== vault.publicKey && Date.now() - record.lastContact > STALE_GARDEN_MS) {
-          await vault.destroy();
-          setNotice('This device had not reached its Garden for a week, so the Garden was removed from it.');
-        } else {
-          if (taken.invite && taken.invite.chainId !== vault.chainId) setNotice('This device already belongs to a Garden. Leave it first to join another one.');
-          await open(vault, label);
-          return;
-        }
+        // A Garden ends only when this device leaves it: silence, however long, removes nothing.
+        if (taken.invite && taken.invite.chainId !== vault.chainId) setNotice('This device already belongs to a Garden. Leave it first to join another one.');
+        await open(vault, label);
+        return;
       }
       if (!alive) return;
       setInvite(taken.invite);
@@ -101,7 +97,7 @@ export function GardenPage() {
       const passed = await selfTest();
       // Opened without an invitation and bound to nothing: start a Garden and show its invitation.
       if (alive && passed && !taken.invite && !(await GardenVault.current())) {
-        const created = await createGarden(label, { limits: testLimits() });
+        const created = await createGarden(label, { limits: testLimits(), relays: testRendezvous() });
         if (!alive) return;
         await open(created, label);
         setModal('invite');
@@ -136,7 +132,7 @@ export function GardenPage() {
     event.preventDefault(); setBusy(true); setError(''); setNotice('');
     try {
       if (testPassed === false) throw new Error('This device did not pass its self-test, so it cannot keep a Garden.');
-      const vault = await createGarden(name, { title: title.trim() || undefined, approval, limits: testLimits() });
+      const vault = await createGarden(name, { title: title.trim() || undefined, approval, limits: testLimits(), relays: testRendezvous() });
       await open(vault, name);
     } catch (cause) { setError(friendly(cause)); } finally { setBusy(false); }
   };

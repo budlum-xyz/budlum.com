@@ -5,6 +5,8 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 type Signaling = { port: number };
+/** The rendezvous the tests choose for the Gardens they create, served by a local discovery server. */
+export const RENDEZVOUS = 'peerjs://rendezvous.garden.test/?key=garden';
 /** What one device sent to the rendezvous: everything a server ever saw from it. */
 export type RendezvousTraffic = { context: BrowserContext; message: string };
 export type Gardens = { newContext: (options?: BrowserContextOptions) => Promise<BrowserContext>; rendezvous: RendezvousTraffic[] };
@@ -36,12 +38,14 @@ export const test = base.extend<{ gardens: Gardens }, { signaling: Signaling }>(
             constructor(configuration?: RTCConfiguration) { super({ ...configuration, iceServers: [] }); }
           };
         });
-        await context.route(/^https:\/\/0\.peerjs\.com\//, async (route) => {
+        // Garden compiles in no rendezvous: the test chooses one, as members do, and serves it locally.
+        await context.addInitScript((relay) => { (window as unknown as { __gardenRendezvous?: string[] }).__gardenRendezvous = [relay]; }, RENDEZVOUS);
+        await context.route(/^https:\/\/rendezvous\.garden\.test\//, async (route) => {
           const url = new URL(route.request().url());
           const response = await route.fetch({ url: `http://127.0.0.1:${signaling.port}${url.pathname}${url.search}` });
           await route.fulfill({ response });
         });
-        await context.routeWebSocket(/^wss:\/\/0\.peerjs\.com\//, (route) => {
+        await context.routeWebSocket(/^wss:\/\/rendezvous\.garden\.test\//, (route) => {
           const url = new URL(route.url());
           const socket = new WebSocket(`ws://127.0.0.1:${signaling.port}${url.pathname}${url.search}`);
           sockets.add(socket);

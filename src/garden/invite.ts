@@ -33,8 +33,6 @@ export const MAX_RECORD_BYTES = 512;
 export const MAX_QR_BYTES = 640;
 export const MAX_INVITE_PEERS = 8;
 export const DEFAULT_INVITE_TTL_MS = 24 * 60 * 60 * 1000;
-/** The public rendezvous a record names when its owner set no other. */
-export const DEFAULT_RELAY = 'peerjs://0.peerjs.com/?key=peerjs';
 const WEB_FRAGMENT = '#join=';
 const APP_LINK = 'budlum://garden/join#';
 const FIXED_BYTES = 1 + 8 + 32 + 32 + 32 + 32 + 8 + 2 + 8 + 64 + 1;

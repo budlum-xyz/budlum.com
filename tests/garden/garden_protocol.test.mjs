@@ -5,7 +5,7 @@ import { encode64, randomBytes, toHex } from '../../src/garden/crypto.ts';
 import {
   GARDEN_PROTOCOL, Ledger, buildHeader, defaultLimits, electorate, leader, makeGenesis, signBlock, signJoin, signTicket, signTx, signVote, ticketProblem,
 } from '../../src/garden/chain.ts';
-import { DEFAULT_RELAY, MAX_QR_BYTES, MAX_RECORD_BYTES, encodeRecord, fitInvite, inviteLink, inviteProblem, parseInvite, shareText, ticketOf } from '../../src/garden/invite.ts';
+import { MAX_QR_BYTES, MAX_RECORD_BYTES, encodeRecord, fitInvite, inviteLink, inviteProblem, parseInvite, shareText, ticketOf } from '../../src/garden/invite.ts';
 import { utf8 } from '../../src/garden/bud/bytes.ts';
 import { encodeFrame } from '../../src/garden/bud/frame.ts';
 import { decodeSegment, encodeSymbol } from '../../src/garden/bud/erasure.ts';
@@ -16,6 +16,9 @@ import {
 import { decodeContent, encodeContent } from '../../src/garden/content.ts';
 import { GardenVault, packShares, storedRecordCount, sweepOrphans, unpackShares } from '../../src/garden/vault.ts';
 import { finalityPacket, domainRecord, readDomain, settlementBundle } from '../../src/garden/settlement.ts';
+
+/** A rendezvous the members chose; Garden compiles in none. */
+const RELAY = 'peerjs://relay0.example.org/?key=garden';
 
 async function identity(name) {
   const keys = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
@@ -56,7 +59,7 @@ async function seated(overrides = {}) {
 }
 async function inviteFor(ledger, owner, pass, peers = [host.key]) {
   const state = ledger.state;
-  return { version: GARDEN_PROTOCOL, chainId: state.genesis.chainId, genesis: state.genesisHash, token, owner: owner.key, host: state.genesis.host, ...ticketOf({ ...pass, owner: owner.key }), peers, relays: [DEFAULT_RELAY] };
+  return { version: GARDEN_PROTOCOL, chainId: state.genesis.chainId, genesis: state.genesisHash, token, owner: owner.key, host: state.genesis.host, ...ticketOf({ ...pass, owner: owner.key }), peers, relays: [RELAY] };
 }
 
 test('garden_invite_same_record: the link, the QR code, the shared text and the app link carry one record', async () => {
@@ -75,7 +78,7 @@ test('garden_invite_same_record: the link, the QR code, the shared text and the 
 test('garden_invite_size: a record with every peer slot used stays within 512 bytes and its QR code within 640', async () => {
   const ledger = await seated();
   const invite = await inviteFor(ledger, host, await ticket(ledger, host), people.map((person) => person.key));
-  const fitted = fitInvite({ ...invite, relays: [DEFAULT_RELAY, 'peerjs://relay.example.org:9000/garden?key=garden'] }, 'https://budlum.com/garden/');
+  const fitted = fitInvite({ ...invite, relays: [RELAY, 'peerjs://relay.example.org:9000/garden?key=garden'] }, 'https://budlum.com/garden/');
   assert.ok(encodeRecord(fitted).length <= MAX_RECORD_BYTES);
   assert.ok(utf8(inviteLink(fitted, 'https://budlum.com/garden/')).length <= MAX_QR_BYTES);
   assert.ok(fitted.peers.includes(host.key));

@@ -9,9 +9,12 @@ import assert from 'node:assert/strict';
 import { encode64, randomBytes, toHex } from '../../src/garden/crypto.ts';
 import { deriveChainId } from '../../src/garden/chain.ts';
 import { encodeObject, encodeRecipe, gardenContentKey, sealObject } from '../../src/garden/bud/index.ts';
-import { DEFAULT_RELAY, MAX_QR_BYTES, MAX_RECORD_BYTES, encodeRecord, fitInvite, inviteLink } from '../../src/garden/invite.ts';
+import { MAX_QR_BYTES, MAX_RECORD_BYTES, encodeRecord, fitInvite, inviteLink } from '../../src/garden/invite.ts';
 import { utf8 } from '../../src/garden/bud/bytes.ts';
 import {
+
+/** A rendezvous the members chose; Garden compiles in none. */
+const RELAY = 'peerjs://relay0.example.org/?key=garden';
   depositMatches, joinGarden, keepDeposit, newBudget, presenceFromAnotherDevice, spendBudget, timestampAcceptable,
 } from '../../src/garden/node.ts';
 
@@ -86,8 +89,8 @@ const invite = (relays) => ({
 
 test('garden_audit_serverless_invite: an invitation keeps its only relay, and one with none stays without', () => {
   const base = 'https://budlum.com/garden/';
-  const many = fitInvite(invite([DEFAULT_RELAY, 'peerjs://relay.example.org:9000/garden?key=garden', 'peerjs://relay2.example.org/x?key=y']), base);
-  assert.ok(many.relays.includes(DEFAULT_RELAY), 'the first relay is kept');
+  const many = fitInvite(invite([RELAY, 'peerjs://relay.example.org:9000/garden?key=garden', 'peerjs://relay2.example.org/x?key=y']), base);
+  assert.ok(many.relays.includes(RELAY), 'the first relay is kept');
   assert.ok(encodeRecord(many).length <= MAX_RECORD_BYTES && utf8(inviteLink(many, base)).length <= MAX_QR_BYTES);
   assert.deepEqual(fitInvite(invite([]), base).relays, []);
 });

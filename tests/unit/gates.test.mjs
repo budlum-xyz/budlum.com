@@ -41,6 +41,8 @@ const canaries = [
   ['no_unicode_dashes', { 'notes.txt': 'a \u2014 b\n' }],
   ['tree_is_english', { 'notes.txt': ['bu', 'dosya', 'ic' + 'in'].join(' ') + '\n' }],
   ['garden_no_service', { 'src/garden/x.ts': "const url = 'https://tracker.example.net/collect';\n" }],
+  ['garden_no_service', { 'src/garden/y.ts': "const relay = 'peerjs://0.peerjs.com/?key=peerjs';\n" }],
+  ['garden_no_service', { 'src/garden/z.ts': "const ice = [{ urls: 'stun:stun.example.net:19302' }];\n" }],
   ['garden_test_names', { 'tests/garden/x.test.mjs': "test('unnamed', () => {});\n" }],
   ['no_planning_files', { 'docs/GARDEN_PLAN.md': 'x\n' }],
   ['no_new_documents', { 'docs/notes.md': 'x\n' }],

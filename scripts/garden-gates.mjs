@@ -6,9 +6,10 @@
  *   no_unicode_dashes      No Unicode dash or minus sign in tracked text.
  *   garden_test_names      Every Garden test is named garden_*.
  *   garden_acceptance      Every acceptance test of the Garden directive exists.
- *   garden_no_service      Garden code reaches no service run by Budlum: the
- *                          only hosts it names are the site itself and the
- *                          public rendezvous a user can replace.
+ *   garden_no_service      Garden code reaches no third-party service by
+ *                          default: the only hosts it names are the site
+ *                          itself, and it names no rendezvous, STUN or TURN
+ *                          server; every helper is chosen by the members.
  *   actions_pinned         Every action a workflow uses is pinned to a commit.
  *   workflow_permissions   Every workflow sets its token permissions, and no
  *                          workflow grants write to everything.
@@ -133,11 +134,13 @@ const gates = {
   },
   garden_no_service() {
     const found = [];
-    const allowed = /^https?:\/\/(budlum\.com|rpc\.example|www\.w3\.org)\b|^peerjs:\/\/0\.peerjs\.com\//;
+    const allowed = /^https?:\/\/(budlum\.com|rpc\.example|www\.w3\.org)\b/;
     for (const file of files.filter((name) => name.startsWith('src/garden/') || name === 'public/garden/sw.js')) {
       lines(file).forEach((line, index) => {
         // Placeholders in comments and templates, such as `peerjs://host[:port]/path`, name no host.
         for (const match of line.matchAll(/(?:https?|wss?|peerjs):\/\/[^\s'"`)<>]+/g)) if (!allowed.test(match[0]) && !/[[$]/.test(match[0])) found.push(`${file}:${index + 1}: names ${match[0]}`);
+        // An ICE server is a helper the members choose; none is compiled in.
+        for (const match of line.matchAll(/\b(?:stuns?|turns?):[A-Za-z0-9][^\s'"`)<>,\]]*/g)) if (!/[[$]/.test(match[0])) found.push(`${file}:${index + 1}: names the ICE server ${match[0]}`);
       });
     }
     return found;

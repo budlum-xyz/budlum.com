@@ -2,7 +2,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import jsQR from 'jsqr';
-import { test, expect, type Gardens } from './garden.fixtures';
+import { test, expect, RENDEZVOUS, type Gardens } from './garden.fixtures';
 
 /** Short Garden timers, so a test sees rounds, absences and repairs within seconds. */
 const FAST = { roundMs: 300, presenceIntervalMs: 300, hostTimeoutMs: 2500, suspendAfterMs: 6000 };
@@ -318,10 +318,11 @@ test('garden_no_server_storage: content stays on the validators; a server only e
 test('garden_pairing_serverless: with the rendezvous off, a new member joins by direct pairing and no server hears from either device', async ({ gardens }) => {
   const first = await host(gardens);
   await first.page.getByRole('button', { name: 'Status', exact: true }).click();
-  const toggle = first.page.getByLabel('Use the public rendezvous for first contact');
-  await expect(toggle).toBeChecked();
-  await toggle.uncheck();
-  await expect(toggle).not.toBeChecked();
+  const remove = first.page.getByRole('button', { name: `Stop using ${RENDEZVOUS}` });
+  await expect(remove).toBeVisible();
+  await remove.click();
+  await expect(remove).toHaveCount(0);
+  await expect(first.page.getByText('No rendezvous: nothing leaves this device for a server.')).toBeVisible();
   const link = await invitation(first, 'One person');
   const before = gardens.rendezvous.length;
   const ada = await device(gardens);

@@ -47,7 +47,7 @@ import {
 } from './bud/index.ts';
 import { count } from './bud/parts.ts';
 import { decodeContent, encodeContent, MAX_IMAGE_BYTES, type Content } from './content.ts';
-import { DEFAULT_INVITE_TTL_MS, DEFAULT_RELAY, fitInvite, inviteAccepts, MAX_INVITE_PEERS, ticketOf, type Invite } from './invite.ts';
+import { DEFAULT_INVITE_TTL_MS, fitInvite, inviteAccepts, MAX_INVITE_PEERS, ticketOf, type Invite } from './invite.ts';
 import { Mesh, debug, type Link } from './net.ts';
 import { GardenStorageError, GardenVault, commitKey, packShares, unpackShares } from './vault.ts';
 import { validateImage } from './images.ts';
@@ -190,7 +190,25 @@ export function validatorName(name: string) {
 }
 
 /** Create a Garden on this device: it becomes the host and the first validator. */
-export async function createGarden(name: string, options: { title?: string; approval?: boolean; limits?: Partial<ReturnType<typeof defaultLimits>> } = {}): Promise<GardenVault> {
+/** The most rendezvous helpers one device uses at once. */
+export const MAX_RENDEZVOUS = 4;
+/**
+ * Check a list of member-chosen rendezvous addresses (`peerjs://[host]/[path]?key=[key]`):
+ * each must parse, duplicates are dropped, and at most MAX_RENDEZVOUS remain.
+ */
+export function rendezvousList(relays: string[]): string[] {
+  const chosen: string[] = [];
+  for (const relay of relays) {
+    const value = relay.trim();
+    let url: URL;
+    try { url = new URL(value); } catch { throw new Error(`"${value}" is not a rendezvous address; use peerjs://[host]/[path]?key=[key].`); }
+    if (url.protocol !== 'peerjs:' || !url.host) throw new Error(`"${value}" is not a rendezvous address; use peerjs://[host]/[path]?key=[key].`);
+    if (!chosen.includes(value)) chosen.push(value);
+  }
+  if (chosen.length > MAX_RENDEZVOUS) throw new Error(`Use at most ${MAX_RENDEZVOUS} rendezvous helpers.`);
+  return chosen;
+}
+export async function createGarden(name: string, options: { title?: string; approval?: boolean; limits?: Partial<ReturnType<typeof defaultLimits>>; relays?: string[] } = {}): Promise<GardenVault> {
   const hostName = validatorName(name);
   const title = (options.title ?? `${hostName}'s Garden`).trim().slice(0, 64);
   if (!isSafeLabel(title, 64)) throw new Error('Use a Garden name of up to 64 bytes without slashes or control characters.');
@@ -200,7 +218,7 @@ export async function createGarden(name: string, options: { title?: string; appr
   try {
     const now = Date.now();
     const genesis = await makeGenesis({ title, host: vault.publicKey, hostName, createdAt: now, nonce, token, limits: { ...defaultLimits(options.approval ? 'host_approval' : 'direct'), ...options.limits } });
-    const record: GardenRecord = { v: 3, chainId: genesis.chainId, genesisHash: await genesisHash(genesis), token, invite: null, peers: [genesis.host], relays: [DEFAULT_RELAY], genesis, title: genesis.title, joinedAt: now, updatedAt: now, lastContact: now };
+    const record: GardenRecord = { v: 3, chainId: genesis.chainId, genesisHash: await genesisHash(genesis), token, invite: null, peers: [genesis.host], relays: rendezvousList(options.relays ?? []), genesis, title: genesis.title, joinedAt: now, updatedAt: now, lastContact: now };
     await vault.saveGarden(record);
     return vault;
   } catch (error) { await vault.destroy(); throw error; }
@@ -1520,16 +1538,20 @@ export class GardenNode {
       return fitInvite(invite, options.base ?? 'https://budlum.com/garden/');
     });
   }
-  /** Whether this device uses the public rendezvous for first contact. */
+  /** Whether this device uses any rendezvous for first contact. */
   get usesRendezvous() { return this.record.relays.length > 0; }
+  /** The rendezvous helpers the members chose for this device, in order; none by default. */
+  get rendezvous() { return [...this.record.relays]; }
   /**
-   * Turn the public rendezvous on or off for this device. Off, nothing leaves
-   * this device for any server: members connect through members already
-   * connected, or by direct pairing, and invitations from here list no relay.
+   * Use exactly these rendezvous helpers for first contact, or none at all.
+   * There is no default: with none, nothing leaves this device for any
+   * server; members connect through members already connected, or by direct
+   * pairing, and invitations from here list no helper.
    */
-  async setRendezvous(on: boolean) {
+  async setRendezvous(relays: string[]) {
+    const chosen = rendezvousList(relays);
     return this.run(async () => {
-      this.record = { ...this.record, relays: on ? [DEFAULT_RELAY] : [], updatedAt: Date.now() };
+      this.record = { ...this.record, relays: chosen, updatedAt: Date.now() };
       await this.vault.saveGarden(this.record);
       await this.mesh?.setRelays(this.record.relays);
       this.publishView(true);
