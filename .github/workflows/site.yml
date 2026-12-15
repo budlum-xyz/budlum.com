@@ -56,6 +56,12 @@ jobs:
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
       - run: npm run test:built
+      - name: Garden Web release manifest and signatures
+        # Unsigned while release/keys.json lists no key; otherwise two valid
+        # signatures by distinct release keys over this exact build, or no deploy.
+        run: |
+          node scripts/release-manifest.mjs --site-commit "$GITHUB_SHA" --created "$(git show -s --format=%cs HEAD)"
+          node scripts/release-check.mjs
       - run: npx --no-install playwright install --with-deps chromium
       - run: npm run test:e2e
         env:

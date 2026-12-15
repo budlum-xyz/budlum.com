@@ -8,8 +8,11 @@ const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
 const text = (path) => readFile(dist + path, 'utf8');
 
 test('the deployable tree contains only website and Garden application files', async () => {
-  const allowed = new Set(['index.html', '404.html', 'docs', 'garden', 'assets', 'licenses', 'favicon.svg', 'robots.txt', 'sitemap.xml', 'CNAME', '.nojekyll']);
+  const allowed = new Set(['index.html', '404.html', 'docs', 'garden', 'assets', 'licenses', 'favicon.svg', 'robots.txt', 'sitemap.xml', 'CNAME', '.nojekyll', '.well-known']);
   for (const name of await readdir(dist)) assert.ok(allowed.has(name), `Unexpected public file: ${name}`);
+  // .well-known holds the Android App Links statement and nothing else.
+  const wellKnown = await readdir(dist + '.well-known').catch(() => []);
+  for (const name of wellKnown) assert.equal(name, 'assetlinks.json', `Unexpected file in .well-known: ${name}`);
   for (const name of ['verification', 'server', 'deploy', 'src', 'healthz.json', 'package.json']) await assert.rejects(access(dist + name));
 });
 
