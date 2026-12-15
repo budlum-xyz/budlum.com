@@ -46,6 +46,7 @@ const canaries = [
   ['garden_test_names', { 'tests/garden/x.test.mjs': "test('unnamed', () => {});\n" }],
   ['no_planning_files', { 'docs/GARDEN_PLAN.md': 'x\n' }],
   ['no_new_documents', { 'docs/notes.md': 'x\n' }],
+  ['garden_release_signed', { 'package.json': '{"version":"4.0.0"}', 'release/keys.json': JSON.stringify([{ key_id: '0011223344556677', public_key: '00'.repeat(32) }]) }],
 ];
 
 for (const [gate, files] of canaries) {

@@ -22,6 +22,9 @@
  *                          whose script-src is exactly 'self' and
  *                          'wasm-unsafe-eval', never 'unsafe-eval'.
  *   no_secrets             No private key or token is committed.
+ *   garden_release_signed  When release/keys.json lists release keys, the
+ *                          package version has committed signatures by at
+ *                          least two distinct listed keys.
  *   no_planning_files      No tracked file is named as a plan, a list of
  *                          things to do, notes, a specification, a design or
  *                          a progress report (any case, plural forms too;
@@ -213,6 +216,18 @@ const gates = {
       if (entry.hasInstallScript && !INSTALL_SCRIPTS.has(path)) found.push(`${path}: brings an install script`);
     }
     return found;
+  },
+  garden_release_signed() {
+    let keys = [];
+    try { keys = JSON.parse(readFileSync('release/keys.json', 'utf8')); } catch { return ['release/keys.json: missing or not JSON']; }
+    if (!Array.isArray(keys)) return ['release/keys.json: not a list of keys'];
+    if (!keys.length) return [];
+    const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+    let signatures = [];
+    try { signatures = JSON.parse(readFileSync(`release/signatures/${version}.json`, 'utf8')); } catch { return [`release/signatures/${version}.json: release keys exist but this version carries no signatures`]; }
+    const listed = new Set(keys.map((key) => key.key_id));
+    const signers = new Set(signatures.filter((entry) => listed.has(entry.key_id) && /^[0-9a-f]{128}$/.test(entry.sig ?? '')).map((entry) => entry.key_id));
+    return signers.size >= 2 ? [] : [`release/signatures/${version}.json: ${signers.size} distinct release keys signed; 2 are required`];
   },
   no_planning_files() {
     const found = [];
