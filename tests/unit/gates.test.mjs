@@ -41,6 +41,8 @@ const canaries = [
   ['tree_is_english', { 'notes.txt': ['bu', 'dosya', 'ic' + 'in'].join(' ') + '\n' }],
   ['garden_no_service', { 'src/garden/x.ts': "const url = 'https://tracker.example.net/collect';\n" }],
   ['garden_test_names', { 'tests/garden/x.test.mjs': "test('unnamed', () => {});\n" }],
+  ['no_planning_files', { 'docs/GARDEN_PLAN.md': 'x\n' }],
+  ['no_new_documents', { 'docs/notes.md': 'x\n' }],
 ];
 
 for (const [gate, files] of canaries) {
@@ -74,4 +76,19 @@ test('gate new_dependencies rejects a package that adds an install script, and p
   const good = check({ 'node_modules/a': { version: '1.0.1', integrity: 'sha512-c' } });
   assert.equal(good.status, 0, good.stdout);
   assert.match(good.stdout, /changed node_modules\/a 1\.0\.1/);
+});
+
+test('gates no_planning_files and no_new_documents pass Playwright specs, ordinary names and the baseline documents', () => {
+  const root = repository({ 'tests/a.spec.ts': 'x\n', 'src/explanation.rs': 'x\n', 'src/inspect.ts': 'x\n', 'README.md': 'x\n', 'docs/garden/AUDIT.md': 'x\n' });
+  for (const gate of ['no_planning_files', 'no_new_documents']) {
+    const result = run(root, gate);
+    assert.equal(result.status, 0, `${gate}:\n${result.stdout}`);
+  }
+});
+
+test('gate no_planning_files splits names at punctuation and case changes, and no_new_documents refuses any new README', () => {
+  for (const [gate, file] of [['no_planning_files', 'src/DesignNotes.txt'], ['no_planning_files', 'src/upload-progress.ts'], ['no_planning_files', 'crates/x/DESIGN.txt'], ['no_new_documents', 'crates/x/README.md']]) {
+    const bad = run(repository({ [file]: 'x\n' }), gate);
+    assert.equal(bad.status, 1, `${gate} passed ${file}:\n${bad.stdout}`);
+  }
 });

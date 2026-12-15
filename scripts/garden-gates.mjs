@@ -19,6 +19,13 @@
  *                          with an integrity hash.
  *   content_policy         Every built page is given a content security policy.
  *   no_secrets             No private key or token is committed.
+ *   no_planning_files      No tracked file is named as a plan, a list of
+ *                          things to do, notes, a specification, a design or
+ *                          a progress report (any case, plural forms too;
+ *                          names ending in .spec.ts are Playwright tests).
+ *   no_new_documents       No document file (md, markdown, rst, adoc, org) is
+ *                          tracked beyond the baseline README.md and
+ *                          docs/garden/AUDIT.md.
  *   new_dependencies       Against GATE_BASE (a commit): no package added or
  *                          changed in the lockfile brings a new install script.
  *
@@ -58,6 +65,19 @@ const ACCEPTANCE = [
   'garden_readback_video_and_text', 'garden_no_server_storage', 'garden_pairing_serverless',
 ];
 const WORKFLOWS = '.github/workflows/';
+/** Words that name a planning file, after the no-planning-documents gate of the Budlum repository. */
+const PLANNING_WORDS = new Set(['plan', 'plans', 'planning', 'todo', 'todos', 'notes', 'spec', 'specs', 'specification', 'specifications', 'design', 'designs', 'progress']);
+/** Tracked files that may match a planning word: none. */
+const PLANNING_BASELINE = [];
+const DOCUMENT = /\.(md|markdown|rst|adoc|org)$/i;
+/** The only document files of this repository. */
+const DOCUMENT_BASELINE = ['README.md', 'docs/garden/AUDIT.md'];
+
+/** The words of a file's base name: split at every non-alphanumeric character and at lower-to-upper case changes. */
+function nameWords(file) {
+  const base = file.split('/').pop();
+  return base.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[^A-Za-z0-9]+/).filter(Boolean).map((word) => word.toLowerCase());
+}
 /** Packages whose install scripts are known; npm ci runs with --ignore-scripts all the same. */
 const INSTALL_SCRIPTS = new Set(['node_modules/esbuild', 'node_modules/fsevents']);
 
@@ -185,6 +205,22 @@ const gates = {
       console.log(`     ${before ? 'changed' : 'added'} ${path} ${entry.version}`);
       if (entry.hasInstallScript && !INSTALL_SCRIPTS.has(path)) found.push(`${path}: brings an install script`);
     }
+    return found;
+  },
+  no_planning_files() {
+    const found = [];
+    for (const file of files) {
+      if (file.endsWith('.spec.ts') || PLANNING_BASELINE.includes(file)) continue;
+      const word = nameWords(file).find((item) => PLANNING_WORDS.has(item));
+      if (word) found.push(`${file}: the name says "${word}"; a repository carries code, tests and user documents, never planning files`);
+    }
+    for (const file of PLANNING_BASELINE) if (!files.includes(file)) found.push(`${file}: listed in the baseline but gone; remove its line`);
+    return found;
+  },
+  no_new_documents() {
+    const found = [];
+    const all = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+    for (const file of all) if (DOCUMENT.test(file) && !DOCUMENT_BASELINE.includes(file)) found.push(`${file}: a new document file; correct an existing document instead`);
     return found;
   },
   no_secrets() {
