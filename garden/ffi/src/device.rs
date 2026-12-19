@@ -68,7 +68,13 @@ impl Device {
     /// A new phone: switch off, start on boot, serve the testnet, 512 MiB.
     #[must_use]
     pub fn fresh() -> Self {
-        Self { start_on_boot: true, testnet: true, quota_bytes: 512 << 20, wifi_only: true, ..Self::default() }
+        Self {
+            start_on_boot: true,
+            testnet: true,
+            quota_bytes: 512 << 20,
+            wifi_only: true,
+            ..Self::default()
+        }
     }
 
     /// The file under `data_dir`.
@@ -80,14 +86,20 @@ impl Device {
     /// Read the file, or a fresh device when there is none.
     #[must_use]
     pub fn load(data_dir: &Path) -> Self {
-        std::fs::read(Self::path(data_dir)).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_else(Self::fresh)
+        std::fs::read(Self::path(data_dir))
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or_else(Self::fresh)
     }
 
     /// Write the file atomically: a temporary file, then a rename.
     pub fn save(&self, data_dir: &Path) -> std::io::Result<()> {
         let path = Self::path(data_dir);
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?)?;
+        std::fs::write(
+            &tmp,
+            serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?,
+        )?;
         std::fs::rename(tmp, path)
     }
 

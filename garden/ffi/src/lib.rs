@@ -56,7 +56,9 @@ impl std::fmt::Display for GardenError {
 impl std::error::Error for GardenError {}
 
 fn storage(e: impl std::fmt::Display) -> GardenError {
-    GardenError::Storage { detail: e.to_string() }
+    GardenError::Storage {
+        detail: e.to_string(),
+    }
 }
 
 struct Inner {
@@ -88,11 +90,16 @@ const AUTH_WINDOW_SECS: u64 = 60;
 
 /// Calls that move value, show the words or replace the wallet: each waits
 /// for Android's own confirmation window first.
-const GUARDED: &[&str] = &["wallet.words", "wallet.restore", "wallet.send", "testnet.exit"];
+const GUARDED: &[&str] = &[
+    "wallet.words",
+    "wallet.restore",
+    "wallet.send",
+    "testnet.exit",
+];
 
 struct Shared {
     inner: Mutex<Inner>,
-    session: Arc<std::sync::Mutex<Session>>,
+    session: Arc<Mutex<Session>>,
     me: std::sync::Weak<Shared>,
 }
 
@@ -104,20 +111,29 @@ pub struct GardenApp {
 }
 
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Read or make the wallet: 24 words made without a password, sealed under
 /// the phone's Keystore-held secret.
-fn wallet_words(data_dir: &std::path::Path, secret: &str) -> Result<Zeroizing<String>, GardenError> {
+fn wallet_words(
+    data_dir: &std::path::Path,
+    secret: &str,
+) -> Result<Zeroizing<String>, GardenError> {
     let path = data_dir.join("wallet.sealed");
     if let Ok(text) = std::fs::read_to_string(&path) {
         let words = key_file::open(&text, secret).map_err(storage)?;
-        return String::from_utf8(words.to_vec()).map(Zeroizing::new).map_err(storage);
+        return String::from_utf8(words.to_vec())
+            .map(Zeroizing::new)
+            .map_err(storage);
     }
-    let wallet = budlum_wallet_core::WalletV3::generate("").map_err(|e| storage(format!("{e:?}")))?;
+    let wallet = budlum_wallet_core::wallet_v3::WalletV3::generate("")
+        .map_err(|e| storage(format!("{e:?}")))?;
     let words = Zeroizing::new(wallet.mnemonic().to_string());
-    let sealed = key_file::seal(words.as_bytes(), secret, key_file::SEALED_KEY_ITERATIONS).map_err(storage)?;
+    let sealed = key_file::seal(words.as_bytes(), secret, key_file::SEALED_KEY_ITERATIONS)
+        .map_err(storage)?;
     key_file::write_atomic_owner_only(&path, sealed.as_bytes()).map_err(storage)?;
     Ok(words)
 }
@@ -130,10 +146,17 @@ fn restore_wallet(inner: &mut Inner, words: &[String]) -> Result<(), GardenError
         return Err(storage("a wallet has 24 words"));
     }
     let phrase = Zeroizing::new(words.join(" "));
-    let wallet = budlum_wallet_core::WalletV3::from_mnemonic(&phrase, "").map_err(|e| storage(format!("{e:?}")))?;
+    let wallet = budlum_wallet_core::wallet_v3::WalletV3::from_mnemonic(&phrase, "")
+        .map_err(|e| storage(format!("{e:?}")))?;
     let canonical = Zeroizing::new(wallet.mnemonic().to_string());
-    let sealed = key_file::seal(canonical.as_bytes(), &inner.secret, key_file::SEALED_KEY_ITERATIONS).map_err(storage)?;
-    key_file::write_atomic_owner_only(&inner.data_dir.join("wallet.sealed"), sealed.as_bytes()).map_err(storage)?;
+    let sealed = key_file::seal(
+        canonical.as_bytes(),
+        &inner.secret,
+        key_file::SEALED_KEY_ITERATIONS,
+    )
+    .map_err(storage)?;
+    key_file::write_atomic_owner_only(&inner.data_dir.join("wallet.sealed"), sealed.as_bytes())
+        .map_err(storage)?;
     let _ = std::fs::remove_file(inner.data_dir.join("phone.key"));
     inner.keys = None;
     inner.keys()?;
@@ -142,10 +165,15 @@ fn restore_wallet(inner: &mut Inner, words: &[String]) -> Result<(), GardenError
 
 /// The phone's key file for its nodes, sealed, and the owner-only password
 /// file the node opens it with.
-fn key_files(data_dir: &std::path::Path, secret: &str, keys: &ValidatorKeys) -> Result<PathBuf, GardenError> {
+fn key_files(
+    data_dir: &std::path::Path,
+    secret: &str,
+    keys: &ValidatorKeys,
+) -> Result<PathBuf, GardenError> {
     let key = data_dir.join("phone.key");
     if !key.exists() {
-        keys.save_sealed(&key, secret, key_file::SEALED_KEY_ITERATIONS).map_err(|e| storage(format!("{e:?}")))?;
+        keys.save_sealed(&key, secret, key_file::SEALED_KEY_ITERATIONS)
+            .map_err(|e| storage(format!("{e:?}")))?;
     }
     let password = data_dir.join("phone.key.password");
     key_file::write_atomic_owner_only(&password, secret.as_bytes()).map_err(storage)?;
@@ -157,7 +185,10 @@ impl Inner {
     fn keys(&mut self) -> Result<&ValidatorKeys, GardenError> {
         if self.keys.is_none() {
             let words = wallet_words(&self.data_dir, &self.secret)?;
-            self.keys = Some(budlum_core::garden::identity::phone_keys(&words).map_err(|e| storage(format!("{e:?}")))?);
+            self.keys = Some(
+                budlum_core::garden::identity::phone_keys(&words)
+                    .map_err(|e| storage(format!("{e:?}")))?,
+            );
         }
         self.keys.as_ref().ok_or_else(|| storage("keys"))
     }
@@ -166,8 +197,12 @@ impl Inner {
     /// Runs off any async runtime: a node's runtime is stopped by blocking.
     fn reconcile(&mut self) -> Result<(), GardenError> {
         if !self.device.switch_on || self.paused.is_some() {
-            if let Some(mut n) = self.garden.take() { n.stop(); }
-            if let Some(mut n) = self.testnet.take() { n.stop(); }
+            if let Some(mut n) = self.garden.take() {
+                n.stop();
+            }
+            if let Some(mut n) = self.testnet.take() {
+                n.stop();
+            }
             return Ok(());
         }
         let secret = self.secret.clone();
@@ -187,20 +222,38 @@ impl Inner {
                 key_env: "BUDLUM_GARDEN_TESTNET_RPC_KEY".into(),
                 deny: Vec::new(),
             };
-            self.testnet = Some(nodes::start(spec).map_err(|detail| GardenError::Start { detail })?);
+            self.testnet =
+                Some(nodes::start(spec).map_err(|detail| GardenError::Start { detail })?);
         } else if !want_testnet {
-            if let Some(mut n) = self.testnet.take() { n.stop(); }
+            if let Some(mut n) = self.testnet.take() {
+                n.stop();
+            }
         }
         // The open garden's node.
-        let want = self.device.current.clone().and_then(|id| u64::from_str_radix(id.trim_start_matches("0x"), 16).ok());
-        let running = self.garden.as_ref().and_then(|n| match &n.spec.network { Network::Garden { chain_id, .. } => Some(*chain_id), Network::Testnet => None });
+        let want = self
+            .device
+            .current
+            .clone()
+            .and_then(|id| u64::from_str_radix(id.trim_start_matches("0x"), 16).ok());
+        let running = self.garden.as_ref().and_then(|n| match &n.spec.network {
+            Network::Garden { chain_id, .. } => Some(*chain_id),
+            Network::Testnet => None,
+        });
         if running != want || self.garden.as_ref().is_some_and(|n| !n.is_running()) {
-            if let Some(mut n) = self.garden.take() { n.stop(); }
+            if let Some(mut n) = self.garden.take() {
+                n.stop();
+            }
             if let Some(chain_id) = want {
                 let dir = nodes::garden_dir(&data_dir, chain_id);
-                let peers: Vec<String> = std::fs::read(dir.join("peers.json")).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
+                let peers: Vec<String> = std::fs::read(dir.join("peers.json"))
+                    .ok()
+                    .and_then(|raw| serde_json::from_slice(&raw).ok())
+                    .unwrap_or_default();
                 let spec = Spec {
-                    network: Network::Garden { chain_id, genesis_file: dir.join("genesis.json") },
+                    network: Network::Garden {
+                        chain_id,
+                        genesis_file: dir.join("genesis.json"),
+                    },
                     dir: dir.join("node"),
                     first_port: nodes::GARDEN_PORTS,
                     peers,
@@ -208,7 +261,8 @@ impl Inner {
                     key_env: "BUDLUM_GARDEN_RPC_KEY".into(),
                     deny: self.device.blocked.iter().cloned().collect(),
                 };
-                self.garden = Some(nodes::start(spec).map_err(|detail| GardenError::Start { detail })?);
+                self.garden =
+                    Some(nodes::start(spec).map_err(|detail| GardenError::Start { detail })?);
             }
         }
         Ok(())
@@ -221,16 +275,23 @@ trait CloneKeys {
 
 impl CloneKeys for ValidatorKeys {
     fn clone_keys(&self) -> ValidatorKeys {
-        ValidatorKeys { sig_key: self.sig_key.clone(), lane_seed: self.lane_seed.clone(), bls_key: self.bls_key.clone() }
+        ValidatorKeys {
+            sig_key: self.sig_key.clone(),
+            lane_seed: self.lane_seed.clone(),
+            bls_key: self.bls_key.clone(),
+        }
     }
 }
 
 impl Handler for Shared {
     fn version(&self) -> String {
-        self.inner.try_lock().map(|i| i.version.clone()).unwrap_or_default()
+        self.inner
+            .try_lock()
+            .map(|i| i.version.clone())
+            .unwrap_or_default()
     }
 
-    fn call(&self, method: &str, params: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, (String, String)>> + Send + '_>> {
+    fn call(&self, method: &str, params: Value) -> listener::CallFuture<'_> {
         let method = method.to_string();
         Box::pin(async move {
             let mut guard = self.inner.lock().await;
@@ -241,31 +302,59 @@ impl Handler for Shared {
                 if let Some(host) = inner.host.clone() {
                     std::thread::spawn(move || host.authenticate());
                 }
-                return Err(("auth_required".to_string(), "confirm on your phone".to_string()));
+                return Err((
+                    "auth_required".to_string(),
+                    "confirm on your phone".to_string(),
+                ));
             }
             if method == "wallet.words" {
-                let words = wallet_words(&inner.data_dir, &inner.secret).map_err(|e| ("storage".to_string(), e.to_string()))?;
+                let words = wallet_words(&inner.data_dir, &inner.secret)
+                    .map_err(|e| ("storage".to_string(), e.to_string()))?;
                 inner.auth_until = 0;
-                return Ok(json!({ "words": words.split_whitespace().collect::<Vec<_>>(), "checked": !inner.no_lock }));
+                return Ok(
+                    json!({ "words": words.split_whitespace().collect::<Vec<_>>(), "checked": !inner.no_lock }),
+                );
             }
             if method == "wallet.restore" {
-                let words: Vec<String> = params.get("words").and_then(Value::as_array).map(|w| w.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+                let words: Vec<String> = params
+                    .get("words")
+                    .and_then(Value::as_array)
+                    .map(|w| {
+                        w.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 inner.auth_until = 0;
-                restore_wallet(inner, &words).map_err(|e| ("bad_words".to_string(), e.to_string()))?;
+                restore_wallet(inner, &words)
+                    .map_err(|e| ("bad_words".to_string(), e.to_string()))?;
                 drop(guard);
                 if let Some(shared) = self.me.upgrade() {
                     let _ = tokio::task::spawn_blocking(move || {
                         let mut inner = shared.inner.blocking_lock();
-                        if let Some(mut n) = inner.garden.take() { n.stop(); }
-                        if let Some(mut n) = inner.testnet.take() { n.stop(); }
+                        if let Some(mut n) = inner.garden.take() {
+                            n.stop();
+                        }
+                        if let Some(mut n) = inner.testnet.take() {
+                            n.stop();
+                        }
                         inner.reconcile()
-                    }).await;
+                    })
+                    .await;
                 }
                 return Ok(json!({ "restored": true }));
             }
-            let key = inner.keys().map_err(|e| ("storage".to_string(), e.to_string()))?.sig_key.clone();
+            let key = inner
+                .keys()
+                .map_err(|e| ("storage".to_string(), e.to_string()))?
+                .sig_key
+                .clone();
             let step = inner.step.code().to_string();
-            let retry_at = match inner.step { TestnetStep::WaitingFaucet { retry_at } => Some(retry_at), _ => None };
+            let retry_at = match inner.step {
+                TestnetStep::WaitingFaucet { retry_at } => Some(retry_at),
+                _ => None,
+            };
             let testnet_chain = inner.network.chain_id;
             let paused = inner.paused.clone();
             let mut ctx = methods::Ctx {
@@ -286,12 +375,20 @@ impl Handler for Shared {
                 }
             }
             if effect == methods::Effect::Restart {
-                if let Some(mut n) = inner.garden.take() { n.stop(); }
+                if let Some(mut n) = inner.garden.take() {
+                    n.stop();
+                }
             }
-            if matches!(effect, methods::Effect::Reconcile | methods::Effect::Restart) {
+            if matches!(
+                effect,
+                methods::Effect::Reconcile | methods::Effect::Restart
+            ) {
                 drop(guard);
                 if let Some(shared) = self.me.upgrade() {
-                    let outcome = tokio::task::spawn_blocking(move || shared.inner.blocking_lock().reconcile()).await;
+                    let outcome = tokio::task::spawn_blocking(move || {
+                        shared.inner.blocking_lock().reconcile()
+                    })
+                    .await;
                     if let Ok(Err(e)) = outcome {
                         return Err(("start".to_string(), e.to_string()));
                     }
@@ -331,14 +428,24 @@ impl GardenApp {
     ///
     /// When the directory or the runtime cannot be made.
     #[uniffi::constructor]
-    pub fn new(data_dir: String, device_secret: String, version: String, network: String, host: Box<dyn AppHost>) -> Result<Arc<Self>, GardenError> {
+    pub fn new(
+        data_dir: String,
+        device_secret: String,
+        version: String,
+        network: String,
+        host: Box<dyn AppHost>,
+    ) -> Result<Arc<Self>, GardenError> {
         if device_secret.len() < 32 {
             return Err(storage("the device secret is too short"));
         }
         let data_dir = PathBuf::from(data_dir);
         std::fs::create_dir_all(&data_dir).map_err(storage)?;
         let device = Device::load(&data_dir);
-        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().map_err(storage)?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(storage)?;
         let mut inner = empty_inner();
         inner.data_dir = data_dir;
         inner.secret = Zeroizing::new(device_secret);
@@ -346,7 +453,11 @@ impl GardenApp {
         inner.device = device;
         inner.network = NetworkDefinition::parse(&network).map_err(storage)?;
         inner.host = Some(Arc::from(host));
-        let shared = Arc::new_cyclic(|me| Shared { inner: Mutex::new(inner), session: Arc::new(std::sync::Mutex::new(Session::default())), me: me.clone() });
+        let shared = Arc::new_cyclic(|me| Shared {
+            inner: Mutex::new(inner),
+            session: Arc::new(Mutex::new(Session::default())),
+            me: me.clone(),
+        });
         Ok(Arc::new(Self { shared, runtime }))
     }
 
@@ -365,7 +476,12 @@ impl GardenApp {
         if inner.listener.is_none() {
             let handler: Arc<dyn Handler> = shared.clone();
             let session = shared.session.clone();
-            let listener = self.runtime.block_on(listener::start(listener::PORT, session, handler)).map_err(|e| GardenError::Start { detail: e.to_string() })?;
+            let listener = self
+                .runtime
+                .block_on(listener::start(listener::PORT, session, handler))
+                .map_err(|e| GardenError::Start {
+                    detail: e.to_string(),
+                })?;
             inner.listener = Some(listener);
         }
         inner.reconcile()
@@ -377,8 +493,10 @@ impl GardenApp {
         let mut inner = self.shared.inner.blocking_lock();
         inner.device.switch_on = false;
         let _ = inner.device.save(&inner.data_dir);
-        if let Some(mut l) = inner.listener.take() { l.stop(); }
-        if let Ok(mut s) = self.shared.session.lock() { s.forget(); }
+        if let Some(mut l) = inner.listener.take() {
+            l.stop();
+        }
+        self.shared.session.blocking_lock().forget();
         let _ = inner.reconcile();
     }
 
@@ -432,9 +550,16 @@ impl GardenApp {
     /// When the switch is off or no secret can be made.
     pub fn pair(&self) -> Result<String, GardenError> {
         if !self.is_on() {
-            return Err(GardenError::Start { detail: "the switch is off".into() });
+            return Err(GardenError::Start {
+                detail: "the switch is off".into(),
+            });
         }
-        let secret = self.shared.session.lock().map_err(|_| storage("session"))?.pair().map_err(storage)?;
+        let secret = self
+            .shared
+            .session
+            .blocking_lock()
+            .pair()
+            .map_err(storage)?;
         Ok(format!("{PAIRED_URL}{secret}"))
     }
 
@@ -458,15 +583,29 @@ impl GardenApp {
             }
             let serve = inner.device.testnet;
             let endpoints = inner.network.open();
-            let keys = match inner.keys() { Ok(k) => k.clone_keys(), Err(_) => return "error".to_string() };
+            let keys = match inner.keys() {
+                Ok(k) => k.clone_keys(),
+                Err(_) => return "error".to_string(),
+            };
             let host = inner.host.clone();
-            let mut io = testnet::NodeIo { node: inner.testnet.as_ref(), keys: &keys, chain_id: inner.network.chain_id, faucet: inner.network.faucet.as_deref(), host: host.as_deref() };
+            let mut io = testnet::NodeIo {
+                node: inner.testnet.as_ref(),
+                keys: &keys,
+                chain_id: inner.network.chain_id,
+                faucet: inner.network.faucet.as_deref(),
+                host: host.as_deref(),
+            };
             inner.step = testnet::advance(&mut io, &mut inner.duty, endpoints, serve, now()).await;
-            if let (Some(garden), Some(id)) = (inner.garden.as_ref(), inner.device.current.clone()) {
+            if let (Some(garden), Some(id)) = (inner.garden.as_ref(), inner.device.current.clone())
+            {
                 if let Ok(chain_id) = u64::from_str_radix(id.trim_start_matches("0x"), 16) {
-                    let pending = nodes::garden_dir(&inner.data_dir, chain_id).join("pending-join.txt");
+                    let pending =
+                        nodes::garden_dir(&inner.data_dir, chain_id).join("pending-join.txt");
                     if let Ok(record) = std::fs::read_to_string(&pending) {
-                        if testnet::send_join(garden, &keys, chain_id, &record).await.is_ok() {
+                        if testnet::send_join(garden, &keys, chain_id, &record)
+                            .await
+                            .is_ok()
+                        {
                             let _ = std::fs::remove_file(pending);
                         }
                     }
@@ -488,8 +627,18 @@ mod tests {
     struct TestHost;
     impl AppHost for TestHost {
         fn authenticate(&self) {}
-        fn get(&self, _url: String) -> host::HttpAnswer { host::HttpAnswer { status: 0, body: String::new() } }
-        fn post(&self, _url: String, _body: String) -> host::HttpAnswer { host::HttpAnswer { status: 0, body: String::new() } }
+        fn get(&self, _url: String) -> host::HttpAnswer {
+            host::HttpAnswer {
+                status: 0,
+                body: String::new(),
+            }
+        }
+        fn post(&self, _url: String, _body: String) -> host::HttpAnswer {
+            host::HttpAnswer {
+                status: 0,
+                body: String::new(),
+            }
+        }
     }
 
     #[test]
@@ -497,11 +646,19 @@ mod tests {
         let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
         // No password is asked: the words are made with an empty one and
         // sealed under the phone's own secret.
-        let words = wallet_words(&dir, SECRET).ok().map(|w| w.to_string()).unwrap_or_default();
+        let words = wallet_words(&dir, SECRET)
+            .ok()
+            .map(|w| w.to_string())
+            .unwrap_or_default();
         assert_eq!(words.split_whitespace().count(), 24);
-        let again = wallet_words(&dir, SECRET).ok().map(|w| w.to_string()).unwrap_or_default();
+        let again = wallet_words(&dir, SECRET)
+            .ok()
+            .map(|w| w.to_string())
+            .unwrap_or_default();
         assert_eq!(words, again, "the same wallet on every start");
-        let restored = budlum_wallet_core::WalletV3::from_mnemonic(&words, "").ok().map(|w| w.mnemonic().to_string());
+        let restored = budlum_wallet_core::wallet_v3::WalletV3::from_mnemonic(&words, "")
+            .ok()
+            .map(|w| w.mnemonic().to_string());
         assert_eq!(restored.as_deref(), Some(words.as_str()));
         // The file holds no plain words.
         let on_disk = std::fs::read_to_string(dir.join("wallet.sealed")).unwrap_or_default();
@@ -512,7 +669,15 @@ mod tests {
     #[test]
     fn garden_switch_off_serves_nothing() {
         let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
-        let Ok(app) = GardenApp::new(dir.display().to_string(), SECRET.into(), "1.0.0".into(), NO_TESTNET.into(), Box::new(TestHost)) else { panic!("app") };
+        let Ok(app) = GardenApp::new(
+            dir.display().to_string(),
+            SECRET.into(),
+            "1.0.0".into(),
+            NO_TESTNET.into(),
+            Box::new(TestHost),
+        ) else {
+            panic!("app")
+        };
         // Off: nothing listens.
         assert!(std::net::TcpStream::connect(("127.0.0.1", listener::PORT)).is_err());
         assert!(app.pair().is_err(), "no pairing while off");
@@ -528,7 +693,10 @@ mod tests {
         let inner = app.shared.inner.blocking_lock();
         assert!(inner.garden.is_none() && inner.testnet.is_none() && inner.listener.is_none());
         drop(inner);
-        assert!(!app.start_on_boot(), "a phone switched off stays off after a reboot");
+        assert!(
+            !app.start_on_boot(),
+            "a phone switched off stays off after a reboot"
+        );
     }
 
     #[test]
@@ -538,11 +706,25 @@ mod tests {
         let def = NetworkDefinition::parse(NO_TESTNET).unwrap_or_default();
         assert_eq!(def.chain_id, 45261);
         assert!(def.bootnodes.is_empty() && def.faucet.is_none() && def.rpc.is_empty());
-        for source in [include_str!("lib.rs"), include_str!("methods.rs"), include_str!("nodes.rs"), include_str!("rpc.rs"), include_str!("testnet.rs"), include_str!("device.rs"), include_str!("host.rs")] {
+        for source in [
+            include_str!("lib.rs"),
+            include_str!("methods.rs"),
+            include_str!("nodes.rs"),
+            include_str!("rpc.rs"),
+            include_str!("testnet.rs"),
+            include_str!("device.rs"),
+            include_str!("host.rs"),
+        ] {
             for (at, _) in source.match_indices("://") {
                 let tail = &source[at + 3..];
-                let host: String = tail.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-').collect();
-                assert!(host == "budlum.com" || host == "127.0.0.1" || host.is_empty(), "a fixed server: {host}");
+                let host: String = tail
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
+                    .collect();
+                assert!(
+                    host == "budlum.com" || host == "127.0.0.1" || host.is_empty(),
+                    "a fixed server: {host}"
+                );
             }
         }
     }

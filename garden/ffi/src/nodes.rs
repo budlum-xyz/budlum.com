@@ -25,7 +25,10 @@ pub enum Network {
     /// The public testnet.
     Testnet,
     /// A garden, by chain id, from its genesis file.
-    Garden { chain_id: u64, genesis_file: PathBuf },
+    Garden {
+        chain_id: u64,
+        genesis_file: PathBuf,
+    },
 }
 
 /// Everything a node is started with.
@@ -51,16 +54,24 @@ pub struct Spec {
 impl Spec {
     /// The p2p port.
     #[must_use]
-    pub fn p2p_port(&self) -> u16 { self.first_port }
+    pub fn p2p_port(&self) -> u16 {
+        self.first_port
+    }
     /// The public RPC port (loopback, key required).
     #[must_use]
-    pub fn rpc_port(&self) -> u16 { self.first_port + 1 }
+    pub fn rpc_port(&self) -> u16 {
+        self.first_port + 1
+    }
     /// The operator RPC port (loopback, key required).
     #[must_use]
-    pub fn operator_port(&self) -> u16 { self.first_port + 2 }
+    pub fn operator_port(&self) -> u16 {
+        self.first_port + 2
+    }
     /// The metrics port (loopback).
     #[must_use]
-    pub fn metrics_port(&self) -> u16 { self.first_port + 3 }
+    pub fn metrics_port(&self) -> u16 {
+        self.first_port + 3
+    }
 
     /// The command line the node starts with. The first item is the
     /// program name, as the node expects.
@@ -69,28 +80,44 @@ impl Spec {
         let dir = self.dir.display().to_string();
         let mut args = vec![
             "budlum-core".to_string(),
-            "--config".into(), self.dir.join("node.toml").display().to_string(),
-            "--data-dir".into(), dir,
-            "--port".into(), self.p2p_port().to_string(),
-            "--rpc-host".into(), "127.0.0.1".into(),
-            "--rpc-port".into(), self.rpc_port().to_string(),
-            "--metrics-port".into(), self.metrics_port().to_string(),
-            "--validator-key-file".into(), self.key_file.display().to_string(),
-            "--role".into(), "validator".into(),
+            "--config".into(),
+            self.dir.join("node.toml").display().to_string(),
+            "--data-dir".into(),
+            dir,
+            "--port".into(),
+            self.p2p_port().to_string(),
+            "--rpc-host".into(),
+            "127.0.0.1".into(),
+            "--rpc-port".into(),
+            self.rpc_port().to_string(),
+            "--metrics-port".into(),
+            self.metrics_port().to_string(),
+            "--validator-key-file".into(),
+            self.key_file.display().to_string(),
+            "--role".into(),
+            "validator".into(),
             "--mobile-mode".into(),
         ];
         match &self.network {
             Network::Testnet => {
                 args.extend(["--network".into(), "testnet".into()]);
             }
-            Network::Garden { chain_id, genesis_file } => {
+            Network::Garden {
+                chain_id,
+                genesis_file,
+            } => {
                 args.extend([
-                    "--network".into(), "devnet".into(),
-                    "--consensus".into(), "poa".into(),
-                    "--chain-id".into(), chain_id.to_string(),
-                    "--genesis-file".into(), genesis_file.display().to_string(),
+                    "--network".into(),
+                    "devnet".into(),
+                    "--consensus".into(),
+                    "poa".into(),
+                    "--chain-id".into(),
+                    chain_id.to_string(),
+                    "--genesis-file".into(),
+                    genesis_file.display().to_string(),
                     // Gardens find each other on one Wi-Fi without a server.
-                    "--mdns-enabled".into(), "true".into(),
+                    "--mdns-enabled".into(),
+                    "true".into(),
                 ]);
             }
         }
@@ -122,7 +149,16 @@ impl Spec {
         if self.deny.is_empty() {
             return String::new();
         }
-        let list: Vec<String> = self.deny.iter().filter(|a| a.trim_start_matches("0x").chars().all(|c| c.is_ascii_hexdigit())).map(|a| format!("\"{a}\"")).collect();
+        let list: Vec<String> = self
+            .deny
+            .iter()
+            .filter(|a| {
+                a.trim_start_matches("0x")
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit())
+            })
+            .map(|a| format!("\"{a}\""))
+            .collect();
         format!("\n[party]\ndeny = [{}]\n", list.join(", "))
     }
 }
@@ -179,7 +215,8 @@ impl Drop for Running {
 /// built.
 pub fn start(spec: Spec) -> Result<Running, String> {
     std::fs::create_dir_all(&spec.dir).map_err(|e| format!("{}: {e}", spec.dir.display()))?;
-    std::fs::write(spec.dir.join("node.toml"), spec.config()).map_err(|e| format!("config: {e}"))?;
+    std::fs::write(spec.dir.join("node.toml"), spec.config())
+        .map_err(|e| format!("config: {e}"))?;
     let key = fresh_key()?;
     std::env::set_var(&spec.key_env, &key);
     let handle = NodeHandle::start(spec.args()).map_err(|e| format!("start: {e}"))?;
@@ -202,27 +239,61 @@ mod tests {
     use super::*;
 
     fn spec(network: Network, first_port: u16) -> Spec {
-        Spec { network, dir: PathBuf::from("/data/n"), first_port, peers: Vec::new(), key_file: PathBuf::from("/data/key"), key_env: "K".into(), deny: Vec::new() }
+        Spec {
+            network,
+            dir: PathBuf::from("/data/n"),
+            first_port,
+            peers: Vec::new(),
+            key_file: PathBuf::from("/data/key"),
+            key_env: "K".into(),
+            deny: Vec::new(),
+        }
     }
 
     #[test]
     fn garden_and_testnet_run_together() {
         let testnet = spec(Network::Testnet, TESTNET_PORTS);
-        let garden = spec(Network::Garden { chain_id: 0x4741_0000_0000_0001, genesis_file: PathBuf::from("/data/g.json") }, GARDEN_PORTS);
+        let garden = spec(
+            Network::Garden {
+                chain_id: 0x4741_0000_0000_0001,
+                genesis_file: PathBuf::from("/data/g.json"),
+            },
+            GARDEN_PORTS,
+        );
         // No port is shared: the two nodes run side by side in one process.
-        let a = [testnet.p2p_port(), testnet.rpc_port(), testnet.operator_port(), testnet.metrics_port()];
-        let b = [garden.p2p_port(), garden.rpc_port(), garden.operator_port(), garden.metrics_port()];
+        let a = [
+            testnet.p2p_port(),
+            testnet.rpc_port(),
+            testnet.operator_port(),
+            testnet.metrics_port(),
+        ];
+        let b = [
+            garden.p2p_port(),
+            garden.rpc_port(),
+            garden.operator_port(),
+            garden.metrics_port(),
+        ];
         assert!(a.iter().all(|p| !b.contains(p)));
         // Each serves its own chain: the testnet node is on testnet, the
         // garden node on the garden chain with the PoA engine.
         let ta = testnet.args();
         let ga = garden.args();
-        assert!(ta.windows(2).any(|w| w[0] == "--network" && w[1] == "testnet"));
+        assert!(ta
+            .windows(2)
+            .any(|w| w[0] == "--network" && w[1] == "testnet"));
         assert!(!ta.iter().any(|a| a == "--chain-id"));
-        assert!(ga.windows(2).any(|w| w[0] == "--chain-id" && w[1] == (0x4741_0000_0000_0001u64).to_string()));
-        assert!(ga.windows(2).any(|w| w[0] == "--consensus" && w[1] == "poa"));
+        assert!(ga
+            .windows(2)
+            .any(|w| w[0] == "--chain-id" && w[1] == (0x4741_0000_0000_0001u64).to_string()));
+        assert!(ga
+            .windows(2)
+            .any(|w| w[0] == "--consensus" && w[1] == "poa"));
         // Same phone key on both: one wallet, two networks.
-        let key = |args: &[String]| args.windows(2).find(|w| w[0] == "--validator-key-file").map(|w| w[1].clone());
+        let key = |args: &[String]| {
+            args.windows(2)
+                .find(|w| w[0] == "--validator-key-file")
+                .map(|w| w[1].clone())
+        };
         assert_eq!(key(&ta), key(&ga));
     }
 

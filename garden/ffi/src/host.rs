@@ -56,7 +56,8 @@ impl NetworkDefinition {
     ///
     /// When the text is not a definition, or names a plain HTTP address.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let def: Self = serde_json::from_str(text).map_err(|e| format!("network definition: {e}"))?;
+        let def: Self =
+            serde_json::from_str(text).map_err(|e| format!("network definition: {e}"))?;
         for url in def.faucet.iter().chain(def.rpc.iter()) {
             if !url.starts_with("https://") {
                 return Err(format!("network definition: {url} is not https"));
@@ -79,7 +80,12 @@ pub fn faucet_wait(answer: &HttpAnswer) -> Option<u64> {
         return None;
     }
     // The faucet names the wait in seconds when it knows it; a day otherwise.
-    let digits: String = answer.body.chars().skip_while(|c| !c.is_ascii_digit()).take_while(char::is_ascii_digit).collect();
+    let digits: String = answer
+        .body
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(char::is_ascii_digit)
+        .collect();
     Some(digits.parse().unwrap_or(24 * 60 * 60))
 }
 
@@ -89,7 +95,9 @@ mod tests {
 
     #[test]
     fn garden_network_definition_names_only_https() {
-        assert!(NetworkDefinition::parse(r#"{"chain_id":45261,"faucet":"http://127.0.0.1"}"#).is_err());
+        assert!(
+            NetworkDefinition::parse(r#"{"chain_id":45261,"faucet":"http://127.0.0.1"}"#).is_err()
+        );
         let def = NetworkDefinition::parse(r#"{"chain_id":45261}"#).unwrap_or_default();
         assert_eq!(def.chain_id, 45261);
         assert!(!def.open(), "no peers: the testnet has not opened");
@@ -97,8 +105,26 @@ mod tests {
 
     #[test]
     fn garden_faucet_answer_limit_is_a_wait() {
-        assert_eq!(faucet_wait(&HttpAnswer { status: 429, body: "retry in 3600 seconds".into() }), Some(3600));
-        assert_eq!(faucet_wait(&HttpAnswer { status: 429, body: "busy".into() }), Some(86400));
-        assert_eq!(faucet_wait(&HttpAnswer { status: 200, body: String::new() }), None);
+        assert_eq!(
+            faucet_wait(&HttpAnswer {
+                status: 429,
+                body: "retry in 3600 seconds".into()
+            }),
+            Some(3600)
+        );
+        assert_eq!(
+            faucet_wait(&HttpAnswer {
+                status: 429,
+                body: "busy".into()
+            }),
+            Some(86400)
+        );
+        assert_eq!(
+            faucet_wait(&HttpAnswer {
+                status: 200,
+                body: String::new()
+            }),
+            None
+        );
     }
 }

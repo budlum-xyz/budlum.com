@@ -39,7 +39,14 @@ pub fn origin_allowed(origin: &str) -> bool {
     if origin == SITE_ORIGIN {
         return true;
     }
-    cfg!(feature = "dev-origins") && matches!(origin, "http://127.0.0.1:8787" | "http://localhost:8787" | "http://127.0.0.1:5173" | "http://localhost:5173")
+    cfg!(feature = "dev-origins")
+        && matches!(
+            origin,
+            "http://127.0.0.1:8787"
+                | "http://localhost:8787"
+                | "http://127.0.0.1:5173"
+                | "http://localhost:5173"
+        )
 }
 
 /// Whether `host` names this listener on the loopback address.
@@ -86,7 +93,10 @@ impl Session {
 
     /// Whether `presented` is the live secret; counts a wrong one.
     pub fn check(&mut self, presented: Option<&str>, now: Instant) -> Verdict {
-        if self.window.is_some_and(|start| now.duration_since(start) > Duration::from_secs(60)) {
+        if self
+            .window
+            .is_some_and(|start| now.duration_since(start) > Duration::from_secs(60))
+        {
             self.window = None;
             self.bad = 0;
         }
@@ -119,7 +129,10 @@ fn base64url(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::with_capacity(bytes.len() * 4 / 3 + 1);
     for chunk in bytes.chunks(3) {
-        let n = chunk.iter().enumerate().fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
         let chars = chunk.len() + 1;
         for i in 0..chars {
             let index = usize::try_from((n >> (18 - 6 * i)) & 63).unwrap_or(0);
@@ -129,12 +142,17 @@ fn base64url(bytes: &[u8]) -> String {
     out
 }
 
+/// The answer to one call, as the app computes it.
+pub type CallFuture<'a> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<serde_json::Value, (String, String)>> + Send + 'a>,
+>;
+
 /// What the listener asks of the app for each call.
 pub trait Handler: Send + Sync + 'static {
     /// The app's version, for `/v1/hello`.
     fn version(&self) -> String;
     /// Answer `method` with `params`.
-    fn call(&self, method: &str, params: serde_json::Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value, (String, String)>> + Send + '_>>;
+    fn call(&self, method: &str, params: serde_json::Value) -> CallFuture<'_>;
 }
 
 /// A running listener; dropping the handle's stop sender ends it.
@@ -160,7 +178,11 @@ impl Drop for Listener {
 }
 
 /// Bind 127.0.0.1:`port` and serve until stopped.
-pub async fn start(port: u16, session: Arc<Mutex<Session>>, handler: Arc<dyn Handler>) -> std::io::Result<Listener> {
+pub async fn start(
+    port: u16,
+    session: Arc<Mutex<Session>>,
+    handler: Arc<dyn Handler>,
+) -> std::io::Result<Listener> {
     let socket = TcpListener::bind(("127.0.0.1", port)).await?;
     let (stop, mut stopped) = tokio::sync::oneshot::channel();
     let (events, _) = broadcast::channel(64);
@@ -178,7 +200,10 @@ pub async fn start(port: u16, session: Arc<Mutex<Session>>, handler: Arc<dyn Han
             }
         }
     });
-    Ok(Listener { stop: Some(stop), events })
+    Ok(Listener {
+        stop: Some(stop),
+        events,
+    })
 }
 
 struct Head {
@@ -190,7 +215,10 @@ struct Head {
 
 impl Head {
     fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -211,16 +239,37 @@ fn parse_head(raw: &[u8]) -> Option<(Head, usize)> {
         .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
         .and_then(|(_, v)| v.parse().ok())
         .unwrap_or(0);
-    Some((Head { method, path, headers, length }, end + 4))
+    Some((
+        Head {
+            method,
+            path,
+            headers,
+            length,
+        },
+        end + 4,
+    ))
 }
 
-async fn serve(stream: TcpStream, port: u16, session: Arc<Mutex<Session>>, handler: Arc<dyn Handler>, events: broadcast::Sender<String>) -> std::io::Result<()> {
+async fn serve(
+    stream: TcpStream,
+    port: u16,
+    session: Arc<Mutex<Session>>,
+    handler: Arc<dyn Handler>,
+    events: broadcast::Sender<String>,
+) -> std::io::Result<()> {
     let mut peek = vec![0u8; MAX_HEAD];
-    let n = tokio::time::timeout(Duration::from_secs(5), stream.peek(&mut peek)).await.unwrap_or(Ok(0))?;
-    let Some((head, _)) = parse_head(&peek[..n]) else { return Ok(()) };
+    let n = tokio::time::timeout(Duration::from_secs(5), stream.peek(&mut peek))
+        .await
+        .unwrap_or(Ok(0))?;
+    let Some((head, _)) = parse_head(&peek[..n]) else {
+        return Ok(());
+    };
     let host_ok = head.header("host").is_some_and(|h| host_allowed(h, port));
     let origin = head.header("origin").unwrap_or("").to_string();
-    if head.header("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket")) {
+    if head
+        .header("upgrade")
+        .is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
+    {
         if !host_ok || !origin_allowed(&origin) || head.path != "/v1/events" {
             return respond(stream, 403, "", &origin, "").await;
         }
@@ -231,15 +280,25 @@ async fn serve(stream: TcpStream, port: u16, session: Arc<Mutex<Session>>, handl
     let mut chunk = [0u8; 8192];
     let (head, body_at) = loop {
         let read = stream.read(&mut chunk).await?;
-        if read == 0 { return Ok(()); }
+        if read == 0 {
+            return Ok(());
+        }
         buffer.extend_from_slice(&chunk[..read]);
-        if let Some(found) = parse_head(&buffer) { break found; }
-        if buffer.len() > MAX_HEAD { return respond(stream, 431, "", &origin, "").await; }
+        if let Some(found) = parse_head(&buffer) {
+            break found;
+        }
+        if buffer.len() > MAX_HEAD {
+            return respond(stream, 431, "", &origin, "").await;
+        }
     };
-    if head.length > MAX_BODY { return respond(stream, 413, "", &origin, "").await; }
+    if head.length > MAX_BODY {
+        return respond(stream, 413, "", &origin, "").await;
+    }
     while buffer.len() < body_at + head.length {
         let read = stream.read(&mut chunk).await?;
-        if read == 0 { return Ok(()); }
+        if read == 0 {
+            return Ok(());
+        }
         buffer.extend_from_slice(&chunk[..read]);
     }
     // The door: loopback Host and the site's origin, before anything else.
@@ -251,37 +310,82 @@ async fn serve(stream: TcpStream, port: u16, session: Arc<Mutex<Session>>, handl
     }
     match (head.method.as_str(), head.path.as_str()) {
         ("GET", "/v1/hello") => {
-            let body = serde_json::json!({ "app": "budlum-garden", "version": handler.version() }).to_string();
+            let body = serde_json::json!({ "app": "budlum-garden", "version": handler.version() })
+                .to_string();
             respond(stream, 200, "application/json", &origin, &body).await
         }
         ("POST", "/v1/call") => {
-            let secret = head.header("authorization").and_then(|v| v.strip_prefix("Bearer "));
+            let secret = head
+                .header("authorization")
+                .and_then(|v| v.strip_prefix("Bearer "));
             let verdict = session.lock().await.check(secret, Instant::now());
             match verdict {
                 Verdict::Limited => return respond(stream, 429, "", &origin, "").await,
                 Verdict::Refused => return respond(stream, 401, "", &origin, "").await,
                 Verdict::Ok => {}
             }
-            let Ok(request) = serde_json::from_slice::<serde_json::Value>(&buffer[body_at..body_at + head.length]) else {
+            let Ok(request) = serde_json::from_slice::<serde_json::Value>(
+                &buffer[body_at..body_at + head.length],
+            ) else {
                 return respond(stream, 400, "", &origin, "").await;
             };
-            let method = request.get("method").and_then(|m| m.as_str()).unwrap_or("").to_string();
-            let params = request.get("params").cloned().unwrap_or(serde_json::Value::Null);
+            let method = request
+                .get("method")
+                .and_then(|m| m.as_str())
+                .unwrap_or("")
+                .to_string();
+            let params = request
+                .get("params")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
             let body = match handler.call(&method, params).await {
                 Ok(result) => serde_json::json!({ "result": result }),
-                Err((code, message)) => serde_json::json!({ "error": { "code": code, "message": message } }),
+                Err((code, message)) => {
+                    serde_json::json!({ "error": { "code": code, "message": message } })
+                }
             };
-            let status = if body.get("error").is_some() { 422 } else { 200 };
-            respond(stream, status, "application/json", &origin, &body.to_string()).await
+            let status = if body.get("error").is_some() {
+                422
+            } else {
+                200
+            };
+            respond(
+                stream,
+                status,
+                "application/json",
+                &origin,
+                &body.to_string(),
+            )
+            .await
         }
         _ => respond(stream, 404, "", &origin, "").await,
     }
 }
 
-async fn respond(mut stream: TcpStream, status: u16, kind: &str, origin: &str, body: &str) -> std::io::Result<()> {
-    let reason = match status { 200 => "OK", 204 => "No Content", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 413 => "Payload Too Large", 422 => "Unprocessable Content", 429 => "Too Many Requests", 431 => "Request Header Fields Too Large", _ => "Error" };
+async fn respond(
+    mut stream: TcpStream,
+    status: u16,
+    kind: &str,
+    origin: &str,
+    body: &str,
+) -> std::io::Result<()> {
+    let reason = match status {
+        200 => "OK",
+        204 => "No Content",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        413 => "Payload Too Large",
+        422 => "Unprocessable Content",
+        429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        _ => "Error",
+    };
     let mut head = format!("HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n", body.len());
-    if !kind.is_empty() { head.push_str(&format!("Content-Type: {kind}\r\n")); }
+    if !kind.is_empty() {
+        head.push_str(&format!("Content-Type: {kind}\r\n"));
+    }
     // CORS and private network access are granted to the allowed origin only.
     if origin_allowed(origin) {
         head.push_str(&format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, POST\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 600\r\n"));
@@ -292,11 +396,22 @@ async fn respond(mut stream: TcpStream, status: u16, kind: &str, origin: &str, b
     stream.shutdown().await
 }
 
-async fn websocket(stream: TcpStream, port: u16, session: Arc<Mutex<Session>>, events: broadcast::Sender<String>) -> std::io::Result<()> {
+async fn websocket(
+    stream: TcpStream,
+    port: u16,
+    session: Arc<Mutex<Session>>,
+    events: broadcast::Sender<String>,
+) -> std::io::Result<()> {
     // The handshake checks the origin and the host again, on the request the
     // WebSocket library itself parsed.
     let check = |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
-        let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("");
+        let header = |name: &str| {
+            request
+                .headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+        };
         if origin_allowed(header("origin")) && host_allowed(header("host"), port) {
             Ok(response)
         } else {
@@ -305,14 +420,23 @@ async fn websocket(stream: TcpStream, port: u16, session: Arc<Mutex<Session>>, e
             Err(refused)
         }
     };
-    let Ok(mut socket) = tokio_tungstenite::accept_hdr_async(stream, check).await else { return Ok(()) };
+    let Ok(mut socket) = tokio_tungstenite::accept_hdr_async(stream, check).await else {
+        return Ok(());
+    };
     // The first frame carries the secret; nothing is sent before it passes.
     let first = tokio::time::timeout(Duration::from_secs(5), socket.next()).await;
     let secret = match first {
-        Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v.get("secret").and_then(|s| s.as_str()).map(str::to_string)),
+        Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| v.get("secret").and_then(|s| s.as_str()).map(str::to_string)),
         _ => None,
     };
-    if session.lock().await.check(secret.as_deref(), Instant::now()) != Verdict::Ok {
+    if session
+        .lock()
+        .await
+        .check(secret.as_deref(), Instant::now())
+        != Verdict::Ok
+    {
         let _ = socket.close(None).await;
         return Ok(());
     }
@@ -339,8 +463,10 @@ mod tests {
 
     struct Echo;
     impl Handler for Echo {
-        fn version(&self) -> String { "1.0.0".into() }
-        fn call(&self, method: &str, _: serde_json::Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value, (String, String)>> + Send + '_>> {
+        fn version(&self) -> String {
+            "1.0.0".into()
+        }
+        fn call(&self, method: &str, _: serde_json::Value) -> CallFuture<'_> {
             let method = method.to_string();
             Box::pin(async move { Ok(serde_json::json!({ "method": method })) })
         }
@@ -354,9 +480,11 @@ mod tests {
         out
     }
 
-    fn call(port: u16, origin: &str, host: &str, secret: Option<&str>) -> String {
+    fn call(_port: u16, origin: &str, host: &str, secret: Option<&str>) -> String {
         let body = r#"{"method":"status","params":{}}"#;
-        let auth = secret.map(|s| format!("Authorization: Bearer {s}\r\n")).unwrap_or_default();
+        let auth = secret
+            .map(|s| format!("Authorization: Bearer {s}\r\n"))
+            .unwrap_or_default();
         format!("POST /v1/call HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
     }
 
@@ -373,14 +501,27 @@ mod tests {
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
         assert!(ok.contains("Access-Control-Allow-Origin: https://budlum.com"));
         // Another origin, with the right secret: refused, and no CORS grant.
-        let foreign = raw(port, call(port, "https://evil.example", &host, Some(&secret))).await;
+        let foreign = raw(
+            port,
+            call(port, "https://evil.example", &host, Some(&secret)),
+        )
+        .await;
         assert!(foreign.starts_with("HTTP/1.1 403"), "{foreign}");
         assert!(!foreign.contains("Access-Control-Allow-Origin"));
         // No origin at all (a script outside a browser): refused.
         let none = raw(port, call(port, "", &host, Some(&secret))).await;
         assert!(none.starts_with("HTTP/1.1 403"), "{none}");
         // A Host that is not the loopback address (DNS rebinding): refused.
-        let rebound = raw(port, call(port, SITE_ORIGIN, &format!("garden.example:{port}"), Some(&secret))).await;
+        let rebound = raw(
+            port,
+            call(
+                port,
+                SITE_ORIGIN,
+                &format!("garden.example:{port}"),
+                Some(&secret),
+            ),
+        )
+        .await;
         assert!(rebound.starts_with("HTTP/1.1 403"), "{rebound}");
         // The site without the secret: refused.
         let unpaired = raw(port, call(port, SITE_ORIGIN, &host, None)).await;
@@ -402,6 +543,10 @@ mod tests {
         assert_eq!(fresh.check(Some(&first), Instant::now()), Verdict::Refused);
         assert_eq!(fresh.check(Some(&second), Instant::now()), Verdict::Ok);
         // The listener is bound to the loopback address alone.
-        assert!(origin_allowed(SITE_ORIGIN) && !origin_allowed("http://budlum.com") && !origin_allowed("https://budlum.com.evil.example"));
+        assert!(
+            origin_allowed(SITE_ORIGIN)
+                && !origin_allowed("http://budlum.com")
+                && !origin_allowed("https://budlum.com.evil.example")
+        );
     }
 }
