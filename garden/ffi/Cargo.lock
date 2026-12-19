@@ -508,7 +508,7 @@ dependencies = [
 [[package]]
 name = "bud-codec"
 version = "0.1.0"
-source = "git+https://github.com/budlum-xyz/budlum?rev=f83243918e4c5811a25db972910db3289ae35099#f83243918e4c5811a25db972910db3289ae35099"
+source = "git+https://github.com/budlum-xyz/budlum?rev=390def67cf89e574097c8cdda3ac85ac9d7fe9e4#390def67cf89e574097c8cdda3ac85ac9d7fe9e4"
 dependencies = [
  "hmac 0.12.1",
  "ruzstd",
@@ -519,12 +519,12 @@ dependencies = [
 [[package]]
 name = "bud-isa"
 version = "0.1.0"
-source = "git+https://github.com/budlum-xyz/budlum?rev=f83243918e4c5811a25db972910db3289ae35099#f83243918e4c5811a25db972910db3289ae35099"
+source = "git+https://github.com/budlum-xyz/budlum?rev=390def67cf89e574097c8cdda3ac85ac9d7fe9e4#390def67cf89e574097c8cdda3ac85ac9d7fe9e4"
 
 [[package]]
 name = "bud-proof"
 version = "0.1.0"
-source = "git+https://github.com/budlum-xyz/budlum?rev=f83243918e4c5811a25db972910db3289ae35099#f83243918e4c5811a25db972910db3289ae35099"
+source = "git+https://github.com/budlum-xyz/budlum?rev=390def67cf89e574097c8cdda3ac85ac9d7fe9e4#390def67cf89e574097c8cdda3ac85ac9d7fe9e4"
 dependencies = [
  "bud-isa",
  "bud-vm",
@@ -553,7 +553,7 @@ dependencies = [
 [[package]]
 name = "bud-vm"
 version = "0.1.0"
-source = "git+https://github.com/budlum-xyz/budlum?rev=f83243918e4c5811a25db972910db3289ae35099#f83243918e4c5811a25db972910db3289ae35099"
+source = "git+https://github.com/budlum-xyz/budlum?rev=390def67cf89e574097c8cdda3ac85ac9d7fe9e4#390def67cf89e574097c8cdda3ac85ac9d7fe9e4"
 dependencies = [
  "bud-isa",
  "budlum-note-packing",
@@ -564,7 +564,7 @@ dependencies = [
 [[package]]
 name = "budlum-budl"
 version = "0.1.0"
-source = "git+https://github.com/budlum-xyz/budlum?rev=f83243918e4c5811a25db972910db3289ae35099#f83243918e4c5811a25db972910db3289ae35099"
+source = "git+https://github.com/budlum-xyz/budlum?rev=390def67cf89e574097c8cdda3ac85ac9d7fe9e4#390def67cf89e574097c8cdda3ac85ac9d7fe9e4"
 dependencies = [
  "keccak",
  "sha2 0.11.3",
@@ -574,7 +574,7 @@ dependencies = [
 [[package]]
 name = "budlum-core"
 version = "0.1.0"
-source = "git+https://github.com/budlum-xyz/budlum?rev=f83243918e4c5811a25db972910db3289ae35099#f83243918e4c5811a25db972910db3289ae35099"
+source = "git+https://github.com/budlum-xyz/budlum?rev=390def67cf89e574097c8cdda3ac85ac9d7fe9e4#390def67cf89e574097c8cdda3ac85ac9d7fe9e4"
 dependencies = [
  "async-trait",
  "bincode",
@@ -661,12 +661,12 @@ dependencies = [
 [[package]]
 name = "budlum-note-packing"
 version = "0.1.0"
-source = "git+https://github.com/budlum-xyz/budlum?rev=f83243918e4c5811a25db972910db3289ae35099#f83243918e4c5811a25db972910db3289ae35099"
+source = "git+https://github.com/budlum-xyz/budlum?rev=390def67cf89e574097c8cdda3ac85ac9d7fe9e4#390def67cf89e574097c8cdda3ac85ac9d7fe9e4"
 
 [[package]]
 name = "budlum-types"
 version = "0.1.0"
-source = "git+https://github.com/budlum-xyz/budlum?rev=f83243918e4c5811a25db972910db3289ae35099#f83243918e4c5811a25db972910db3289ae35099"
+source = "git+https://github.com/budlum-xyz/budlum?rev=390def67cf89e574097c8cdda3ac85ac9d7fe9e4#390def67cf89e574097c8cdda3ac85ac9d7fe9e4"
 dependencies = [
  "budlum-budl",
  "hex",
@@ -678,7 +678,7 @@ dependencies = [
 [[package]]
 name = "budlum-uel-abi"
 version = "0.1.0"
-source = "git+https://github.com/budlum-xyz/budlum?rev=f83243918e4c5811a25db972910db3289ae35099#f83243918e4c5811a25db972910db3289ae35099"
+source = "git+https://github.com/budlum-xyz/budlum?rev=390def67cf89e574097c8cdda3ac85ac9d7fe9e4#390def67cf89e574097c8cdda3ac85ac9d7fe9e4"
 dependencies = [
  "prost",
  "prost-build",
@@ -688,7 +688,7 @@ dependencies = [
 [[package]]
 name = "budlum-wallet-core"
 version = "0.1.0"
-source = "git+https://github.com/budlum-xyz/budlum?rev=f83243918e4c5811a25db972910db3289ae35099#f83243918e4c5811a25db972910db3289ae35099"
+source = "git+https://github.com/budlum-xyz/budlum?rev=390def67cf89e574097c8cdda3ac85ac9d7fe9e4#390def67cf89e574097c8cdda3ac85ac9d7fe9e4"
 dependencies = [
  "budlum-budl",
  "budlum-note-packing",

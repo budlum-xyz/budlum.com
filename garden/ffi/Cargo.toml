@@ -26,8 +26,8 @@ dev-origins = []
 [dependencies]
 # The node, the Garden profile and the testnet duty, at one full commit of
 # the protocol repository. garden_protocol_pin checks this line.
-budlum-core = { git = "https://github.com/budlum-xyz/budlum", rev = "f83243918e4c5811a25db972910db3289ae35099", features = ["p2p-mdns"] }
-budlum-wallet-core = { git = "https://github.com/budlum-xyz/budlum", rev = "f83243918e4c5811a25db972910db3289ae35099", features = ["production"] }
+budlum-core = { git = "https://github.com/budlum-xyz/budlum", rev = "390def67cf89e574097c8cdda3ac85ac9d7fe9e4", features = ["p2p-mdns"] }
+budlum-wallet-core = { git = "https://github.com/budlum-xyz/budlum", rev = "390def67cf89e574097c8cdda3ac85ac9d7fe9e4", features = ["production"] }
 uniffi = { version = "=0.32.2", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
 tokio-tungstenite = { version = "0.27", default-features = false, features = ["handshake"] }
