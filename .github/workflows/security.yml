@@ -120,6 +120,77 @@ jobs:
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
 
+  codeql-kotlin:
+    name: CodeQL (Kotlin, the Garden app)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: '1.97.1'
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: protoc and the Android platform
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+      - name: The Kotlin bindings the app compiles against
+        run: garden/build-native.sh bindings
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+          queries: security-extended
+      - name: Compile the app
+        working-directory: garden/android
+        run: ./gradlew --no-daemon --dependency-verification strict compileDebugKotlin compileDebugUnitTestKotlin
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+
+  garden-native-deps:
+    name: Garden native half (lockfile advisories)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: '1.97.1'
+      - name: Install cargo-audit 0.21.2
+        run: cargo install cargo-audit --locked --version 0.21.2
+      - name: Advisories against garden/ffi/Cargo.lock
+        run: cargo audit --file garden/ffi/Cargo.lock
+
+  garden-gradle:
+    name: Garden app (Gradle wrapper and dependency checksums)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: The wrapper downloads only the distribution its checksum names
+        working-directory: garden/android
+        run: grep -q '^distributionSha256Sum=[0-9a-f]\{64\}$' gradle/wrapper/gradle-wrapper.properties
+      - name: Every dependency matches its recorded checksum
+        working-directory: garden/android
+        run: ./gradlew --no-daemon --dependency-verification strict :app:dependencies buildEnvironment
+
   dependency-review:
     name: Dependency review (what a pull request adds to the lockfile)
     if: github.event_name == 'pull_request'
