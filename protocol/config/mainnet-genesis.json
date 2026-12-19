@@ -1,0 +1,172 @@
+{
+  "chain_id": 45260,
+  "allocations": [],
+  "validators": [],
+  "block_reward": 50,
+  "base_fee": 10,
+  "gas_schedule": {
+    "base_fee": 10,
+    "gas_per_byte": 2,
+    "gas_per_signature": 1000,
+    "transfer_gas": 21000,
+    "stake_gas": 45000,
+    "vote_gas": 35000,
+    "contract_call_gas": 50000
+  },
+  "timestamp": 0,
+  "bud_tokenomics": {
+    "community": 10000000000000,
+    "liquidity": 10000000000000,
+    "ecosystem": 20000000000000,
+    "team": 20000000000000,
+    "burn_reserve": 40000000000000,
+    "epochs_per_year": 52560,
+    "annual_burn_ratio_fixed": 100000,
+    "team_cliff_epochs": 52560,
+    "team_vesting_epochs": 210240,
+    "tx_fee_burn_ratio_fixed": 10000,
+    "block_reward": 50,
+    "validator_annual_yield_ratio_fixed": 50000,
+    "slot_duration_secs": 6,
+    "epoch_length_slots": 100
+  },
+  "ceremony_status": "template_ready",
+  "ceremony_note": "A ceremony template. The genesis authority mainnet_genesis() in code and this file are kept equal by the test_mainnet_genesis_json_matches_code lock. The *_plan lists do NOT enter the hash; once real keypairs are produced in the ceremony, allocations and validators are updated in BOTH the code and the file together.",
+  "ceremony_allocations_plan": [
+    {
+      "address": "0x0000000000000000000000000000000000000000000000000000000000000001",
+      "amount": 10000000000000,
+      "label": "Treasury Reserve (multi-sig)"
+    },
+    {
+      "address": "0x0000000000000000000000000000000000000000000000000000000000000002",
+      "amount": 10000000000000,
+      "label": "Community Pool"
+    },
+    {
+      "address": "0x0000000000000000000000000000000000000000000000000000000000000003",
+      "amount": 20000000000000,
+      "label": "Ecosystem Grants"
+    },
+    {
+      "address": "0x0000000000000000000000000000000000000000000000000000000000000004",
+      "amount": 20000000000000,
+      "label": "Team Vesting (1yr cliff, 4yr linear)"
+    },
+    {
+      "address": "0x0000000000000000000000000000000000000000000000000000000000000005",
+      "amount": 40000000000000,
+      "label": "Burn Reserve"
+    }
+  ],
+  "ceremony_validators_plan": [
+    {
+      "address": "0x1000000000000000000000000000000000000000000000000000000000000001",
+      "stake": 500000000000
+    },
+    {
+      "address": "0x1000000000000000000000000000000000000000000000000000000000000002",
+      "stake": 500000000000
+    },
+    {
+      "address": "0x1000000000000000000000000000000000000000000000000000000000000003",
+      "stake": 500000000000
+    },
+    {
+      "address": "0x1000000000000000000000000000000000000000000000000000000000000004",
+      "stake": 500000000000
+    }
+  ],
+  "bootstrap_domains": [
+    {
+      "id": 1,
+      "kind": "pow",
+      "finality_adapter": "pow-header-chain-v1",
+      "bridge_enabled": true,
+      "min_confirmations": 6,
+      "poa_authorities": []
+    },
+    {
+      "id": 2,
+      "kind": "pos",
+      "finality_adapter": "pos-qc-finality",
+      "bridge_enabled": true,
+      "min_confirmations": 1,
+      "poa_authorities": []
+    },
+    {
+      "id": 3,
+      "kind": "bft",
+      "finality_adapter": "bft-quorum-commit",
+      "bridge_enabled": true,
+      "min_confirmations": 1,
+      "poa_authorities": []
+    },
+    {
+      "id": 4,
+      "kind": "poa",
+      "finality_adapter": "poa-authority-quorum",
+      "bridge_enabled": false,
+      "min_confirmations": 1,
+      "poa_authorities": [
+        "0x0000000000000000000000000000000000000000000000000000000000000AA1",
+        "0x0000000000000000000000000000000000000000000000000000000000000AA2",
+        "0x0000000000000000000000000000000000000000000000000000000000000AA3"
+      ]
+    }
+  ],
+  "bud": {
+    "limits": {
+      "max_object_bytes": 17179869184,
+      "volume_bytes": 4194304,
+      "upload_session_secs": 21600,
+      "sessions_per_account": 4,
+      "daily_upload_bytes_per_account": 68719476736,
+      "sessions_per_gateway": 64,
+      "mobile_quota_min_bytes": 1073741824,
+      "mobile_quota_max_bytes": 68719476736
+    },
+    "fees": {
+      "price_per_gib_year": 1000000,
+      "min_fee": 1000,
+      "epochs_per_day": 144,
+      "reference_share_ppm": 100000
+    },
+    "audit": {
+      "full_window_secs": 7200,
+      "mobile_window_secs": 86400,
+      "full_loss_secs": 86400,
+      "mobile_loss_secs": 604800,
+      "full_ppm": 20000,
+      "mobile_ppm": 10000
+    },
+    "placement": {
+      "min_full_holders": 4,
+      "max_full_holders": 128,
+      "max_mobile_holders": 1024,
+      "seed_lag_epochs": 3,
+      "ack_deadline_secs": 1800,
+      "capacity_fill_ppm": 800000
+    },
+    "repair": {
+      "space_multiplier": 4,
+      "repair_audit_ppm": 10000
+    },
+    "retention": {
+      "paid_view_secs": 2592000,
+      "tombstone_secs": 2592000,
+      "decline_secs": 31536000,
+      "max_declines_per_validator": 1024
+    },
+    "reference": {
+      "retire_mode": "Handover",
+      "max_dependents": 65536
+    },
+    "party": {
+      "max_parties": 8,
+      "max_records_per_account": 4096,
+      "pending_secs": 86400
+    },
+    "epoch_secs": 600
+  }
+}

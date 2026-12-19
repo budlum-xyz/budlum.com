@@ -6,4 +6,6 @@ extend-exclude = [
   "garden/android/app/src/main/res/values-tr/",
   "garden/android/gradle/verification-metadata.xml",
   "garden/ffi/Cargo.lock",
+  # budlum-xyz/budlum at the commit protocol/SOURCE names, spell checked there.
+  "protocol/",
 ]

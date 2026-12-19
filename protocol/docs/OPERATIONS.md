@@ -1,0 +1,145 @@
+# Operations runbook (testnet)
+
+How to run a Budlum testnet node day to day: keys, backups, restores,
+upgrades and incidents. Endpoints and
+parameters are in `docs/TESTNET.md`; validator duties in
+`docs/VALIDATOR_GUIDE.md`.
+
+## 1. Keys
+
+| Key | Created by | Lives in | Secret |
+|---|---|---|---|
+| Lane A validator key set (signing, BLS, BUDL-2 lane seed, which also derives the HCLE chain) | `bud validator init --lane a` | `./secrets/testnet-validator.key` (0600, sealed) | yes |
+| Lane B work key (LMS seed and its leaf counter) | `bud validator init --lane b` | `./secrets/work-lane.key` (0600, sealed; the counter is a clear line), named by `BUDLUM_WORK_LANE_KEY_FILE` | yes |
+| Node key password | the operator | the owner-only file `BUDLUM_KEY_PASSWORD_FILE` names | yes, apart from the key files |
+| Event hook secret (optional) | the operator and the backend | the owner-only file `BUDLUM_EVENT_HOOK_SECRET_FILE` names; the node posts signed notifications to `BUDLUM_EVENT_HOOK_URL` (feed `BUDLUM_EVENT_HOOK_FEED`, `finalizedHeads` by default) | yes |
+| Validator ceremony record | `bud validator init` | anywhere | no |
+| P2P identity | `bud node identity` or the first node start | `./secrets/testnet-node-id.key` | yes (it is the peer id) |
+| Faucet key (a policy wallet sealed with a password; it also holds the device's leaf counter, written before every grant) | `budlum-faucet keygen` | `./secrets/faucet.key` (0600, sealed; password from `--password-file` or `BUD_WALLET_PASSWORD`) | yes |
+
+Rules:
+
+- `secrets/` and `data/` are ignored by git; never commit, paste or log a
+  key.
+- Back up every secret file offline, encrypted, in two places.
+- A lost validator key cannot be recovered: unbond with it while you still
+  have it, or the stake stays bonded to a validator nobody can run.
+- Never run the same validator key on two hosts at once. Two nodes signing
+  with one key produce two blocks for one slot, which is a slashable double
+  signature.
+
+## 2. Backups
+
+The node writes verified backups of its database on a schedule
+(`config/testnet.toml`, `[storage]`: `backups_enabled`, `backup_dir`,
+`backup_interval_secs` = 3600, `backup_retention_count` = 24).
+
+- One backup now: `budlum-core --config config/testnet.toml --backup-now`
+  writes one verified backup and exits.
+- Check the database: `budlum-core --db-path <path> --check-db`; add
+  `--repair-db` to rebuild the index after a failed check.
+- The drill (backup, restore into an empty directory, integrity check):
+  `cargo run --manifest-path xtask/tools/Cargo.toml -- backup-drill`.
+- What a backup has to contain beyond the database - the vote high-water
+  marks above all - and what the drill does not prove:
+  `ops/BACKUP_AND_RESTORE.md`.
+
+A backup is not the only way back: the chain is replayed from blocks, so a
+node can also resync from peers. A backup saves the time a full replay takes.
+
+## 3. Restore
+
+1. Stop the node.
+2. Move the damaged database aside (keep it for the incident report).
+3. `budlum-core --db-path <empty path> --restore-backup <backup file>`
+   restores into an empty directory and exits.
+4. `budlum-core --db-path <path> --check-db` must pass.
+5. Restore the backed-up vote high-water marks to the **configured**
+   `p2p.vote_history_db` path before signing again. A `.budbak` does not include
+   this file; never substitute an empty file or another validator's marks.
+   The local two-seat rehearsal keeps separate `validator<seat>/vote-history.json`
+   files in each validator volume (pairs 1+5, 2+6, 3+7, 4+8). Restore both
+   files to their original seat paths before restarting either process; follow
+   the sidecar steps in `ops/BACKUP_AND_RESTORE.md` for banned peers and faucet
+   state as well. If a signing validator's marks cannot be recovered, stop and
+   investigate before bringing that key back online.
+6. Start the node; it replays any blocks after the backup from its peers.
+
+## 4. Upgrades
+
+1. Read the release notes for a consensus change. A consensus change on the
+   testnet comes with a new genesis or an activation height
+; never mix versions across one.
+2. Take a backup (`--backup-now`).
+3. Stop the node, replace the binary, start it.
+4. Watch `bud_getStatus`: `blockNumber` must grow and `finalizedHeight` must
+   follow.
+5. Validators upgrade one at a time. While fewer than two thirds of the
+   stake runs the new binary, finality waits; it does not fork.
+
+## 5. Monitoring
+
+Prometheus scrapes each node's metrics listener (loopback; scrape through a
+local agent). Rules: `ops/monitoring/alerts.yml`. Dashboard:
+`ops/monitoring/grafana/budlum-testnet.json`.
+
+A storage holder's custody work shows in the series the duty worker writes:
+`budlum_bud_duty_acks_total` and `budlum_bud_duty_proofs_total` grow as
+acknowledgements and audit answers are included, `budlum_bud_duty_pending` is
+the work still waiting, `budlum_bud_duty_last_error` is the unix time of the
+last refusal, and `budlum_bud_repair_symbols_pushed_total` and
+`budlum_bud_repair_undecodable_total` count the repairs it sent and the ones
+it could not decode. A node with neither a validator key nor a `[custody]
+duty_key_file` does no custody duty and says so at startup (`docs/BUD.md`, custody).
+
+The scrape topology is two configs: `ops/prometheus.yml` (the compose mesh,
+node1-node5) and `ops/monitoring/testnet-local-prometheus.yml` (the rehearsal).
+Both mount `ops/monitoring/alerts.yml` where the config reads it and both carry
+a `node` job for the host's node_exporter, which is the only source of
+`node_filesystem_avail_bytes`: `BudlumDiskFillingUp` cannot fire without it.
+`src/tests/scrape_topology_covers_the_rules.rs` holds that.
+
+The public edge is `ops/Caddyfile.testnet`: TLS, a 2 MB body cap and HSTS on
+`rpc.`, `faucet.` and `explorer-api.` under `TESTNET_DOMAIN`, forwarding to the
+loopback listeners the node, the faucet and the indexer bind. The operator
+listener and the metrics listener are never proxied. `src/tests/caddy_edges_match_the_services.rs`
+holds the ports on both sides to each other.
+
+### RPC transport security
+
+The public RPC listener can terminate TLS itself: set `rpc.tls_cert_file` and
+`rpc.tls_key_file` (PEM) in the node config, or `--rpc-tls-cert-file` and
+`--rpc-tls-key-file`. The listener speaks TLS 1.3 and offers X25519MLKEM768
+(RFC 10024) as its only key-exchange group, so a client that offers X25519
+alone cannot connect. On mainnet a public RPC listener off loopback needs TLS;
+a loopback listener behind a TLS front stays valid. A certificate without its
+key stops the node at start.
+
+## 6. Incidents
+
+| Alert | First checks | Actions |
+|---|---|---|
+| `BudlumChainHalted` | Peer count; logs for "validate" refusals; clock (NTP) | Restart a stuck node; if every node is stuck, collect logs from all and escalate. |
+| `BudlumForkSuspected` / `BudlumNodesDisagreeOnHeight` | Compare `bud_getBlockByNumber` hashes across nodes at the same height | Stop the minority node, restore or resync it; keep its database for the report. |
+| `BudlumPeerCountLow` | Firewall on 5001; bootnodes and DNS seeds | Fix the peer source; a node with no peer source refuses to start. |
+| `BudlumRpcRateLimitedSpike` | `budlum_rpc_rate_limited_total` by node and the source-IP distribution | Check for an abuse burst or a trusted-proxy mistake before changing the per-IP quota. |
+| `BudlumRpcRefusalRateHigh` | The limited/total RPC ratio beside the affected routes and clients | Separate attack traffic from a client retry loop; fix the client or edge policy rather than hiding the alert. |
+| `BudlumFaucetGrantSpike` | Faucet `GET /metrics`, PoW difficulty, cooldown state and acknowledged submissions | Investigate automated demand; only acknowledged submissions increment this counter, so reconcile ambiguous reservations separately. |
+| `BudlumFinalityLagHigh` | `budlum_finality_lag` in blocks against the block time; one node or all | The blocks-based companion of the checkpoint rule, kept for a chain whose interval is unknown to the reader. If the checkpoint rule is green and this one is red, the node's own emit path is behind, not the network. |
+| `BudlumMempoolNearFull` | `budlum_rpc_rate_limited_total`; senders | Spam is bounded per sender (200) and evicted by fee; raise nothing in config without review. |
+| `BudlumMempoolEvicting` | `budlum_mempool_evictions`, fee floor | Eviction by fee is normal under load; eviction of everything is a floor set too low for the market. |
+| `BudlumDiskFillingUp` | Data directory size | Add disk; enable pruning only on non-archive nodes. |
+| `BudlumNodeExporterUnavailable` | Host node_exporter on port 9100 and Prometheus `up{job="node"}` | Restore host exporter and verify the filesystem gauges before trusting disk alerts. |
+| `BudlumFinalityRecoveryThreshold` | `budlum_finality_lag_checkpoints`, which validator last voted, whether the committee still has two thirds of the stake | Treat this as the operator recovery threshold; inspect the live committee and presence records. Do not restart the node as a first move; a restart loses nothing here and tells you nothing. |
+| `BudlumFinalityLagCheckpoints` | The same series at half the trigger | Growing on every node is a network problem; growing on one is that node's view. Compare `bud_getStatus` across nodes before touching anything. |
+| `BudlumStateRootMismatch` | The refusal log line naming the height, and `bud_getBlockByNumber` hashes at that height against a peer | A determinism split. Stop the node: it has already refused to adopt and continuing only widens the gap. Keep its database. |
+| `BudlumBudSegmentsAtRisk` | `budlum_bud_repair_backlog` beside it, then `budlum-tools placement-table` for how many losses a segment of that size tolerates | A segment decodes with up to `f` holders lost, and a segment whose repair space ran out waits for governance to open a new one. Watch the backlog; only a growing backlog is action. |
+| `BudlumBudRepairBacklog` | Whether any Full validator is eligible to take a repair, and the audit miss counts | Repairs are assigned to Full validators. No Full validator with room means the network, not the node. |
+| `BudlumBudAuditLatencyHigh` | `budlum_bud_audit_latency_seconds` p90 by node, and the holders whose audits are open | A missed window makes the holder suspect; staying unseen for the loss time (24 hours for a Full holder) makes it lost and its shares are renewed at once. Check the holders' connectivity before the window closes. |
+| `BudlumBudMobileCustodyMissing` | `budlum_bud_custody_bytes` by class, and the objects placed on this node | This is required network-wide placement, not a remote-disk measurement. A flat zero with live objects is a placement problem, not churn. |
+| `BudlumRelayReservationsStuck` | The pending file beside the relayer cursor (`relayer-pending.json`; `PENDING_FILE_NAME` in `src/relayer/worker.rs`) and the age of each entry | A depth that does not fall means result transactions are not reaching finality; check the fee and the nonce of one entry. |
+| `BudlumRelayReservationNeedsOperator` | The one logged line per pass naming the entry | A person must look the external transaction up by nonce and clear or complete the entry. There is no automatic resolution. |
+| A validator key may have leaked | - | Stop the validator at once (double-sign risk), unbond with the old key from a clean host, generate new keys, rejoin. |
+
+For each incident write: time line, alerts, actions, cause, and what changes
+so it does not happen again. Security issues follow `docs/SECURITY.md`.

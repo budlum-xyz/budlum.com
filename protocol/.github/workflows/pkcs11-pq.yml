@@ -1,0 +1,104 @@
+name: PKCS#11 3.2 post-quantum token
+
+# operator keys held in a token sign through the PKCS#11 3.2
+# standard mechanisms (CKM_ML_DSA, CKM_SLH_DSA). CI has no HSM, so it runs a
+# software token with 3.2 support (kryoptic, built against OpenSSL 3.5 with
+# the `pqc` feature). The token is a test fixture only: mainnet refuses a
+# software token (src/crypto/mainnet_policy.rs).
+
+on:
+  pull_request:
+    # `main` is the delivery branch: a pull request into it pays the full
+    # battery, same as the other promised branches in
+    # `.github/workflows/ci-full-battery-branches.txt`.
+    branches: [main, consensus-of-consensuses]
+  workflow_dispatch:
+  push:
+    branches: [main]
+  # Heavy battery. It runs on pull requests into a promised branch, on demand
+  # (the evidence-window owner dispatches it on the wave head), and on pushes
+  # to `main`. The fan-out budget gate `ci-pull-request-fanout-is-budgeted`
+  # still pins the shared runner pool's total size.
+
+concurrency:
+  group: pkcs11-pq-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.base_ref != 'testnet' && github.base_ref != 'ortak-teslim' }}
+
+permissions:
+  contents: read
+
+env:
+  KRYOPTIC_REF: v1.5.4
+  OPENSSL_REF: openssl-3.5.0
+
+jobs:
+  kryoptic-pq-token:
+    # Heavy battery: out of the pull-request path on purpose. See the note at
+    # the top of the file.
+    name: Software token with PKCS#11 3.2 (kryoptic)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core
+      - name: Install build dependencies
+        run: python3 .github/scripts/install_protoc.py
+      - name: Install build deps (clang, sqlite, perl)
+        run: |
+          set -euo pipefail
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            printf 'http://azure.archive.ubuntu.com/ubuntu/\n' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+          fi
+          if [ ! -f /usr/include/sqlite3.h ] || ! command -v clang >/dev/null 2>&1 || ! command -v perl >/dev/null 2>&1; then
+            sudo apt-get -o Acquire::Retries=5 update -qq
+            sudo apt-get -o Acquire::Retries=5 install -y -qq --fix-missing clang libclang-dev libsqlite3-dev perl
+          fi
+      - name: Fetch OpenSSL and kryoptic sources
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "$OPENSSL_REF" https://github.com/openssl/openssl.git "$RUNNER_TEMP/openssl"
+          git clone --depth 1 --branch "$KRYOPTIC_REF" https://github.com/latchset/kryoptic.git "$RUNNER_TEMP/kryoptic"
+      - name: Build kryoptic with ML-DSA and SLH-DSA (static OpenSSL 3.5)
+        env:
+          KRYOPTIC_OPENSSL_SOURCES: ${{ runner.temp }}/openssl
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/kryoptic"
+          # The workspace disables ossl's default features. With defaults off,
+          # `standard,pqc` alone selects no OpenSSL backend at all: ossl's
+          # build script receives no version metadata and aborts. Explicitly
+          # enable the static-source ossl-sys backend; `dynamic` would instead
+          # use the runner's system OpenSSL, which may not support ML-DSA.
+          cargo build --release -p kryoptic --no-default-features --features standard,pqc,ossl/ossl-sys
+          test -f target/release/libkryoptic_pkcs11.so
+      - name: Token configuration
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/kryoptic.conf" <<CONF
+          [[slots]]
+          slot = 1
+          dbtype = "sqlite"
+          dbargs = "$RUNNER_TEMP/token.sql"
+          CONF
+          echo "KRYOPTIC_CONF=$RUNNER_TEMP/kryoptic.conf" >> "$GITHUB_ENV"
+          echo "BUDLUM_PKCS11_32_MODULE=$RUNNER_TEMP/kryoptic/target/release/libkryoptic_pkcs11.so" >> "$GITHUB_ENV"
+      - name: PKCS#11 3.2 post-quantum signing test
+        run: |
+          set -euo pipefail
+          test -f "$BUDLUM_PKCS11_32_MODULE"
+          cargo test --lib --release pkcs11_pq_tests -- --nocapture --test-threads=1 2>&1 | tee /tmp/pkcs11-pq.txt
+          # The test returns early when the module variable is unset; the job
+          # must prove it really ran against the token.
+          if grep -q "did not run" /tmp/pkcs11-pq.txt; then
+            echo "the token test did not run" >&2
+            exit 1
+          fi
+          grep -q "test result: ok. 1 passed" /tmp/pkcs11-pq.txt

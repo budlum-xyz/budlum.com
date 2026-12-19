@@ -1,0 +1,106 @@
+name: Benchmark
+
+on:
+  pull_request:
+    # `main` is the delivery branch: a pull request into it pays the full
+    # battery, same as the other promised branches in
+    # `.github/workflows/ci-full-battery-branches.txt`.
+    branches: [main, consensus-of-consensuses]
+  workflow_dispatch:
+  push:
+    branches: [main]
+  # Heavy battery. It runs on pull requests into a promised branch, on demand
+  # (the evidence-window owner dispatches it on the wave head), and on pushes
+  # to `main`. The fan-out budget gate `ci-pull-request-fanout-is-budgeted`
+  # still pins the shared runner pool's total size.
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.base_ref != 'testnet' && github.base_ref != 'ortak-teslim' }}
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    # Heavy battery: out of the pull-request path on purpose. See the note at
+    # the top of the file.
+    # CI Expansion item 10: performance regression tracking.
+    # It runs the Criterion benchmarks and stores the results as an artifact.
+    name: Benchmark Regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core
+      - name: Install protoc
+        run: python3 .github/scripts/install_protoc.py
+      # The micro benches are plain binaries (`[[bin]] bench_*` in
+      # Cargo.toml), not Criterion targets: there is no bench target named
+      # `micro` or `single_node`, and with pipefail on that error is now
+      # visible instead of being swallowed by `tee`. Each binary prints its
+      # own timing report; the output is the artifact. One release build for
+      # the four binaries (the same profile `cargo bench` inherits), then each
+      # runs on its own so a failure names the binary.
+      - name: Run the micro and single-node benchmarks
+        run: |
+          # pipefail: without it the step reports tee's exit status and a
+          # failed bench uploads an artifact under a green check.
+          set -euo pipefail
+          cargo build --release --bin bench_sig_verify --bin bench_merkle_update \
+            --bin bench_merkle_scaling --bin bench_internal_pipeline_tps
+          ./target/release/bench_sig_verify 2>&1 | tee /tmp/bench-micro.txt
+          ./target/release/bench_merkle_update 2>&1 | tee -a /tmp/bench-micro.txt
+          ./target/release/bench_merkle_scaling 2>&1 | tee -a /tmp/bench-micro.txt
+          ./target/release/bench_internal_pipeline_tps 2>&1 | tee /tmp/bench-single.txt
+          echo "Benchmark runs completed."
+      # BudZero canonical-program benches: prove/verify times for the three
+      # programs the regeneration gate reproduces (storage challenge, private
+      # transfer, matmul guest). One sample each keeps the job well inside the
+      # timeout; the JSON lines are recorded as artifacts.
+      - name: Run the BudZero canonical benches
+        run: |
+          set -euo pipefail
+          (cd budzero && cargo bench --bench canonical_programs --features "" 2>&1) | tee /tmp/bench-budzero-canonical.txt
+          (cd budzero && cargo bench --bench proof_baseline 2>&1) | tee /tmp/bench-budzero-baseline.txt
+          echo "BudZero bench runs completed."
+      # The job is named "Benchmark
+      # Regression" but had no baseline and no threshold - it could not fail
+      # on a regression. The interim gate makes a vacuous run fail: every
+      # micro bench must emit its throughput line and every BudZero bench its
+      # metric, or the job goes red. A numeric regression gate (the A part)
+      # needs recorded baseline history and lands when there is a baseline to
+      # compare against; until then a run that produces no numbers is itself a
+      # failure, never a silent green.
+      - name: Fail on a vacuous benchmark run
+        run: |
+          set -euo pipefail
+          for f in /tmp/bench-micro.txt /tmp/bench-single.txt; do
+            if ! grep -qE 'Throughput:|Avg per' "$f"; then
+              echo "::error file=$f::no benchmark metric in $f - a vacuous run must fail"
+              exit 1
+            fi
+          done
+          for f in /tmp/bench-budzero-canonical.txt /tmp/bench-budzero-baseline.txt; do
+            if [ ! -s "$f" ]; then
+              echo "::error file=$f::empty BudZero bench output - a vacuous run must fail"
+              exit 1
+            fi
+          done
+          echo "all benchmark runs produced metrics"
+
+      - name: Store the results as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-results
+          path: /tmp/bench-*.txt
+          # BudZero canonical JSON lines included via the same glob (bench-budzero-*.txt).
+          retention-days: 30

@@ -9,17 +9,18 @@
  *   garden_acceptance      Every Garden acceptance test exists in its layer:
  *                          the page's in tests/garden, the app's in
  *                          garden/ffi and garden/android, the protocol's in
- *                          the budlum repository at the pinned commit
- *                          (BUDLUM_DIR names its checkout).
+ *                          the protocol tree under protocol/.
  *   garden_no_service      Garden code names no host but the site and the
  *                          loopback address. XML namespaces are not hosts.
  *   garden_headings        Garden headings carry no punctuation.
  *   garden_web_storage     The Garden page keeps nothing but its theme and
  *                          language.
  *   garden_apk_manifest    The app's manifest and build follow the app rules.
- *   garden_protocol_pin    The native half names the protocol by one full
- *                          commit, no branch or tag, reachable from budlum
- *                          main (BUDLUM_DIR names its checkout).
+ *   garden_protocol_pin    The native half builds the protocol tree under
+ *                          protocol/ by path; protocol/SOURCE names the full
+ *                          budlum-xyz/budlum commit that tree is, and when
+ *                          BUDLUM_DIR names a budlum checkout the tree must
+ *                          match that commit file for file.
  *   garden_figma_map       Every screen and state has a frame in the Figma
  *                          map, and every frame has its exported image.
  *   actions_pinned         Every action a workflow uses is pinned to a commit.
@@ -105,7 +106,12 @@ const WORKFLOWS = '.github/workflows/';
 /** Packages whose install scripts are known; npm ci runs with --ignore-scripts all the same. */
 const INSTALL_SCRIPTS = new Set(['node_modules/esbuild', 'node_modules/fsevents']);
 
-const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter((file) => file && !BINARY.test(file) && !/\.jar$/.test(file) && file !== 'package-lock.json');
+/** The protocol tree: budlum-xyz/budlum at one commit, checked by its own gates there and by garden_protocol_pin here. */
+const PROTOCOL = 'protocol/';
+const PROTOCOL_SOURCE = 'protocol/SOURCE';
+const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+const protocolFiles = tracked.filter((file) => file.startsWith(PROTOCOL));
+const files = tracked.filter((file) => !file.startsWith(PROTOCOL) && !BINARY.test(file) && !/\.jar$/.test(file) && file !== 'package-lock.json');
 const text = new Map(files.map((file) => { try { return [file, readFileSync(file, 'utf8')]; } catch { return [file, '']; } }));
 const lines = (file) => text.get(file).split('\n');
 
@@ -126,17 +132,15 @@ function protocolPin() {
   const toml = text.get(FFI_TOML);
   if (!toml) return { rev: null, problems: [`${FFI_TOML}: missing`] };
   const problems = [];
-  const deps = [...toml.matchAll(/^([\w-]+)\s*=\s*\{([^}]*git\s*=\s*"https:\/\/github\.com\/budlum-xyz\/budlum(?:\.git)?"[^}]*)\}/gm)];
-  if (!deps.length) problems.push(`${FFI_TOML}: names no budlum dependency`);
-  const revs = new Set();
-  for (const [, name, body] of deps) {
-    if (/\b(branch|tag)\s*=/.test(body)) problems.push(`${FFI_TOML}: ${name} follows a branch or tag`);
-    const rev = /\brev\s*=\s*"([^"]*)"/.exec(body)?.[1];
-    if (!rev || !/^[0-9a-f]{40}$/.test(rev)) problems.push(`${FFI_TOML}: ${name} is not pinned to a full commit`);
-    else revs.add(rev);
+  if (/github\.com\/budlum-xyz\/budlum/.test(toml)) problems.push(`${FFI_TOML}: fetches budlum from the network instead of protocol/`);
+  for (const [name, path] of [['budlum-core', '../../protocol'], ['budlum-wallet-core', '../../protocol/crates/wallet-core']]) {
+    const line = new RegExp(`^${name}\\s*=\\s*\\{[^}]*path\\s*=\\s*"${path.replace(/\./g, '\\.')}"`, 'm');
+    if (!line.test(toml)) problems.push(`${FFI_TOML}: ${name} is not built from ${path}`);
   }
-  if (revs.size > 1) problems.push(`${FFI_TOML}: budlum is pinned at ${revs.size} commits`);
-  return { rev: revs.size === 1 && !problems.length ? [...revs][0] : null, problems };
+  let rev = '';
+  try { rev = readFileSync(PROTOCOL_SOURCE, 'utf8').trim(); } catch { problems.push(`${PROTOCOL_SOURCE}: missing`); }
+  if (rev && !/^[0-9a-f]{40}$/.test(rev)) problems.push(`${PROTOCOL_SOURCE}: not a full commit`);
+  return { rev: problems.length ? null : rev, problems };
 }
 
 const gates = {
@@ -183,14 +187,8 @@ const gates = {
     for (const name of ACCEPTANCE.ffi) if (!new RegExp(`#\\[(?:tokio::)?test\\]\\s*(?:async\\s+)?fn\\s+${name}\\b`).test(ffi)) found.push(`garden/ffi: missing ${name}`);
     const app = corpus('garden/android/', /\.kt$/);
     for (const name of ACCEPTANCE.android) if (!new RegExp(`@Test\\s+fun\\s+${name}\\b`).test(app)) found.push(`garden/android: missing ${name}`);
-    const pin = protocolPin();
-    const dir = process.env.BUDLUM_DIR;
-    if (!dir) { found.push('BUDLUM_DIR is not set: the protocol tests cannot be read at the pinned commit'); return found; }
-    if (!pin.rev) { found.push(`${FFI_TOML}: no pinned commit to read the protocol tests at`); return found; }
-    let source = '';
-    try { source = execFileSync('git', ['-C', dir, 'grep', '-h', '-E', '^\\s*(async\\s+)?fn garden_', pin.rev, '--', 'src'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); }
-    catch (error) { found.push(`budlum at ${pin.rev}: ${String(error.message).split('\n')[0]}`); return found; }
-    for (const name of ACCEPTANCE.protocol) if (!new RegExp(`fn ${name}\\b`).test(source)) found.push(`budlum at ${pin.rev}: missing ${name}`);
+    const source = protocolFiles.filter((name) => name.startsWith(`${PROTOCOL}src/`) && name.endsWith('.rs')).map((file) => readFileSync(file, 'utf8')).join('\n');
+    for (const name of ACCEPTANCE.protocol) if (!new RegExp(`fn ${name}\\b`).test(source)) found.push(`${PROTOCOL}: missing ${name}`);
     return found;
   },
   garden_no_service() {
@@ -272,12 +270,24 @@ const gates = {
     const pin = protocolPin();
     const found = [...pin.problems];
     if (!pin.rev) return found;
+    if (!protocolFiles.includes('protocol/Cargo.toml')) found.push('protocol/: no protocol tree');
+    // With a budlum checkout at hand, the tree here must be that commit, file
+    // for file: the protocol is kept, not rewritten, in this repository.
     const dir = process.env.BUDLUM_DIR;
-    if (!dir) { found.push('BUDLUM_DIR is not set: cannot check the pin is on budlum main'); return found; }
-    const main = process.env.BUDLUM_MAIN ?? 'origin/main';
-    try { execFileSync('git', ['-C', dir, 'merge-base', '--is-ancestor', pin.rev, main], { stdio: 'ignore' }); }
-    catch { found.push(`${FFI_TOML}: ${pin.rev} is not reachable from budlum ${main}`); }
-    return found;
+    if (!dir) return found;
+    let theirs = [];
+    try { theirs = execFileSync('git', ['-C', dir, 'ls-tree', '-r', pin.rev], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n').filter(Boolean); }
+    catch (error) { found.push(`budlum at ${pin.rev}: ${String(error.message).split('\n')[0]}`); return found; }
+    const ours = new Map(execFileSync('git', ['ls-files', '-s', '--', PROTOCOL], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n').filter(Boolean)
+      .map((row) => { const [meta, path] = row.split('\t'); return [path.slice(PROTOCOL.length), meta.split(' ')[1]]; }));
+    ours.delete('SOURCE');
+    for (const row of theirs) {
+      const [meta, path] = row.split('\t'); const blob = meta.split(' ')[2];
+      if (ours.get(path) !== blob) found.push(`${PROTOCOL}${path}: differs from budlum ${pin.rev.slice(0, 12)}`);
+      ours.delete(path);
+    }
+    for (const path of ours.keys()) found.push(`${PROTOCOL}${path}: not in budlum ${pin.rev.slice(0, 12)}`);
+    return found.slice(0, 50);
   },
   garden_figma_map() {
     const raw = text.get(FIGMA_MAP);

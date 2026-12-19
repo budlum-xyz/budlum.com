@@ -1,0 +1,241 @@
+// Copyright budlum-xyz (https://github.com/budlum-xyz)
+// Licensed under PolyForm Shield License 1.0.0.
+//
+// Gateway-free BNS cryptographic resolver for Manifest V3.
+// Fetches `bud_bnsGetProof` from configured RPC endpoints and verifies the
+// Merkle inclusion or absence proof locally using `budlum-wallet-core` WASM
+// (`BrowserHeaderBook`, `resolve_bns`, `verify_bns_proof`). For a site it
+// then verifies the name's app bundle (`bud_bnsGetAppBundle`,
+// `verify_app_bundle`) and compares its digest with the `x-bud-app-bundle`
+// header the gateway answered with.
+//
+// Security invariant: unverified RPC responses are NEVER rendered, and
+// decryption keys for Sealed B.U.D. objects NEVER leave the browser.
+
+import { confusableRefusal, parseBnsHost } from "./bns_host.js";
+import { formatPaymentPrompt, parsePaymentRequestUri } from "./payment_uri.js";
+
+const statusEl = document.getElementById("status");
+const detailEl = document.getElementById("detail");
+const summaryEl = document.getElementById("proof-summary");
+
+function showError(headline, detail) {
+  statusEl.textContent = headline;
+  statusEl.className = "status err";
+  detailEl.textContent = detail;
+}
+
+function showVerified(name, record) {
+  statusEl.textContent = "Cryptographically verified: " + name;
+  statusEl.className = "status ok";
+  detailEl.textContent = record.held
+    ? "Inclusion proof verified locally against trusted header root."
+    : "Absence proof verified locally: name is not registered at this height.";
+  summaryEl.hidden = false;
+  summaryEl.textContent = JSON.stringify(record, null, 2);
+}
+
+async function rpcCall(endpoint, method, params) {
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })
+  });
+  if (!response.ok) {
+    throw new Error("RPC HTTP " + response.status + " from " + endpoint);
+  }
+  const body = await response.json();
+  if (body.error) {
+    throw new Error("RPC error from " + endpoint + ": " + (body.error.message || "unknown"));
+  }
+  if (!body.result) {
+    throw new Error("RPC returned an empty " + method + " result from " + endpoint);
+  }
+  return body.result;
+}
+
+async function fetchBnsProof(endpoint, name) {
+  return JSON.stringify(await rpcCall(endpoint, "bud_bnsGetProof", [name]));
+}
+
+// The app bundle of `name` and the name's proof at the bundle's own height:
+// both from one endpoint, asked again once if the tip moved in between.
+async function fetchBundleAndProof(endpoint, name) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const bundle = await rpcCall(endpoint, "bud_bnsGetAppBundle", [name]);
+    const proof = await rpcCall(endpoint, "bud_bnsGetProof", [name]);
+    if (bundle.height === proof.height) {
+      return { bundleJson: JSON.stringify(bundle), proofJson: JSON.stringify(proof) };
+    }
+  }
+  throw new Error("the tip moved between the bundle and the proof at " + endpoint);
+}
+
+// Verify the site's app bundle against the trusted headers and compare its
+// digest with what the gateway says it served. Returns a line for the page.
+async function verifySiteBundle(wasm, book, endpoints, name, siteUrl) {
+  let verified = null;
+  const refusals = [];
+  for (const ep of endpoints) {
+    try {
+      const { bundleJson, proofJson } = await fetchBundleAndProof(ep, name);
+      verified = JSON.parse(wasm.verify_app_bundle(name, bundleJson, proofJson, book));
+      break;
+    } catch (err) {
+      refusals.push(err.message);
+    }
+  }
+  if (!verified) {
+    return { ok: false, line: "App bundle not verified: " + refusals.join("; ") };
+  }
+  let served = null;
+  try {
+    const head = await fetch(siteUrl, { method: "HEAD", credentials: "omit", redirect: "error" });
+    served = head.headers.get("x-bud-app-bundle");
+  } catch (err) {
+    return { ok: false, line: "App bundle " + verified.digest + " verified; the gateway could not be read: " + err.message };
+  }
+  if (served !== verified.digest) {
+    return {
+      ok: false,
+      line: "The gateway names app bundle " + (served || "(none)") + ", the chain binds " + verified.digest
+    };
+  }
+  return { ok: true, line: "App bundle " + verified.digest + " verified and served by the gateway", bundle: verified };
+}
+
+async function loadWalletCoreWasm() {
+  const mod = await import("./wasm/budlum_wallet_core.js");
+  if (typeof mod.default === "function") {
+    await mod.default();
+  }
+  if (
+    typeof mod.BrowserHeaderBook !== "function" ||
+    typeof mod.resolve_bns !== "function" ||
+    typeof mod.verify_app_bundle !== "function"
+  ) {
+    throw new Error("budlum_wallet_core WASM bundle is missing BrowserHeaderBook, resolve_bns or verify_app_bundle");
+  }
+  return mod;
+}
+
+async function run() {
+  const params = new URLSearchParams(window.location.search);
+  const rawTarget = params.get("target") || "";
+  if (!rawTarget) {
+    showError("Missing target URL", "Open a .bud, *.budlum.xyz, or budlum:pay/v1 address to verify it locally.");
+    return;
+  }
+
+  if (rawTarget.startsWith("budlum:pay/")) {
+    const parsedPay = parsePaymentRequestUri(rawTarget);
+    if (!parsedPay.ok) {
+      showError("Fail-closed: invalid payment request URI", parsedPay.reason);
+      return;
+    }
+    const prompt = formatPaymentPrompt(parsedPay.value, "UNITS");
+    statusEl.textContent = "Verified payment request: " + prompt.headline;
+    statusEl.className = "status ok";
+    detailEl.textContent =
+      "Canonical budlum:pay/v1 URI validated locally. Confirm recipient and deadline in your wallet before signing.";
+    summaryEl.hidden = false;
+    summaryEl.textContent = JSON.stringify(prompt, null, 2);
+    return;
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(rawTarget);
+  } catch {
+    showError("Invalid target URL", "Could not parse URL: " + rawTarget);
+    return;
+  }
+
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    showError("Refused URL scheme", "Only http:, https:, or canonical budlum:pay/v1 URIs are permitted.");
+    return;
+  }
+
+  const hostResult = parseBnsHost(parsedUrl.host);
+  if (!hostResult.ok) {
+    showError("Refused host", hostResult.reason);
+    return;
+  }
+
+  const { rpcEndpoints = [], trustedHeaders = [], trustedNames = [] } = await chrome.storage.local.get([
+    "rpcEndpoints",
+    "trustedHeaders",
+    "trustedNames"
+  ]);
+
+  const confusable = confusableRefusal(hostResult.name, hostResult.apex, trustedNames);
+  if (confusable) {
+    showError(
+      "Refused: confusable .bud name",
+      `${confusable.candidate} closely resembles ${confusable.similarTo} (${confusable.reason}), so it is not resolved. Type the exact name of the recipient you trust.`
+    );
+    return;
+  }
+
+  if (!Array.isArray(rpcEndpoints) || rpcEndpoints.length === 0) {
+    showError("No RPC endpoints configured", "Configure at least one Budlum RPC endpoint in the extension popup.");
+    return;
+  }
+
+  if (!Array.isArray(trustedHeaders) || trustedHeaders.length === 0) {
+    showError(
+      "Fail-closed: no trusted header roots",
+      "No light-client header roots are pinned in extension storage. Add at least one trusted (height, bns_root, epoch) checkpoint in the popup before resolving " + hostResult.name + "."
+    );
+    return;
+  }
+
+  let wasm;
+  try {
+    wasm = await loadWalletCoreWasm();
+  } catch (err) {
+    showError(
+      "Fail-closed: wallet-core WASM bundle not installed",
+      "Build crates/wallet-core with wasm-pack into browser-extension/wasm/ (see browser-extension/README.md). Detail: " + err.message
+    );
+    return;
+  }
+
+  const book = new wasm.BrowserHeaderBook();
+  for (const h of trustedHeaders) {
+    book.trust(BigInt(h.height), String(h.bns_root), BigInt(h.epoch));
+  }
+
+  const settled = await Promise.allSettled(
+    rpcEndpoints.map((ep) => fetchBnsProof(ep, hostResult.name))
+  );
+  const answers = settled
+    .filter((r) => r.status === "fulfilled")
+    .map((r) => r.value);
+
+  if (answers.length === 0) {
+    showError("All RPC endpoints failed", "Could not fetch bud_bnsGetProof for " + hostResult.name + ".");
+    return;
+  }
+
+  try {
+    const verifiedJson = wasm.resolve_bns(hostResult.name, answers, book);
+    const verified = JSON.parse(verifiedJson);
+    showVerified(hostResult.name, verified);
+    if (!verified.held || hostResult.subdomain) {
+      return;
+    }
+    const site = await verifySiteBundle(wasm, book, rpcEndpoints, hostResult.name, parsedUrl.origin + "/");
+    detailEl.textContent += "\n" + site.line;
+    if (!site.ok) {
+      statusEl.className = "status err";
+    }
+  } catch (err) {
+    showError(
+      "Fail-closed: BNS proof verification rejected",
+      "None of the RPC proofs verified against your trusted header roots: " + err.message
+    );
+  }
+}
+
+run();

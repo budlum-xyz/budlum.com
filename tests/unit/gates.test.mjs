@@ -78,15 +78,17 @@ test('gate content_policy rejects a page that may connect to another host', () =
   assert.match(result.stdout, /connect-src allows https:\/\/collector\.example\.net/);
 });
 
-test('gate garden_protocol_pin passes one full commit and rejects two', () => {
+test('gate garden_protocol_pin passes the protocol tree by path and rejects one fetched from the network', () => {
   const rev = 'a'.repeat(40);
-  const toml = (a, b) => `[dependencies]\nbudlum-core = { git = "https://github.com/budlum-xyz/budlum", rev = "${a}" }\nbudlum-wallet-core = { git = "https://github.com/budlum-xyz/budlum", rev = "${b}" }\n`;
-  const two = run(repository({ 'garden/ffi/Cargo.toml': toml(rev, 'b'.repeat(40)) }), 'garden_protocol_pin');
-  assert.equal(two.status, 1, two.stdout);
-  assert.match(two.stdout, /pinned at 2 commits/);
-  const one = run(repository({ 'garden/ffi/Cargo.toml': toml(rev, rev) }), 'garden_protocol_pin');
-  // With no budlum checkout the reachability check cannot run, and says so.
-  assert.match(one.stdout, /BUDLUM_DIR is not set/);
+  const byPath = '[dependencies]\nbudlum-core = { path = "../../protocol" }\nbudlum-wallet-core = { path = "../../protocol/crates/wallet-core" }\n';
+  const good = run(repository({ 'garden/ffi/Cargo.toml': byPath, 'protocol/SOURCE': `${rev}\n`, 'protocol/Cargo.toml': '[package]\nname = "budlum-core"\n' }), 'garden_protocol_pin');
+  assert.equal(good.status, 0, good.stdout);
+  const fetched = run(repository({ 'garden/ffi/Cargo.toml': `[dependencies]\nbudlum-core = { git = "https://github.com/budlum-xyz/budlum", rev = "${rev}" }\n`, 'protocol/SOURCE': `${rev}\n` }), 'garden_protocol_pin');
+  assert.equal(fetched.status, 1, fetched.stdout);
+  assert.match(fetched.stdout, /fetches budlum from the network/);
+  const loose = run(repository({ 'garden/ffi/Cargo.toml': byPath, 'protocol/SOURCE': 'main\n', 'protocol/Cargo.toml': '' }), 'garden_protocol_pin');
+  assert.equal(loose.status, 1, loose.stdout);
+  assert.match(loose.stdout, /not a full commit/);
 });
 
 test('gate new_dependencies rejects a package that adds an install script, and passes one that does not', () => {

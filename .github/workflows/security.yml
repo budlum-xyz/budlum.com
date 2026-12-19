@@ -117,6 +117,10 @@ jobs:
           languages: javascript-typescript
           build-mode: none
           queries: security-extended
+          # protocol/ is budlum-xyz/budlum at one commit, scanned in that repository.
+          config: |
+            paths-ignore:
+              - protocol
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
 

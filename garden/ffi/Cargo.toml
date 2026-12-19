@@ -24,10 +24,11 @@ cli = ["uniffi/cli", "uniffi/cargo-metadata"]
 dev-origins = []
 
 [dependencies]
-# The node, the Garden profile and the testnet duty, at one full commit of
-# the protocol repository. garden_protocol_pin checks this line.
-budlum-core = { git = "https://github.com/budlum-xyz/budlum", rev = "390def67cf89e574097c8cdda3ac85ac9d7fe9e4", features = ["p2p-mdns"] }
-budlum-wallet-core = { git = "https://github.com/budlum-xyz/budlum", rev = "390def67cf89e574097c8cdda3ac85ac9d7fe9e4", features = ["production"] }
+# The node, the Garden profile and the testnet duty, from the protocol tree
+# kept in this repository under protocol/ (protocol/SOURCE names the
+# budlum-xyz/budlum commit it is). garden_protocol_pin checks both.
+budlum-core = { path = "../../protocol", features = ["p2p-mdns"] }
+budlum-wallet-core = { path = "../../protocol/crates/wallet-core", features = ["production"] }
 uniffi = { version = "=0.32.2", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
 tokio-tungstenite = { version = "0.27", default-features = false, features = ["handshake"] }
