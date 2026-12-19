@@ -1,0 +1,3 @@
+[bindings.kotlin]
+package_name = "com.budlum.garden.ffi"
+cdylib_name = "budlum_garden_ffi"

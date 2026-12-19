@@ -1,0 +1,365 @@
+//! The Garden app's native half: one object the Android app drives.
+//!
+//! The switch turns the whole phone service on or off: the listener for the
+//! page on 127.0.0.1, the testnet node and the open garden's node. When it is
+//! off nothing listens and no node runs. Every chain rule, encoding and key
+//! derivation is the protocol's own code, called from here.
+
+#![deny(unsafe_code)]
+
+pub mod device;
+pub mod listener;
+pub mod methods;
+pub mod nodes;
+pub mod rpc;
+pub mod testnet;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use budlum_core::crypto::key_file;
+use budlum_core::crypto::primitives::ValidatorKeys;
+use budlum_core::garden::duty::TestnetStep;
+use serde_json::{json, Value};
+use tokio::sync::Mutex;
+use zeroize::Zeroizing;
+
+use crate::device::Device;
+use crate::listener::{Handler, Listener, Session};
+use crate::nodes::{Network, Running, Spec};
+
+uniffi::setup_scaffolding!();
+
+/// Where the page is paired back to.
+pub const PAIRED_URL: &str = "https://budlum.com/garden/#paired=";
+
+/// An error the app shows.
+#[derive(Debug, uniffi::Error)]
+pub enum GardenError {
+    /// The phone's storage refused.
+    Storage { detail: String },
+    /// A node or the listener could not start.
+    Start { detail: String },
+}
+
+impl std::fmt::Display for GardenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Storage { detail } => write!(f, "storage: {detail}"),
+            Self::Start { detail } => write!(f, "start: {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for GardenError {}
+
+fn storage(e: impl std::fmt::Display) -> GardenError {
+    GardenError::Storage { detail: e.to_string() }
+}
+
+struct Inner {
+    data_dir: PathBuf,
+    secret: Zeroizing<String>,
+    version: String,
+    device: Device,
+    keys: Option<ValidatorKeys>,
+    listener: Option<Listener>,
+    testnet: Option<Running>,
+    garden: Option<Running>,
+    duty: testnet::Duty,
+    step: TestnetStep,
+}
+
+struct Shared {
+    inner: Mutex<Inner>,
+    session: Arc<std::sync::Mutex<Session>>,
+    me: std::sync::Weak<Shared>,
+}
+
+/// The app's native half.
+#[derive(uniffi::Object)]
+pub struct GardenApp {
+    shared: Arc<Shared>,
+    runtime: tokio::runtime::Runtime,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Read or make the wallet: 24 words made without a password, sealed under
+/// the phone's Keystore-held secret.
+fn wallet_words(data_dir: &std::path::Path, secret: &str) -> Result<Zeroizing<String>, GardenError> {
+    let path = data_dir.join("wallet.sealed");
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        let words = key_file::open(&text, secret).map_err(storage)?;
+        return String::from_utf8(words.to_vec()).map(Zeroizing::new).map_err(storage);
+    }
+    let wallet = budlum_wallet_core::WalletV3::generate("").map_err(|e| storage(format!("{e:?}")))?;
+    let words = Zeroizing::new(wallet.mnemonic().to_string());
+    let sealed = key_file::seal(words.as_bytes(), secret, key_file::SEALED_KEY_ITERATIONS).map_err(storage)?;
+    key_file::write_atomic_owner_only(&path, sealed.as_bytes()).map_err(storage)?;
+    Ok(words)
+}
+
+/// The phone's key file for its nodes, sealed, and the owner-only password
+/// file the node opens it with.
+fn key_files(data_dir: &std::path::Path, secret: &str, keys: &ValidatorKeys) -> Result<PathBuf, GardenError> {
+    let key = data_dir.join("phone.key");
+    if !key.exists() {
+        keys.save_sealed(&key, secret, key_file::SEALED_KEY_ITERATIONS).map_err(|e| storage(format!("{e:?}")))?;
+    }
+    let password = data_dir.join("phone.key.password");
+    key_file::write_atomic_owner_only(&password, secret.as_bytes()).map_err(storage)?;
+    std::env::set_var(key_file::KEY_PASSWORD_FILE_ENV, &password);
+    Ok(key)
+}
+
+impl Inner {
+    fn keys(&mut self) -> Result<&ValidatorKeys, GardenError> {
+        if self.keys.is_none() {
+            let words = wallet_words(&self.data_dir, &self.secret)?;
+            self.keys = Some(budlum_core::garden::identity::phone_keys(&words).map_err(|e| storage(format!("{e:?}")))?);
+        }
+        self.keys.as_ref().ok_or_else(|| storage("keys"))
+    }
+
+    /// Start or stop nodes so they match the switch and the device file.
+    /// Runs off any async runtime: a node's runtime is stopped by blocking.
+    fn reconcile(&mut self) -> Result<(), GardenError> {
+        if !self.device.switch_on {
+            if let Some(mut n) = self.garden.take() { n.stop(); }
+            if let Some(mut n) = self.testnet.take() { n.stop(); }
+            return Ok(());
+        }
+        let secret = self.secret.clone();
+        let data_dir = self.data_dir.clone();
+        let keys = self.keys()?.clone_keys();
+        let key_file = key_files(&data_dir, &secret, &keys)?;
+        // The testnet node runs only while the testnet is open to this build
+        // and the phone serves it.
+        let want_testnet = self.device.testnet && !testnet::ENDPOINTS.bootnodes.is_empty();
+        if want_testnet && self.testnet.as_ref().is_none_or(|n| !n.is_running()) {
+            let spec = Spec {
+                network: Network::Testnet,
+                dir: data_dir.join("testnet"),
+                first_port: nodes::TESTNET_PORTS,
+                peers: testnet::ENDPOINTS.bootnodes.iter().map(|s| (*s).to_string()).collect(),
+                key_file: key_file.clone(),
+                key_env: "BUDLUM_GARDEN_TESTNET_RPC_KEY".into(),
+            };
+            self.testnet = Some(nodes::start(spec).map_err(|detail| GardenError::Start { detail })?);
+        } else if !want_testnet {
+            if let Some(mut n) = self.testnet.take() { n.stop(); }
+        }
+        // The open garden's node.
+        let want = self.device.current.clone().and_then(|id| u64::from_str_radix(id.trim_start_matches("0x"), 16).ok());
+        let running = self.garden.as_ref().and_then(|n| match &n.spec.network { Network::Garden { chain_id, .. } => Some(*chain_id), Network::Testnet => None });
+        if running != want || self.garden.as_ref().is_some_and(|n| !n.is_running()) {
+            if let Some(mut n) = self.garden.take() { n.stop(); }
+            if let Some(chain_id) = want {
+                let dir = nodes::garden_dir(&data_dir, chain_id);
+                let peers: Vec<String> = std::fs::read(dir.join("peers.json")).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
+                let spec = Spec {
+                    network: Network::Garden { chain_id, genesis_file: dir.join("genesis.json") },
+                    dir: dir.join("node"),
+                    first_port: nodes::GARDEN_PORTS,
+                    peers,
+                    key_file,
+                    key_env: "BUDLUM_GARDEN_RPC_KEY".into(),
+                };
+                self.garden = Some(nodes::start(spec).map_err(|detail| GardenError::Start { detail })?);
+            }
+        }
+        Ok(())
+    }
+}
+
+trait CloneKeys {
+    fn clone_keys(&self) -> ValidatorKeys;
+}
+
+impl CloneKeys for ValidatorKeys {
+    fn clone_keys(&self) -> ValidatorKeys {
+        ValidatorKeys { sig_key: self.sig_key.clone(), lane_seed: self.lane_seed.clone(), bls_key: self.bls_key.clone() }
+    }
+}
+
+impl Handler for Shared {
+    fn version(&self) -> String {
+        self.inner.try_lock().map(|i| i.version.clone()).unwrap_or_default()
+    }
+
+    fn call(&self, method: &str, params: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, (String, String)>> + Send + '_>> {
+        let method = method.to_string();
+        Box::pin(async move {
+            let mut guard = self.inner.lock().await;
+            let inner = &mut *guard;
+            if method == "wallet.words" {
+                let words = wallet_words(&inner.data_dir, &inner.secret).map_err(|e| ("storage".to_string(), e.to_string()))?;
+                return Ok(json!({ "words": words.split_whitespace().collect::<Vec<_>>() }));
+            }
+            let key = inner.keys().map_err(|e| ("storage".to_string(), e.to_string()))?.sig_key.clone();
+            let step = inner.step.code().to_string();
+            let retry_at = match inner.step { TestnetStep::WaitingFaucet { retry_at } => Some(retry_at), _ => None };
+            let mut ctx = methods::Ctx {
+                data_dir: &inner.data_dir,
+                device: &mut inner.device,
+                key: &key,
+                garden: inner.garden.as_ref(),
+                testnet: inner.testnet.as_ref(),
+                testnet_step: &step,
+                testnet_retry_at: retry_at,
+                version: &inner.version,
+            };
+            let (answer, effect) = methods::call(&mut ctx, &method, &params).await?;
+            if effect == methods::Effect::Reconcile {
+                drop(guard);
+                if let Some(shared) = self.me.upgrade() {
+                    let outcome = tokio::task::spawn_blocking(move || shared.inner.blocking_lock().reconcile()).await;
+                    if let Ok(Err(e)) = outcome {
+                        return Err(("start".to_string(), e.to_string()));
+                    }
+                }
+            }
+            Ok(answer)
+        })
+    }
+}
+
+fn empty_inner() -> Inner {
+    Inner {
+        data_dir: PathBuf::new(),
+        secret: Zeroizing::new(String::new()),
+        version: String::new(),
+        device: Device::fresh(),
+        keys: None,
+        listener: None,
+        testnet: None,
+        garden: None,
+        duty: testnet::Duty::default(),
+        step: TestnetStep::NotOpen,
+    }
+}
+
+#[uniffi::export]
+impl GardenApp {
+    /// The app over its private directory, with the secret its Keystore
+    /// wrapper keeps.
+    ///
+    /// # Errors
+    ///
+    /// When the directory or the runtime cannot be made.
+    #[uniffi::constructor]
+    pub fn new(data_dir: String, device_secret: String, version: String) -> Result<Arc<Self>, GardenError> {
+        if device_secret.len() < 32 {
+            return Err(storage("the device secret is too short"));
+        }
+        let data_dir = PathBuf::from(data_dir);
+        std::fs::create_dir_all(&data_dir).map_err(storage)?;
+        let device = Device::load(&data_dir);
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().map_err(storage)?;
+        let mut inner = empty_inner();
+        inner.data_dir = data_dir;
+        inner.secret = Zeroizing::new(device_secret);
+        inner.version = version;
+        inner.device = device;
+        let shared = Arc::new_cyclic(|me| Shared { inner: Mutex::new(inner), session: Arc::new(std::sync::Mutex::new(Session::default())), me: me.clone() });
+        Ok(Arc::new(Self { shared, runtime }))
+    }
+
+    /// Turn everything on: the wallet (made on the first switch), the
+    /// listener for the page and the nodes.
+    ///
+    /// # Errors
+    ///
+    /// When the wallet, the listener or a node cannot start.
+    pub fn switch_on(&self) -> Result<(), GardenError> {
+        let shared = self.shared.clone();
+        let mut inner = shared.inner.blocking_lock();
+        inner.device.switch_on = true;
+        inner.device.save(&inner.data_dir).map_err(storage)?;
+        inner.keys()?;
+        if inner.listener.is_none() {
+            let handler: Arc<dyn Handler> = shared.clone();
+            let session = shared.session.clone();
+            let listener = self.runtime.block_on(listener::start(listener::PORT, session, handler)).map_err(|e| GardenError::Start { detail: e.to_string() })?;
+            inner.listener = Some(listener);
+        }
+        inner.reconcile()
+    }
+
+    /// Turn everything off: the listener closes, the page's pairing is
+    /// forgotten and every node stops.
+    pub fn switch_off(&self) {
+        let mut inner = self.shared.inner.blocking_lock();
+        inner.device.switch_on = false;
+        let _ = inner.device.save(&inner.data_dir);
+        if let Some(mut l) = inner.listener.take() { l.stop(); }
+        if let Ok(mut s) = self.shared.session.lock() { s.forget(); }
+        let _ = inner.reconcile();
+    }
+
+    /// Whether the switch is on.
+    pub fn is_on(&self) -> bool {
+        self.shared.inner.blocking_lock().device.switch_on
+    }
+
+    /// Whether to start again after a reboot: the switch was on and the
+    /// setting allows it.
+    pub fn start_on_boot(&self) -> bool {
+        let inner = self.shared.inner.blocking_lock();
+        inner.device.switch_on && inner.device.start_on_boot
+    }
+
+    /// Pair the page: a new one-time secret, returned only inside the
+    /// fragment of the page's address. A new pairing ends the old one.
+    ///
+    /// # Errors
+    ///
+    /// When the switch is off or no secret can be made.
+    pub fn pair(&self) -> Result<String, GardenError> {
+        if !self.is_on() {
+            return Err(GardenError::Start { detail: "the switch is off".into() });
+        }
+        let secret = self.shared.session.lock().map_err(|_| storage("session"))?.pair().map_err(storage)?;
+        Ok(format!("{PAIRED_URL}{secret}"))
+    }
+
+    /// One step of the testnet duty and of a pending garden join; the app's
+    /// service calls it every minute while the switch is on. The status code
+    /// the notification shows.
+    pub fn tick(&self) -> String {
+        let shared = self.shared.clone();
+        // A node that stopped on its own is started again.
+        {
+            let mut inner = shared.inner.blocking_lock();
+            if inner.device.switch_on {
+                let _ = inner.reconcile();
+            }
+        }
+        self.runtime.block_on(async move {
+            let mut guard = shared.inner.lock().await;
+            let inner = &mut *guard;
+            if !inner.device.switch_on {
+                return "off".to_string();
+            }
+            let serve = inner.device.testnet;
+            let endpoints = !testnet::ENDPOINTS.bootnodes.is_empty();
+            let keys = match inner.keys() { Ok(k) => k.clone_keys(), Err(_) => return "error".to_string() };
+            let mut io = testnet::NodeIo { node: inner.testnet.as_ref(), keys: &keys };
+            inner.step = testnet::advance(&mut io, &mut inner.duty, endpoints, serve, now()).await;
+            if let (Some(garden), Some(id)) = (inner.garden.as_ref(), inner.device.current.clone()) {
+                if let Ok(chain_id) = u64::from_str_radix(id.trim_start_matches("0x"), 16) {
+                    let pending = nodes::garden_dir(&inner.data_dir, chain_id).join("pending-join.txt");
+                    if let Ok(record) = std::fs::read_to_string(&pending) {
+                        if testnet::send_join(garden, &keys, chain_id, &record).await.is_ok() {
+                            let _ = std::fs::remove_file(pending);
+                        }
+                    }
+                }
+            }
+            inner.step.code().to_string()
+        })
+    }
+}
