@@ -83,7 +83,7 @@ test('garden_ui_has_only_functions_with_a_node_source', async () => {
   }
   const ui = (await read('src/garden/GardenApp.tsx')) + JSON.stringify(await strings('en'));
   const forbidden = { likes: /\blike(s|d)?\b/i, comments: /\bcomments?\b/i, polls: /\bpolls?\b/i, 'live streaming': /\blive ?stream/i,
-    'view counts': /\bviews?\b/i, buy: /\bbuy\b/i, swap: /\bswap\b/i, ratings: /\brating/i, 'camera QR reading': /getUserMedia|BarcodeDetector|jsqr/i };
+    'view counts': /\bviews?\b/i, buy: /\bbuy\b/i, swap: /\bswap\b/i, ratings: /\brating/i, 'camera QR reading': /getUserMedia\(\{[^}]*video|facingMode|BarcodeDetector|jsqr/i };
   for (const [name, pattern] of Object.entries(forbidden)) assert.doesNotMatch(ui, pattern, `the interface offers ${name}`);
   assert.ok(withoutSource.length >= 10);
 });

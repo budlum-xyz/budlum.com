@@ -1135,37 +1135,37 @@
     "apk / switch off": {
       "id": "2447:49392",
       "name": "garden / apk / switch off",
-      "png": "docs/garden/figma/apk-switch-off.png"
+      "png": "docs/garden/figma-app/apk-switch-off.png"
     },
     "apk / switch on": {
       "id": "2447:49476",
       "name": "garden / apk / switch on",
-      "png": "docs/garden/figma/apk-switch-on.png"
+      "png": "docs/garden/figma-app/apk-switch-on.png"
     },
     "apk / notification": {
       "id": "2447:49562",
       "name": "garden / apk / notification",
-      "png": "docs/garden/figma/apk-notification.png"
+      "png": "docs/garden/figma-app/apk-notification.png"
     },
     "download / download": {
       "id": "2447:49601",
       "name": "garden / download / download",
-      "png": "docs/garden/figma/download-download.png"
+      "png": "docs/garden/figma-app/download-download.png"
     },
     "download / unpublished": {
       "id": "2447:49606",
       "name": "garden / download / unpublished",
-      "png": "docs/garden/figma/download-unpublished.png"
+      "png": "docs/garden/figma-app/download-unpublished.png"
     },
     "download / installed": {
       "id": "2447:49611",
       "name": "garden / download / installed",
-      "png": "docs/garden/figma/download-installed.png"
+      "png": "docs/garden/figma-app/download-installed.png"
     },
     "download / update": {
       "id": "2447:49616",
       "name": "garden / download / update",
-      "png": "docs/garden/figma/download-update.png"
+      "png": "docs/garden/figma-app/download-update.png"
     }
   },
   "functionsNote": "Each entry names the parts in English; the frames on the Figma page keep their Turkish layer names.",

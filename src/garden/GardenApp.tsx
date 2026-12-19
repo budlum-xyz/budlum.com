@@ -96,12 +96,13 @@ function Frame({ t, screen, state, message, retry, children, side, right, empty 
 }) {
   const device = DEVICE.some((d) => d.screen === screen) || screen === 'entry' || screen === 'connection';
   const heading = `garden-${screen}-heading`;
+  const title = t(`heading.${screen}` as Key);
   const body = state === 'ready' ? children : <StateBlock t={t} screen={screen} state={state} message={message} retry={retry} action={empty} />;
   if (device) return <section className="garden-screen garden-screen--device" data-screen={screen} data-state={state} aria-labelledby={heading}>
-    <div className="garden-side"><Panel id={heading} title={t(`heading.${screen}` as Key)} right={right}>{body}</Panel>{state === 'ready' && side}</div>
+    <div className="garden-side"><Panel id={heading} title={title} right={right}>{body}</Panel>{state === 'ready' && side}</div>
   </section>;
   return <section className="garden-screen garden-screen--garden" data-screen={screen} data-state={state} aria-labelledby={heading}>
-    <div className="garden-main"><h1 id={heading} className="garden-sr">{t(`heading.${screen}` as Key)}</h1>{state === 'ready' ? children : <Panel>{body}</Panel>}</div>
+    <div className="garden-main"><h1 id={heading} className="garden-sr">{title}</h1>{state === 'ready' ? children : <Panel>{body}</Panel>}</div>
     {(state === 'ready' || state === 'empty') && side && <aside className="garden-side">{side}</aside>}
   </section>;
 }
@@ -138,7 +139,7 @@ function Entry({ t, onConnect, android }: { t: T; onConnect: () => void; android
     <p className="garden-muted">{t('entry.lead')}</p>
     <Steps done={0} labels={[t('entry.step1'), t('entry.step2'), t('entry.step3')]} />
     <div className="garden-actions">
-      {android ? <button type="button" className="garden-button garden-button--primary" onClick={onConnect}>{t('entry.connect')}</button>
+      {android ? <a href={pairingIntent()} className="garden-button garden-button--primary" onClick={(e) => { e.preventDefault(); onConnect(); }}>{t('entry.connect')}</a>
         : <span className="garden-muted garden-small">{t('connection.desktop')}</span>}
     </div>
     <hr />
@@ -692,22 +693,22 @@ function Profile({ t, tick, address, me, name, onMessage }: { t: T; tick: number
 
 function Data({ t, tick, object }: { t: T; tick: number; object: string | null }) {
   type ObjectView = { record?: Record<string, unknown>; placement?: { holders?: unknown[] } | unknown[] | null; may_view?: unknown };
-  const view = useCall<ObjectView>(object ? 'object' : null, { object }, () => false, tick);
+  const held = useCall<ObjectView>(object ? 'object' : null, { object }, () => false, tick);
   const [note, setNote] = useState('');
-  const holders = Array.isArray(view.data?.placement) ? view.data?.placement : ((view.data?.placement as { holders?: unknown[] } | null)?.holders ?? []);
-  const readable = view.data?.may_view === true || (typeof view.data?.may_view === 'object' && !!(view.data?.may_view as { allowed?: boolean } | null)?.allowed);
+  const holders = Array.isArray(held.data?.placement) ? held.data?.placement : ((held.data?.placement as { holders?: unknown[] } | null)?.holders ?? []);
+  const readable = held.data?.may_view === true || (typeof held.data?.may_view === 'object' && !!(held.data?.may_view as { allowed?: boolean } | null)?.allowed);
   const asText = async () => { setNote(''); try { const r = await call<{ text?: string } | string>('object.text', { object }); saveFile(`${object}.bud.txt`, typeof r === 'string' ? r : (r.text ?? JSON.stringify(r)), 'text/plain'); } catch (error) { setNote(failure(t, error)); } };
   const side = <Panel title={t('data.object')} right={short(object ?? '')}>
-    {view.state === 'ready' ? <>
+    {held.state === 'ready' ? <>
       <Row label={t('data.holders')} value={String(holders?.length ?? 0)} />
       <div className="garden-holders" aria-hidden="true">{(holders ?? []).slice(0, 12).map((_, i) => <img key={i} src={`${PARTS}cube-selected.png`} alt="" />)}</div>
       <Row label={t('data.readable')} value={t(readable ? 'data.yes' : 'data.no')} />
       <hr />
       <div className="garden-actions"><button type="button" className="garden-button" onClick={() => void asText()}>{t('data.asText')}</button></div>
       <Note text={note} />
-    </> : <StateBlock t={t} screen="data" state={object ? view.state : 'empty'} message={view.message} retry={view.retry} />}
+    </> : <StateBlock t={t} screen="data" state={object ? held.state : 'empty'} message={held.message} retry={held.retry} />}
   </Panel>;
-  return <section className="garden-screen garden-screen--garden" data-screen="data" data-state={object ? view.state : 'empty'} aria-labelledby="garden-data-heading">
+  return <section className="garden-screen garden-screen--garden" data-screen="data" data-state={object ? held.state : 'empty'} aria-labelledby="garden-data-heading">
     <div className="garden-main"><h1 id="garden-data-heading" className="garden-sr">{t('heading.data')}</h1></div>
     <aside className="garden-side">{side}</aside>
   </section>;

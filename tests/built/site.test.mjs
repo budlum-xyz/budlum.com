@@ -8,7 +8,7 @@ const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
 const text = (path) => readFile(dist + path, 'utf8');
 
 test('the deployable tree contains only website and Garden application files', async () => {
-  const allowed = new Set(['index.html', '404.html', 'docs', 'garden', 'assets', 'licenses', 'favicon.svg', 'robots.txt', 'sitemap.xml', 'CNAME', '.nojekyll']);
+  const allowed = new Set(['index.html', '404.html', 'docs', 'garden', 'assets', 'licenses', 'favicon.svg', 'fonts', 'robots.txt', 'sitemap.xml', 'CNAME', '.nojekyll']);
   for (const name of await readdir(dist)) assert.ok(allowed.has(name), `Unexpected public file: ${name}`);
   for (const name of ['verification', 'server', 'deploy', 'src', 'healthz.json', 'package.json']) await assert.rejects(access(dist + name));
 });
@@ -20,7 +20,7 @@ test('public documents are rendered as HTML and contain no operational explanati
   assert.match(home, /<h1[^>]*>[\s\S]*?Consensus of consensuses/);
   assert.ok(docs.includes('Build with Budlum'));
   assert.ok(docs.includes('Getting started'));
-  assert.match(garden, /<h1[^>]*class="garden-heading[^"]*"[^>]*>Garden<\/h1>/);
+  assert.match(garden, /<h1[^>]*class="garden-heading[^"]*"[^>]*>garden<\/h1>/i);
   assert.ok(garden.includes('package=com.budlum.garden'), 'the connect link opens the app by its package');
   for (const html of [home, docs, garden]) {
     assert.doesNotMatch(html, /Garden unavailable|No live result|No mainnet launch|sandbox|Vercel|Docker|local lab/i);
