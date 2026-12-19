@@ -11,13 +11,14 @@ const headMarker = '<!--site-metadata-->';
 if (!template.includes(bodyMarker) || !template.includes(headMarker) || !/<meta charset="UTF-8" \/>/i.test(template)) throw new Error('Missing HTML template markers.');
 /**
  * The content security policy of every page. Scripts come only from the site;
- * Garden may open WebRTC, its rendezvous socket and a Budlum RPC the user
- * names, and nothing may frame, post forms to or rebase the page.
+ * a page connects only to the site and to the Garden app's listener on this
+ * device's loopback address; nothing may frame, post forms to or rebase it.
  */
+const LOOPBACK = ['http://127.0.0.1:47613', 'ws://127.0.0.1:47613'];
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "media-src 'self' blob:",
-  "font-src 'self' data:", "connect-src 'self' https: wss:", "worker-src 'self'", "manifest-src 'self'", "object-src 'none'",
-  "base-uri 'self'", "form-action 'self'",
+  "font-src 'self'", `connect-src 'self' ${LOOPBACK.join(' ')}`, "worker-src 'none'", "manifest-src 'self'", "object-src 'none'",
+  "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
 ].join('; ');
 const escape = (value) => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 

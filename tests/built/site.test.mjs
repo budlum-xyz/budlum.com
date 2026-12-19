@@ -18,10 +18,10 @@ test('public documents are rendered as HTML and contain no operational explanati
   const docs = await text('docs/index.html');
   const garden = await text('garden/index.html');
   assert.match(home, /<h1[^>]*>[\s\S]*?Consensus of consensuses/);
-  assert.ok(docs.includes('Build with Budlum.'));
+  assert.ok(docs.includes('Build with Budlum'));
   assert.ok(docs.includes('Getting started'));
-  assert.ok(garden.includes('Opening Garden…'));
-  assert.ok(garden.includes('Enable JavaScript to use Garden.'));
+  assert.match(garden, /<h1[^>]*class="garden-heading[^"]*"[^>]*>Garden<\/h1>/);
+  assert.ok(garden.includes('package=com.budlum.garden'), 'the connect link opens the app by its package');
   for (const html of [home, docs, garden]) {
     assert.doesNotMatch(html, /Garden unavailable|No live result|No mainnet launch|sandbox|Vercel|Docker|local lab/i);
   }
@@ -79,4 +79,39 @@ test('every built page carries a content security policy before any script or st
     // Inline scripts would be blocked; only data blocks are inline.
     for (const match of html.matchAll(/<script(?![^>]*\bsrc=)([^>]*)>/g)) assert.match(match[1], /type="application\/ld\+json"/, `${page}: inline script`);
   }
+});
+
+test('garden_web_connects_only_to_loopback', async () => {
+  for (const page of ['index.html', 'docs/index.html', 'garden/index.html', '404.html']) {
+    const html = await text(page);
+    const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/.exec(html)?.[1] ?? '';
+    const connect = policy.split(';').map((part) => part.trim()).find((part) => part.startsWith('connect-src'));
+    assert.equal(connect, "connect-src 'self' http://127.0.0.1:47613 ws://127.0.0.1:47613", `${page}: ${connect}`);
+    assert.doesNotMatch(policy, /https:(?!\/\/)|wss:(?!\/\/)|\*/, `${page}: a wildcard source`);
+  }
+  // The built scripts name no host but the site's own and the loopback listener.
+  const assets = await readdir(dist + 'assets');
+  for (const name of assets.filter((file) => file.endsWith('.js'))) {
+    const source = await readFile(dist + 'assets/' + name, 'utf8');
+    for (const match of source.matchAll(/\b(?:https?|wss?):\/\/([a-z0-9.-]+)(?::\d+)?/gi)) {
+      const host = match[1].toLowerCase();
+      // Namespace and library documentation addresses are not connections.
+      if (['www.w3.org', 'reactjs.org', 'react.dev', 'github.com', 'budlum.com'].includes(host)) continue;
+      assert.equal(host, '127.0.0.1', `${name} names ${match[0]}`);
+    }
+  }
+});
+
+test('garden_download_matches_published_digest', async () => {
+  // A release exists only when the deploy step fetched a signed one; then the
+  // file, its .sha256 and release.json agree. Without one, no file is served.
+  const release = JSON.parse(await text('garden/release.json'));
+  if (!release.published) {
+    await assert.rejects(access(dist + 'garden/budlum-garden.apk'));
+    return;
+  }
+  const apk = await readFile(dist + 'garden/budlum-garden.apk');
+  const digest = createHash('sha256').update(apk).digest('hex');
+  assert.equal(digest, release.sha256);
+  assert.equal((await text('garden/budlum-garden.apk.sha256')).split(/\s+/)[0], digest);
 });

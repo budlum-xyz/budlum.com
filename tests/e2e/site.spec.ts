@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
-const pageTitle = 'Build with Budlum.';
+const pageTitle = 'Build with Budlum';
 
 test('the landing page loads its original artwork and brand identity', async ({ page }) => {
   const errors: string[] = [];
