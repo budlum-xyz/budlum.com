@@ -28,7 +28,18 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
+      # The protocol's Garden tests and the pin are read from the budlum
+      # repository at the commit garden/ffi names.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: budlum-xyz/budlum
+          path: .budlum
+          fetch-depth: 0
+          persist-credentials: false
       - name: tree_is_english, no_unicode_dashes and the Garden gates
+        env:
+          BUDLUM_DIR: .budlum
+          BUDLUM_MAIN: origin/main
         run: node scripts/garden-gates.mjs
 
   build:
@@ -55,6 +66,27 @@ jobs:
       - run: npm run build
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
+      # The download button serves the newest signed garden-v release, only
+      # when its digest matches the published one and its certificate is the
+      # release key's. Without one the button says the app is not out yet.
+      - name: Put the signed Garden app into the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GARDEN_SIGNING_FINGERPRINT: ${{ vars.GARDEN_SIGNING_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/garden-release"
+          mkdir -p "$assets"
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("garden-v")) | select(.draft == false and .prerelease == false)][0].tag_name // ""')"
+          if [ -n "$tag" ]; then
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$assets" --pattern 'budlum-garden.apk' --pattern 'budlum-garden.apk.sha256'
+            printf '%s\n' "${tag#garden-v}" > "$assets/version"
+            apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+            "$apksigner" verify --print-certs "$assets/budlum-garden.apk" | awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print $2}' > "$assets/fingerprint"
+            node scripts/garden-release.mjs dist "$assets"
+          else
+            node scripts/garden-release.mjs dist
+          fi
       - run: npm run test:built
       - run: npx --no-install playwright install --with-deps chromium
       - run: npm run test:e2e

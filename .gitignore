@@ -14,3 +14,11 @@ uploads/
 *credential*
 *.pem
 *.key
+
+# Rust and Gradle build output of the Garden app
+garden/ffi/target/
+garden/android/.gradle/
+garden/android/build/
+garden/android/app/build/
+garden/android/local.properties
+garden/android/app/src/main/jniLibs/

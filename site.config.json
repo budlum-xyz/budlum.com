@@ -6,6 +6,6 @@
   "description": "Budlum. Consensus of consensuses. Sovereign networks, shared settlement.",
   "socialImage": "/assets/budlum-com-social.png",
   "protocolRepository": "https://github.com/budlum-xyz/budlum",
-  "protocolBranch": "consensus-of-consensuses",
+  "protocolBranch": "main",
   "websiteRepository": "https://github.com/budlum-xyz/budlum.com"
 }
