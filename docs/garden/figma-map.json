@@ -1174,7 +1174,7 @@
       "figma": "rail icons: b, u, d, magnifier (buyutec), pin (raptiye), sparkle (parilti); open, closed and selected",
       "does": "the six tabs of the garden rail",
       "node": null,
-      "garden": "rail: feed (parilti), search (buyutec), pinned (raptiye), lists (b), share (u), chats (d), under a cube that leads back to the gardens"
+      "garden": "inside a garden: feed (parilti), search (buyutec), pinned (raptiye), lists (b), share (u), chats (d), in the sidebar on a wide screen and the tab bar on a phone"
     },
     {
       "figma": "sign-in screen, its sign-in button and Budlum posts",
@@ -1322,21 +1322,27 @@
     },
     {
       "figma": "budlumxyz ground cells: kup, secili kup, the white tiles and the cursor square; a double click on a cell opens the wallet card there",
-      "does": "the ground: every garden of this phone is a tile on a cell and can be dragged; this phone is the selected cube",
-      "node": "local:gardens, local:garden.open; positions stay in the tab",
-      "garden": "ground of the phone screens"
+      "does": "the ground: the budlum.xyz cell pattern behind every screen",
+      "node": null,
+      "garden": "background only; gardens are a list on the gardens screen"
     },
     {
-      "figma": "budlumxyz wallet frame: the Bud and Lum tiles under the sparkle",
-      "does": "the dock of this phone: gardens, wallet, testnet, node, settings",
+      "figma": "budlumxyz wallet frame: the Bud and Lum tiles, drawn small as the device icons",
+      "does": "this phone's navigation: gardens, wallet, testnet, node, settings",
       "node": "local:gardens, local:wallet, local:testnet, local:node, local:settings",
-      "garden": "dock"
+      "garden": "sidebar on a wide screen, tab bar on a phone"
     },
     {
       "figma": "budlumxyz corner menu: go, market, ecosystem, participation",
       "does": "budlum.xyz navigation",
       "node": null,
-      "garden": "not used: it belongs to budlum.xyz; the dock replaces it"
+      "garden": "not used: it belongs to budlum.xyz; the sidebar and tab bar replace it"
     }
-  ]
+  ],
+  "components": {
+    "id": "2454:15",
+    "name": "garden / kit / components",
+    "variables": "VariableCollectionId:2454:3",
+    "note": "Button, chip, status, row, field and toggle components and the garden colour variables with the modes dark, colored and light. Every Garden frame binds its colours to these variables and sets its theme as the collection mode."
+  }
 }
