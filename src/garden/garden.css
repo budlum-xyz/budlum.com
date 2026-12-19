@@ -61,6 +61,8 @@
 .garden-nav-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .garden-nav-item { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 8px 12px; border: 0; border-radius: var(--g-radius-sm); background: none; color: var(--g-muted); font-size: 14px; text-align: left; cursor: pointer; }
 .garden-nav-item:hover { color: var(--g-ink); background: color-mix(in srgb, var(--g-ink) 4%, transparent); }
+
+.garden-nav-item span { text-transform: lowercase; }
 .garden-nav-item[aria-current='page'] { background: var(--g-soft); color: var(--g-ink); font-weight: 600; }
 .garden-nav-part { width: 20px; height: 20px; object-fit: contain; }
 .garden-nav-icon { width: 20px; height: 20px; filter: var(--g-icon); opacity: .7; }

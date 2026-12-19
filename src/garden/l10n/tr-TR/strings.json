@@ -264,7 +264,7 @@
   "connection.stepSession": "Bu sekme eşleşti",
   "connection.helpAsk": "Chrome ağındaki cihazlara erişim için bir kez izin ister. İzin ver, sonra yeniden bağlan’a dokun.",
   "status.on": "düğme açık",
-  "status.gardens": "{count} bahçe çalışıyor",
+  "status.gardens": "çalışan bahçe: {count}",
   "gardens.foundNote": "Bu telefonda tek başına başlar, insanları davet ettikçe büyür.",
   "gardens.joinNote": "Herhangi bir üyenin imzaladığı davet yeter. Kimse onaylamaz, kimse beklemez.",
   "gardens.open": "aç",

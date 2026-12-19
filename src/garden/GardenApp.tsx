@@ -832,7 +832,15 @@ export function GardenApp() {
       setInvite(window.location.href); window.history.replaceState(null, '', window.location.pathname + window.location.search);
     }
     if (takePairing(window.location, window.history)) { setPaired(true); setLink('running'); setScreen('feed'); }
+    // The app may send the browser back to this same page: then only the
+    // fragment changes and the page is not loaded again.
+    const onHash = () => {
+      if (takePairing(window.location, window.history)) { setPaired(true); setLink('running'); setScreen('feed'); }
+      else if (window.location.hash.startsWith('#join=')) { setInvite(window.location.href); window.history.replaceState(null, '', window.location.pathname + window.location.search); setScreen('gardens'); }
+    };
+    window.addEventListener('hashchange', onHash);
     void loadRelease(import.meta.env.BASE_URL).then((r) => { setRelease(r); void detect(r).then(setDownloadState); });
+    return () => window.removeEventListener('hashchange', onHash);
   }, []);
   useEffect(() => { document.documentElement.lang = language === 'tr-TR' ? 'tr' : 'en'; }, [language]);
   // The app's events move every screen to its next reading.

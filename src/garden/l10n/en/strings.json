@@ -264,7 +264,7 @@
   "connection.stepSession": "This tab is paired",
   "connection.helpAsk": "Chrome asks once for access to devices on your network. Allow it, then tap connect again.",
   "status.on": "switch on",
-  "status.gardens": "{count} gardens running",
+  "status.gardens": "gardens running: {count}",
   "gardens.foundNote": "It starts on this phone alone and grows when you invite people.",
   "gardens.joinNote": "An invite signed by any member is enough. Nobody approves or waits.",
   "gardens.open": "open",
