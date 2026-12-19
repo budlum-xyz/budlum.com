@@ -895,7 +895,7 @@ export function GardenApp() {
   let body: ReactNode;
   const inline = release.published && downloadState !== 'unpublished'
     ? <a className="garden-button garden-button--primary" href="/garden/budlum-garden.apk" download="budlum-garden.apk" type="application/vnd.android.package-archive">{t('download.short')}</a>
-    : <span className="garden-button garden-button--waiting" aria-disabled="true">{t('download.unpublished')}</span>;
+    : <span className="garden-button garden-button--waiting">{t('download.unpublished')}</span>;
   if (!isPaired) body = screen === 'connection' ? <Connection t={t} link={link} onOpen={() => void connect()} onForget={disconnect} /> : <Entry t={t} android={android} download={inline} onConnect={() => void connect()} />;
   else if (status.state !== 'ready') body = <Frame t={t} screen={shown} state={status.state} message={status.message} retry={status.retry} />;
   else switch (shown) {
