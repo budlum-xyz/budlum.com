@@ -376,7 +376,9 @@ pub async fn call(ctx: &mut Ctx<'_>, method: &str, params: &Value) -> Result<(Va
             if with.iter().any(|a| ctx.device.blocked.contains(a)) {
                 return Err(refuse("blocked", "a party is blocked on this phone"));
             }
-            let session = node.operator.call("bud_partyOpen", json!([with, "chat"])).await.map_err(|e| refuse("node", e))?;
+            // A message session, or a call: the node's own two kinds.
+            let kind = if text("kind").as_deref() == Some("call") { "call" } else { "message" };
+            let session = node.operator.call("bud_partyOpen", json!([with, kind])).await.map_err(|e| refuse("node", e))?;
             Ok((session, none))
         }
         "chat.send" => {
@@ -449,12 +451,6 @@ pub async fn call(ctx: &mut Ctx<'_>, method: &str, params: &Value) -> Result<(Va
             let object = text("object").ok_or_else(|| refuse("bad_request", "object"))?;
             let text = node.rpc.call("bud_storageGetText", json!([{ "object": object }])).await.map_err(|e| refuse("node", e))?;
             Ok((text, none))
-        }
-        "object.qr" => {
-            let node = ctx.garden()?;
-            let object = text("object").ok_or_else(|| refuse("bad_request", "object"))?;
-            let frames = node.rpc.call("bud_storageQrFeedFrames", json!([{ "object": object }])).await.map_err(|e| refuse("node", e))?;
-            Ok((frames, none))
         }
         "search" => {
             // On the device: the open garden's feed and names, matched here.
@@ -531,7 +527,18 @@ pub async fn call(ctx: &mut Ctx<'_>, method: &str, params: &Value) -> Result<(Va
         "node" => {
             let garden = match ctx.garden { Some(n) => n.rpc.call("bud_getStatus", json!([])).await.ok(), None => None };
             let testnet = match ctx.testnet { Some(n) => n.rpc.call("bud_getStatus", json!([])).await.ok(), None => None };
-            Ok((json!({ "garden": garden, "testnet": testnet }), none))
+            // The last blocks of the open garden and the one validator that
+            // signed each.
+            let mut blocks = Vec::new();
+            if let (Some(node), Some(height)) = (ctx.garden, garden.as_ref().and_then(|g| g.get("blockNumber")).and_then(|h| h.as_u64().or_else(|| h.as_str().and_then(|s| s.parse().ok())))) {
+                for number in (height.saturating_sub(7)..=height).rev() {
+                    if let Ok(block) = node.rpc.call("bud_getBlockByNumber", json!([number])).await {
+                        blocks.push(json!({ "number": number, "hash": block.get("hash"), "producer": block.get("producer"), "timestamp": block.get("timestamp") }));
+                    }
+                }
+            }
+            let peers = match ctx.garden { Some(n) => n.rpc.call("bud_netPeerCount", json!([])).await.ok(), None => None };
+            Ok((json!({ "garden": garden, "testnet": testnet, "blocks": blocks, "peers": peers }), none))
         }
         _ => Err(refuse("unknown_method", method)),
     }

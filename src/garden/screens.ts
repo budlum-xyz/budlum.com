@@ -15,53 +15,82 @@ export type ScreenState = (typeof STATES)[number];
 export const THEMES = ['dark', 'colored', 'light'] as const;
 export type Theme = (typeof THEMES)[number];
 
-/** The screens reached from the rail once a garden is open, in rail order. */
-export const RAIL: readonly Screen[] = ['feed', 'share', 'chats', 'search', 'lists', 'pinned', 'members', 'profile', 'data'];
-/** The screens of the phone itself, reached from the top bar. */
+/**
+ * The garden rail, as the Figma file draws it: six icons, top to bottom
+ * parilti, buyutec, raptiye, then b (blender), u (usb), d (dictionary). The
+ * screens the file has no icon for follow as words.
+ */
+export const RAIL_ICONS: readonly { screen: Screen; icon: string; open?: string }[] = [
+  { screen: 'wallet', icon: 'parilti' },
+  { screen: 'search', icon: 'buyutec' },
+  { screen: 'pinned', icon: 'raptiye' },
+  { screen: 'lists', icon: 'b-closed', open: 'b-open' },
+  { screen: 'share', icon: 'u-closed', open: 'u-open' },
+  { screen: 'chats', icon: 'd-closed', open: 'd-open' },
+];
+export const RAIL_WORDS: readonly Screen[] = ['feed', 'members', 'profile', 'data'];
+/** The screens reached from the rail once a garden is open. */
+export const RAIL: readonly Screen[] = [...RAIL_ICONS.map((r) => r.screen), ...RAIL_WORDS];
+/** The screens of the phone itself, reached from the device menu. */
 export const DEVICE: readonly Screen[] = ['gardens', 'wallet', 'testnet', 'node', 'settings'];
 
 /**
- * Every function a screen offers, and where the node serves it. `local` names
- * a method of the app's own listener that answers from the phone alone.
+ * Every function a screen offers, and where the node serves it. `local`
+ * names a method of the app's own listener; behind it the node or the phone.
  */
 export const FUNCTIONS: Record<Screen, readonly { name: string; source: string }[]> = {
-  entry: [{ name: 'connect', source: 'pairing intent com.budlum.garden' }],
+  entry: [{ name: 'connect', source: 'pairing intent com.budlum.garden' }, { name: 'download', source: 'the signed release next to the page' }],
   connection: [{ name: 'pair', source: 'local:hello' }, { name: 'disconnect', source: 'local:forget' }],
-  wallet: [{ name: 'address', source: 'local:wallet (wallet-core)' }, { name: 'words', source: 'local:wallet.words (wallet-core)' }],
+  wallet: [
+    { name: 'address', source: 'local:wallet (wallet-core)' },
+    { name: 'balance', source: 'local:wallet (bud_getBalance on the testnet node)' },
+    { name: 'send', source: 'local:wallet.send (Transfer, after Android confirms)' },
+    { name: 'words', source: 'local:wallet.words (wallet-core, after Android confirms)' },
+    { name: 'restore', source: 'local:wallet.restore (wallet-core, after Android confirms)' },
+  ],
   testnet: [
     { name: 'status', source: 'local:testnet (ValidatorTx Register class Mobile)' },
     { name: 'exit', source: 'local:testnet.exit (ReleaseShares, ValidatorTx Unbond)' },
-    { name: 'rejoin', source: 'local:testnet.rejoin' },
+    { name: 'rejoin', source: 'local:testnet.set' },
   ],
   gardens: [
     { name: 'found', source: 'local:garden.found (GardenGenesis)' },
-    { name: 'join', source: 'local:garden.join (ValidatorTx GardenJoin)' },
+    { name: 'join', source: 'local:garden.join (GardenInvite, ValidatorTx GardenJoin)' },
     { name: 'open', source: 'local:garden.open' },
   ],
-  node: [{ name: 'status', source: 'bud_getStatus, bud_netPeerCount, bud_blockNumber' }],
-  settings: [{ name: 'theme', source: 'web theme and language' }, { name: 'settings', source: 'local:settings' }],
-  feed: [{ name: 'posts', source: 'bud_socialGetFeed' }, { name: 'pin', source: 'VaultTx AddMember' }, { name: 'list', source: 'VaultTx AddMember' }],
-  share: [{ name: 'post', source: 'bud_storageUploadOpen, NftMint' }],
+  node: [{ name: 'status', source: 'local:node (bud_getStatus)' }],
+  settings: [
+    { name: 'theme', source: 'web theme and language' },
+    { name: 'quota', source: 'local:data.quota (mobile core quota)' },
+    { name: 'wifi only', source: 'local:settings.set (mobile core policy)' },
+    { name: 'leave garden', source: 'local:garden.leave (ValidatorTx GardenLeave)' },
+    { name: 'leave testnet', source: 'local:testnet.exit' },
+  ],
+  feed: [{ name: 'posts', source: 'local:feed (bud_socialGetFeed)' }, { name: 'list', source: 'local:list.add (VaultTx AddMember)' }, { name: 'pin', source: 'local:pin (this phone)' }],
+  share: [{ name: 'post', source: 'local:post (bud_storageUpload*, bud_socialPreparePost, NftTag)' }],
   chats: [
-    { name: 'list', source: 'bud_partyList' }, { name: 'open', source: 'bud_partyOpen' },
-    { name: 'send', source: 'bud_partySend' }, { name: 'next', source: 'bud_partyNext' },
+    { name: 'list', source: 'local:chats (bud_partyList)' }, { name: 'open', source: 'local:chat.open (bud_partyOpen)' },
+    { name: 'send', source: 'local:chat.send (bud_partySend)' }, { name: 'next', source: 'local:chat.next (bud_partyNext)' },
+    { name: 'voice', source: 'local:chat.voice (bud_partySend)' }, { name: 'call', source: 'local:call.push, call.next (bud_partyCallPush, bud_partyCallNext)' },
+    { name: 'delete', source: 'local:chat.delete (bud_partyDelete)' }, { name: 'mute and unread', source: 'local:chat.prefs (this phone)' },
+    { name: 'block', source: 'local:block ([party] deny on this phone)' },
   ],
   members: [
-    { name: 'members', source: 'local:garden.members (validator set)' },
+    { name: 'members', source: 'local:members (bud_gardenMembers)' },
     { name: 'invite', source: 'local:garden.invite (GardenInvite)' },
     { name: 'leave', source: 'local:garden.leave (ValidatorTx GardenLeave)' },
-    { name: 'block', source: 'local:block (this phone only)' },
+    { name: 'block', source: 'local:block ([party] deny on this phone)' },
   ],
   search: [{ name: 'search', source: 'local:search (on the phone)' }],
   lists: [
-    { name: 'lists', source: 'VaultTx RegisterFolder' }, { name: 'add', source: 'VaultTx AddMember' },
-    { name: 'remove', source: 'VaultTx ExtractMember' },
+    { name: 'lists', source: 'local:lists (bud_vaultFolders)' }, { name: 'create', source: 'local:list.create (VaultTx RegisterFolder)' },
+    { name: 'remove', source: 'local:list.remove (VaultTx ExtractMember)' },
   ],
-  pinned: [{ name: 'pinned', source: 'VaultTx folder' }, { name: 'unpin', source: 'VaultTx ExtractMember' }],
-  profile: [{ name: 'name', source: 'bud_bnsReverse' }, { name: 'posts', source: 'bud_socialGetProfile' }],
+  pinned: [{ name: 'pinned', source: 'local:pinned (this phone, bud_socialGetProfile)' }, { name: 'unpin', source: 'local:unpin (this phone)' }],
+  profile: [{ name: 'name', source: 'local:status (bud_bnsReverse)' }, { name: 'posts', source: 'local:profile (bud_socialGetProfile)' }],
   data: [
-    { name: 'usage', source: 'local:data (mobile core quota)' },
-    { name: 'availability', source: 'garden availability' }, { name: 'quota', source: 'local:data.quota' },
+    { name: 'object', source: 'local:object (bud_storageGetObject, bud_storageGetPlacement, bud_storageMayView)' },
+    { name: 'text', source: 'local:object.text (bud_storageGetText)' },
   ],
 };
 
@@ -71,5 +100,6 @@ export const FUNCTIONS: Record<Screen, readonly { name: string; source: string }
  */
 export const withoutSource = [
   'ratings and counts', 'likes', 'view counts', 'pin counts', 'comments', 'polls',
-  'stakeholder shares', 'live streaming', 'camera QR reading', 'buy', 'swap',
+  'stakeholder shares', 'live streaming', 'camera QR reading', 'buy', 'swap', 'transfer history',
+  'QR video export from the page',
 ] as const;
