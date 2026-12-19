@@ -16,8 +16,12 @@ pub struct GardenEntry {
     pub name: String,
     /// Its own directory under the data directory.
     pub dir: String,
-    /// The folder NFT id used as this phone's pins, once made.
+    /// The folder NFT id an older build used as this phone's pins.
+    #[serde(default)]
     pub pinned_folder: Option<u64>,
+    /// Members this phone keeps on top, by address. Local only.
+    #[serde(default)]
+    pub pinned: BTreeSet<String>,
 }
 
 /// The device file.

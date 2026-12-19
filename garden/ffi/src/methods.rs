@@ -167,6 +167,22 @@ impl Ctx<'_> {
         Err(refuse("not_yet", "the folder token is not in a block yet"))
     }
 
+    /// The NFT id of this phone's post over `object`, once it is in a block.
+    async fn nft_of(&self, node: &Running, object: &str) -> Option<u64> {
+        let me = self.address().to_hex();
+        for _ in 0..FOLDER_WAIT_TRIES {
+            let posts = node.rpc.call("bud_socialGetProfile", json!([me, 0, 100])).await.unwrap_or(Value::Null);
+            let found = posts.get("items").or(Some(&posts)).and_then(Value::as_array).and_then(|items| {
+                items.iter().find(|p| p.to_string().contains(object)).and_then(|p| p.get("id")).and_then(Value::as_u64)
+            });
+            if found.is_some() {
+                return found;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        None
+    }
+
     async fn name_of(&self, node: &Running, address: &str) -> Option<String> {
         node.rpc.call("bud_bnsReverse", json!([address])).await.ok().and_then(|v| v.as_str().map(str::to_string))
     }
@@ -330,8 +346,24 @@ pub async fn call(ctx: &mut Ctx<'_>, method: &str, params: &Value) -> Result<(Va
             }
             let content = if file.is_empty() { hex(body.as_bytes()) } else { file };
             let media = text("media_type").unwrap_or_else(|| "text/plain".into());
+            let tags: Vec<String> = params.get("tags").and_then(Value::as_array).map(|t| t.iter().filter_map(Value::as_str).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()).unwrap_or_default();
+            if tags.len() > budlum_core::socialfi::MAX_TAGS_PER_NFT {
+                return Err(refuse("too_many_tags", budlum_core::socialfi::MAX_TAGS_PER_NFT));
+            }
             let (object, sent) = ctx.share(node, &content, &media).await?;
-            Ok((json!({ "object": object, "tx": sent }), none))
+            // Tags are open metadata of the post's NFT record, sent once the
+            // record is in a block.
+            let mut tagged = Vec::new();
+            if !tags.is_empty() {
+                let (chain_id, _) = ctx.current()?;
+                if let Some(nft_id) = ctx.nft_of(node, &object).await {
+                    for tag in tags {
+                        ctx.send(node, chain_id, TransactionType::NftTag { nft_id, tag: tag.clone() }, 0).await?;
+                        tagged.push(tag);
+                    }
+                }
+            }
+            Ok((json!({ "object": object, "tx": sent, "tags": tagged }), none))
         }
         "chats" => {
             let node = ctx.garden()?;
@@ -431,41 +463,46 @@ pub async fn call(ctx: &mut Ctx<'_>, method: &str, params: &Value) -> Result<(Va
             let feed = node.rpc.call("bud_socialGetFeed", json!([500])).await.map_err(|e| refuse("node", e))?;
             Ok((json!({ "q": query, "posts": search_posts(feed, &query, &ctx.device.blocked) }), none))
         }
-        "lists" | "pinned" => {
+        "lists" => {
             let node = ctx.garden()?;
             let folders = node.rpc.call("bud_vaultFolders", json!([ctx.address().to_hex()])).await.map_err(|e| refuse("node", e))?;
-            let pinned = ctx.current().ok().and_then(|(_, e)| e.pinned_folder);
-            let all = folders.as_array().cloned().unwrap_or_default();
-            let chosen: Vec<Value> = all.into_iter().filter(|f| {
-                let is_pin = f.get("folder").and_then(Value::as_u64) == pinned && pinned.is_some();
-                if method == "pinned" { is_pin } else { !is_pin }
-            }).collect();
-            Ok((json!({ "folders": chosen, "pinned": pinned }), none))
+            Ok((json!({ "folders": folders }), none))
+        }
+        "pinned" => {
+            // Pins are this phone's own choice: the members it keeps on top,
+            // and their posts read from the node.
+            let node = ctx.garden()?;
+            let (_, entry) = ctx.current()?;
+            let members: Vec<String> = entry.pinned.iter().cloned().collect();
+            let mut posts = Vec::new();
+            for address in &members {
+                let theirs = node.rpc.call("bud_socialGetProfile", json!([address, 0, 20])).await.unwrap_or(Value::Null);
+                if let Some(items) = theirs.get("items").or(Some(&theirs)).and_then(Value::as_array) {
+                    posts.extend(items.iter().cloned());
+                }
+            }
+            Ok((json!({ "members": members, "posts": posts }), none))
+        }
+        "pin" | "unpin" => {
+            let address = text("address").filter(|a| parse_address(a).is_some()).ok_or_else(|| refuse("bad_request", "address"))?;
+            let (chain_id, _) = ctx.current()?;
+            let id = format!("0x{chain_id:016x}");
+            if let Some(e) = ctx.device.gardens.get_mut(&id) {
+                if method == "pin" { e.pinned.insert(address.clone()); } else { e.pinned.remove(&address); }
+            }
+            ctx.device.save(ctx.data_dir).map_err(|e| refuse("storage", e))?;
+            Ok((json!({ "address": address, "pinned": method == "pin" }), none))
         }
         "list.create" => {
             let name = text("name").ok_or_else(|| refuse("bad_request", "name"))?;
             let folder = ctx.new_folder(&name).await?;
             Ok((json!({ "folder": folder }), none))
         }
-        "list.add" | "list.remove" | "pin" | "unpin" => {
-            let (chain_id, entry) = ctx.current()?;
-            let pinned = entry.pinned_folder;
+        "list.add" | "list.remove" => {
+            let (chain_id, _) = ctx.current()?;
             let member = params.get("post").and_then(Value::as_u64).ok_or_else(|| refuse("bad_request", "post"))?;
-            let folder = match method {
-                "pin" => match pinned {
-                    Some(f) => f,
-                    None => {
-                        let f = ctx.new_folder("pinned").await?;
-                        let id = format!("0x{chain_id:016x}");
-                        if let Some(e) = ctx.device.gardens.get_mut(&id) { e.pinned_folder = Some(f); }
-                        ctx.device.save(ctx.data_dir).map_err(|e| refuse("storage", e))?;
-                        f
-                    }
-                },
-                "unpin" => pinned.ok_or_else(|| refuse("not_pinned", member))?,
-                _ => params.get("folder").and_then(Value::as_u64).ok_or_else(|| refuse("bad_request", "folder"))?,
-            };
-            let body = if method == "list.add" || method == "pin" {
+            let folder = params.get("folder").and_then(Value::as_u64).ok_or_else(|| refuse("bad_request", "folder"))?;
+            let body = if method == "list.add" {
                 VaultTx::AddMember { folder, member }
             } else {
                 VaultTx::ExtractMember { folder, member }
@@ -507,7 +544,7 @@ fn add_garden(ctx: &mut Ctx<'_>, genesis: &GardenGenesis) -> Result<(), Refusal>
     std::fs::write(dir.join("genesis.json"), serde_json::to_vec(&genesis.to_genesis_config()).map_err(|e| refuse("storage", e))?).map_err(|e| refuse("storage", e))?;
     let id = format!("0x{:016x}", genesis.chain_id);
     let rel = dir.strip_prefix(ctx.data_dir).map_err(|e| refuse("storage", e))?.display().to_string();
-    ctx.device.gardens.insert(id.clone(), GardenEntry { chain_id: id.clone(), name: genesis.name.clone(), dir: rel, pinned_folder: None });
+    ctx.device.gardens.insert(id.clone(), GardenEntry { chain_id: id.clone(), name: genesis.name.clone(), dir: rel, pinned_folder: None, pinned: std::collections::BTreeSet::new() });
     ctx.device.current = Some(id);
     ctx.device.save(ctx.data_dir).map_err(|e| refuse("storage", e))
 }
