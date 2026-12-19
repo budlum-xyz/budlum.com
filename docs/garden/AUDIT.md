@@ -17,19 +17,22 @@ What an attacker can reach in Budlum Garden, what stops them, and the test that 
 | Download | A tampered or debug-signed file is served | The site serves the newest `garden-v` release only when its SHA-256 equals the published one and its certificate equals the release key's fingerprint | `garden_download_matches_published_digest` (tests/garden) |
 | App storage | Backups copy the wallet off the phone | `allowBackup="false"`, backup and device transfer exclude everything, files in no-backup storage | `garden_apk_manifest_rules` (garden/android) |
 | Wallet | The words are read from storage | Sealed with a secret that a Keystore key encrypts; no password is asked | `garden_wallet_is_created_without_password` (garden/ffi) |
-| App surface | Exported components abused by other apps | Only the launcher and the pairing activity are exported; the service and the boot receiver are not | `garden_apk_manifest_rules` (garden/android), gate `garden_apk_manifest` |
+| Wallet | A paired page shows the words, restores another wallet, moves value or leaves the testnet without the owner | These calls wait for Android's own confirmation window (fingerprint or screen lock) and open for one minute; the words are shown once per confirmation; without a screen lock the page says nothing was checked | `GUARDED` in `garden/ffi/src/lib.rs`; the not-exported `AuthActivity` (garden/android) |
+| App surface | Exported components abused by other apps | Only the launcher and the pairing activity are exported; the service, the boot receiver and the confirmation activity are not | `garden_apk_manifest_rules` (garden/android), gate `garden_apk_manifest` |
 | App network | Cleartext traffic off the phone | Cleartext is off except to 127.0.0.1 | `garden_apk_manifest_rules` (garden/android) |
 | Invites | A forged, expired, used up or foreign invite | The protocol checks the signature, the inviter's membership, expiry, uses, the chain and the genesis, and says which rule failed | `garden_invalid_invite_says_why`, `garden_join_needs_only_invite_and_wallet` (budlum) |
 | Power | The founder or any member removes or silences another | There is no transaction to do it: a member leaves only themselves | `garden_founder_has_no_extra_power`, `garden_runs_after_founder_leaves` (budlum) |
 | Signatures | A signature replayed on another chain | Every signature covers its chain id; garden chain ids start with `0x4741` | `garden_signature_is_bound_to_chain_id`, `garden_traffic_is_separate_from_testnet` (budlum) |
 | Messages | A member outside a conversation reads it | Party sessions hold messages with their parties only | `garden_message_stays_with_its_parties` (budlum) |
+| Blocking | One member blocks another for everyone | A block is the blocking phone's own `[party] deny` list: its node refuses the member's sessions and nobody else's node changes | `garden_block_is_local` (garden/ffi) |
+| Faucet | A plain or redirected request leaks the address | HTTPS only, no redirects, the faucet named by the APK's network definition; the challenge must name the testnet chain | `a_definition_names_only_https` (garden/ffi) |
 | Leaving | A left garden's data stays on the phone | Leaving removes the garden's directory under the app's data directory | `garden_leaving_wipes_the_device` (garden/ffi) |
 | Testnet status | The app claims a role the chain has not given | The state follows the finalized validator set; "validator" appears only for a Mobile validator there | `garden_status_never_claims_unproven_state` (garden/ffi) |
-| Fixed servers | A server the user cannot replace | The build names no testnet endpoint until it opens; gardens find peers from invites and mDNS | `garden_names_no_fixed_server` (garden/ffi), gate `garden_no_service` |
+| Fixed servers | A server the user cannot replace | No endpoint is written in code: the testnet's chain, peers and faucet come from `assets/testnet.json` in the APK, which is empty until the testnet opens; gardens find peers from invites and mDNS | `garden_names_no_fixed_server` (garden/ffi), gate `garden_no_service` |
 | Supply chain | A dependency or tool is swapped | Actions pinned to commits, explicit token permissions, no `pull_request_target`, checkouts without credentials, Gradle wrapper and dependencies verified by checksum, npm lockfile integrity, `cargo audit` on `garden/ffi/Cargo.lock` | gates `actions_pinned`, `workflow_permissions`, `no_pull_request_target`, `checkout_no_credentials`, `lockfile_integrity`; workflow Security |
 | Protocol pin | The app follows a moving branch | One full commit, reachable from budlum main | gate `garden_protocol_pin` |
 
 ## Open
 
 - The emulator job runs with lenient Gradle dependency verification: the test platform artifacts it downloads are not yet in `garden/android/gradle/verification-metadata.xml`. The build, lint, JVM tests and release run strict.
-- The faucet client is not in the app yet; the public testnet has no endpoint to put in it.
+- The faucet client follows the faucet's own challenge and request; it is proven only against the faucet's protocol in code, since the public testnet has no endpoint yet.
