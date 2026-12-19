@@ -81,7 +81,7 @@ test('every built page carries a content security policy before any script or st
   }
 });
 
-test('garden_web_connects_only_to_loopback', async () => {
+test('every page connects only to the site and the loopback listener', async () => {
   for (const page of ['index.html', 'docs/index.html', 'garden/index.html', '404.html']) {
     const html = await text(page);
     const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/.exec(html)?.[1] ?? '';
@@ -102,7 +102,7 @@ test('garden_web_connects_only_to_loopback', async () => {
   }
 });
 
-test('garden_download_matches_published_digest', async () => {
+test('a served app matches its published digest', async () => {
   // A release exists only when the deploy step fetched a signed one; then the
   // file, its .sha256 and release.json agree. Without one, no file is served.
   const release = JSON.parse(await text('garden/release.json'));
