@@ -36,7 +36,7 @@ test('garden_web_stores_nothing', async ({ page }) => {
   await mode('ready');
   await pair(page);
   for (const label of ['Share', 'Chats', 'Search', 'Lists', 'Pinned', 'members', 'profile', 'object']) await section(page, label);
-  await page.getByRole('navigation', { name: 'Garden sections' }).getByRole('button', { name: 'gardens', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Where you are' }).getByRole('button', { name: 'gardens', exact: true }).click();
   await page.getByRole('navigation', { name: 'This phone' }).getByRole('button', { name: 'wallet' }).click();
   await page.getByRole('button', { name: 'show words' }).click();
   await expect(page.locator('.garden-slots li')).toHaveCount(24);

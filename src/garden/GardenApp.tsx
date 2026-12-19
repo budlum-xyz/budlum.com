@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { translate, type Key, type Language } from './l10n';
 import { call, events, forget, hello, isOffline, LocalError, paired, pairingIntent, takePairing } from './local';
 import { loadLanguage, loadTheme, saveLanguage, saveTheme } from './preferences';
@@ -14,8 +14,6 @@ type T = (key: Key, values?: Record<string, string | number>) => string;
 const PARTS = '/garden/parts/';
 const SITE = 'https://budlum.com/garden/';
 const MAX_PARTIES = 8;
-/** One ground cell in CSS pixels: the Figma cell of 60 is drawn at half size. */
-const CELL = 30;
 
 /** One request's life: what a screen shows while it runs, fails or returns. */
 function useCall<R>(method: string | null, params: Record<string, unknown>, empty: (r: R) => boolean, tick: number) {
@@ -71,12 +69,27 @@ const refusal = (error: unknown) => (error instanceof LocalError ? error.code : 
 
 /* ------------------------------------------------------------- the parts */
 
-/** A panel of the frames: a hairline box with its heading in the Budlum face. */
-function Panel({ title, right, children, id, wide }: { title?: string; right?: ReactNode; children?: ReactNode; id?: string; wide?: boolean }) {
+/** A card of the frames: a hairline box, its heading in the Budlum face. A name a person chose is shown in the body face. */
+function Panel({ title, right, children, id, wide, plain }: { title?: string; right?: ReactNode; children?: ReactNode; id?: string; wide?: boolean; plain?: boolean }) {
   return <div className={`garden-panel${wide ? ' garden-panel--wide' : ''}`}>
-    {title && <div className="garden-panel-head"><h1 id={id} className="garden-heading">{title}</h1>{right && <span className="garden-muted garden-small">{right}</span>}</div>}
+    {(title || right) && <div className="garden-panel-head">{title && <h2 id={id} className={plain ? 'garden-panel-name' : 'garden-heading'}>{title}</h2>}{right && <span className="garden-muted garden-small garden-push">{right}</span>}</div>}
     {children}
   </div>;
+}
+
+/** The page title of a screen and the sentence under it. */
+function Title({ t, screen, id }: { t: T; screen: Screen; id: string }) {
+  return <header className="garden-title"><h1 id={id} className="garden-heading garden-heading--page">{t(`heading.${screen}` as Key)}</h1><p className="garden-lead">{t(`lead.${screen}` as Key)}</p></header>;
+}
+
+/** A state the node reported, with a dot: done, under way, off or refused. */
+function StatusChip({ tone, children }: { tone: 'good' | 'wait' | 'off' | 'bad'; children: ReactNode }) {
+  return <span className={`garden-status garden-status--${tone}`}><i aria-hidden="true" />{children}</span>;
+}
+
+/** A labelled input: the label stays above the box. */
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <label className="garden-field"><span className="garden-field-label">{label}</span>{children}</label>;
 }
 
 /** The four states a screen can be in besides ready, drawn as the frames draw them. */
@@ -88,21 +101,19 @@ function StateBlock({ t, screen, state, message, retry, action }: { t: T; screen
 }
 
 /**
- * A screen. Screens of this phone are one panel at the right, over the
- * ground; screens of an open garden have a middle column and a side panel.
+ * A screen: its title, then the main column and, on a wide screen, a side
+ * column. On a phone the side column follows the main one.
  */
-function Frame({ t, screen, state, message, retry, children, side, right, empty }: {
-  t: T; screen: Screen; state: ScreenState; message?: string; retry?: () => void; children?: ReactNode; side?: ReactNode; right?: ReactNode; empty?: ReactNode;
+function Frame({ t, screen, state, message, retry, children, side, right, empty, before, title }: {
+  t: T; screen: Screen; state: ScreenState; message?: string; retry?: () => void; children?: ReactNode; side?: ReactNode; right?: ReactNode; empty?: ReactNode; before?: ReactNode; title?: string;
 }) {
   const device = DEVICE.some((d) => d.screen === screen) || screen === 'entry' || screen === 'connection';
   const heading = `garden-${screen}-heading`;
-  const title = t(`heading.${screen}` as Key);
-  const body = state === 'ready' ? children : <StateBlock t={t} screen={screen} state={state} message={message} retry={retry} action={empty} />;
-  if (device) return <section className="garden-screen garden-screen--device" data-screen={screen} data-state={state} aria-labelledby={heading}>
-    <div className="garden-side"><Panel id={heading} title={title} right={right}>{body}</Panel>{state === 'ready' && side}</div>
-  </section>;
-  return <section className="garden-screen garden-screen--garden" data-screen={screen} data-state={state} aria-labelledby={heading}>
-    <div className="garden-main"><h1 id={heading} className="garden-sr">{title}</h1>{state === 'ready' ? children : <Panel>{body}</Panel>}</div>
+  const body = state === 'ready'
+    ? (device ? <Panel title={title} right={right}>{children}</Panel> : children)
+    : <Panel><StateBlock t={t} screen={screen} state={state} message={message} retry={retry} action={empty} /></Panel>;
+  return <section className="garden-screen" data-screen={screen} data-state={state} aria-labelledby={heading}>
+    <div className="garden-main"><Title t={t} screen={screen} id={heading} />{before}{body}</div>
     {(state === 'ready' || state === 'empty') && side && <aside className="garden-side">{side}</aside>}
   </section>;
 }
@@ -123,7 +134,8 @@ function Chips({ items, value, onChange, label }: { items: readonly [string, str
   </div>;
 }
 function Steps({ done, labels }: { done: number; labels: string[] }) {
-  return <ol className="garden-steps">{labels.map((l, i) => <li key={l} className={i < done ? 'garden-step--done' : ''} title={l}><span className="garden-sr">{l}</span></li>)}</ol>;
+  return <ol className="garden-steps">{labels.map((l, i) => <li key={l} data-step={i < done ? 'done' : i === done ? 'now' : 'todo'} aria-current={i === done ? 'step' : undefined}>
+    <span className="garden-step-mark" aria-hidden="true">{i < done ? '' : i + 1}</span><span>{l}</span></li>)}</ol>;
 }
 function Note({ text }: { text: string }) { return text ? <p className="garden-note" role="status">{text}</p> : null; }
 function saveFile(name: string, bytes: string, type: string) {
@@ -134,30 +146,41 @@ function saveFile(name: string, bytes: string, type: string) {
 
 /* ---------------------------------------------------------- the screens */
 
-function Entry({ t, onConnect, android }: { t: T; onConnect: () => void; android: boolean }) {
-  return <Frame t={t} screen="entry" state="ready">
-    <p className="garden-muted">{t('entry.lead')}</p>
-    <Steps done={0} labels={[t('entry.step1'), t('entry.step2'), t('entry.step3')]} />
-    <div className="garden-actions">
-      {android ? <a href={pairingIntent()} className="garden-button garden-button--primary" onClick={(e) => { e.preventDefault(); onConnect(); }}>{t('entry.connect')}</a>
-        : <span className="garden-muted garden-small">{t('connection.desktop')}</span>}
-    </div>
-    <hr />
-    <div className="garden-qr-row"><Qr text={SITE} label={t('entry.openOnPhone')} /><div><p className="garden-strong">{t('entry.openOnPhone')}</p><p className="garden-muted garden-small">budlum.com/garden</p></div></div>
+function Entry({ t, onConnect, android, download }: { t: T; onConnect: () => void; android: boolean; download: ReactNode }) {
+  const step = (n: number, title: string, sub: string, action?: ReactNode) => <li className="garden-howto-step">
+    <span className="garden-howto-n" aria-hidden="true">{n}</span><span className="garden-howto-text"><span className="garden-strong">{title}</span><span className="garden-muted garden-small">{sub}</span></span>{action}
+  </li>;
+  const side = !android ? <Panel title={t('heading.computer')}>
+    <Qr text={SITE} label={t('entry.openOnPhone')} />
+    <p className="garden-strong">{t('entry.openOnPhone')}</p>
+    <p className="garden-muted garden-small">{t('connection.desktop')}</p>
+  </Panel> : undefined;
+  return <Frame t={t} screen="entry" state="ready" side={side}>
+    <h2 className="garden-heading">{t('heading.steps')}</h2>
+    <ol className="garden-howto">
+      {step(1, t('entry.step1'), t('entry.step1Note'), download)}
+      {step(2, t('entry.step2'), t('entry.step2Note'))}
+      {step(3, t('entry.step3'), t('entry.step3Note'), android
+        ? <a href={pairingIntent()} className="garden-button garden-button--primary" onClick={(e) => { e.preventDefault(); onConnect(); }}>{t('entry.connect')}</a>
+        : undefined)}
+    </ol>
   </Frame>;
 }
 
 type Link = 'unknown' | 'running' | 'absent' | 'refused';
 function Connection({ t, link, onOpen, onForget }: { t: T; link: Link; onOpen: () => void; onForget: () => void }) {
   const isPaired = paired();
-  const done = (link === 'running' ? 2 : 0) + (isPaired ? 1 : 0);
-  return <Frame t={t} screen="connection" state={link === 'unknown' ? 'loading' : 'ready'} right="127.0.0.1">
-    <Steps done={done} labels={[t('connection.app'), t('connection.permission'), t('connection.session')]} />
-    <Row label={t('connection.app')} value={t(link === 'running' ? 'connection.running' : 'connection.notRunning')} />
-    <Row label={t('connection.permission')} value={t(link === 'refused' ? 'connection.refused' : link === 'running' ? 'connection.allowed' : 'connection.asking')} />
+  const done = isPaired ? 3 : link === 'running' ? 2 : link === 'refused' ? 1 : 0;
+  const side = <Panel title={t('heading.how')}>
+    <p className="garden-muted garden-small">{t('connection.how')}</p>
+    <Row label={t('connection.address')} value="127.0.0.1" />
     <Row label={t('connection.session')} value={t(isPaired ? 'connection.paired' : 'connection.notPaired')} />
-    {link === 'absent' && <p className="garden-muted garden-small">{t('connection.helpApp')}</p>}
-    {link === 'refused' && <p className="garden-muted garden-small">{t('connection.helpPermission')}</p>}
+  </Panel>;
+  return <Frame t={t} screen="connection" state={link === 'unknown' ? 'loading' : 'ready'} right="127.0.0.1" side={side}>
+    <Steps done={done} labels={[t('connection.stepApp'), t('connection.stepPermission'), t('connection.stepSession')]} />
+    {link === 'absent' && <Note text={t('connection.helpApp')} />}
+    {link === 'refused' && <Note text={t('connection.helpPermission')} />}
+    {link !== 'absent' && link !== 'refused' && !isPaired && <Note text={t('connection.helpAsk')} />}
     <div className="garden-actions">
       <button type="button" className="garden-button garden-button--primary" onClick={onOpen}>{t('connection.open')}</button>
       {isPaired && <button type="button" className="garden-button" onClick={onForget}>{t('connection.forget')}</button>}
@@ -190,10 +213,10 @@ function WalletScreen({ t, tick }: { t: T; tick: number }) {
     <div className="garden-identity"><Avatar of="" large /><div>
       <p className="garden-strong garden-big">{t('chats.you')}</p>
       <p title={wallet.data?.address}>{short(wallet.data?.address ?? '')}</p>
-      <p className="garden-accent garden-small">{t('wallet.onPhone')}</p>
+      <StatusChip tone="good">{t('wallet.onPhone')}</StatusChip>
     </div></div>
     <hr />
-    <div className="garden-balance"><img src={`${PARTS}parilti.png`} alt="" /><span className="garden-big garden-strong">{balance === null ? t('wallet.noBalance') : `${balance} BUD`}</span></div>
+    <div className="garden-balance"><span className="garden-amount">{balance === null ? t('wallet.noBalance') : `${balance} BUD`}</span><span className="garden-muted garden-small">{t('wallet.balanceNote')}</span></div>
     <div className="garden-actions">
       <button type="button" className="garden-button" aria-expanded={open === 'receive'} onClick={() => toggle('receive')}>{t('wallet.receive')}</button>
       {balance !== null && <button type="button" className="garden-button" aria-expanded={open === 'send'} onClick={() => toggle('send')}>{t('wallet.send')}</button>}
@@ -203,9 +226,10 @@ function WalletScreen({ t, tick }: { t: T; tick: number }) {
     </div>
     {open === 'receive' && wallet.data && <div className="garden-qr-row"><Qr text={wallet.data.address} label={t('wallet.address')} /><code className="garden-code">{wallet.data.address}</code></div>}
     {open === 'send' && <form className="garden-form" onSubmit={send}>
-      <input aria-label={t('wallet.to')} placeholder={t('wallet.to')} value={to} onChange={(e) => setTo(e.target.value)} required pattern="(0x)?[0-9a-fA-F]{64}" />
-      <input aria-label={t('wallet.amount')} placeholder={t('wallet.amount')} value={sum} onChange={(e) => setSum(e.target.value)} required inputMode="numeric" pattern="[0-9]+" />
-      <button type="submit" className="garden-button garden-button--primary">{t('wallet.sendNow')}</button>
+      <Field label={t('wallet.to')}><input value={to} onChange={(e) => setTo(e.target.value)} required pattern="(0x)?[0-9a-fA-F]{64}" autoComplete="off" /></Field>
+      <Field label={t('wallet.amount')}><input value={sum} onChange={(e) => setSum(e.target.value)} required inputMode="numeric" pattern="[0-9]+" /></Field>
+      <div className="garden-actions"><button type="submit" className="garden-button garden-button--primary">{t('wallet.sendNow')}</button></div>
+      <p className="garden-muted garden-small">{t('wallet.confirmNote')}</p>
     </form>}
     {open === 'words' && words && <>
       {!checked && <p className="garden-warning garden-small" role="alert">{t('wallet.noLock')}</p>}
@@ -231,13 +255,8 @@ function TestnetScreen({ t, tick }: { t: T; tick: number }) {
   const leave = async () => { try { await confirmed('testnet.exit', {}, setWaiting); testnet.retry(); } catch (error) { setNote(failure(t, error)); } };
   const rejoin = async () => { try { await call('testnet.set', { serve: true }); testnet.retry(); } catch (error) { setNote(failure(t, error)); } };
   const retryAt = testnet.data?.retry_at;
-  return <Frame t={t} screen="testnet" state={testnet.state} message={testnet.message} retry={testnet.retry} right={testnet.data?.chain_id ? String(testnet.data.chain_id) : undefined}>
-    <Steps done={STEP_OF[state] ?? 0} labels={TESTNET_STEPS.map((s) => t(`testnet.step.${s}` as Key))} />
-    <p className="garden-accent garden-strong" data-testnet-state={state}>{t(`testnet.state.${state}` as Key)}</p>
-    {state === 'waiting_faucet' && retryAt && <p className="garden-muted garden-small">{t('testnet.retryAt', { time: new Date(retryAt * 1000).toLocaleTimeString() })}</p>}
-    <hr />
-    <Row label={t('testnet.class')} value={state === 'validator' || state === 'suspended' ? t('testnet.mobile') : '-'} />
-    <Row label={t('testnet.balance')} value={amount(testnet.data?.balance) ? `${amount(testnet.data?.balance)} BUD` : '-'} />
+  const side = <Panel title={testnet.data?.serve ? t('heading.leave') : t('heading.rejoin')}>
+    <p className="garden-muted garden-small">{t(testnet.data?.serve ? 'testnet.exitNote' : 'testnet.rejoinNote')}</p>
     <div className="garden-actions">
       {testnet.data?.serve
         ? <button type="button" className="garden-button garden-button--danger" onClick={() => void leave()}>{t('testnet.exit')}</button>
@@ -245,48 +264,79 @@ function TestnetScreen({ t, tick }: { t: T; tick: number }) {
     </div>
     {waiting && <Note text={t('confirm.waiting')} />}
     <Note text={note} />
+  </Panel>;
+  return <Frame t={t} screen="testnet" state={testnet.state} message={testnet.message} retry={testnet.retry} title={t('heading.joining')} right={testnet.data?.chain_id ? String(testnet.data.chain_id) : undefined} side={side}>
+    <p data-testnet-state={state}><StatusChip tone={state === 'validator' ? 'good' : state === 'suspended' || state === 'exited' ? 'off' : 'wait'}>{t(`testnet.state.${state}` as Key)}</StatusChip></p>
+    <Steps done={STEP_OF[state] ?? 0} labels={TESTNET_STEPS.map((s) => t(`testnet.step.${s}` as Key))} />
+    {state === 'waiting_faucet' && retryAt && <Note text={t('testnet.retryAt', { time: new Date(retryAt * 1000).toLocaleTimeString() })} />}
+    <hr />
+    <Row label={t('testnet.class')} value={state === 'validator' || state === 'suspended' ? t('testnet.mobile') : '-'} />
+    <Row label={t('testnet.balance')} value={amount(testnet.data?.balance) ? `${amount(testnet.data?.balance)} BUD` : '-'} />
   </Frame>;
 }
 
-function Gardens({ t, tick, current, invite, onOpen }: { t: T; tick: number; current?: string | null; invite: string; onOpen: (id: string) => void }) {
+/** What this phone is doing, as the app reports it: nothing claimed that the chain has not shown. */
+function PhoneCard({ t, status }: { t: T; status: Status | null }) {
+  if (!status) return null;
+  const testnet = testnetState(status.testnet.state);
+  const tone = testnet === 'validator' ? 'good' : testnet === 'suspended' || testnet === 'exited' ? 'off' : 'wait';
+  return <Panel title={t('heading.phone')}>
+    <div className="garden-statuses">
+      <StatusChip tone={status.paused ? 'off' : 'good'}>{status.paused ? t(`state.paused.${status.paused}` as Key) : t('status.on')}</StatusChip>
+      <StatusChip tone={status.gardens.length ? 'good' : 'off'}>{t('status.gardens', { count: status.gardens.length })}</StatusChip>
+      <StatusChip tone={tone}>{t(`testnet.state.${testnet}` as Key)}</StatusChip>
+    </div>
+  </Panel>;
+}
+
+function Gardens({ t, tick, current, invite, status, onOpen }: { t: T; tick: number; current?: string | null; invite: string; status: Status | null; onOpen: (id: string) => void }) {
   const gardens = useCall<{ gardens: GardenSummary[] }>('gardens', {}, (r) => r.gardens.length === 0, tick);
-  const [mode, setMode] = useState<'none' | 'found' | 'join'>(invite ? 'join' : 'none');
-  const [name, setName] = useState(''); const [link, setLink] = useState(invite); const [note, setNote] = useState('');
-  useEffect(() => { if (invite) { setLink(invite); setMode('join'); } }, [invite]);
+  const [name, setName] = useState(''); const [link, setLink] = useState(invite);
+  const [foundNote, setFoundNote] = useState(''); const [joinNote, setJoinNote] = useState('');
+  const nameBox = useRef<HTMLInputElement>(null); const linkBox = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (invite) { setLink(invite); linkBox.current?.focus(); } }, [invite]);
   const found = async (e: FormEvent) => {
-    e.preventDefault(); setNote('');
-    try { const r = await call<{ chain_id: string }>('garden.found', { name: name.trim() }); setName(''); onOpen(r.chain_id); } catch (error) { setNote(failure(t, error)); }
+    e.preventDefault(); setFoundNote('');
+    try { const r = await call<{ chain_id: string }>('garden.found', { name: name.trim() }); setName(''); onOpen(r.chain_id); } catch (error) { setFoundNote(failure(t, error)); }
   };
   const join = async (e: FormEvent) => {
-    e.preventDefault(); setNote('');
-    try { const r = await call<{ chain_id: string }>('garden.join', { invite: inviteRecord(link) }); setNote(t('gardens.joining')); setLink(''); onOpen(r.chain_id); } catch (error) {
+    e.preventDefault(); setJoinNote('');
+    try { const r = await call<{ chain_id: string }>('garden.join', { invite: inviteRecord(link) }); setJoinNote(t('gardens.joining')); setLink(''); onOpen(r.chain_id); } catch (error) {
       const code = refusal(error).replace(/^invite\./, '');
-      setNote(['expired', 'used_up', 'not_a_member', 'malformed', 'genesis_mismatch'].includes(code) ? t(`invite.${code}` as Key) : failure(t, error));
+      setJoinNote(['expired', 'used_up', 'not_a_member', 'malformed', 'genesis_mismatch'].includes(code) ? t(`invite.${code}` as Key) : failure(t, error));
     }
   };
   const list = gardens.data?.gardens ?? [];
-  const actions = <div className="garden-actions">
-    <button type="button" className="garden-button garden-button--primary" aria-expanded={mode === 'found'} onClick={() => setMode((m) => (m === 'found' ? 'none' : 'found'))}>{t('gardens.found')}</button>
-    <button type="button" className="garden-button" aria-expanded={mode === 'join'} onClick={() => setMode((m) => (m === 'join' ? 'none' : 'join'))}>{t('gardens.join')}</button>
-  </div>;
-  const forms = <>
-    {mode === 'found' && <form className="garden-form" onSubmit={found}>
-      <input aria-label={t('gardens.name')} placeholder={t('gardens.name')} value={name} onChange={(e) => setName(e.target.value)} required maxLength={64} />
-      <button type="submit" className="garden-button garden-button--primary">{t('gardens.start')}</button>
-    </form>}
-    {mode === 'join' && <form className="garden-form" onSubmit={join}>
-      <input aria-label={t('gardens.invite')} placeholder={t('gardens.invite')} value={link} onChange={(e) => setLink(e.target.value)} required />
-      <button type="submit" className="garden-button">{t('gardens.joinNow')}</button>
-    </form>}
-    <Note text={note} />
+  const side = <>
+    <Panel title={t('heading.newGarden')}>
+      <form className="garden-form" onSubmit={found}>
+        <Field label={t('gardens.name')}><input ref={nameBox} value={name} onChange={(e) => setName(e.target.value)} required maxLength={64} /></Field>
+        <div className="garden-actions"><button type="submit" className="garden-button garden-button--primary">{t('gardens.start')}</button></div>
+      </form>
+      <p className="garden-muted garden-small">{t('gardens.foundNote')}</p>
+      <Note text={foundNote} />
+    </Panel>
+    <Panel title={t('heading.join')}>
+      <form className="garden-form" onSubmit={join}>
+        <Field label={t('gardens.invite')}><input ref={linkBox} value={link} onChange={(e) => setLink(e.target.value)} required /></Field>
+        <div className="garden-actions"><button type="submit" className="garden-button">{t('gardens.joinNow')}</button></div>
+      </form>
+      <p className="garden-muted garden-small">{t('gardens.joinNote')}</p>
+      <Note text={joinNote} />
+    </Panel>
   </>;
-  return <Frame t={t} screen="gardens" state={gardens.state} message={gardens.message} retry={gardens.retry} right={list.length ? String(list.length) : undefined} empty={<>{actions}{forms}</>}>
+  const actions = <div className="garden-actions">
+    <button type="button" className="garden-button garden-button--primary" onClick={() => nameBox.current?.focus()}>{t('gardens.found')}</button>
+    <button type="button" className="garden-button" onClick={() => linkBox.current?.focus()}>{t('gardens.join')}</button>
+  </div>;
+  return <Frame t={t} screen="gardens" state={gardens.state} message={gardens.message} retry={gardens.retry} title={t('heading.yourGardens')} right={list.length ? String(list.length) : undefined}
+    before={<PhoneCard t={t} status={status} />} empty={actions} side={side}>
     {list.map((g) => <button key={g.chain_id} type="button" className="garden-item" aria-current={g.chain_id === current ? 'true' : undefined} onClick={() => onOpen(g.chain_id)}>
       <img src={`${PARTS}tile.png`} alt="" className="garden-item-tile" />
-      <span><span className="garden-strong">{g.name}</span><span className="garden-muted garden-small">{g.chain_id === current ? t('gardens.current') : short(g.chain_id)}</span></span>
+      <span className="garden-item-text"><span className="garden-strong">{g.name}</span><span className="garden-muted garden-small">{g.chain_id === current ? t('gardens.current') : short(g.chain_id)}</span></span>
+      {g.chain_id === current ? <StatusChip tone="good">{t('gardens.open')}</StatusChip> : <span className="garden-accent garden-small garden-strong">{t('gardens.open')}</span>}
     </button>)}
-    <hr />
-    {actions}{forms}
+    {actions}
   </Frame>;
 }
 
@@ -309,16 +359,20 @@ function NodeScreen({ t, tick, gardenName, paused }: { t: T; tick: number; garde
   type NodeView = { garden?: Record<string, unknown> | null; blocks?: { number: number; producer?: string | null }[]; peers?: unknown };
   const node = useCall<NodeView>('node', {}, (r) => !r.garden, tick);
   const g = node.data?.garden ?? {};
-  return <Frame t={t} screen="node" state={node.state} message={node.message} retry={node.retry} right={gardenName}>
+  const side = <>
+    <Panel title={t('heading.thisNode')}>
+      <Row label={t('node.height')} value={String(g.blockNumber ?? '-')} />
+      <Row label={t('node.peers')} value={amount(node.data?.peers) ?? '-'} />
+      <Row label={t('node.chain')} value={short(String(g.chainId ?? ''))} />
+      <p><StatusChip tone={paused ? 'off' : 'good'}>{paused ? t(`state.paused.${paused}` as Key) : t('node.producing')}</StatusChip></p>
+    </Panel>
+    <Panel title={t('heading.pauses')}><p className="garden-muted garden-small">{t('node.pausesNote')}</p></Panel>
+  </>;
+  return <Frame t={t} screen="node" state={node.state} message={node.message} retry={node.retry} title={t('heading.blocks')} right={gardenName} side={side}>
     <table className="garden-table">
       <thead><tr><th>{t('node.block')}</th><th>{t('node.signer')}</th></tr></thead>
       <tbody>{(node.data?.blocks ?? []).map((b) => <tr key={b.number}><td>#{b.number}</td><td className="garden-accent">{short(b.producer ?? '')}</td></tr>)}</tbody>
     </table>
-    <hr />
-    <Row label={t('node.height')} value={String(g.blockNumber ?? '-')} />
-    <Row label={t('node.peers')} value={amount(node.data?.peers) ?? '-'} />
-    <Row label={t('node.chain')} value={short(String(g.chainId ?? ''))} />
-    {paused && <Row label={t('node.paused')} value={t(`state.paused.${paused}` as Key)} />}
   </Frame>;
 }
 
@@ -337,24 +391,34 @@ function SettingsScreen({ t, tick, theme, setTheme, language, setLanguage, hasGa
   const leaveGarden = async () => { try { await call('garden.leave', {}); onLeft(); } catch (error) { setNote(failure(t, error)); } };
   const leaveTestnet = async () => { try { await confirmed('testnet.exit', {}, setWaiting); } catch (error) { setNote(failure(t, error)); } };
   const used = usage.data && usage.data.quota_bytes > 0 ? Math.min(100, Math.round((usage.data.used_bytes / usage.data.quota_bytes) * 100)) : 0;
-  return <Frame t={t} screen="settings" state={settings.state} message={settings.message} retry={settings.retry}>
+  const side = <Panel title={t('heading.leave')}>
+    {hasGarden && <>
+      <p className="garden-muted garden-small">{t('settings.leaveGardenNote')}</p>
+      <div className="garden-actions"><button type="button" className="garden-button garden-button--danger" onClick={() => void leaveGarden()}>{t('settings.leaveGarden')}</button></div>
+      <hr />
+    </>}
+    <p className="garden-muted garden-small">{t('testnet.exitNote')}</p>
+    <div className="garden-actions"><button type="button" className="garden-button garden-button--danger" onClick={() => void leaveTestnet()}>{t('testnet.exit')}</button></div>
+    {waiting && <Note text={t('confirm.waiting')} />}
+  </Panel>;
+  return <Frame t={t} screen="settings" state={settings.state} message={settings.message} retry={settings.retry} side={side}>
     <form className="garden-form" onSubmit={save}>
+      <h2 className="garden-heading">{t('heading.storage')}</h2>
       <Row label={t('settings.used')} value={usage.data ? t('settings.quotaMb', { mb: Math.round(usage.data.used_bytes / 2 ** 20) }) : '-'} />
       <div className="garden-meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} aria-label={t('settings.used')}><i style={{ width: `${used}%` }} /></div>
-      <label className="garden-field"><span className="garden-muted garden-small">{t('settings.quota')}</span>
-        <input value={mb} onChange={(e) => setMb(e.target.value)} inputMode="numeric" pattern="[0-9]+" required /></label>
-      <label className="garden-check"><input type="checkbox" checked={wifi} onChange={(e) => setWifi(e.target.checked)} />{t('settings.wifiOnly')}</label>
-      <label className="garden-check"><input type="checkbox" checked={boot} onChange={(e) => setBoot(e.target.checked)} />{t('settings.boot')}</label>
+      <Field label={t('settings.quota')}><input value={mb} onChange={(e) => setMb(e.target.value)} inputMode="numeric" pattern="[0-9]+" required /></Field>
+      <hr />
+      <h2 className="garden-heading">{t('heading.network')}</h2>
+      <label className="garden-check"><span>{t('settings.wifiOnly')}</span><input type="checkbox" role="switch" checked={wifi} onChange={(e) => setWifi(e.target.checked)} /></label>
+      <label className="garden-check"><span>{t('settings.boot')}</span><input type="checkbox" role="switch" checked={boot} onChange={(e) => setBoot(e.target.checked)} /></label>
+      <hr />
+      <h2 className="garden-heading">{t('heading.look')}</h2>
+      <span className="garden-field-label">{t('theme.label')}</span>
       <Chips label={t('theme.label')} value={theme} onChange={(v) => setTheme(v as Theme)} items={THEMES.map((x) => [x, t(`theme.${x}` as Key)] as [string, string])} />
+      <span className="garden-field-label">{t('language.label')}</span>
       <Chips label={t('language.label')} value={language} onChange={(v) => setLanguage(v as Language)} items={[['en', 'English'], ['tr-TR', 'T\u00fcrk\u00e7e']]} />
-      <button type="submit" className="garden-button garden-button--primary">{t('settings.save')}</button>
+      <div className="garden-actions"><button type="submit" className="garden-button garden-button--primary">{t('settings.save')}</button></div>
     </form>
-    <hr />
-    <div className="garden-actions">
-      {hasGarden && <button type="button" className="garden-button garden-button--danger" onClick={() => void leaveGarden()}>{t('settings.leaveGarden')}</button>}
-      <button type="button" className="garden-button garden-button--danger" onClick={() => void leaveTestnet()}>{t('testnet.exit')}</button>
-    </div>
-    {waiting && <Note text={t('confirm.waiting')} />}
     <Note text={note} />
   </Frame>;
 }
@@ -380,7 +444,7 @@ function PostCard({ t, post, selected, onSelect }: { t: T; post: Post; selected?
 }
 
 function GardenCard({ t, name, chain, go }: { t: T; name: string; chain: string; go: (s: Screen) => void }) {
-  return <Panel title={name} right={short(chain)}>
+  return <Panel title={name} right={short(chain)} plain>
     <div className="garden-actions">
       <button type="button" className="garden-button garden-button--primary" onClick={() => go('members')}>{t('members.invite')}</button>
       <button type="button" className="garden-button" onClick={() => go('members')}>{t('rail.members')}</button>
@@ -428,7 +492,7 @@ function Share({ t }: { t: T }) {
     finally { setBusy(false); }
   };
   return <Frame t={t} screen="share" state="ready">
-    <Panel title={t('heading.share')}>
+    <Panel>
       <form className="garden-form" onSubmit={submit}>
         {mode === 'text'
           ? <textarea aria-label={t('share.title')} placeholder={t('share.title')} value={text} onChange={(e) => setText(e.target.value)} rows={6} required />
@@ -563,7 +627,7 @@ function Chats({ t, tick, me, startWith }: { t: T; tick: number; me: string; sta
     </form>}
   </>;
   return <Frame t={t} screen="chats" state={chats.state} message={chats.message} retry={chats.retry} side={side}>
-    <Panel title={t('heading.chats')}>
+    <Panel>
       {sessions.length === 0 && <p className="garden-muted">{t('state.empty.chats')}</p>}
       {sessions.map((s) => {
         const them = s.parties.filter((p) => !same(p, me));
@@ -598,7 +662,7 @@ function Members({ t, tick, onLeft, onMessage, onProfile }: { t: T; tick: number
     <Note text={note} />
   </Panel>;
   return <Frame t={t} screen="members" state={members.state === 'empty' ? 'ready' : members.state} message={members.message} retry={members.retry} side={side}>
-    <Panel title={t('heading.members')} right={String(list.length)}>
+    <Panel right={String(list.length)}>
       {list.map((m) => <div key={m.address} className="garden-member">
         <button type="button" className="garden-item" aria-expanded={chosen === m.address} onClick={() => setChosen((c) => (c === m.address ? null : m.address))}>
           <Avatar of={m.name ?? m.address} dim={m.blocked} />
@@ -620,9 +684,9 @@ function Search({ t, tick }: { t: T; tick: number }) {
   const [q, setQ] = useState(''); const [asked, setAsked] = useState(''); const [filter, setFilter] = useState('all');
   const result = useCall<{ posts: unknown }>(asked ? 'search' : null, { q: asked }, (r) => readPosts(r.posts).length === 0, tick);
   const shown = readPosts(result.data?.posts).filter((p) => filter === 'all' || kind(p) === filter);
-  return <section className="garden-screen garden-screen--garden" data-screen="search" data-state={asked ? result.state : 'ready'} aria-labelledby="garden-search-heading">
+  return <section className="garden-screen" data-screen="search" data-state={asked ? result.state : 'ready'} aria-labelledby="garden-search-heading">
     <div className="garden-main">
-      <h1 id="garden-search-heading" className="garden-sr">{t('heading.search')}</h1>
+      <Title t={t} screen="search" id="garden-search-heading" />
       <form className="garden-form" role="search" onSubmit={(e) => { e.preventDefault(); setAsked(q.trim().toLowerCase()); }}>
         <input type="search" aria-label={t('search.query')} placeholder={t('search.query')} value={q} onChange={(e) => setQ(e.target.value)} />
       </form>
@@ -640,11 +704,11 @@ function Lists({ t, tick }: { t: T; tick: number }) {
   const create = async (e: FormEvent) => { e.preventDefault(); setNote(''); try { await call('list.create', { name: name.trim() }); setName(''); lists.retry(); } catch (error) { setNote(failure(t, error)); } };
   const folders = lists.data?.folders ?? [];
   const open = folders.find((f) => f.folder === chosen);
-  const side = open ? <Panel title={open.name ?? `#${open.folder}`} right={t('lists.posts', { count: open.members?.length ?? 0 })}>
+  const side = open ? <Panel plain title={open.name ?? `#${open.folder}`} right={t('lists.posts', { count: open.members?.length ?? 0 })}>
     {(open.members ?? []).map((post) => <Row key={post} label={`NFT #${post}`} value={<button type="button" className="garden-link" onClick={() => void call('list.remove', { folder: open.folder, post }).then(lists.retry)}>{t('lists.remove')}</button>} />)}
   </Panel> : undefined;
   return <Frame t={t} screen="lists" state={lists.state === 'empty' ? 'ready' : lists.state} message={lists.message} retry={lists.retry} side={side}>
-    <Panel title={t('heading.lists')}>
+    <Panel>
       {folders.length === 0 && <p className="garden-muted">{t('state.empty.lists')}</p>}
       <div className="garden-folders">{folders.map((f) => <button key={f.folder} type="button" className="garden-folder" aria-pressed={chosen === f.folder} onClick={() => setChosen((c) => (c === f.folder ? null : f.folder))}>
         <span className="garden-folder-box"><img src={`${PARTS}tile.png`} alt="" /></span>
@@ -708,67 +772,17 @@ function Data({ t, tick, object }: { t: T; tick: number; object: string | null }
       <Note text={note} />
     </> : <StateBlock t={t} screen="data" state={object ? held.state : 'empty'} message={held.message} retry={held.retry} />}
   </Panel>;
-  return <section className="garden-screen garden-screen--garden" data-screen="data" data-state={object ? held.state : 'empty'} aria-labelledby="garden-data-heading">
-    <div className="garden-main"><h1 id="garden-data-heading" className="garden-sr">{t('heading.data')}</h1></div>
+  return <section className="garden-screen" data-screen="data" data-state={object ? held.state : 'empty'} aria-labelledby="garden-data-heading">
+    <div className="garden-main"><Title t={t} screen="data" id="garden-data-heading" /></div>
     <aside className="garden-side">{side}</aside>
   </section>;
 }
 
 /* ------------------------------------------------------------- the shell */
 
-type Spot = { x: number; y: number };
-/** A cell for the n-th tile, away from the panels, the same on every visit. */
-function home(id: string, n: number): Spot {
-  let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return { x: 6 + ((h % 7) * 5 + n * 9) % 34, y: 8 + ((h >> 3) % 5) * 4 + (n % 3) * 3 };
-}
-
-/**
- * The ground of the frames: a grid of cells. Every garden of this phone is a
- * tile on a cell and this phone is the selected cube. A tile can be dragged
- * to another cell; it stays there for this tab only. A double click on an
- * empty cell opens the wallet card at that cell.
- */
-function Ground({ t, gardens, current, onOpen, onPhone, onWallet }: {
-  t: T; gardens: GardenSummary[]; current?: string | null; onOpen: (id: string) => void; onPhone: () => void; onWallet: () => void;
-}) {
-  const [spots, setSpots] = useState<Record<string, Spot>>({});
-  const [cursor, setCursor] = useState<Spot | null>(null);
-  const drag = useRef<{ id: string; dx: number; dy: number; moved: boolean } | null>(null);
-  const spot = (id: string, n: number) => spots[id] ?? (id === 'phone' ? { x: 60, y: 30 } : home(id, n));
-  const down = (id: string, n: number) => (e: ReactPointerEvent<HTMLButtonElement>) => {
-    const s = spot(id, n);
-    drag.current = { id, dx: e.clientX - s.x * CELL, dy: e.clientY - s.y * CELL, moved: false };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-  const move = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    const d = drag.current; if (!d) return;
-    const x = Math.max(0, Math.round((e.clientX - d.dx) / CELL)); const y = Math.max(0, Math.round((e.clientY - d.dy) / CELL));
-    setSpots((all) => { const was = all[d.id]; if (was && was.x === x && was.y === y) return all; d.moved = true; return { ...all, [d.id]: { x, y } }; });
-  };
-  const up = (action: () => void) => () => { const d = drag.current; drag.current = null; if (d && !d.moved) action(); };
-  const place = (s: Spot) => ({ left: s.x * CELL, top: s.y * CELL });
-  return <div className="garden-ground" onDoubleClick={(e) => {
-    if (e.target !== e.currentTarget) return;
-    const box = e.currentTarget.getBoundingClientRect();
-    setCursor({ x: Math.floor((e.clientX - box.left) / CELL), y: Math.floor((e.clientY - box.top) / CELL) }); onWallet();
-  }}>
-    {cursor && <span className="garden-cursor" style={place(cursor)} aria-hidden="true" />}
-    <button type="button" className="garden-cell garden-cell--phone" style={place(spot('phone', 0))} aria-label={t('ground.phone')}
-      onPointerDown={down('phone', 0)} onPointerMove={move} onPointerUp={up(onPhone)} onKeyDown={(e) => { if (e.key === 'Enter') onPhone(); }}>
-      <img src={`${PARTS}cube-selected.png`} alt="" draggable={false} />
-    </button>
-    {gardens.map((g, n) => <button key={g.chain_id} type="button" className="garden-cell garden-cell--garden" style={place(spot(g.chain_id, n))}
-      aria-label={t('ground.garden', { name: g.name })} aria-current={g.chain_id === current ? 'true' : undefined}
-      onPointerDown={down(g.chain_id, n)} onPointerMove={move} onPointerUp={up(() => onOpen(g.chain_id))} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(g.chain_id); }}>
-      <img src={`${PARTS}tile.png`} alt="" draggable={false} /><span>{g.name}</span>
-    </button>)}
-  </div>;
-}
-
 function DownloadCorner({ t, state, release }: { t: T; state: DownloadState; release: Release }) {
   const label = t(`download.${state}` as Key);
-  const inner = <><img src={`${PARTS}parilti.png`} alt="" /><span>{label}</span></>;
+  const inner = <><img src={`${PARTS}lum.png`} alt="" /><span className="garden-download-label">{label}</span></>;
   if (state === 'unpublished' || !release.published) return <span className="garden-download" data-download={state} aria-disabled="true" role="link" aria-label={label}>{inner}</span>;
   return <a className="garden-download" data-download={state} href="/garden/budlum-garden.apk" download="budlum-garden.apk" type="application/vnd.android.package-archive" aria-label={t('download.label')}>{inner}</a>;
 }
@@ -776,6 +790,22 @@ function DownloadCorner({ t, state, release }: { t: T; state: DownloadState; rel
 function ThemeSwitch({ t, theme, setTheme }: { t: T; theme: Theme; setTheme: (t: Theme) => void }) {
   return <div className="garden-switch" role="radiogroup" aria-label={t('theme.label')}>
     {THEMES.map((x) => <button key={x} type="button" role="radio" aria-checked={theme === x} aria-label={t(`theme.${x}` as Key)} className={`garden-switch-cell garden-switch-cell--${x}`} onClick={() => setTheme(x)} />)}
+  </div>;
+}
+
+/**
+ * Where the page is: this phone, or a garden under it. Inside a garden
+ * "gardens" leads back and the garden's name opens its members.
+ */
+function Place({ t, title, garden, onGardens, onGarden }: { t: T; title: string; garden: string | null; onGardens: () => void; onGarden: () => void }) {
+  return <div className="garden-place">
+    <img src={`${PARTS}cap-left.png`} alt="" className="garden-cap" />
+    {garden ? <nav className="garden-crumbs" aria-label={t('nav.place')}>
+      <button type="button" className="garden-crumb" onClick={onGardens}>{t('nav.gardens')}</button>
+      <span aria-hidden="true" className="garden-crumb-sep">/</span>
+      <button type="button" className="garden-crumb garden-crumb--here" onClick={onGarden}>{garden}</button>
+    </nav> : <span>{title}</span>}
+    <img src={`${PARTS}cap-right.png`} alt="" className="garden-cap garden-cap--right" />
   </div>;
 }
 
@@ -833,7 +863,10 @@ export function GardenApp() {
   const inGarden = isPaired && !!current && RAIL.includes(shown);
   const title = !isPaired ? t(screen === 'connection' ? 'place.unpaired' : 'place.site') : inGarden && current ? current.name : t(shown === 'testnet' ? 'place.testnet' : 'place.phone');
   let body: ReactNode;
-  if (!isPaired) body = screen === 'connection' ? <Connection t={t} link={link} onOpen={() => void connect()} onForget={disconnect} /> : <Entry t={t} android={android} onConnect={() => void connect()} />;
+  const inline = release.published && downloadState !== 'unpublished'
+    ? <a className="garden-button garden-button--primary" href="/garden/budlum-garden.apk" download="budlum-garden.apk" type="application/vnd.android.package-archive">{t('download.short')}</a>
+    : <span className="garden-muted garden-small">{t('download.unpublished')}</span>;
+  if (!isPaired) body = screen === 'connection' ? <Connection t={t} link={link} onOpen={() => void connect()} onForget={disconnect} /> : <Entry t={t} android={android} download={inline} onConnect={() => void connect()} />;
   else if (status.state !== 'ready') body = <Frame t={t} screen={shown} state={status.state} message={status.message} retry={status.retry} />;
   else switch (shown) {
     case 'wallet': body = <WalletScreen t={t} tick={tick} />; break;
@@ -850,33 +883,39 @@ export function GardenApp() {
     case 'profile': body = <Profile t={t} tick={tick} address={profileOf ?? me} me={me} name={status.data?.name} onMessage={(a) => { setChatWith(a); go('chats'); }} />; break;
     case 'data': body = <Data t={t} tick={tick} object={object} />; break;
     case 'connection': body = <Connection t={t} link="running" onOpen={() => void connect()} onForget={disconnect} />; break;
-    default: body = <Gardens t={t} tick={tick} current={status.data?.current} invite={invite} onOpen={(id) => void openGarden(id)} />;
+    default: body = <Gardens t={t} tick={tick} current={status.data?.current} invite={invite} status={status.data ?? null} onOpen={(id) => void openGarden(id)} />;
   }
 
-  return <div className="garden" data-theme={theme} data-in-garden={inGarden ? 'yes' : 'no'} lang={language === 'tr-TR' ? 'tr' : 'en'}>
-    {!inGarden && <Ground t={t} gardens={isPaired ? status.data?.gardens ?? [] : []} current={status.data?.current}
-      onOpen={(id) => void (isPaired ? openGarden(id) : connect())} onPhone={() => go(isPaired ? 'node' : 'entry')} onWallet={() => go(isPaired ? 'wallet' : 'entry')} />}
+  // This phone's screens, and inside a garden its sections: a sidebar on a
+  // wide screen, a tab bar on a phone (the phone shows the garden's when one
+  // is open, and "gardens" in the place bar leads back).
+  const deviceNav = isPaired && <nav className="garden-nav garden-nav--device" aria-label={t('nav.device')}>
+    <p className="garden-nav-group" aria-hidden="true">{t('nav.device')}</p>
+    {DEVICE.map((d) => <button key={d.screen} type="button" className="garden-nav-item" aria-current={shown === d.screen ? 'page' : undefined} onClick={() => go(d.screen)}>
+      <img src={`${PARTS}${d.part}.png`} alt="" className="garden-nav-part" /><span>{t(`nav.${d.screen}` as Key)}</span>
+    </button>)}
+  </nav>;
+  const gardenNav = inGarden && current && <nav className="garden-nav garden-nav--garden" aria-label={t('nav.garden')}>
+    <p className="garden-nav-group garden-nav-name" aria-hidden="true">{current.name}</p>
+    {RAIL_ICONS.map((r) => <button key={r.screen} type="button" className="garden-nav-item" aria-current={shown === r.screen ? 'page' : undefined} aria-label={t(`rail.${r.screen}` as Key)} onClick={() => go(r.screen)}>
+      <img src={`${PARTS}${shown === r.screen && r.open ? r.open : r.icon}.png`} alt="" className="garden-nav-icon" /><span aria-hidden="true">{t(`rail.${r.screen}` as Key)}</span>
+    </button>)}
+    <button type="button" className="garden-nav-item garden-nav-item--wide" aria-current={shown === 'members' ? 'page' : undefined} onClick={() => go('members')}>
+      <img src={`${PARTS}tile.png`} alt="" className="garden-nav-part" /><span>{t('rail.members')}</span>
+    </button>
+  </nav>;
+
+  return <div className="garden" data-theme={theme} data-paired={isPaired ? 'yes' : 'no'} data-in-garden={inGarden ? 'yes' : 'no'} lang={language === 'tr-TR' ? 'tr' : 'en'}>
     <header className="garden-top">
       <a href="/" className="garden-wordmark" aria-label="Budlum"><img src="/assets/wordmark.svg" alt="" /></a>
-      <div className="garden-place"><img src={`${PARTS}cap-left.png`} alt="" className="garden-cap" /><span>{title}</span><img src={`${PARTS}cap-right.png`} alt="" className="garden-cap garden-cap--right" /></div>
+      <Place t={t} title={title} garden={inGarden && current ? current.name : null} onGardens={() => go('gardens')} onGarden={() => go('members')} />
       <ThemeSwitch t={t} theme={theme} setTheme={setTheme} />
     </header>
-    {inGarden && <nav className="garden-rail" aria-label={t('nav.garden')}>
-      <button type="button" className="garden-rail-icon garden-rail-home" aria-label={t('nav.gardens')} onClick={() => go('gardens')}><img src={`${PARTS}cube-selected.png`} alt="" /></button>
-      {RAIL_ICONS.map((r) => <button key={r.screen} type="button" className="garden-rail-icon" aria-current={shown === r.screen ? 'page' : undefined} aria-label={t(`rail.${r.screen}` as Key)} onClick={() => go(r.screen)}>
-        <img src={`${PARTS}${shown === r.screen && r.open ? r.open : r.icon}.png`} alt="" />
-      </button>)}
-    </nav>}
+    {isPaired && <div className="garden-sidebar">{deviceNav}{gardenNav}</div>}
     <main id="main-content" className="garden-body">
       {status.data?.paused && <Note text={t(`state.paused.${status.data.paused}` as Key)} />}
       {body}
     </main>
-    {isPaired && !inGarden && <nav className="garden-dock" aria-label={t('nav.device')}>
-      {DEVICE.map((d) => <button key={d.screen} type="button" className="garden-dock-item" aria-current={shown === d.screen ? 'page' : undefined} onClick={() => go(d.screen)}>
-        <span className="garden-dock-tile"><img src={`${PARTS}${d.part}.png`} alt="" /></span><span>{t(`nav.${d.screen}` as Key)}</span>
-      </button>)}
-    </nav>}
-    <img className="garden-sparkle" src={`${PARTS}sparkle.png`} alt="" />
     <DownloadCorner t={t} state={downloadState} release={release} />
   </div>;
 }

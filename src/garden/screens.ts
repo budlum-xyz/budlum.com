@@ -16,8 +16,8 @@ export const THEMES = ['dark', 'colored', 'light'] as const;
 export type Theme = (typeof THEMES)[number];
 
 /**
- * The garden rail, as the Figma page "bud" draws it and the "garden" page
- * repeats it: a cube that leads back to this phone's gardens, then six icons,
+ * The garden sections, with the rail icons of the Figma page "bud": in the
+ * sidebar under this phone's screens, or the tab bar on a phone. Six icons,
  * top to bottom parilti (feed), buyutec (search), raptiye (pinned), b
  * (lists), u (share) and d (chats). Members, profile and data open from the
  * feed's side panel, as the frames show.
@@ -35,8 +35,8 @@ export const SIDE_SCREENS: readonly Screen[] = ['members', 'profile', 'data'];
 /** The screens reached once a garden is open. */
 export const RAIL: readonly Screen[] = [...RAIL_ICONS.map((r) => r.screen), ...SIDE_SCREENS];
 /**
- * The screens of the phone itself, reached from the dock under the sparkle.
- * Each dock tile is a part of the Figma kit: the garden tile, the Bud flower,
+ * The screens of the phone itself, in the sidebar on a wide screen and the
+ * tab bar on a phone. Each icon is a part of the Figma kit: the garden tile, the Bud flower,
  * the Lum sparkle, the selected cube and the plain cube.
  */
 export const DEVICE: readonly { screen: Screen; part: string }[] = [
@@ -70,7 +70,6 @@ export const FUNCTIONS: Record<Screen, readonly { name: string; source: string }
     { name: 'found', source: 'local:garden.found (GardenGenesis)' },
     { name: 'join', source: 'local:garden.join (GardenInvite, ValidatorTx GardenJoin)' },
     { name: 'open', source: 'local:garden.open' },
-    { name: 'ground', source: 'local:gardens and local:garden.open; a tile moves with its cell in this tab only' },
   ],
   node: [{ name: 'status', source: 'local:node (bud_getStatus)' }],
   settings: [
