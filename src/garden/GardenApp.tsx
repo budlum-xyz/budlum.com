@@ -79,7 +79,8 @@ function Panel({ title, right, children, id, wide, plain }: { title?: string; ri
 
 /** The page title of a screen and the sentence under it. */
 function Title({ t, screen, id }: { t: T; screen: Screen; id: string }) {
-  return <header className="garden-title"><h1 id={id} className="garden-heading garden-heading--page">{t(`heading.${screen}` as Key)}</h1><p className="garden-lead">{t(`lead.${screen}` as Key)}</p></header>;
+  const title = t(`heading.${screen}` as Key);
+  return <header className="garden-title"><h1 id={id} className="garden-heading garden-heading--page">{title}</h1><p className="garden-lead">{t(`lead.${screen}` as Key)}</p></header>;
 }
 
 /** A state the node reported, with a dot: done, under way, off or refused. */
@@ -835,7 +836,7 @@ export function GardenApp() {
     // The app may send the browser back to this same page: then only the
     // fragment changes and the page is not loaded again.
     const onHash = () => {
-      if (takePairing(window.location, window.history)) { setPaired(true); setLink('running'); setScreen('feed'); }
+      if (takePairing(window.location, window.history)) { setPaired(true); setLink('running'); setScreen('feed'); setTick((n) => n + 1); }
       else if (window.location.hash.startsWith('#join=')) { setInvite(window.location.href); window.history.replaceState(null, '', window.location.pathname + window.location.search); setScreen('gardens'); }
     };
     window.addEventListener('hashchange', onHash);

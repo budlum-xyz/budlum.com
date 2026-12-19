@@ -83,7 +83,7 @@ h1, h2, h3, h4, h5, h6 { font-family: 'Budlum', 'Bricolage Grotesque', Arial, sa
 .page-intro em { font-style: normal; color: var(--sage); }
 .intro-copy { color: #adb3a6; font-size: 17px; line-height: 1.65; margin: 0; }
 .resource-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; scroll-margin-top: 24px; }
-.resource-card { display: flex; flex-direction: column; min-height: 240px; border: 1px solid var(--line); padding: 30px; background: #10150d; transition: border-color 180ms ease, background 180ms ease; }
+.resource-card { display: flex; flex-direction: column; min-width: 0; min-height: 240px; overflow-wrap: anywhere; border: 1px solid var(--line); padding: 30px; background: #10150d; transition: border-color 180ms ease, background 180ms ease; }
 .resource-card:hover { border-color: #71845e; background: #171e12; }
 .resource-card .eyebrow { color: var(--sage); font-size: 10px; margin-bottom: 24px; }
 .resource-card h2 { margin: 0; font-size: 29px; font-weight: 400; }
