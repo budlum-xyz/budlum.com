@@ -12,6 +12,8 @@ import {
 
 type T = (key: Key, values?: Record<string, string | number>) => string;
 const PARTS = '/garden/parts/';
+/** The floating garden of the Figma page "web": the picture of a garden on every screen that names one. */
+const ISLAND = '/garden/island.webp';
 const SITE = 'https://budlum.com/garden/';
 const MAX_PARTIES = 8;
 
@@ -148,24 +150,46 @@ function saveFile(name: string, bytes: string, type: string) {
 /* ---------------------------------------------------------- the screens */
 
 function Entry({ t, onConnect, android, download }: { t: T; onConnect: () => void; android: boolean; download: ReactNode }) {
-  const step = (n: number, title: string, sub: string, action?: ReactNode) => <li className="garden-howto-step">
-    <span className="garden-howto-n" aria-hidden="true">{n}</span><span className="garden-howto-text"><span className="garden-strong">{title}</span><span className="garden-muted garden-small">{sub}</span></span>{action}
+  const step = (n: number, title: string, sub: string, action?: ReactNode) => <li className="garden-howto-step" data-step={n}>
+    <span className="garden-howto-n" aria-hidden="true">{String(n).padStart(2, '0')}</span>
+    <span className="garden-howto-text"><span className="garden-strong">{title}</span><span className="garden-muted garden-small">{sub}</span></span>
+    {action && <span className="garden-howto-action">{action}</span>}
   </li>;
-  const side = !android ? <Panel title={t('heading.computer')}>
-    <Qr text={SITE} label={t('entry.openOnPhone')} />
-    <p className="garden-strong">{t('entry.openOnPhone')}</p>
-    <p className="garden-muted garden-small">{t('connection.desktop')}</p>
-  </Panel> : undefined;
-  return <Frame t={t} screen="entry" state="ready" side={side}>
-    <h2 className="garden-heading">{t('heading.steps')}</h2>
-    <ol className="garden-howto">
-      {step(1, t('entry.step1'), t('entry.step1Note'), download)}
-      {step(2, t('entry.step2'), t('entry.step2Note'))}
-      {step(3, t('entry.step3'), t('entry.step3Note'), android
-        ? <a href={pairingIntent()} className="garden-button garden-button--primary" onClick={(e) => { e.preventDefault(); onConnect(); }}>{t('entry.connect')}</a>
-        : undefined)}
-    </ol>
-  </Frame>;
+  const connect = android
+    ? <a href={pairingIntent()} className="garden-button garden-button--primary" onClick={(e) => { e.preventDefault(); onConnect(); }}>{t('entry.connect')}</a>
+    : undefined;
+  return <section className="garden-screen garden-screen--entry" data-screen="entry" data-state="ready" aria-labelledby="garden-entry-heading">
+    <div className="garden-hero">
+      <div className="garden-hero-art" aria-hidden="true">
+        <span className="garden-halo" />
+        <img src={ISLAND} alt="" width={600} height={668} className="garden-island" />
+      </div>
+      <div className="garden-hero-copy">
+        <img src="/assets/grow-cultivate.webp" alt={t('entry.tagline')} width={803} height={90} className="garden-tagline" />
+        <h1 id="garden-entry-heading" className="garden-heading garden-heading--hero">{t('heading.entry')}</h1>
+        <p className="garden-lead garden-lead--hero">{t('lead.entry')}</p>
+        <div className="garden-actions garden-hero-actions">{download}{connect}</div>
+      </div>
+    </div>
+    <div className="garden-entry-grid">
+      <div className="garden-entry-steps">
+        <h2 className="garden-heading garden-eyebrow-heading">{t('heading.steps')}</h2>
+        <ol className="garden-howto">
+          {step(1, t('entry.step1'), t('entry.step1Note'))}
+          {step(2, t('entry.step2'), t('entry.step2Note'))}
+          {step(3, t('entry.step3'), t('entry.step3Note'))}
+        </ol>
+      </div>
+      {!android && <aside className="garden-panel garden-entry-qr">
+        <Qr text={SITE} label={t('entry.openOnPhone')} />
+        <div className="garden-entry-qr-text">
+          <h2 className="garden-heading">{t('heading.computer')}</h2>
+          <p className="garden-strong">{t('entry.openOnPhone')}</p>
+          <p className="garden-muted garden-small">{t('connection.desktop')}</p>
+        </div>
+      </aside>}
+    </div>
+  </section>;
 }
 
 type Link = 'unknown' | 'running' | 'absent' | 'refused';
@@ -333,7 +357,7 @@ function Gardens({ t, tick, current, invite, status, onOpen }: { t: T; tick: num
   return <Frame t={t} screen="gardens" state={gardens.state} message={gardens.message} retry={gardens.retry} title={t('heading.yourGardens')} right={list.length ? String(list.length) : undefined}
     before={<PhoneCard t={t} status={status} />} empty={actions} side={side}>
     {list.map((g) => <button key={g.chain_id} type="button" className="garden-item" aria-current={g.chain_id === current ? 'true' : undefined} onClick={() => onOpen(g.chain_id)}>
-      <img src={`${PARTS}tile.png`} alt="" className="garden-item-tile" />
+      <img src={ISLAND} alt="" className="garden-item-tile" />
       <span className="garden-item-text"><span className="garden-strong">{g.name}</span><span className="garden-muted garden-small">{g.chain_id === current ? t('gardens.current') : short(g.chain_id)}</span></span>
       {g.chain_id === current ? <StatusChip tone="good">{t('gardens.open')}</StatusChip> : <span className="garden-accent garden-small garden-strong">{t('gardens.open')}</span>}
     </button>)}
@@ -800,13 +824,11 @@ function ThemeSwitch({ t, theme, setTheme }: { t: T; theme: Theme; setTheme: (t:
  */
 function Place({ t, title, garden, onGardens, onGarden }: { t: T; title: string; garden: string | null; onGardens: () => void; onGarden: () => void }) {
   return <div className="garden-place">
-    <img src={`${PARTS}cap-left.png`} alt="" className="garden-cap" />
     {garden ? <nav className="garden-crumbs" aria-label={t('nav.place')}>
       <button type="button" className="garden-crumb" onClick={onGardens}>{t('nav.gardens')}</button>
       <span aria-hidden="true" className="garden-crumb-sep">/</span>
       <button type="button" className="garden-crumb garden-crumb--here" onClick={onGarden}>{garden}</button>
     </nav> : <span>{title}</span>}
-    <img src={`${PARTS}cap-right.png`} alt="" className="garden-cap garden-cap--right" />
   </div>;
 }
 
@@ -874,7 +896,7 @@ export function GardenApp() {
   let body: ReactNode;
   const inline = release.published && downloadState !== 'unpublished'
     ? <a className="garden-button garden-button--primary" href="/garden/budlum-garden.apk" download="budlum-garden.apk" type="application/vnd.android.package-archive">{t('download.short')}</a>
-    : <span className="garden-muted garden-small">{t('download.unpublished')}</span>;
+    : <span className="garden-button garden-button--waiting" aria-disabled="true">{t('download.unpublished')}</span>;
   if (!isPaired) body = screen === 'connection' ? <Connection t={t} link={link} onOpen={() => void connect()} onForget={disconnect} /> : <Entry t={t} android={android} download={inline} onConnect={() => void connect()} />;
   else if (status.state !== 'ready') body = <Frame t={t} screen={shown} state={status.state} message={status.message} retry={status.retry} />;
   else switch (shown) {
@@ -910,12 +932,13 @@ export function GardenApp() {
       <img src={`${PARTS}${shown === r.screen && r.open ? r.open : r.icon}.png`} alt="" className="garden-nav-icon" /><span aria-hidden="true">{t(`rail.${r.screen}` as Key)}</span>
     </button>)}
     <button type="button" className="garden-nav-item garden-nav-item--wide" aria-current={shown === 'members' ? 'page' : undefined} onClick={() => go('members')}>
-      <img src={`${PARTS}tile.png`} alt="" className="garden-nav-part" /><span>{t('rail.members')}</span>
+      <img src={ISLAND} alt="" className="garden-nav-part garden-nav-island" /><span>{t('rail.members')}</span>
     </button>
   </nav>;
 
   return <div className="garden" data-theme={theme} data-paired={isPaired ? 'yes' : 'no'} data-in-garden={inGarden ? 'yes' : 'no'} lang={language === 'tr-TR' ? 'tr' : 'en'}>
     <header className="garden-top">
+      <span className="garden-mark" aria-hidden="true"><img src={`${PARTS}sparkle.png`} alt="" /></span>
       <a href="/" className="garden-wordmark" aria-label="Budlum"><img src="/assets/wordmark.svg" alt="" /></a>
       <Place t={t} title={title} garden={inGarden && current ? current.name : null} onGardens={() => go('gardens')} onGarden={() => go('members')} />
       <ThemeSwitch t={t} theme={theme} setTheme={setTheme} />
