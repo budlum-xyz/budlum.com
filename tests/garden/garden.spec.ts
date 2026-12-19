@@ -21,12 +21,22 @@ async function pair(page: Page) {
   await expect(page.locator('[data-screen="feed"]')).toBeVisible();
 }
 
+async function section(page: Page, label: string) {
+  const rail = page.getByRole('navigation', { name: 'Garden sections' });
+  if (['members', 'profile', 'object'].includes(label)) {
+    await rail.getByRole('button', { name: 'Feed', exact: true }).click();
+    if (label === 'object') await page.locator('[data-screen="feed"] .garden-post .garden-link').first().click();
+    await page.locator('[data-screen="feed"] .garden-side').getByRole('button', { name: label, exact: true }).first().click();
+    return;
+  }
+  await rail.getByRole('button', { name: label, exact: true }).click();
+}
+
 test('garden_web_stores_nothing', async ({ page }) => {
   await mode('ready');
   await pair(page);
-  for (const label of ['Share', 'Chats', 'Search', 'Lists', 'Pinned', 'members', 'profile', 'data']) {
-    await page.getByRole('navigation', { name: 'Garden sections' }).getByRole('button', { name: label, exact: true }).click();
-  }
+  for (const label of ['Share', 'Chats', 'Search', 'Lists', 'Pinned', 'members', 'profile', 'object']) await section(page, label);
+  await page.getByRole('navigation', { name: 'Garden sections' }).getByRole('button', { name: 'gardens', exact: true }).click();
   await page.getByRole('navigation', { name: 'This phone' }).getByRole('button', { name: 'wallet' }).click();
   await page.getByRole('button', { name: 'show words' }).click();
   await expect(page.locator('.garden-slots li')).toHaveCount(24);
@@ -64,7 +74,7 @@ test('garden_web_connects_only_to_loopback', async ({ page, baseURL }) => {
   page.on('request', (request) => hosts.add(new URL(request.url()).host));
   page.on('websocket', (socket) => hosts.add(new URL(socket.url()).host));
   await pair(page);
-  for (const label of ['Chats', 'members', 'data']) await page.getByRole('navigation', { name: 'Garden sections' }).getByRole('button', { name: label, exact: true }).click();
+  for (const label of ['Chats', 'members', 'object']) await section(page, label);
   const site = new URL(baseURL ?? 'http://127.0.0.1:8787/').host;
   for (const host of hosts) expect([site, '127.0.0.1:47613']).toContain(host);
 });
@@ -119,9 +129,9 @@ test('garden_screens_match_figma', async ({ page }, info) => {
   await mode('ready');
   await page.setViewportSize(size === 'phone' ? { width: 360, height: 720 } : { width: 1280, height: 720 });
   await pair(page);
-  const targets: [string, string][] = [['feed', 'feed'], ['chats', 'Chats'], ['members', 'members'], ['search', 'Search']];
+  const targets: [string, string][] = [['feed', 'Feed'], ['chats', 'Chats'], ['members', 'members'], ['search', 'Search']];
   for (const [screen, label] of targets) {
-    await page.getByRole('navigation', { name: 'Garden sections' }).getByRole('button', { name: label, exact: true }).click();
+    await section(page, label);
     await expect(page.locator(`[data-screen="${screen}"][data-state="ready"]`)).toBeVisible();
     const shot = (await page.screenshot()).toString('base64');
     const frame = map.frames[`${screen}/ready/${size}/dark`];

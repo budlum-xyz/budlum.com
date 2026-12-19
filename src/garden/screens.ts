@@ -16,23 +16,36 @@ export const THEMES = ['dark', 'colored', 'light'] as const;
 export type Theme = (typeof THEMES)[number];
 
 /**
- * The garden rail, as the Figma file draws it: six icons, top to bottom
- * parilti, buyutec, raptiye, then b (blender), u (usb), d (dictionary). The
- * screens the file has no icon for follow as words.
+ * The garden rail, as the Figma page "bud" draws it and the "garden" page
+ * repeats it: a cube that leads back to this phone's gardens, then six icons,
+ * top to bottom parilti (feed), buyutec (search), raptiye (pinned), b
+ * (lists), u (share) and d (chats). Members, profile and data open from the
+ * feed's side panel, as the frames show.
  */
 export const RAIL_ICONS: readonly { screen: Screen; icon: string; open?: string }[] = [
-  { screen: 'wallet', icon: 'parilti' },
+  { screen: 'feed', icon: 'parilti' },
   { screen: 'search', icon: 'buyutec' },
   { screen: 'pinned', icon: 'raptiye' },
   { screen: 'lists', icon: 'b-closed', open: 'b-open' },
   { screen: 'share', icon: 'u-closed', open: 'u-open' },
   { screen: 'chats', icon: 'd-closed', open: 'd-open' },
 ];
-export const RAIL_WORDS: readonly Screen[] = ['feed', 'members', 'profile', 'data'];
-/** The screens reached from the rail once a garden is open. */
-export const RAIL: readonly Screen[] = [...RAIL_ICONS.map((r) => r.screen), ...RAIL_WORDS];
-/** The screens of the phone itself, reached from the device menu. */
-export const DEVICE: readonly Screen[] = ['gardens', 'wallet', 'testnet', 'node', 'settings'];
+/** Screens of an open garden reached from the side panel, not the rail. */
+export const SIDE_SCREENS: readonly Screen[] = ['members', 'profile', 'data'];
+/** The screens reached once a garden is open. */
+export const RAIL: readonly Screen[] = [...RAIL_ICONS.map((r) => r.screen), ...SIDE_SCREENS];
+/**
+ * The screens of the phone itself, reached from the dock under the sparkle.
+ * Each dock tile is a part of the Figma kit: the garden tile, the Bud flower,
+ * the Lum sparkle, the selected cube and the plain cube.
+ */
+export const DEVICE: readonly { screen: Screen; part: string }[] = [
+  { screen: 'gardens', part: 'tile' },
+  { screen: 'wallet', part: 'flower' },
+  { screen: 'testnet', part: 'lum' },
+  { screen: 'node', part: 'cube-selected' },
+  { screen: 'settings', part: 'cube' },
+];
 
 /**
  * Every function a screen offers, and where the node serves it. `local`
@@ -57,6 +70,7 @@ export const FUNCTIONS: Record<Screen, readonly { name: string; source: string }
     { name: 'found', source: 'local:garden.found (GardenGenesis)' },
     { name: 'join', source: 'local:garden.join (GardenInvite, ValidatorTx GardenJoin)' },
     { name: 'open', source: 'local:garden.open' },
+    { name: 'ground', source: 'local:gardens and local:garden.open; a tile moves with its cell in this tab only' },
   ],
   node: [{ name: 'status', source: 'local:node (bud_getStatus)' }],
   settings: [
