@@ -1,19 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Figma frames "garden / apk / switch off" and "switch on": the app icon, one switch, its state in a word and a sentence. -->
+<!-- The Figma frames "garden / apk / switch off" and "switch on": one switch on the halo of the ground, its state in a word and a sentence. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/ground"
+    android:background="@drawable/ground"
     android:gravity="center"
     android:orientation="vertical"
     android:padding="32dp">
-
-    <ImageView
-        android:layout_width="64dp"
-        android:layout_height="64dp"
-        android:layout_marginBottom="96dp"
-        android:importantForAccessibility="no"
-        android:src="@drawable/ic_garden" />
 
     <Switch
         android:id="@+id/garden_switch"
@@ -29,7 +22,7 @@
         android:id="@+id/garden_word"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="40dp"
+        android:layout_marginTop="44dp"
         android:fontFamily="sans-serif-medium"
         android:importantForAccessibility="no"
         android:text="@string/word_off"
