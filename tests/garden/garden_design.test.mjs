@@ -15,7 +15,7 @@ const read = (path) => readFile(root + path, 'utf8');
 const languages = ['en', 'tr-TR'];
 const strings = async (language) => JSON.parse(await read(`src/garden/l10n/${language}/strings.json`));
 const FONT_SHA256 = 'ea1711a56b70125298f89bf8fa1ece3a4d8c8913d32605a151f24ec33eb00155';
-const PUNCTUATION = /[.,;:!?…"'“”‘’()\[\]{}\-–—]/u;
+const PUNCTUATION = /[.,;:!?\u2026"'\u201c\u201d\u2018\u2019()\[\]{}\-\u2013\u2014]/u;
 
 test('garden_headings_have_no_punctuation', async () => {
   for (const language of languages) {

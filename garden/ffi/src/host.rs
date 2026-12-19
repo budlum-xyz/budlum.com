@@ -88,7 +88,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_definition_names_only_https() {
+    fn garden_network_definition_names_only_https() {
         assert!(NetworkDefinition::parse(r#"{"chain_id":45261,"faucet":"http://127.0.0.1"}"#).is_err());
         let def = NetworkDefinition::parse(r#"{"chain_id":45261}"#).unwrap_or_default();
         assert_eq!(def.chain_id, 45261);
@@ -96,7 +96,7 @@ mod tests {
     }
 
     #[test]
-    fn a_faucet_limit_is_a_wait() {
+    fn garden_faucet_answer_limit_is_a_wait() {
         assert_eq!(faucet_wait(&HttpAnswer { status: 429, body: "retry in 3600 seconds".into() }), Some(3600));
         assert_eq!(faucet_wait(&HttpAnswer { status: 429, body: "busy".into() }), Some(86400));
         assert_eq!(faucet_wait(&HttpAnswer { status: 200, body: String::new() }), None);

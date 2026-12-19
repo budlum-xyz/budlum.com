@@ -1161,94 +1161,94 @@
       "name": "garden / download / update"
     }
   },
-  "functionsNote": "Layer names are written without Turkish letters; the frames keep them in Figma.",
+  "functionsNote": "Each entry names the parts in English; the frames on the Figma page keep their Turkish layer names.",
   "functions": [
     {
-      "figma": "icons: b, u, d, buyutec, raptiye, parilti",
+      "figma": "rail icons: b, u, d, magnifier (buyutec), pin (raptiye), sparkle (parilti); open, closed and selected",
       "does": "the six tabs of the garden rail",
       "node": null,
       "garden": "rail: lists, share, chats, search, pinned, wallet"
     },
     {
-      "figma": "giris ekrani, GIRIS YAP, budlum postlari",
+      "figma": "sign-in screen, its sign-in button and Budlum posts",
       "does": "sign in",
       "node": "pairing intent com.budlum.garden; there is no sign in",
       "garden": "entry"
     },
     {
-      "figma": "kesfet rulosu, tekli post, coklu post",
+      "figma": "discovery roll, single post, multiple post; post sizes with and without a title",
       "does": "feed and post cards",
       "node": "bud_socialGetFeed, bud_socialGetPost (NftMint over a B.U.D. object)",
       "garden": "feed"
     },
     {
-      "figma": "secim: video, metin, gorsel",
+      "figma": "type filter: video, text, image",
       "does": "content type filter",
       "node": "the object content type",
       "garden": "feed, search, pinned"
     },
     {
-      "figma": "icerik yukleme, icerik yukle gonder, on izleme, Etiketler ekleyin",
+      "figma": "upload content, upload and send, preview, \"add tags\"",
       "does": "share and tag",
       "node": "bud_storageUploadOpen, bud_socialPreparePost, NftTag",
       "garden": "share"
     },
     {
-      "figma": "dm, you dm, chat acik, sohbetler, metin yazma bari, mesaj gonder, mesaji ilet, gun blogu",
+      "figma": "direct message, chat open, chats, text bar, send message, forward message, day block",
       "does": "chat",
       "node": "bud_party* (party custody)",
       "garden": "chats"
     },
     {
-      "figma": "sohbetin kalanini kapatir, sohbetin kalanini acar",
+      "figma": "collapse and expand the rest of the chat",
       "does": "collapse the chat column",
       "node": null,
       "garden": "chats (interface only)"
     },
     {
-      "figma": "sessize al, sohbeti gom, sohbeti sil, okunmadi olarak isaretle, engelleme, engeli geri ac",
+      "figma": "mute, bury chat, delete chat, mark unread, block, unblock",
       "does": "chat menu",
       "node": "preferences on the phone; delete bud_partyDelete; block the [party] deny list",
       "garden": "chats"
     },
     {
-      "figma": "arkadas ekleme, davet link kopyalama",
+      "figma": "add friend, copy invite link",
       "does": "invite",
       "node": "GardenInvite signed by any member",
       "garden": "members"
     },
     {
-      "figma": "buyutec secili, aratma, icerik aratmasi",
+      "figma": "magnifier selected, searching, content search",
       "does": "search",
       "node": "feed and profile reads filtered on the phone; no search service",
       "garden": "search"
     },
     {
-      "figma": "blender secili, Oynatma listesi olustur, kaydetme, faworiler",
+      "figma": "blender selected, create a playlist, save, favourites",
       "does": "lists",
       "node": "VaultTx folders",
       "garden": "lists"
     },
     {
-      "figma": "raptiye secili, kanallar, sabitle",
+      "figma": "pin selected, channels, pin",
       "does": "pinned accounts",
       "node": "a preference on the phone",
       "garden": "pinned"
     },
     {
-      "figma": "profil, profil ana giris, profil fotografi, isim, aciklama, baglantilar",
+      "figma": "profile, profile entry, photo, name, description, links",
       "does": "profile",
       "node": "bud_socialGetProfile, bud_bnsReverse, bud_bnsGetRecords",
       "garden": "profile"
     },
     {
-      "figma": "parilti acik, hizli menu, coin, qr code",
+      "figma": "sparkle open, quick menu, coin, qr code",
       "does": "wallet quick menu: receive, send, history",
       "node": "wallet-core, Transfer",
       "garden": "wallet"
     },
     {
-      "figma": "islemi onayla, bastiginda islem iptal edilir, kapat",
+      "figma": "confirm, cancel, close",
       "does": "confirm, cancel, close",
       "node": null,
       "garden": "every confirmation (interface only)"
@@ -1260,55 +1260,55 @@
       "garden": "APK icon"
     },
     {
-      "figma": "kup, secili kup, bos alan",
+      "figma": "cube, selected cube, empty cell (no wallet yet)",
       "does": "ground grid cells; a wallet opened from a cell",
       "node": null,
       "garden": "ground only; the app makes the wallet"
     },
     {
-      "figma": "tokens yazisina tikladi, nft yazisina tikladi, tablo",
+      "figma": "tokens list, NFT list, table",
       "does": "wallet lists and table",
       "node": "balance, NFT and transaction reads",
       "garden": "wallet, node"
     },
     {
-      "figma": "puan ve sayim 3.7 (100), begeni",
+      "figma": "score and count 3.7 (100), likes",
       "does": "public rating and likes",
       "node": null,
       "garden": "left out"
     },
     {
-      "figma": "goruntulenme 100k, sabitlenme sayilari",
+      "figma": "view count 100k, pin counts",
       "does": "view and pin counts",
       "node": null,
       "garden": "left out"
     },
     {
-      "figma": "Yorumlar, Anketler",
+      "figma": "comments, polls",
       "does": "comments and polls",
       "node": null,
       "garden": "left out"
     },
     {
-      "figma": "Paydas ekleyin, %70, %30",
+      "figma": "stakeholders, 70%, 30%",
       "does": "stakeholder shares",
       "node": null,
       "garden": "left out"
     },
     {
-      "figma": "canli",
+      "figma": "live",
       "does": "live streaming",
       "node": null,
       "garden": "left out: live_stream is closed"
     },
     {
-      "figma": "QR video kamerayla okuma",
+      "figma": "reading a QR video with the camera",
       "does": "camera reading of a QR video",
       "node": null,
       "garden": "left out: optical_camera is closed"
     },
     {
-      "figma": "Satin al, Takas, LUM",
+      "figma": "buy, swap, LUM",
       "does": "buy, swap and LUM",
       "node": null,
       "garden": "left out: a garden carries no value"

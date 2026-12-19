@@ -14,10 +14,9 @@ if (!template.includes(bodyMarker) || !template.includes(headMarker) || !/<meta 
  * a page connects only to the site and to the Garden app's listener on this
  * device's loopback address; nothing may frame, post forms to or rebase it.
  */
-const LOOPBACK = ['http://127.0.0.1:47613', 'ws://127.0.0.1:47613'];
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "media-src 'self' blob:",
-  "font-src 'self'", `connect-src 'self' ${LOOPBACK.join(' ')}`, "worker-src 'none'", "manifest-src 'self'", "object-src 'none'",
+  "font-src 'self'", "connect-src 'self' http://127.0.0.1:47613 ws://127.0.0.1:47613", "worker-src 'none'", "manifest-src 'self'", "object-src 'none'",
   "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
 ].join('; ');
 const escape = (value) => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');

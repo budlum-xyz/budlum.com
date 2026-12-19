@@ -39,9 +39,9 @@ export function posts(value: unknown): Post[] {
 
 /** Bytes as hex, and back. */
 export function toHex(bytes: Uint8Array): string { return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(''); }
-export function fromHex(hex: string): Uint8Array {
+export function fromHex(hex: string): Uint8Array<ArrayBuffer> {
   const clean = hex.replace(/^0x/, '');
-  const out = new Uint8Array(clean.length / 2);
+  const out = new Uint8Array(new ArrayBuffer(clean.length / 2));
   for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(clean.slice(2 * i, 2 * i + 2), 16);
   return out;
 }

@@ -108,7 +108,7 @@ function Tags({ items, value, onChange, label }: { items: readonly [string, stri
     {items.map(([v, text]) => <button key={v} type="button" role="radio" aria-checked={value === v} className={`garden-tag${value === v ? ' garden-tag--on' : ''}`} onClick={() => onChange(v)}>{text}</button>)}
   </div>;
 }
-function download(name: string, bytes: Uint8Array | string, type: string) {
+function download(name: string, bytes: string, type: string) {
   const blob = new Blob([bytes], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a'); a.href = url; a.download = name; a.click();
@@ -228,8 +228,8 @@ function TestnetScreen({ t, tick }: { t: T; tick: number }) {
   const retryAt = testnet.data?.retry_at;
   return <Frame t={t} screen="testnet" state={testnet.state} message={testnet.message} retry={testnet.retry} side={<Card>
     <p className="garden-strong">{t('testnet.serving')}</p>
-    <Row label={t('testnet.class')} value={state === 'validator' || state === 'suspended' ? t('testnet.mobile') : '—'} />
-    <Row label={t('testnet.balance')} value={amount(testnet.data?.balance) ?? '—'} />
+    <Row label={t('testnet.class')} value={state === 'validator' || state === 'suspended' ? t('testnet.mobile') : '-'} />
+    <Row label={t('testnet.balance')} value={amount(testnet.data?.balance) ?? '-'} />
     <p className="garden-muted garden-small">{t(testnet.data?.serve ? 'testnet.serves' : 'testnet.left')}</p>
     <div className="garden-actions">
       {testnet.data?.serve
@@ -312,8 +312,8 @@ function NodeScreen({ t, tick, gardenName, paused }: { t: T; tick: number; garde
   const g = node.data?.garden ?? {};
   return <Frame t={t} screen="node" state={node.state} message={node.message} retry={node.retry} side={<Card>
     <p className="garden-strong">{t('node.phone')}</p>
-    <Row label={t('node.height')} value={String(g.blockNumber ?? '—')} />
-    <Row label={t('node.peers')} value={amount(node.data?.peers) ?? '—'} />
+    <Row label={t('node.height')} value={String(g.blockNumber ?? '-')} />
+    <Row label={t('node.peers')} value={amount(node.data?.peers) ?? '-'} />
     <Row label={t('node.chain')} value={short(String(g.chainId ?? ''))} />
     {paused && <Row label={t('node.paused')} value={t(`state.paused.${paused}` as Key)} />}
   </Card>}>
@@ -347,7 +347,7 @@ function SettingsScreen({ t, tick, theme, setTheme, language, setLanguage, hasGa
   </Card>}>
     <p>{t('settings.lead')}</p>
     <Card><form className="garden-form" onSubmit={save}>
-      <Row label={t('settings.used')} value={usage.data ? t('settings.quotaMb', { mb: Math.round(usage.data.used_bytes / 2 ** 20) }) : '—'} />
+      <Row label={t('settings.used')} value={usage.data ? t('settings.quotaMb', { mb: Math.round(usage.data.used_bytes / 2 ** 20) }) : '-'} />
       <label className="garden-field"><span className="garden-muted">{t('settings.quota')}</span>
         <input value={mb} onChange={(e) => setMb(e.target.value)} inputMode="numeric" pattern="[0-9]+" required /></label>
       <label className="garden-check"><input type="checkbox" checked={wifi} onChange={(e) => setWifi(e.target.checked)} />{t('settings.wifiOnly')}</label>
