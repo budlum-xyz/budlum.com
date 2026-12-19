@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
-const pageTitle = 'Build with Budlum.';
+const pageTitle = 'Build with Budlum';
 
 test('the landing page loads its original artwork and brand identity', async ({ page }) => {
   const errors: string[] = [];
@@ -35,8 +35,10 @@ test('the main call to action opens the usable Garden application', async ({ pag
   await expect(page.getByRole('link', { name: 'Open Garden', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Grow and cultivate. Open Garden.' }).click();
   await expect(page).toHaveURL(/\/garden\/$/);
-  // A first visit tests the device, starts its own Garden and shows the invitation.
-  await expect(page.getByRole('dialog', { name: 'Invite your people' }).getByLabel('Invitation link')).toHaveValue(/#join=/, { timeout: 30_000 });
+  // A first visit with no app says what Garden is and how to start, and keeps the download in its corner.
+  await expect(page.locator('[data-screen="entry"][data-state="ready"]')).toBeVisible();
+  await expect(page.locator('.garden-howto-step')).toHaveCount(3);
+  await expect(page.locator('.garden-download')).toBeVisible();
 });
 
 test('public pages contain product resources rather than internal status or deployment notes', async ({ page }) => {

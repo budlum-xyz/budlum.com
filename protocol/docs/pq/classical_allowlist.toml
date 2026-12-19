@@ -1,0 +1,137 @@
+# allow list for the `classical-crypto-is-paired` gate.
+#
+# no object is accepted on a classical signature alone. The only
+# classical components allowed are
+#   a  the Ed25519 component of a paired signature: the account policy
+#      (Ed25519, ML-DSA-87 and a device BUDL key) and the PoA authority pair
+#      (Ed25519 and ML-DSA-87),
+#   b  the BLS12-381 finality peer, required together with both hash-based LDF lanes,
+#   c  X25519 inside a hybrid KEM,
+#   d  proofs of external networks, marked in the domain profile,
+#   e  retired (enclosure attestation, removed from the tree); not reused,
+#   f  UEL foreign Compatibility Lane (`src/execution/coordinator/foreign/`),
+#      where a classical account is tagged `Classical`, moves only its own
+#      classical holdings, and closes under Quantum Alert Levels 2 and 3.
+#
+# The gate (xtask/gates/src/gates/classical_crypto_is_paired.rs) turns every use of
+# ed25519_dalek, schnorrkel, bls12_381, x25519 and libp2p::noise in production code
+# into a site (file + enclosing function; a `use` line is the site `(imports)`).
+# Every site needs an entry below: path, function (`*` = every site in the file),
+# the post-quantum component that pairs the use, and the item.
+#
+# `unregistered_baseline` is the number of sites with no entry today (count mode).
+# It only falls: a higher count fails (a new classical use with no entry), a lower
+# count fails too and names the number to write. Phases 2 and 3 replace the
+# remaining classical-only uses (V4 transactions, Ed25519 block and snapshot
+# signatures, the libp2p identity); the
+# baseline is locked at zero when Phase 3 ends.
+
+unregistered_baseline = 5
+
+[[entry]]
+path = "src/crypto/auth_policy.rs"
+function = "*"
+pq_companion = "ML-DSA-87 and the device BUDL key over the same message representative; all three are required"
+category = "a"
+
+[[entry]]
+path = "src/crypto/authority.rs"
+function = "*"
+pq_companion = "ML-DSA-87 over the same message representative; both are required"
+category = "a"
+
+[[entry]]
+path = "src/chain/finality.rs"
+function = "*"
+pq_companion = "LDF certificate of the same checkpoint: BUDL L5 lane A and LMS lane B signatures (consensus/ldf); finality needs both"
+category = "b"
+
+[[entry]]
+path = "src/consensus/mod.rs"
+function = "bls_secret_key"
+pq_companion = "lane A (BUDL L5) key of the same validator key set"
+category = "b"
+
+[[entry]]
+path = "src/consensus/pos.rs"
+function = "bls_secret_key"
+pq_companion = "lane A (BUDL L5) key of the same validator key set"
+category = "b"
+
+[[entry]]
+path = "src/cross_domain/bridge_tx.rs"
+function = "pin_prover"
+pq_companion = "none: the bonded prover's statement key for an external network's state roots; it moves nothing, a signed double root only slashes the prover's bond, and classical-class bridge operations stop under the quantum alarm"
+category = "d"
+
+[[entry]]
+path = "src/cross_domain/evm/sync_committee.rs"
+function = "*"
+pq_companion = "none: an Ethereum sync committee proof of an external network, shown as classical in the domain profile"
+category = "d"
+
+[[entry]]
+path = "src/cross_domain/external/intake.rs"
+function = "*"
+pq_companion = "none: an external network quorum, shown as classical in the domain profile"
+category = "d"
+
+[[entry]]
+path = "src/security/quantum_canary.rs"
+function = "*"
+pq_companion = "ML-DSA-87 signatures over the same canary statements (the canary's own signing path)"
+category = "a"
+
+[[entry]]
+path = "src/execution/coordinator/foreign/aptos.rs"
+function = "*"
+pq_companion = "QuantumClass::Classical foreign-only custody (K-3 holding isolation); cannot touch QuantumClass::PostQuantum holdings; Adopt requires ML-DSA-87 PQ companion"
+category = "f"
+
+[[entry]]
+path = "src/execution/coordinator/foreign/sui.rs"
+function = "*"
+pq_companion = "QuantumClass::Classical foreign-only custody (K-3 holding isolation); cannot touch QuantumClass::PostQuantum holdings; Adopt requires ML-DSA-87 PQ companion"
+category = "f"
+
+[[entry]]
+path = "src/domain/producer.rs"
+function = "(imports)"
+pq_companion = "the corresponding LDF certificate requires both BUDL L5 lane A and LMS-SHA256 lane B; no signature substitute is inferred"
+category = "b"
+
+[[entry]]
+path = "src/execution/coordinator/foreign/mod.rs"
+function = "*"
+pq_companion = "none: UEL Compatibility Lane Adopt verification; K-3 classical-only account isolation and quantum alert closure"
+category = "f"
+
+[[entry]]
+path = "src/execution/coordinator/foreign/solana.rs"
+function = "*"
+pq_companion = "none: UEL Compatibility Lane Solana Ed25519 envelope; K-3 classical-only account isolation and quantum alert closure"
+category = "f"
+
+[[entry]]
+path = "src/execution/coordinator/foreign/aptos.rs"
+function = "*"
+pq_companion = "none: UEL Compatibility Lane Aptos Ed25519 envelope; K-3 classical-only account isolation and quantum alert closure"
+category = "f"
+
+[[entry]]
+path = "src/registry/presence.rs"
+function = "*"
+pq_companion = "validator key-set binding uses the approved hash-based LDF lanes; no retired proposer-signature profile is accepted"
+category = "b"
+
+[[entry]]
+path = "src/light_client/export_profile.rs"
+function = "*"
+pq_companion = "LMS lane B signatures over the same checkpoint subject; the export proof is final only with both lanes"
+category = "b"
+
+[[entry]]
+path = "src/registry/account_binding.rs"
+function = "verify_control"
+pq_companion = "none: a Solana account signs with its own Ed25519 key; the binding proves control of an external account and moves nothing on the hub"
+category = "d"

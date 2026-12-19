@@ -1,0 +1,524 @@
+name: Extra Tooling (security + quality)
+#
+# This workflow runs extra tools the main CI does not cover.
+#
+# 2026-07-27 repair - the workflow WAS NEVER RUNNING:
+# the `slsa-provenance` job was calling a reusable workflow (`.github/workflows/*.yml@ref`)
+# inside `steps[].uses`. A reusable workflow is valid only at job level
+# (`jobs.<id>.uses`); used inside a step, GitHub rejects the whole
+# file. Result: every run was an instant "failure" with 0 jobs, and the other five
+# jobs never ran either. actionlint does not catch this (it passes clean locally),
+# which is why the bug went unnoticed.
+#
+# The SLSA job was removed rather than left as an imitation. The correct setup is a separate release
+# Workflow'u ister (job seviyesinde `uses:` + `permissions: id-token: write` +
+# with real base64-subjects generation). `hashFiles` does not produce the base64 digest
+# format SLSA expects, so even if it had run it would have produced invalid
+# provenance. That would be a fake supply-chain guarantee.
+#
+# The `|| true` / `|| echo` masks were also removed: by the standing rule,
+# a check that does not block merge is decorative. Which gate actually
+# blocks is written at the top of each job.
+
+on:
+  push:
+    branches: [main]
+  # Heavy battery. It runs on pull requests into a DELIVERY base, on the
+  # schedule and on demand. A stacked pull request into some other waypoint
+  # (base `testnet-quantum` or `testnet`) runs the PR gates in ci.yml,
+  # security-audit.yml, semgrep.yml and the other light workflows, and skips the
+  # jobs of this file through the job-level condition: GitHub evaluates the
+  # `branches` filter of a stacked pull request against the root of the stack,
+  # so the filter alone does not keep it out. This keeps one push from queueing
+  # more work than the shared runner pool can finish before the next push cancels it.
+  #
+  # 2026-11-27: `testnet-50` was added to both lists. It was a delivery base
+  # with an open pull request into it, and the job-level condition below named
+  # only `main` and `consensus-of-consensuses` - so all five jobs of this file
+  # reported `skipped` on that pull request. GitHub counts a skipped job as a
+  # passing check and the branch carried no required check, so the delivery
+  # branch looked gated and was not. The branches that must get everything are
+  # listed in `.github/workflows/ci-full-battery-branches.txt`, and the gate
+  # `ci-full-battery-parity` fails when this trigger or the conditions below
+  # leave one of them out.
+  pull_request:
+    branches: [main, consensus-of-consensuses, testnet-50]
+  schedule:
+    - cron: "0 6 * * 5" # weekly, Friday 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extra-tooling-${{ github.ref }}
+  cancel-in-progress: ${{ github.base_ref != 'testnet' && github.base_ref != 'ortak-teslim' }}
+
+jobs:
+  # ── 1. cargo-auditable + cargo-audit ────────────────────────────────────────
+  # GATE: any cargo audit finding = FAIL.
+  # cargo-auditable embeds the dependency list inside the binary, so
+  # a distributed binary can be audited without the source tree
+  # (`cargo audit bin`). For a chain, being able to prove which crate versions
+  # the operator's binary was built from is a real need.
+  auditable-audit:
+    # Heavy battery: a pull request whose base is `testnet-quantum` or `testnet`
+    # does not start this job; a pull request into a delivery base listed in
+    # `.github/workflows/ci-full-battery-branches.txt` always does. See the note
+    # at the top of the file; the gate is `ci-full-battery-parity`.
+    if: ${{ github.event_name != 'pull_request' || contains(fromJSON('["main","consensus-of-consensuses","testnet-50"]'), github.event.pull_request.base.ref) }}
+    name: Auditable + Audit (binary SBOM + CVE)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+      - name: Install protoc
+        run: python3 .github/scripts/install_protoc.py
+      # The installer is the one step in this job that turns bytes from the
+      # network into a binary the rest of the build trusts, and it ships its own
+      # adversarial harness (`.github/scripts/probe_install_protoc.py`). Measured
+      # 2026-11-24: no workflow ran that harness, so every probe could have gone
+      # red - or stopped compiling against a changed `fetch_pinned` signature -
+      # without a single check noticing. 14 probes, ~3 s, python3 only: cheap
+      # enough to run beside the install it inspects, and it fails closed, so a
+      # fetch path that starts reading a local file stops this job here.
+      - name: Probe the protoc installer (14 adversarial probes)
+        run: python3 .github/scripts/probe_install_protoc.py
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core
+      - name: Install cargo-auditable + cargo-audit (version pinned)
+        run: |
+          set -euo pipefail
+          cargo install cargo-auditable --version 0.7.5 --locked
+          cargo install cargo-audit --version 0.22.2 --locked
+          cargo auditable --version
+          cargo audit --version
+
+      # Vacuous-gate protection: cargo audit "0 vulnerabilities" can indicate both a clean
+      # tree and a run that failed to download the advisory database.
+      # The canary generates a synthetic lockfile containing a known vulnerable version and
+      # proves the tool CATCHES it.
+      - name: Canary - evidence that the cargo audit alarm works
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/audit-canary
+          cat > /tmp/audit-canary/Cargo.lock <<'CANARY'
+          version = 3
+
+          [[package]]
+          name = "canary-app"
+          version = "0.1.0"
+          dependencies = ["time"]
+
+          [[package]]
+          name = "time"
+          version = "0.1.44"
+          source = "registry+https://github.com/rust-lang/crates.io-index"
+          CANARY
+          if cargo audit --file /tmp/audit-canary/Cargo.lock; then
+            echo "ERROR: cargo audit failed to catch the canary (time 0.1.44 / RUSTSEC-2020-0071) -> vacuous gate!"
+            exit 1
+          fi
+          echo "Canary caught -> the cargo audit alarm works."
+
+      - name: Build with auditable (embed the dependency list in the binary)
+        run: cargo auditable build --lib --locked
+
+      # NOTE: `--locked` is NOT a cargo audit flag (it belongs to cargo install);
+      # it used to be here and the command fell over immediately with
+      # "unexpected argument". The version was also moved 0.21.2 -> 0.22.2: 0.21.2
+      # cannot parse the CVSS 4.0 records in the advisory database and fails with
+      # "unsupported CVSS version: 4.0", so the gate would be permanently red for a
+      # reason unrelated to the code.
+      - name: The cargo audit gate (a finding = fail)
+        run: cargo audit
+
+  # -- 2. Unused dependencies -------------------------------------------------
+  # GATE. It used to be report-only because machete gave 9 candidates in this tree
+  # and some of them (chrono, group) were false positives caused by macro/trait
+  # indirection, so making it FAIL would have forced either loosening CI or
+  # stuffing used dependencies into the ignore list, leaving the gate hollow.
+  #
+  # That debt is closed: the real dead dependencies were removed and the false
+  # positives were moved into justified `[package.metadata.cargo-machete] ignored`
+  # entries. Measurement (2026-07-27): all four of the root, budzero, fuzz and
+  # wallet-core trees report "didn't find any unused dependencies". Zero findings
+  # is now the real state rather than a lack of calibration, so the gate can close.
+  #
+  # The canary is below: if an unused `libc` in a synthetic crate is not caught,
+  # the job declares itself untrustworthy and fails, so "0 findings" cannot pass empty.
+  dead-deps:
+    # Heavy battery: a pull request whose base is `testnet-quantum` or `testnet`
+    # does not start this job; a pull request into a delivery base listed in
+    # `.github/workflows/ci-full-battery-branches.txt` always does. See the note
+    # at the top of the file; the gate is `ci-full-battery-parity`.
+    if: ${{ github.event_name != 'pull_request' || contains(fromJSON('["main","consensus-of-consensuses","testnet-50"]'), github.event.pull_request.base.ref) }}
+    name: Dead Deps (machete + shear)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core
+      # A pinned binary rather than building from source. The repository already
+      # uses this pattern (gitleaks, grype, typos, actionlint), and the hashes
+      # below were computed from the downloaded bytes and compared byte for byte
+      # against the upstream `.sha256` files; they are written here, not fetched.
+      #
+      # The asset download is also the only part of this job that depends on a
+      # host outside crates.io, and on 2026-11-23 that dependency was the whole
+      # failure: six retries of the machete asset returned HTTP 403 from the
+      # runner's address while the same URL served 200 from elsewhere, so the job
+      # died before it read a single manifest. A hash cannot protect against a
+      # host that says no. The fallback below builds the same pinned version from
+      # crates.io, which is a different failure domain. The division is strict:
+      # a refused connection falls back, wrong bytes never do - a hash mismatch
+      # is a security event and the job stops there.
+      - name: Install cargo-machete + cargo-shear (release asset sha256-pinned, crates.io fallback)
+        run: |
+          set -euo pipefail
+
+          # 0 = the pinned asset is in place, 1 = the asset could not be fetched
+          # (fall back to crates.io), 2 = the asset arrived but its bytes are not
+          # the ones this file names (stop: do not build, do not continue).
+          fetch_pinned() {
+            local url="$1" out="$2" expected="$3"
+            if ! curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o "$out" "$url"; then
+              return 1
+            fi
+            if ! printf '%s  %s\n' "$expected" "$out" | sha256sum -c - >/dev/null 2>&1; then
+              echo "FATAL: ${url} did not match the sha256 written in this workflow; stopping." >&2
+              return 2
+            fi
+            return 0
+          }
+
+          install_tool() {
+            local name="$1" version="$2" url="$3" sha="$4"
+            local dir="/tmp/${name}-pinned"
+            local rc=0
+            rm -rf "${dir}"
+            mkdir -p "${dir}"
+            fetch_pinned "${url}" "${dir}/${name}.tar.gz" "${sha}" || rc=$?
+            if [ "${rc}" -eq 0 ]; then
+              tar -xzf "${dir}/${name}.tar.gz" -C "${dir}"
+              install -m755 "$(find "${dir}" -name "${name}" -type f | head -1)" "/usr/local/bin/${name}"
+              echo "${name}: installed from the pinned release asset."
+              return 0
+            fi
+            if [ "${rc}" -eq 2 ]; then
+              return 1
+            fi
+            echo "${name}: the release asset could not be fetched; building ${version} from crates.io instead." >&2
+            if ! cargo install "${name}" --version "${version}" --locked; then
+              echo "FATAL: ${name} ${version} came from neither the release asset nor crates.io, so the gate below cannot run." >&2
+              return 1
+            fi
+          }
+
+          install_tool cargo-machete 0.8.0 \
+            https://github.com/bnjbvr/cargo-machete/releases/download/v0.8.0/cargo-machete-v0.8.0-x86_64-unknown-linux-musl.tar.gz \
+            020f6608f9be1562d1fb601e5808e541ccb8806e7e4dfde27d48bc22254a002c
+
+          install_tool cargo-shear 1.4.1 \
+            https://github.com/Boshen/cargo-shear/releases/download/v1.4.1/cargo-shear-x86_64-unknown-linux-musl.tar.gz \
+            0768ac346bb6ed097b237d75046fb357a43941e5c39f6ebf5746f96a4cb7fe03
+
+          cargo-machete --version
+          cargo-shear --version
+
+      # Canary: it verifies the tool really runs, even in report mode.
+      # It builds a synthetic crate carrying a deliberately unused dependency.
+      # It proves machete catches it; if it cannot, the report below passes empty
+      # with "0 findings" and nobody notices.
+      - name: Canary - evidence that the machete alarm works
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/machete-canary/src
+          cat > /tmp/machete-canary/Cargo.toml <<'CANARY'
+          [package]
+          name = "machete-canary"
+          version = "0.1.0"
+          edition = "2021"
+
+          [dependencies]
+          libc = "0.2"
+          CANARY
+          echo 'fn main() {}' > /tmp/machete-canary/src/main.rs
+          if cargo machete /tmp/machete-canary; then
+            echo "ERROR: machete failed to catch the unused 'libc' dependency -> vacuous gate!"
+            exit 1
+          fi
+          echo "Canary caught -> the machete alarm works."
+
+      # The gate: each workspace is scanned separately. When cargo-machete finds
+      # something it exits non-zero and, under `set -e`, the job fails there. False
+      # positives go into a justified `[package.metadata.cargo-machete] ignored`
+      # entry; ignoring is not free, the justification stays in the commit.
+      # The directory list is not maintained by hand. A hand-maintained list
+      # A hand-kept list silently goes stale when a crate is added: xtask/gates had
+      # not been added to the OSV scan, and there a gate caught it while here none did.
+      # Now every Cargo.toml is discovered, so a new crate joins on its own.
+      - name: The machete gate - every workspace in the repository
+        run: |
+          set -euo pipefail
+          fail=0
+          scanned=0
+          while IFS= read -r manifest; do
+            dir="$(dirname "$manifest")"
+            # Sub-crates are scanned from their own workspace roots.
+            grep -q '^\[workspace\]' "$manifest" || grep -q '^\[package\]' "$manifest" || continue
+            echo "── cargo machete: $dir ──"
+            scanned=$((scanned + 1))
+            if ! (cd "$dir" && cargo machete); then
+              echo "FAIL: there is an unused dependency inside $dir." >&2
+              fail=1
+            fi
+          done < <(find . -name Cargo.toml -not -path './target/*' -not -path '*/target/*' \
+                     -not -path './node_modules/*' | sort)
+          if [ "$scanned" -lt 4 ]; then
+            echo "FAIL: only $scanned manifests were scanned; the repository carries more than four, so the discovery step broke and this gate looks at nothing." >&2
+            exit 1
+          fi
+          echo "cargo machete: $scanned manifest tarandi."
+          exit "$fail"
+
+      # Promoted from report to gate. `cargo shear` is a second opinion on the
+      # same question `cargo machete` answers above, and the two disagree in
+      # both directions - that is the reason to run both, and it was also the
+      # excuse for never letting this one speak.
+      #
+      # A canary first, for the same reason machete has one: a tool that fails
+      # to install, or whose output shape moved, reports a clean tree the same
+      # way an actually clean tree does. `cargo shear` exits non-zero when it
+      # finds an unused dependency, so a crate with an obviously unused `libc`
+      # must make it fail; if it does not, the gate below is decoration.
+      - name: Shear canary (does the tool really catch it)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/shear-canary/src
+          cat > /tmp/shear-canary/Cargo.toml <<'CANARY'
+          [package]
+          name = "shear-canary"
+          version = "0.0.0"
+          edition = "2021"
+
+          [dependencies]
+          libc = "0.2"
+          CANARY
+          echo 'fn main() {}' > /tmp/shear-canary/src/main.rs
+          if cargo shear /tmp/shear-canary; then
+            echo "ERROR: shear failed to catch the unused 'libc' dependency -> vacuous gate!" >&2
+            exit 1
+          fi
+          echo "Canary caught -> the shear alarm works."
+      # The gate. False positives are not silenced with a flag here either: shear
+      # reads `[workspace.metadata.cargo-shear] ignored`, and an entry there
+      # carries its justification in the commit that adds it, exactly like the
+      # machete side.
+      - name: The shear gate (a second opinion that can say no)
+        run: cargo shear
+
+  # -- 3. Binary size -----------------------------------------------------------
+  #
+  # The report used to live here. It now runs in `binary-size-nightly.yml`: on
+  # the pull-request path its 60-minute release build was paid by every push,
+  # and it is a report rather than a gate, so nothing blocked on the number.
+  #
+  # It was moved and its copy here was left behind, and the pull-request
+  # fan-out budget - `.github/ci-fanout-baseline.txt` still read `4` for this
+  # file - then failed on every single pull request with `5 job(s) ... 4 are
+  # pinned`. The budget was right and this file was wrong: a job that runs
+  # nightly cannot stay on the pull-request path by accident.
+
+  # -- 4. TOML formatting/lint -------------------------------------------------
+  # GATE: taplo lint + format --check = FAIL.
+  # Formatting drift in files such as Cargo.toml/deny.toml/config produces diff
+  # noise in hand-edited supply-chain policies and hides the real change.
+  config-lint:
+    # Heavy battery: a pull request whose base is `testnet-quantum` or `testnet`
+    # does not start this job; a pull request into a delivery base listed in
+    # `.github/workflows/ci-full-battery-branches.txt` always does. See the note
+    # at the top of the file; the gate is `ci-full-battery-parity`.
+    if: ${{ github.event_name != 'pull_request' || contains(fromJSON('["main","consensus-of-consensuses","testnet-50"]'), github.event.pull_request.base.ref) }}
+    name: Config Lint (taplo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core
+      - name: Install taplo (version + sha256 pinned)
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/taplo.gz \
+            https://github.com/tamasfe/taplo/releases/download/0.9.3/taplo-linux-x86_64.gz
+          echo "889efcfa067b179fda488427d3b13ce2d679537da8b9ed8138ba415db7da2a5e  /tmp/taplo.gz" | sha256sum -c -
+          gunzip -c /tmp/taplo.gz > /tmp/taplo
+          install -m755 /tmp/taplo /usr/local/bin/taplo
+          taplo --version
+
+      # Canary: it produces a broken TOML and verifies taplo catches it.
+      - name: Canary - evidence that the taplo alarm works
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/taplo-canary
+          printf '[package\nname = "broken"\n' > /tmp/taplo-canary/broken.toml
+          if taplo lint /tmp/taplo-canary/broken.toml; then
+            echo "ERROR: taplo failed to catch the broken TOML -> vacuous gate!"
+            exit 1
+          fi
+          echo "Canary caught -> the taplo alarm works."
+
+      - name: The taplo lint gate
+        run: taplo lint
+
+  # -- 5. Kani model checking (bond arithmetic) --------------------------------
+  # GATE: it fails if a proof fails OR if the number of harnesses run is lower
+  # than declared.
+  #
+  # SECURITY.md recorded model checking as "open work": a script by this name used
+  # to exist, printing a stub message and pointing at a file absent from the tree;
+  # no workflow ran it. It counted as a gate but proved nothing, so it was deleted.
+  # This is the real one that replaces it.
+  #
+  # The harnesses live in a separate package under `kani/`, like `fuzz/`. The reason
+  # is technical: Kani ships its own pinned nightly (0.67.0 -> rustc 1.93.0-nightly)
+  # and `budlum-core` declares `rust-version = "1.97.1"`, so cargo refuses to build
+  # the root crate. The upstream fix (kani#4645) is merged but not yet released.
+  # Lowering the MSRV for a verification tool would weaken the promise made to
+  # operators; the package stays separate.
+  kani-proofs:
+    # Heavy battery: a pull request whose base is `testnet-quantum` or `testnet`
+    # does not start this job; a pull request into a delivery base listed in
+    # `.github/workflows/ci-full-battery-branches.txt` always does. See the note
+    # at the top of the file; the gate is `ci-full-battery-parity`.
+    if: ${{ github.event_name != 'pull_request' || contains(fromJSON('["main","consensus-of-consensuses","testnet-50"]'), github.event.pull_request.base.ref) }}
+    name: Kani Proofs (bond arithmetic)
+    runs-on: ubuntu-latest
+    # 9 of the 12 harnesses finish in seconds, 3 do not. That is not a guess, it was
+    # measured: each harness was run in a separate job with its own cap.
+    #
+    #     penalty_never_exceeds_stake                       1s
+    #     remaining_stake_is_exact                          6s
+    #     the_clamp_catches_the_quotient_that_used_to_wrap  1s
+    #     no_ratio_can_make_the_penalty_exceed_the_bond     1s
+    #     overshoot harness'leri (5 adet)                 1-8s
+    #     ratio_endpoints_are_exact                       >22dk
+    #     penalty_is_monotonic_in_the_ratio               >22dk
+    #     penalty_is_monotonic_for_full_stakes            >22dk
+    #
+    # The slow three call `penalty_for` twice and relate the results.
+    # A clamp binds a single call to its own input; it gives the solver nothing for
+    # comparing two independent divisions. Splitting the asserts does not solve it
+    # either, measured: `ratio == 0` is free, `ratio == SCALE` still times out.
+    #
+    # So the PR gate runs the 9 fast harnesses, and the three run under `kani-slow-proofs`
+    # runs on the nightly schedule. The split is read from the `// SLOW:` marker in
+    # the source, not from a hand-kept name list, and the gate verifies the marker
+    # sits on a `#[kani::proof]`: otherwise the marker lowers the expected count
+    # without excluding any harness.
+    #
+    # `--harness-timeout` was tried and reverted: `-Z unstable-options`
+    # wants. Tying a gate to an unstable flag means the next Kani release
+    # would mean the gate breaking silently in the next version.
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+
+      # The gate itself is proven before Kani is installed: the canary runs with fake
+      # output, so the question "is the gate vacuous" is answered even if the install breaks.
+      # Because the Rust version is a gate, the canary runs after the Rust install.
+      - name: The gate canary (independent of Kani)
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- kani --self-test
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core
+
+      - name: Install Kani (version pinned)
+        run: |
+          set -euo pipefail
+          cargo install --locked kani-verifier --version 0.67.0
+          cargo kani setup
+
+      # `--output-format terse` gives one VERIFICATION result per line; the gate
+      # counts them and compares against the harness count in the source.
+      # Which harnesses run is read from the source rather than repeated here,
+      # is not written down: the two lists can drift apart silently. The evidence is at 0.67
+      # there is no `--exclude-harness`; `--harness` exists and may be repeated,
+      # so the selection is by inclusion rather than exclusion.
+      #
+      # `--exact` is NOT USED and that was measured. It refused the plain name and
+      # the prefixed one (`budlum_kani::proofs::x`) alike. Reading the 0.67.0
+      # source, `--exact` compares against `mangled_name`, in which the
+      # crate prefix is absent and the correct form would be `proofs::x`. But that
+      # means binding a gate to Kani's internal naming: if the naming scheme changes
+      # in the next version the gate silently matches no harness.
+      #
+      # Without `--exact`, `--harness` is a substring filter. Because the
+      # names here are unique it selects the same nine, and more importantly
+      # the NUMBER of matches is verified by the gate: expecting nine and running
+      # eight is caught by the `kani` gate. The filter loosened, the gate did not.
+      - name: Kani proofs (fast set)
+        working-directory: kani
+        run: |
+          set -euo pipefail
+          mapfile -t fast < <(cargo run --release --manifest-path ../xtask/gates/Cargo.toml -- kani --fast-names)
+          [ "${#fast[@]}" -gt 0 ] || { echo "no fast harnesses found; the gate would be vacuous" >&2; exit 1; }
+          args=()
+          for h in "${fast[@]}"; do
+            [ -n "$h" ] && args+=(--harness "$h")
+          done
+          echo "running ${#fast[@]} fast harnesses: ${fast[*]}"
+          cargo kani "${args[@]}" --output-format terse 2>&1 | tee /tmp/kani.log
+
+      - name: The Kani gate
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- kani /tmp/kani.log
+
+  # The slow Kani set used to be duplicated here as `kani-slow-proofs`, guarded
+  # by `if: github.event_name == 'schedule'`. It now lives in kani-slow.yml,
+  # whose own header already claims the move was made so that "PRs never list
+  # it at all" - but the copy here was never deleted, so this workflow (which
+  # DOES run on pull_request) kept evaluating the guard to false and posting a
+  # permanent "Kani Proofs (slow set, scheduled) - Skipped" entry on every PR.
+  # That is the exact symptom the move was supposed to remove, and it made the
+  # check list read as though a gate were disabled.
+  #
+  # Deleted here rather than in kani-slow.yml: that file is schedule- and
+  # dispatch-only, so it is the copy that actually runs the harnesses.

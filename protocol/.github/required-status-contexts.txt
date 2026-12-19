@@ -1,0 +1,11 @@
+# Status contexts branch protection requires, and the branch each one protects.
+#
+# Format: `context<TAB>branch`, one pair per line; `#` starts a comment.
+# Read by `budlum-gates required-contexts-are-produced`.
+#
+# These are the required checks currently configured on the protected default
+# branch and integration branch. The workflow job `Gates (a suite that cannot
+# run is not a protection)` is declared in `.github/workflows/ci.yml` and runs
+# for pull requests targeting both branches.
+Gates (a suite that cannot run is not a protection)	main
+Gates (a suite that cannot run is not a protection)	consensus-of-consensuses

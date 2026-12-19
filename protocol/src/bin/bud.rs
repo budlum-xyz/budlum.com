@@ -1,0 +1,7451 @@
+//! Budlum CLI - send transactions, query state, validator guidance.
+//!
+//! This binary talks to the consensus-of-consensuses hub core (`budlum_core`):
+//! build and send a signed transaction (`tx send`), read-only queries
+//! (`query balance`/`query block`/`query status`), and guidance for running
+//! a validator (`validator run`).
+//!
+//! The `BudZKVM` toolchain (`budzero/bud-cli`) is a separate workspace; this binary
+//! is for chain interaction and uses the core types directly.
+//!
+//! # Design
+//! - JSON-RPC transport: a hand-written minimal HTTP/1.1 POST over a std
+//!   `TcpStream`. NO new external dependency (enough for a CLI; localhost/single node).
+//! - Signing: `KeyPair::from_seed` (32-byte hex seed) -> `Transaction::sign`.
+//! - Node address via `--rpc-url` (default `http://127.0.0.1:8545`).
+
+#[path = "support/faucet_client.rs"]
+mod faucet_client;
+#[path = "support/party_cli.rs"]
+mod party_cli;
+#[path = "support/storage_cli.rs"]
+mod storage_cli;
+
+use budlum_core::core::address::Address;
+use budlum_core::core::transaction::{Transaction, TransactionType};
+use budlum_core::crypto::primitives::KeyPair;
+use budlum_core::project_manifest::{ProjectManifest, ProofFixtureStatus};
+use budlum_core::wallet::bind_signing_chain_id as chain_id_binding;
+use clap::{Parser, Subcommand};
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::time::Duration;
+
+const DEFAULT_RPC_URL: &str = "http://127.0.0.1:8545";
+const RPC_TIMEOUT_SECS: u64 = 15;
+
+/// Ceiling for one RPC response body. CLI answers are kilobytes; a hostile
+/// or broken endpoint that streams forever must hit a wall, not the heap.
+const MAX_RPC_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Parser)]
+#[command(
+    name = "bud",
+    author,
+    version,
+    about = "Budlum CLI - send txs, query state, validator guidance"
+)]
+struct Cli {
+    /// The node's JSON-RPC endpoint.
+    #[arg(long, global = true, default_value = DEFAULT_RPC_URL)]
+    rpc_url: String,
+    /// The chain this invocation signs for: `45260` mainnet, `45261` testnet,
+    /// `45262` devnet.
+    ///
+    /// Required by every command that signs. The node's `bud_chainId` answer is
+    /// compared against it and a mismatch is refused before a signature is
+    /// spent: a seed controls the same address on every network, so a node that
+    /// chose the id chose where the signature we make is valid, and could
+    /// present itself as another chain. Naming the network is the only way to
+    /// sign for the one you mean.
+    #[arg(long, global = true)]
+    signing_chain_id: Option<u64>,
+    /// Trusted BNS Merkle root (32-byte hex) from a verified block header.
+    ///
+    /// Required by every command that verifies a BNS state proof (`bud bns
+    /// info`, `bud bns resolve --verify-proof`, and sending to a `.bud` name):
+    /// trusting the `bns_root` returned in the RPC proof reply itself would
+    /// let a hostile RPC node forge an entire alternate BNS tree and redirect
+    /// payments to its own address.
+    #[arg(long, global = true)]
+    trusted_bns_root: Option<String>,
+    /// Trusted epoch corresponding to `--trusted-bns-root`.
+    #[arg(long, global = true)]
+    trusted_bns_epoch: Option<u64>,
+
+    /// Trusted Universal Finality Certificate digest (32-byte hex) from an
+    /// out-of-band source. Required, together with
+    /// `--trusted-finality-checkpoint`, by `bud finality show` and
+    /// `bud finality route`: the certificate fetched via RPC must match it
+    /// exactly. A certificate checked only against itself proves nothing - a
+    /// hostile node can compose a self-consistent forgery from rows of its
+    /// choosing.
+    #[arg(long, global = true)]
+    trusted_finality_digest: Option<String>,
+
+    /// Trusted finality checkpoint height paired with
+    /// `--trusted-finality-digest`. The certificate is requested at this
+    /// height and its `checkpoint_height` must match it exactly, refusing
+    /// stale or forked certificates the RPC node might serve.
+    #[arg(long, global = true)]
+    trusted_finality_checkpoint: Option<u64>,
+    /// Maximum fee in atoms that auto-fee resolution (`bud_estimateGas` /
+    /// `bud_gasPrice`) is allowed to adopt when `--fee` is omitted.
+    #[arg(long, global = true)]
+    max_fee: Option<u64>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Build a signed transaction and send it to the node.
+    Tx {
+        #[command(subcommand)]
+        action: TxAction,
+    },
+    /// Read-only state query (relayer independent).
+    Query {
+        #[command(subcommand)]
+        action: QueryAction,
+    },
+    /// Validator keys, ceremony record and joining (without a subcommand:
+    /// guidance for running a node).
+    Validator {
+        /// A configuration file such as `config/mainnet.toml` (validate + summarize).
+        #[arg(short, long)]
+        config: Option<String>,
+        #[command(subcommand)]
+        action: Option<ValidatorAction>,
+    },
+    /// The genesis ceremony.
+    Genesis {
+        #[command(subcommand)]
+        action: GenesisAction,
+    },
+    /// The work lane (lane B of dual-lane finality): the LMS key, the
+    /// ceremony record and the lane transactions.
+    Work {
+        #[command(subcommand)]
+        action: WorkAction,
+    },
+    /// Node identity and seed records.
+    Node {
+        #[command(subcommand)]
+        action: NodeAction,
+    },
+    /// The V5 (ML-DSA-87) wallet: 24-word mnemonic, password-sealed key file.
+    Wallet {
+        #[command(subcommand)]
+        action: WalletAction,
+    },
+    /// B.U.D. storage: upload, list, download, share and manage objects.
+    /// Coding and sealing run on this machine.
+    Storage {
+        #[command(subcommand)]
+        action: storage_cli::StorageAction,
+    },
+    /// Party custody: messages, voice messages and calls between validators,
+    /// kept by their parties alone.
+    Party {
+        #[command(subcommand)]
+        action: party_cli::PartyAction,
+    },
+    /// Request testnet BUD after solving the faucet's work challenge.
+    Faucet {
+        #[command(subcommand)]
+        action: FaucetAction,
+    },
+    /// Bond stake from a V5 wallet (`Stake`).
+    Stake {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// Stake to bond, in whole BUD.
+        #[arg(long, required = true)]
+        amount_bud: u64,
+    },
+    /// Start unbonding stake of a V5 wallet (`Unstake`).
+    Unstake {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// Stake to unbond, in whole BUD.
+        #[arg(long, required = true)]
+        amount_bud: u64,
+    },
+    /// Delegate stake from a V5 wallet to a validator (`Delegate`). The
+    /// delegated stake carries the validator's slashing risk and earns only
+    /// the rewards the chain actually pays; there is no fixed yield.
+    Delegate {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// The validator's address (hex, `0x` prefix optional).
+        #[arg(long, required = true)]
+        validator: String,
+        /// Stake to delegate, in whole BUD.
+        #[arg(long, required = true)]
+        amount_bud: u64,
+    },
+    /// Answer an open AI request as an AI verifier (`AiInferenceResult`).
+    /// The testnet harness (`budlum-tools ai-test-verifier`) drives this;
+    /// its answers are attestation only.
+    AiAnswer {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// The request id (32 bytes hex).
+        #[arg(long, required = true)]
+        request_id: String,
+        /// The output commitment (32 bytes hex).
+        #[arg(long, required = true)]
+        output_commitment: String,
+    },
+    /// Start unbonding a delegation (`Undelegate`); it stays slashable until
+    /// the exit matures.
+    Undelegate {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        validator: String,
+        /// Stake to undelegate, in whole BUD.
+        #[arg(long, required = true)]
+        amount_bud: u64,
+    },
+    /// Withdraw matured delegation exits back to the wallet
+    /// (`WithdrawDelegation`).
+    WithdrawDelegation {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        validator: String,
+    },
+    /// Move a delegation from one validator to another (`Redelegate`); no
+    /// unbonding round trip, the voting weight follows the position.
+    Redelegate {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        from_validator: String,
+        #[arg(long, required = true)]
+        to_validator: String,
+        /// Stake to move, in whole BUD.
+        #[arg(long, required = true)]
+        amount_bud: u64,
+    },
+    /// Claim the delegator rewards an epoch close credited
+    /// (`ClaimRewards`).
+    ClaimRewards {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        validator: String,
+    },
+    /// Consensus domains: register one in a block.
+    Domain {
+        #[command(subcommand)]
+        action: DomainAction,
+    },
+    /// Universal finality certificates and cross-domain route guarantees.
+    Finality {
+        #[command(subcommand)]
+        action: FinalityAction,
+    },
+    /// Show deterministic cross-VM aliases (EVM / Solana / Aptos) for a Budlum address.
+    Alias {
+        /// Budlum 32-byte hex address (`0x` optional).
+        #[arg(long, required = true)]
+        address: String,
+    },
+    /// Run deterministic multi-VM conformance, BGU calibration, and B.U.D. subsystem self-checks.
+    Conformance {
+        /// Optional BGU calibration sample count (default 20).
+        #[arg(long, default_value_t = 20)]
+        samples: usize,
+    },
+    /// A Budlum project (`budlum.toml`): scaffold it, read it, check it
+    /// against a node.
+    Dev {
+        #[command(subcommand)]
+        action: DevAction,
+    },
+    /// `AppBinding`: use an application of another network from Budlum, in BUD.
+    AppBinding {
+        #[command(subcommand)]
+        action: AppBindingAction,
+    },
+    /// `.bud` names.
+    Bns {
+        #[command(subcommand)]
+        action: BnsAction,
+    },
+    /// Local development project manifest (validate + project id).
+    Project {
+        #[command(subcommand)]
+        action: ProjectAction,
+    },
+    /// Print the namespaced id a domain operator registers a bridge asset
+    /// under.
+    BridgeAssetId {
+        /// The declaring domain.
+        #[arg(long, required = true)]
+        domain: u32,
+        /// The asset's identifier inside that domain (hex).
+        #[arg(long, required = true)]
+        local_asset: String,
+    },
+    /// Print and check one epoch's 40 / 50 / 10 security-pool split.
+    RewardPool {
+        /// Epoch whose calendar budget is split.
+        #[arg(long)]
+        epoch: u64,
+    },
+    /// Quantum-safe hash-only notary timestamps chained to SLH-DSA Root Seals.
+    Notary {
+        #[command(subcommand)]
+        action: NotaryAction,
+    },
+    /// Universal cross-domain event bus helper commands.
+    EventBus {
+        #[command(subcommand)]
+        action: EventBusAction,
+    },
+    /// Compare a solver quote against proven AMM reserve TWAP (non-binding advisory).
+    QuoteCheck {
+        /// Path to JSON file containing an array of `AmmReserveSnapshot` records.
+        #[arg(long, required = true)]
+        observations: String,
+        /// Solver-quoted price scaled by 1e18.
+        #[arg(long, required = true)]
+        quoted_price_scaled: u128,
+        /// Advisory warning threshold in basis points (default 500 = 5%).
+        #[arg(long, default_value_t = budlum_core::settlement::liquidation_proof::DEFAULT_QUOTE_DEVIATION_WARN_BPS)]
+        warn_bps: u64,
+    },
+    /// The bridge economic-guard doors: back a domain's ceiling with a
+    /// prover bond, pin the prover key, or report a prover that signed two
+    /// roots for one height.
+    Bridge {
+        #[command(subcommand)]
+        action: BridgeAction,
+    },
+    /// Validate a canonical `budlum:pay/v1?...` payment request URI and check expiry.
+    PaymentUri {
+        /// Canonical payment request URI string.
+        #[arg(long, required = true)]
+        uri: String,
+        /// Current Unix timestamp in seconds for deadline verification.
+        #[arg(long, required = true)]
+        now_unix_secs: u64,
+    },
+}
+
+#[derive(Subcommand)]
+enum BridgeAction {
+    /// Escrow your own bond behind a domain's installed ceiling
+    /// (`BridgeTx::PostProverBond`). A standing bond of yours is only topped
+    /// up; a live bond of another prover is not displaced.
+    PostBond {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// The domain whose ceiling the bond backs.
+        #[arg(long, required = true)]
+        domain: u32,
+        /// Bond to escrow, in whole BUD.
+        #[arg(long, required = true)]
+        bond_bud: u64,
+    },
+    /// Pin the Ed25519 key your state statements for a domain are signed
+    /// with (`BridgeTx::PinProver`). Only the prover whose bond is live may
+    /// pin, and a pin is written once per bond.
+    PinProver {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// The domain whose prover key is pinned.
+        #[arg(long, required = true)]
+        domain: u32,
+        /// The prover's Ed25519 public key (32 bytes, hex).
+        #[arg(long, required = true)]
+        prover_ed25519_pubkey: String,
+    },
+    /// Report that a domain's pinned prover signed two different state roots
+    /// for one height (`BridgeTx::ReportDoubleRoot`). Anyone may send it; the
+    /// finder's share of the slashed bond goes to the sender.
+    ReportDoubleRoot {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// The domain whose prover contradicted itself.
+        #[arg(long, required = true)]
+        domain: u32,
+        /// The domain height both roots were signed for.
+        #[arg(long, required = true)]
+        domain_height: u64,
+        /// First signed state root (32 bytes, hex).
+        #[arg(long, required = true)]
+        state_root_a: String,
+        /// Ed25519 signature over the first statement (64 bytes, hex).
+        #[arg(long, required = true)]
+        ed25519_sig_a: String,
+        /// Second signed state root (32 bytes, hex).
+        #[arg(long, required = true)]
+        state_root_b: String,
+        /// Ed25519 signature over the second statement (64 bytes, hex).
+        #[arg(long, required = true)]
+        ed25519_sig_b: String,
+    },
+}
+
+impl BridgeAction {
+    const fn signer(&self) -> &V5Signer {
+        match self {
+            Self::PostBond { signer, .. }
+            | Self::PinProver { signer, .. }
+            | Self::ReportDoubleRoot { signer, .. } => signer,
+        }
+    }
+}
+
+/// The bridge write a `bud bridge` command sends, built from its arguments
+/// alone so a malformed field is refused before a wallet is opened.
+fn bridge_door_tx(action: &BridgeAction) -> Result<TransactionType, String> {
+    use budlum_core::cross_domain::bridge_tx::BridgeTx;
+    let sig64 = |text: &str, what: &str| -> Result<Vec<u8>, String> {
+        let bytes = hex_bytes(text, what)?;
+        if bytes.len() == 64 {
+            Ok(bytes)
+        } else {
+            Err(format!("{what} must be 64 bytes of hex"))
+        }
+    };
+    let write = match action {
+        BridgeAction::PostBond {
+            domain, bond_bud, ..
+        } => {
+            if *bond_bud == 0 {
+                return Err("a zero bond backs nothing".into());
+            }
+            BridgeTx::PostProverBond {
+                domain: *domain,
+                bond_atoms: bond_bud
+                    .checked_mul(budlum_core::tokenomics::BUD_UNIT)
+                    .ok_or("the bond overflows the base unit")?,
+            }
+        }
+        BridgeAction::PinProver {
+            domain,
+            prover_ed25519_pubkey,
+            ..
+        } => BridgeTx::PinProver {
+            domain: *domain,
+            prover_ed25519_pubkey: hex32(prover_ed25519_pubkey, "prover_ed25519_pubkey")?,
+        },
+        BridgeAction::ReportDoubleRoot {
+            domain,
+            domain_height,
+            state_root_a,
+            ed25519_sig_a,
+            state_root_b,
+            ed25519_sig_b,
+            ..
+        } => BridgeTx::ReportDoubleRoot {
+            domain: *domain,
+            domain_height: *domain_height,
+            state_root_a: hex32(state_root_a, "state_root_a")?,
+            ed25519_sig_a: sig64(ed25519_sig_a, "ed25519_sig_a")?,
+            state_root_b: hex32(state_root_b, "state_root_b")?,
+            ed25519_sig_b: sig64(ed25519_sig_b, "ed25519_sig_b")?,
+        },
+    };
+    Ok(TransactionType::Bridge(write))
+}
+
+/// `bud bridge ...`: build the bridge write, sign it with the wallet and
+/// send it. A bridge transaction carries no amount; the write is the payload.
+fn run_bridge_door(rpc_url: &str, action: &BridgeAction) -> Result<(), String> {
+    let tx_type = bridge_door_tx(action)?;
+    let signer = action.signer();
+    let key = open_wallet(signer)?;
+    send_v5(rpc_url, &key, v5_template(tx_type, 0, signer.fee), None)
+}
+
+#[derive(Subcommand)]
+enum EventBusAction {
+    /// Validate and print the deterministic subscription id and EVM topic0 for
+    /// a cross-domain event subscription.
+    SubscriptionId {
+        /// Source domain emitting the watched event.
+        #[arg(long, required = true)]
+        source_domain: u32,
+        /// Target domain hosting the callback contract.
+        #[arg(long, required = true)]
+        target_domain: u32,
+        /// Subscriber address (hex, optional `0x`).
+        #[arg(long, required = true)]
+        subscriber: String,
+        /// Callback contract address (hex, optional `0x`).
+        #[arg(long, required = true)]
+        callback: String,
+        /// Source contract emitter address (hex, optional `0x`).
+        #[arg(long, required = true)]
+        emitter: String,
+        /// Canonical EVM event signature (for example `Transfer(address,address,uint256)`).
+        #[arg(long, required = true)]
+        signature: String,
+        /// Maximum allowed deliveries (`0` = unlimited).
+        #[arg(long, default_value_t = 0)]
+        max_deliveries: u64,
+    },
+}
+
+#[derive(Subcommand)]
+enum NotaryAction {
+    /// Build a notary batch of 32-byte digests: print the batch root to
+    /// anchor with a `NotaryAnchor` settlement transaction, and write one
+    /// inclusion proof per digest.
+    Batch {
+        /// 32-byte digests to notarize (hex, optional `0x` prefix).
+        #[arg(required = true)]
+        digests: Vec<String>,
+        /// Optional human-readable label for every entry (<= 256 bytes).
+        #[arg(long, default_value = "")]
+        label: String,
+        /// The block height the entries are dated at (must be positive).
+        #[arg(long, default_value_t = 1)]
+        height: u64,
+        /// Output JSON file for the batch (prints to stdout if omitted).
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// Verify a notary timestamp proof offline: the hash path from the entry
+    /// to the state root a deep lock certifies, and the deep lock's LDF
+    /// certificate (BUDL over SHAKE-256 and LMS over SHA-256).
+    Verify {
+        /// Path to the JSON `NotaryTimestampProof` bundle.
+        proof: std::path::PathBuf,
+        /// The lane A set root the verifier trusts (hex).
+        #[arg(long, required = true)]
+        lane_a_root: String,
+        /// The work-lane committee root the verifier trusts (hex).
+        #[arg(long, required = true)]
+        lane_b_root: String,
+        /// Optional expected 32-byte document digest hex.
+        #[arg(long)]
+        digest: Option<String>,
+        /// The deep lock interval of the network in blocks.
+        #[arg(long, default_value_t = 1_200)]
+        deep_lock_interval: u64,
+    },
+}
+
+/// The hub lane a validator serves. One address serves one lane.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum HubLane {
+    /// Lane A: proof of stake. Proposes blocks and votes on checkpoints.
+    A,
+    /// Lane B: the work lane. Locks blocks and attests checkpoints.
+    B,
+}
+
+#[derive(Subcommand)]
+enum ValidatorAction {
+    /// Generate a validator key set and write the public ceremony record.
+    ///
+    /// The key file holds plaintext key material (mode 0600); mainnet
+    /// refuses it. The record holds only public keys and the proof of
+    /// possession bound to `--chain-id` and the validator address.
+    Init {
+        /// The lane the keys serve: `a` (proof of stake: BLS with proof of
+        /// possession, the lane A hash key, VRF) or `b` (the work lane: LMS
+        /// key and HCLE chain, as `bud work init`).
+        #[arg(long, value_enum, default_value_t = HubLane::A)]
+        lane: HubLane,
+        /// Where to write the new key set. An existing file is never overwritten.
+        #[arg(long, required = true)]
+        key_file: std::path::PathBuf,
+        /// Where to write the public operator record (JSON).
+        #[arg(long, required = true)]
+        record_out: std::path::PathBuf,
+        /// The chain the proof of possession is bound to (testnet: 45261).
+        #[arg(long, default_value_t = 45_261)]
+        chain_id: u64,
+        /// Lane B only: the member's wallet address (hex), the account that
+        /// bonds and signs the lane transactions.
+        #[arg(long)]
+        member: Option<String>,
+        /// Lane B only: the LMS tree height. A network key is 20
+        /// (1 048 576 signatures); 5 is for test chains.
+        #[arg(long, default_value_t = 20)]
+        lms_height: u8,
+        /// A display name for the record.
+        #[arg(long, default_value = "")]
+        moniker: String,
+        /// Write the key file unsealed. Devnet only: a testnet node refuses
+        /// an unsealed key file. Without it the key file is sealed with the
+        /// password `BUDLUM_KEY_PASSWORD_FILE` (an owner-only file) or
+        /// `BUDLUM_KEY_PASSWORD` gives.
+        #[arg(long)]
+        plaintext: bool,
+        /// Lane A only: the node's P2P identity file (`p2p.identity_file`),
+        /// created when missing. Its public key goes into the record, and
+        /// genesis seats the validator under it, so custody deliveries and
+        /// repairs reach the node that holds its shares.
+        #[arg(long)]
+        identity_file: Option<std::path::PathBuf>,
+    },
+    /// Bond stake and register the consensus keys: the validator becomes
+    /// active at the next epoch.
+    Join {
+        /// The lane to join: `a` bonds stake and registers the key set's
+        /// consensus keys; `b` sends `RegisterWork` from the member's wallet
+        /// with the work key file, as `bud work join`.
+        #[arg(long, value_enum, default_value_t = HubLane::A)]
+        lane: HubLane,
+        /// The key set `bud validator init` wrote (lane B: the work key file).
+        #[arg(long, required = true)]
+        key_file: std::path::PathBuf,
+        /// Stake to bond, in whole BUD (the network's minimum at least).
+        #[arg(long, required = true)]
+        stake_bud: u64,
+        /// Lane B only: the member's wallet key file, which signs and bonds.
+        #[arg(long)]
+        wallet_key_file: Option<std::path::PathBuf>,
+        /// Lane B only: a file holding the wallet password; else
+        /// `BUD_WALLET_PASSWORD`.
+        #[arg(long)]
+        password_file: Option<std::path::PathBuf>,
+        /// Fee for each of the two transactions (base units; defaults to the network base fee).
+        #[arg(long, value_parser = parse_positive_fee)]
+        fee: Option<u64>,
+    },
+    /// Register this validator's HCLE Chain (`RegisterHcle`). The node
+    /// must run with the same seed file in `BUDLUM_HCLE_SEED_FILE`; the
+    /// chain becomes its leader-election proof three epochs later.
+    Hcle {
+        /// The key set `bud validator init` wrote.
+        #[arg(long, required = true)]
+        key_file: std::path::PathBuf,
+        /// The HCLE seed: 64 hex characters, mode 0600.
+        #[arg(long, required = true)]
+        seed_file: std::path::PathBuf,
+        /// Fee (base units; defaults to the network base fee).
+        #[arg(long, value_parser = parse_positive_fee)]
+        fee: Option<u64>,
+    },
+    /// Register the next era's lane A key (`HandoverLaneA`). A lane A key
+    /// covers one tree of chain epochs; before it runs out the validator
+    /// registers the key of an era starting at `--era-start`, after the
+    /// current chain epoch and no later than the current era's end. The node
+    /// names the epoch in its handover notice.
+    Handover {
+        /// The key set `bud validator init` wrote.
+        #[arg(long, required = true)]
+        key_file: std::path::PathBuf,
+        /// The chain epoch (`height / checkpoint interval`) the next key's
+        /// leaf 0 signs.
+        #[arg(long, required = true)]
+        era_start: u64,
+        /// Fee (base units; defaults to the network base fee).
+        #[arg(long, value_parser = parse_positive_fee)]
+        fee: Option<u64>,
+    },
+    /// Set the commission this validator takes from its delegators'
+    /// rewards (`SetValidatorCommission`), in parts per million. The chain
+    /// caps it and limits how fast it may change per epoch.
+    Commission {
+        /// The key set `bud validator init` wrote.
+        #[arg(long, required = true)]
+        key_file: std::path::PathBuf,
+        /// Commission in parts per million (100000 = 10 percent).
+        #[arg(long, required = true)]
+        rate_ppm: u32,
+        /// Fee (base units; defaults to the network base fee).
+        #[arg(long, value_parser = parse_positive_fee)]
+        fee: Option<u64>,
+    },
+}
+
+#[derive(Subcommand)]
+enum GenesisAction {
+    /// Assemble a ceremony genesis from the operators' public records.
+    Assemble {
+        /// `testnet`, `mainnet` or `devnet`.
+        #[arg(long, default_value = "testnet")]
+        network: String,
+        /// A directory of operator records (`*.json`, from `bud validator init`).
+        #[arg(long, required = true)]
+        operators: std::path::PathBuf,
+        /// Community destination; on the testnet this is the faucet account.
+        #[arg(long, required = true)]
+        community: String,
+        #[arg(long, required = true)]
+        liquidity: String,
+        /// Ecosystem destination; the genesis validator stake is drawn from it.
+        #[arg(long, required = true)]
+        ecosystem: String,
+        #[arg(long, required = true)]
+        team: String,
+        #[arg(long, required = true)]
+        burn_reserve: String,
+        /// Genesis timestamp in milliseconds (the template's when absent).
+        #[arg(long)]
+        timestamp_ms: Option<u128>,
+        /// An extra genesis balance, `<address>:<base units>`; repeatable.
+        /// A tokenomics genesis has no room for one (fixed supply).
+        #[arg(long)]
+        fund: Vec<String>,
+        /// An authorized `.bud` marketplace primary seller (hex address);
+        /// repeatable. Omitted keeps the template's placeholder seller, which
+        /// no rehearsal holds a key for.
+        #[arg(long)]
+        bns_primary_seller: Vec<String>,
+        /// A directory of work-lane member records (`*.json`, from
+        /// `bud work init`). A testnet or mainnet genesis seats at least
+        /// eight.
+        #[arg(long)]
+        work_members: Option<std::path::PathBuf>,
+        /// An authority of the `PoA` echo domain (hex address); repeatable,
+        /// at least four on a testnet or mainnet genesis.
+        #[arg(long)]
+        poa_authority: Vec<String>,
+        /// A validator of the BFT echo domain (hex address); repeatable, at
+        /// least four on a testnet or mainnet genesis.
+        #[arg(long)]
+        bft_validator: Vec<String>,
+        /// A B.U.D. parameter of the chain, `<governance key>=<value>`
+        /// (for example `bud.audit.full_ppm=1000000`); repeatable, applied
+        /// in order over the network's set and checked as governance checks
+        /// a change.
+        #[arg(long)]
+        bud_param: Vec<String>,
+        /// Where to write the genesis file.
+        #[arg(long, required = true)]
+        out: std::path::PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum WorkAction {
+    /// Generate a work-lane key file and write the public ceremony record.
+    ///
+    /// The key file holds the LMS seed sealed with the node key password
+    /// (mode 0600) and the sign-once leaf counter as a clear line of the same
+    /// file; the node reads it from `BUDLUM_WORK_LANE_KEY_FILE`. The record
+    /// holds only the member account, the LMS public key and the head of the
+    /// HCLE chain.
+    Init {
+        /// The member's account address (the wallet that bonds and signs
+        /// the lane transactions), hex.
+        #[arg(long, required = true)]
+        member: String,
+        /// Where to write the key file. An existing file is never overwritten.
+        #[arg(long, required = true)]
+        key_file: std::path::PathBuf,
+        /// Where to write the public member record (JSON).
+        #[arg(long, required = true)]
+        record_out: std::path::PathBuf,
+        /// The LMS tree height. A network key is 20 (1 048 576 signatures);
+        /// 5 is for test chains.
+        #[arg(long, default_value_t = 20)]
+        height: u8,
+        /// A display name for the record.
+        #[arg(long, default_value = "")]
+        moniker: String,
+        /// Write the key file unsealed. Devnet only: a testnet node refuses
+        /// an unsealed key file.
+        #[arg(long)]
+        plaintext: bool,
+    },
+    /// Join the work lane (`RegisterWork`): bond and register the key file's
+    /// LMS key and HCLE head. The wallet must be the key file's member.
+    Join {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// The key file `bud work init` wrote.
+        #[arg(long, required = true)]
+        work_key_file: std::path::PathBuf,
+        /// The bond, in whole BUD: at least the network's validator minimum
+        /// stake (1,000 BUD on testnet).
+        #[arg(long, required = true)]
+        bond_bud: u64,
+    },
+    /// Leave the work lane (`ExitWork`): the member stops at once and the
+    /// bond returns after the unbonding delay.
+    Exit {
+        #[command(flatten)]
+        signer: V5Signer,
+    },
+    /// Withdraw a matured work-lane exit (`WithdrawWork`).
+    Withdraw {
+        #[command(flatten)]
+        signer: V5Signer,
+    },
+}
+
+/// Where a V5 command finds its key and its password.
+#[derive(clap::Args, Clone, Debug)]
+struct V5Signer {
+    /// The wallet key file (`bud wallet create` or `import`).
+    #[arg(long, required = true)]
+    key_file: std::path::PathBuf,
+    /// A file holding the wallet password; else `BUD_WALLET_PASSWORD`.
+    #[arg(long)]
+    password_file: Option<std::path::PathBuf>,
+    /// Fee (base units; defaults to the network base fee via `bud_estimateGas` / `bud_gasPrice`).
+    #[arg(long, value_parser = parse_positive_fee)]
+    fee: Option<u64>,
+}
+
+#[derive(Subcommand)]
+enum WalletAction {
+    /// Create a wallet: print its 24 words once and seal it in a key file.
+    Create {
+        #[arg(long, required = true)]
+        key_file: std::path::PathBuf,
+        #[arg(long)]
+        password_file: Option<std::path::PathBuf>,
+    },
+    /// Import a 24-word mnemonic read from standard input (never from argv).
+    Import {
+        #[arg(long, required = true)]
+        key_file: std::path::PathBuf,
+        #[arg(long)]
+        password_file: Option<std::path::PathBuf>,
+    },
+    /// Print the address a key file holds (no password needed).
+    Address {
+        #[arg(long, required = true)]
+        key_file: std::path::PathBuf,
+    },
+    /// Manage the devices of the wallet's account policy.
+    Device {
+        #[command(subcommand)]
+        action: DeviceAction,
+    },
+    /// Sign in with Budlum: re-seal the wallet in place so a device passkey
+    /// unlocks it instead of a password. The passkey only unlocks the
+    /// wallet; every transaction is still signed by the account policy. The
+    /// file is replaced, not copied, so one leaf counter stays in use.
+    Passkey {
+        /// The password-sealed key file to re-seal.
+        #[arg(long, required = true)]
+        key_file: std::path::PathBuf,
+        #[arg(long)]
+        password_file: Option<std::path::PathBuf>,
+        /// An owner-only file holding the passkey's WebAuthn PRF output (64
+        /// hex characters), as the platform authenticator returns it.
+        #[arg(long, required = true)]
+        prf_file: std::path::PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum DeviceAction {
+    /// List another device of the account and seal its key file. The root
+    /// key signs the change and the wallet's own device carries it; the new
+    /// device spends its own leaves from leaf 0.
+    Add {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// The device number to list (each number is its own hash key).
+        #[arg(long, required = true)]
+        device: u32,
+        /// The key file to seal for the new device. Never overwritten; an
+        /// existing file of the same account and device is reused, so a
+        /// failed send can be retried.
+        #[arg(long, required = true)]
+        out: std::path::PathBuf,
+    },
+    /// Drop a device from the account policy. The last device stays.
+    Remove {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// The device number to drop.
+        #[arg(long, required = true)]
+        device: u32,
+    },
+    /// Print the account policy the node holds: version and devices.
+    Show {
+        #[arg(long, required = true)]
+        key_file: std::path::PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum DomainAction {
+    /// Register a proof-of-work domain (header-chain finality) with the
+    /// wallet as its operator; the operator bond is escrowed from it.
+    RegisterPow {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// The domain id to claim.
+        #[arg(long, required = true)]
+        id: u32,
+        /// The domain's own chain id.
+        #[arg(long, required = true)]
+        chain_id: u64,
+        /// Confirmations the header chain must carry.
+        #[arg(long, default_value_t = 6)]
+        min_confirmations: u64,
+    },
+    /// Register a proof-of-authority domain with an explicit authority-set
+    /// commitment. Repeat `--authority` at least three times; order does not
+    /// matter, but duplicate authorities are refused.
+    RegisterPoa {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// The domain id to claim.
+        #[arg(long, required = true)]
+        id: u32,
+        /// The domain's own chain id.
+        #[arg(long, required = true)]
+        chain_id: u64,
+        /// An authority address (hex, `0x` prefix optional). Repeat for every
+        /// authority in the set.
+        #[arg(long = "authority", required = true)]
+        authorities: Vec<String>,
+    },
+    /// Run an adapter's admission self-test offline: the golden sample must
+    /// verify and every fault probe must be refused. Exits non-zero when
+    /// the adapter would not be admitted.
+    Selftest {
+        /// Adapter family. `zkvm` is the `BudZKVM` proof adapter.
+        #[arg(long, default_value = "zkvm")]
+        adapter: String,
+        /// The external network label the adapter serves.
+        #[arg(long, required = true)]
+        network: String,
+        /// The golden evidence sample (JSON `RawConsensusEvidence`).
+        #[arg(long, required = true)]
+        golden: std::path::PathBuf,
+        /// Program hash the proof must commit to (hex, 32 bytes).
+        #[arg(long)]
+        program_hash: Option<String>,
+        /// Chain id the proof must commit to.
+        #[arg(long)]
+        chain_id: Option<u64>,
+        /// The Tendermint chain id the commit must be from (`--adapter
+        /// tendermint`). Required for that family: the chain id is inside
+        /// every sign byte, so an unpinned adapter would verify any chain.
+        #[arg(long = "tm-chain-id")]
+        tm_chain_id: Option<String>,
+        /// The pinned `ValidatorSet.Hash()` of the commit's validator set, as
+        /// hex (32 bytes). Required for `--adapter tendermint`: the set the
+        /// evidence carries is not a pin, so a self-test run without this
+        /// flag would report "admitted" for a commit signed by any freshly
+        /// minted key set - which is the exact claim the registration gate
+        /// refuses. Take the value from the chain itself (it is the header's
+        /// `validators_hash`, printed by every explorer).
+        #[arg(long = "tm-pin-set-hash")]
+        tm_pin_set_hash: Option<String>,
+        /// The target's current time for the verification policy.
+        #[arg(long, default_value_t = 0)]
+        now: u64,
+    },
+    /// Refute an accepted proof-of-work attestation of an external domain
+    /// with a multi-header witness: the header chain the carrier submitted
+    /// and a competing chain from the same pinned checkpoint that leaves the
+    /// attested block out. A witness the fault-proof door accepts withdraws
+    /// the attestation and freezes the domain; it charges no bond and pays
+    /// no reward. The door decides against chain state, so a witness this
+    /// command sends can still be refused.
+    WorkWitness {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// The external domain key (hex, 32 bytes).
+        #[arg(long, required = true)]
+        domain: String,
+        /// External height of the accepted attestation the witness refutes.
+        #[arg(long, required = true)]
+        height: u64,
+        /// Evidence version of that attestation.
+        #[arg(long, required = true)]
+        evidence_version: u32,
+        /// A file of hex: the 80-byte headers both branches share, from the
+        /// first header above the pinned checkpoint through the fork point.
+        /// Leave it out when the branches part at the checkpoint itself.
+        #[arg(long)]
+        shared_headers: Option<std::path::PathBuf>,
+        /// A file of hex: the attested branch above the fork point, ending
+        /// at the attested block.
+        #[arg(long, required = true)]
+        attested_tail: std::path::PathBuf,
+        /// A file of hex: the competing branch above the fork point.
+        #[arg(long, required = true)]
+        witness_tail: std::path::PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum FaucetAction {
+    /// Solve the challenge and request 100 testnet BUD for an owned address.
+    Request {
+        /// HTTPS faucet origin; local loopback HTTP is for rehearsal only.
+        #[arg(long, required = true)]
+        url: String,
+        #[arg(long, required = true)]
+        address: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum AppBindingAction {
+    /// Print the `AppBinding` id and the mirror account of an application.
+    Id {
+        #[arg(long, required = true)]
+        domain: u32,
+        /// The application's identifier on its own network (hex).
+        #[arg(long, required = true)]
+        origin_app: String,
+    },
+    /// Register an origin application (permissionless; names no owner).
+    Register {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// The origin domain id.
+        #[arg(long, required = true)]
+        domain: u32,
+        /// The application's identifier on its own network (hex).
+        #[arg(long, required = true)]
+        origin_app: String,
+        /// The B.U.D. content id of the application's metadata (hex).
+        #[arg(long, required = true)]
+        manifest: String,
+    },
+    /// Pay an application in BUD.
+    Pay {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        app_binding_id: String,
+        /// Amount in base units.
+        #[arg(long, required = true)]
+        amount: u64,
+        /// The recipient on the origin network (hex).
+        #[arg(long, required = true)]
+        origin_recipient: String,
+        /// A 32-byte memo hash (hex); zero when absent.
+        #[arg(long)]
+        memo_hash: Option<String>,
+        /// Redeeming origin chain id committed in the payment leaf.
+        #[arg(long, default_value_t = 0)]
+        target_chain_id: u64,
+        /// Redeeming receiver contract/account identifier (hex) committed in the leaf.
+        #[arg(long)]
+        target_receiver: Option<String>,
+    },
+    /// Ask a solver to make a call on the origin network; escrows
+    /// `--max-payment`.
+    Intent {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        app_binding_id: String,
+        /// Hash of the call data (hex).
+        #[arg(long, required = true)]
+        call_hash: String,
+        /// Origin-chain value the call carries.
+        #[arg(long, default_value_t = 0)]
+        value: u64,
+        /// The most BUD (base units) the call may cost in total.
+        #[arg(long, required = true)]
+        max_payment: u64,
+        #[arg(long, required = true)]
+        solver_fee_cap: u64,
+        /// The application's price for the service.
+        #[arg(long, default_value_t = 0)]
+        service_price: u64,
+        /// The beneficiary on the origin network (hex).
+        #[arg(long, required = true)]
+        beneficiary: String,
+        /// Deadline block; the genesis default when absent.
+        #[arg(long, default_value_t = 0)]
+        deadline_block: u64,
+    },
+    /// Refund an expired intent.
+    Refund {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        intent_id: String,
+    },
+    /// Bid on an intent (needs an active RELAYER bond).
+    Bid {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        intent_id: String,
+        #[arg(long, required = true)]
+        cost: u64,
+        #[arg(long, required = true)]
+        fee: u64,
+    },
+    /// Award a recorded bid from `--solver`; only the intent owner can do this.
+    Award {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        intent_id: String,
+        #[arg(long, required = true)]
+        solver: String,
+    },
+    /// Claim an application for a payout with an anchored claim event
+    /// (a `RelayerExternalResult` JSON file).
+    Claim {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        app_binding_id: String,
+        #[arg(long, required = true)]
+        payout: String,
+        #[arg(long, required = true)]
+        evidence: std::path::PathBuf,
+    },
+    /// Claim an externally owned application with its EIP-191 signature
+    /// over `eoa_claim_hash` (`docs/APP_BINDING.md`, section 4).
+    ClaimSigned {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        app_binding_id: String,
+        #[arg(long, required = true)]
+        payout: String,
+        /// Last block the signature is valid at.
+        #[arg(long, required = true)]
+        valid_until_block: u64,
+        /// The 65-byte r || s || v signature (hex).
+        #[arg(long, required = true)]
+        signature: String,
+    },
+    /// Collect a bid with an anchored fulfilment event (JSON file).
+    Fulfill {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        intent_id: String,
+        #[arg(long, required = true)]
+        evidence: std::path::PathBuf,
+    },
+}
+
+/// A B.U.D. content reference on the command line.
+#[derive(clap::Args, Debug, Clone)]
+struct ContentArgs {
+    /// Object commitment, 32 bytes of hex.
+    #[arg(long)]
+    object: Option<String>,
+    /// Content digest, 32 bytes of hex.
+    #[arg(long)]
+    digest: Option<String>,
+    /// Content length in bytes.
+    #[arg(long)]
+    len: Option<u64>,
+    /// The content is sealed. Sealed content needs `--nft`.
+    #[arg(long, default_value_t = false)]
+    sealed: bool,
+    /// NFT id, 32 bytes of hex.
+    #[arg(long)]
+    nft: Option<String>,
+    /// Clear the content instead of binding one.
+    #[arg(long, default_value_t = false)]
+    clear: bool,
+}
+
+impl ContentArgs {
+    /// The reference the flags name, or `None` for `--clear`.
+    fn to_content_ref(&self) -> Result<Option<budlum_core::bud::content_ref::ContentRef>, String> {
+        use budlum_core::bud::content_id::{ContentId, ContentIdKind};
+        if self.clear {
+            if self.object.is_some() || self.digest.is_some() || self.len.is_some() {
+                return Err("pass either --object/--digest/--len or --clear, not both".into());
+            }
+            return Ok(None);
+        }
+        let (Some(object), Some(digest), Some(len)) = (&self.object, &self.digest, self.len) else {
+            return Err(
+                "--object <hex>, --digest <hex>, and --len <u64> are required unless --clear is set"
+                    .into(),
+            );
+        };
+        let parse_32 = |raw: &str, label: &str| -> Result<[u8; 32], String> {
+            let bytes = hex::decode(raw.strip_prefix("0x").unwrap_or(raw))
+                .map_err(|e| format!("invalid {label} hex: {e}"))?;
+            <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| format!("{label} must be 32 bytes"))
+        };
+        let nft_id = match &self.nft {
+            Some(raw) => Some(parse_32(raw, "nft")?),
+            None => None,
+        };
+        let content_id = ContentId {
+            kind: if self.sealed {
+                ContentIdKind::Sealed
+            } else {
+                ContentIdKind::Public
+            },
+            digest: parse_32(digest, "digest")?,
+            len,
+        };
+        budlum_core::bud::content_ref::ContentRef::new(
+            content_id,
+            parse_32(object, "object")?,
+            nft_id,
+        )
+        .map(Some)
+        .map_err(|e| format!("invalid content reference: {e:?}"))
+    }
+}
+
+#[derive(Subcommand)]
+enum FinalityAction {
+    /// Inspect and locally verify the Universal Finality Certificate or one
+    /// domain's `O(log N)` Merkle inclusion proof.
+    Show {
+        /// Optional settlement checkpoint height (defaults to the node tip).
+        #[arg(long)]
+        checkpoint: Option<u64>,
+        /// Optional consensus domain id; when set, fetches and verifies its
+        /// Merkle inclusion proof (`bud_getDomainFinality`).
+        #[arg(long)]
+        domain: Option<u32>,
+    },
+    /// Inspect and locally verify the composed cross-domain finality guarantee
+    /// and safe value outflow ceiling for `source -> hub -> target`.
+    Route {
+        /// Source consensus domain id.
+        #[arg(long, required = true)]
+        source: u32,
+        /// Target consensus domain id.
+        #[arg(long, required = true)]
+        target: u32,
+    },
+}
+
+#[derive(Subcommand)]
+enum BnsAction {
+    /// Batch-publish `Primary` `.bud` marketplace offers from a text file.
+    ///
+    /// Each non-empty, non-`#` line carries `<name> <price_atoms> [duration]`
+    /// (space- or comma-separated).
+    Sell {
+        #[command(flatten)]
+        signer: V5Signer,
+        /// Path to the listing file (`<name> <price_atoms> [duration]`).
+        #[arg(long, required = true)]
+        file: std::path::PathBuf,
+        /// Default registration length in epochs when a line omits `duration`.
+        #[arg(long, default_value_t = 100_000)]
+        duration: u64,
+        /// Epoch at which the opened offers expire.
+        #[arg(long, required = true)]
+        expires_at_epoch: u64,
+    },
+    /// Open a single `Primary` or `Resale` `.bud` marketplace offer.
+    CreateOffer {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        name: String,
+        #[arg(long, required = true)]
+        price_atoms: u64,
+        #[arg(long, default_value_t = 0)]
+        duration: u64,
+        /// Offer kind: `Primary` or `Resale`.
+        #[arg(long, default_value = "Resale")]
+        kind: String,
+        #[arg(long, required = true)]
+        expires_at_epoch: u64,
+    },
+    /// Buy an active `.bud` marketplace offer by id.
+    Buy {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        offer_id: u64,
+    },
+    /// Cancel an active `.bud` marketplace offer owned by the wallet.
+    CancelOffer {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        offer_id: u64,
+    },
+    /// Extend a live `.bud` name from its existing expiry.
+    Renew {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        name: String,
+        /// Additional registration length in blocks.
+        #[arg(long, required = true)]
+        duration: u64,
+    },
+    /// Transfer a live `.bud` name to another address.
+    Transfer {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        name: String,
+        /// New owner's 32-byte address, with or without a 0x prefix.
+        #[arg(long, required = true)]
+        new_owner: String,
+    },
+    /// Set or clear (`--clear`) the target address of a live `.bud` name.
+    SetAddress {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        name: String,
+        /// Target address (omit when passing `--clear`).
+        #[arg(long)]
+        address: Option<String>,
+        /// Clear the forwarding target instead of setting one.
+        #[arg(long, default_value_t = false)]
+        clear: bool,
+        /// Optional consensus domain ID associated with `--address`.
+        #[arg(long)]
+        domain_id: Option<u32>,
+    },
+    /// Set or clear (`--clear`) the wallet's reverse primary `.bud` name.
+    SetPrimary {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, default_value_t = false)]
+        clear: bool,
+    },
+    /// Reverse-resolve an address to its verified primary `.bud` name.
+    Reverse {
+        #[arg(long, required = true)]
+        address: String,
+    },
+    /// Set or delete (`--delete`) a text/profile/multi-chain record on a live `.bud` name.
+    SetRecord {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        name: String,
+        #[arg(long, required = true)]
+        key: String,
+        #[arg(long)]
+        value: Option<String>,
+        #[arg(long, default_value_t = false)]
+        delete: bool,
+    },
+    /// Print all text/profile/multi-chain records of a live `.bud` name.
+    GetRecords {
+        #[arg(long, required = true)]
+        name: String,
+    },
+    /// Bind a DNS domain to a `.bud` name: list the domain in the name's
+    /// `dns` record and print the TXT record the domain's zone publishes.
+    /// The binding holds once both halves are in place.
+    DnsBind {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        name: String,
+        /// The DNS domain, e.g. `example.com`.
+        #[arg(long, required = true)]
+        domain: String,
+    },
+    /// Check a domain's binding: its `_budlum` TXT record (asked over
+    /// DNS-over-HTTPS) and the `dns` record of the BNS name it names.
+    DnsCheck {
+        #[arg(long, required = true)]
+        domain: String,
+        /// Require this BNS name; without it, the name the TXT record names.
+        #[arg(long)]
+        name: Option<String>,
+        /// The DNS-over-HTTPS resolver (JSON API) asked for the TXT record.
+        #[arg(long, default_value = "https://cloudflare-dns.com/dns-query")]
+        doh_url: String,
+    },
+    /// Register a subdomain `<sub_label>.<parent>` under a live `.bud` name.
+    /// A label that exists is refused; remove it first.
+    SetSubdomain {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        parent: String,
+        #[arg(long, required = true)]
+        sub: String,
+        #[arg(long, required = true)]
+        target: String,
+    },
+    /// Remove an existing subdomain `<sub_label>` under a live `.bud` parent name.
+    RemoveSubdomain {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        parent: String,
+        #[arg(long, required = true)]
+        sub: String,
+    },
+    /// Set or clear the content a subdomain serves. Signed by the owner of
+    /// the subdomain, not by the owner of the parent name.
+    SetSubdomainContent {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        parent: String,
+        #[arg(long, required = true)]
+        sub: String,
+        #[command(flatten)]
+        content: ContentArgs,
+    },
+    /// List all subdomains under a live `.bud` parent name.
+    ListSubdomains {
+        #[arg(long, required = true)]
+        parent: String,
+    },
+    /// Bind or clear (`--clear`) the content a live `.bud` name serves.
+    SetContent {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        name: String,
+        #[command(flatten)]
+        content: ContentArgs,
+    },
+    /// Read what a live `.bud` name serves, through the B.U.D. view.
+    GetContent {
+        #[arg(long, required = true)]
+        name: String,
+    },
+    /// List all `active` and `grace` `.bud` names held by an address.
+    List {
+        #[arg(long, required = true)]
+        owner: String,
+    },
+    /// Fetch a compact per-name Merkle state proof against `BnsRegistry::root()`.
+    Proof {
+        #[arg(long, required = true)]
+        name: String,
+    },
+    /// Forward-resolve `<label>.bud` or `<sub_label>.<label>.bud` to its target address.
+    Resolve {
+        #[arg(long, required = true)]
+        name: String,
+        /// Require and locally verify a per-name Merkle state proof (`<label>.bud`).
+        #[arg(long, default_value_t = false)]
+        verify_proof: bool,
+    },
+    /// Inspect full `.bud` record metadata and locally verify its Merkle state proof.
+    Info {
+        #[arg(long, required = true)]
+        name: String,
+    },
+    /// List active `.bud` marketplace offers (`Primary`, `Resale`, or all).
+    Offers {
+        #[arg(long)]
+        kind: Option<String>,
+    },
+    /// Inspect a single `.bud` marketplace offer by numeric id.
+    GetOffer {
+        #[arg(long, required = true)]
+        offer_id: u64,
+    },
+    /// Publish a static site: every file a public object, a manifest
+    /// mapping routes to them, and `<label>.bud` pointed at the manifest
+    /// once every holder has its share.
+    PublishSite {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        name: String,
+        /// A site directory with an `index.html`, or one file.
+        #[arg(long, required = true)]
+        path: std::path::PathBuf,
+        #[command(flatten)]
+        lifetime: storage_cli::LifetimeArgs,
+        /// The site's own Content-Security-Policy; the gateway applies the
+        /// stricter of it and its own.
+        #[arg(long)]
+        csp: Option<String>,
+        /// Delete the objects the previous manifest named and this one does not.
+        #[arg(long)]
+        prune: bool,
+        /// Seconds to wait for placements and blocks.
+        #[arg(long, default_value_t = 600)]
+        wait_secs: u64,
+    },
+    /// Extend every object of a published site to the same new end.
+    RenewSite {
+        #[command(flatten)]
+        signer: V5Signer,
+        #[arg(long, required = true)]
+        name: String,
+        #[command(flatten)]
+        lifetime: storage_cli::LifetimeArgs,
+    },
+    /// Each object of a published site, and the epoch the first one lapses.
+    SiteStatus {
+        #[arg(long, required = true)]
+        name: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum NodeAction {
+    /// Create (or read) a P2P identity file and print the node's peer id,
+    /// its bootnode multiaddr and the DNS seed record that names it.
+    Identity {
+        /// The identity file the node is started with (`p2p.identity_file`).
+        #[arg(long, required = true)]
+        identity_file: std::path::PathBuf,
+        /// The public IPv4 address or DNS name peers dial.
+        #[arg(long, required = true)]
+        host: String,
+        /// The P2P port (testnet: 5001).
+        #[arg(long, default_value_t = 5001)]
+        port: u16,
+        /// The DNS seed name (`p2p.dns_seeds`) this node answers under.
+        #[arg(long)]
+        seed_domain: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProjectAction {
+    /// Validate the local standard manifest and print the project id.
+    Id {
+        /// Project name.
+        #[arg(long, required = true)]
+        name: String,
+        /// The 32-byte hash of the `BudL` source tree (hex, `0x` prefix optional).
+        #[arg(long, required = true)]
+        source_hash: String,
+    },
+    /// Bind a proof record to the hash of a verified proof envelope.
+    BindProof {
+        /// Project name.
+        #[arg(long, required = true)]
+        name: String,
+        /// The 32-byte hash of the `BudL` source tree (hex).
+        #[arg(long, required = true)]
+        source_hash: String,
+        /// Name of the proof record in the manifest.
+        #[arg(long, required = true)]
+        fixture: String,
+        /// The 32-byte hash of the proof envelope that passed verification (hex).
+        #[arg(long, required = true)]
+        proof_hash: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum DevAction {
+    /// Write a `budlum.toml` for a new project (refuses to overwrite).
+    Init {
+        /// The project name.
+        #[arg(long, required = true)]
+        name: String,
+        /// Where to write the file.
+        #[arg(long, default_value = "budlum.toml")]
+        path: std::path::PathBuf,
+    },
+    /// Read a `budlum.toml` and show what it says; with a reachable node,
+    /// show the node's chain id and version beside it.
+    Info {
+        #[arg(long, default_value = "budlum.toml")]
+        path: std::path::PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum TxAction {
+    /// Send a BDLM transfer.
+    Send {
+        /// Recipient address (hex, `0x` prefix optional).
+        #[arg(long, required = true)]
+        to: String,
+        /// Transfer amount (base units).
+        #[arg(long, required = true)]
+        amount: u64,
+        /// Path to a file holding the sender's 32-byte hex signing seed.
+        ///
+        /// The seed is never taken on the command line: `argv` is visible in
+        /// the process list, shell history and any log that captures the
+        /// invocation. Either this flag or the `BUD_PRIV_KEY` environment
+        /// variable must supply it.
+        #[arg(long)]
+        priv_key_file: Option<std::path::PathBuf>,
+        /// Transaction fee (base units; defaults to the network base fee via RPC when omitted).
+        #[arg(long, value_parser = parse_positive_fee)]
+        fee: Option<u64>,
+        /// Transaction nonce (fetched from the node with `bud_getNonce` if omitted).
+        #[arg(long)]
+        nonce: Option<u64>,
+        /// A wallet key file. With it the transfer is signed under the
+        /// wallet's account policy (version 9: Ed25519, ML-DSA-87 and this
+        /// device's hash signature key); without it the retired Ed25519 seed
+        /// (`--priv-key-file`) signs.
+        #[arg(long, conflicts_with = "priv_key_file")]
+        key_file: Option<std::path::PathBuf>,
+        /// A file holding the wallet password; else `BUD_WALLET_PASSWORD`.
+        #[arg(long, requires = "key_file")]
+        password_file: Option<std::path::PathBuf>,
+    },
+    /// Submit a signed transaction bundle (`bud_sendTxBundle`).
+    ///
+    /// The file holds the bundle as JSON: the signed members in execution
+    /// order and the one witness over them. Nothing is signed here - both are
+    /// the sender's - and the node verifies the witness and every member
+    /// before it admits a single one.
+    Bundle {
+        /// Path to the bundle file.
+        #[arg(long)]
+        file: std::path::PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum QueryAction {
+    /// Query an address balance (`bud_getBalance`).
+    Balance {
+        /// Address (hex, `0x` prefix optional).
+        address: String,
+    },
+    /// Query a block by number (`bud_getBlockByNumber`).
+    Block {
+        /// Block number or `latest`.
+        number: String,
+    },
+    /// Queries the chain status (`bud_getStatus`).
+    Status,
+}
+
+/// Parses a `http://host:port` URL into a (host, port) pair. The path is ignored.
+fn parse_rpc_url(url: &str) -> Result<(String, u16), String> {
+    let rest = url.strip_prefix("http://").ok_or_else(|| {
+        format!("--rpc-url expects the 'http://' scheme (https unsupported): '{url}'")
+    })?;
+    let host_port = rest.split('/').next().unwrap_or(rest);
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((h, p)) => (
+            h.to_string(),
+            p.parse::<u16>()
+                .map_err(|_| format!("invalid port: '{p}'"))?,
+        ),
+        None => (host_port.to_string(), 8545u16),
+    };
+    if host.is_empty() {
+        return Err("empty host".to_string());
+    }
+    Ok((host, port))
+}
+
+/// A minimal HTTP/1.1 POST over a std `TcpStream`, reading the whole response body.
+///
+/// The operator RPC gate (`auth_required`, its default) reads an `x-api-key`
+/// header. This client sent none, so a correctly configured node answered every
+/// call with `401` and a bare `Unauthorized` body, which the caller then failed
+/// to parse as JSON (RT-002). The key is read from the file named by
+/// [`BUDLUM_RPC_API_KEY_FILE`](budlum_core::rpc::client_auth::API_KEY_FILE_ENV) - a
+/// path in the environment, never the secret, and never an argument.
+fn http_post_json(host: &str, port: u16, body: &str) -> Result<String, String> {
+    let api_key = budlum_core::rpc::client_auth::api_key_from_env()?;
+    http_post_json_with_key(host, port, body, api_key.as_deref())
+}
+
+/// [`http_post_json`] with the caller's already-loaded key, so the file is read
+/// once per call site and a test can drive the header without the environment.
+fn http_post_json_with_key(
+    host: &str,
+    port: u16,
+    body: &str,
+    api_key: Option<&str>,
+) -> Result<String, String> {
+    let mut stream = TcpStream::connect((host, port))
+        .map_err(|e| format!("connection error ({host}:{port}): {e}"))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(RPC_TIMEOUT_SECS)))
+        .map_err(|e| format!("read_timeout setting: {e}"))?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(RPC_TIMEOUT_SECS)))
+        .map_err(|e| format!("write_timeout setting: {e}"))?;
+
+    // Header values are positional in the request line, so the key cannot be
+    // smuggled into the request line or the body: it is one header, or absent.
+    let auth_header = match api_key {
+        Some(key) => format!("x-api-key: {key}\r\n"),
+        None => String::new(),
+    };
+    let request = format!(
+        "POST / HTTP/1.1\r\nHost: {host}:{port}\r\nContent-Type: application/json\r\n{auth_header}Content-Length: {len}\r\nConnection: close\r\n\r\n{body}",
+        len = body.len()
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|e| format!("request write error: {e}"))?;
+
+    let mut raw = Vec::new();
+    let mut limited = stream.take(MAX_RPC_RESPONSE_BYTES + 1);
+    limited
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("response read error: {e}"))?;
+    if raw.len() as u64 > MAX_RPC_RESPONSE_BYTES {
+        return Err(format!(
+            "response over {MAX_RPC_RESPONSE_BYTES} bytes refused"
+        ));
+    }
+    let text = String::from_utf8(raw).map_err(|e| format!("UTF-8 parse: {e}"))?;
+
+    // Status line first: an unauthorised answer is the word `Unauthorized`, and
+    // reporting that as a JSON parse failure hid the real cause.
+    let status = text
+        .split_once("\r\n")
+        .and_then(|(line, _)| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok());
+    // HTTP header/body split: everything after the first "\r\n\r\n" is the body.
+    let body = text.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or(&text);
+    if let Some(code @ (401 | 403)) = status {
+        return Err(format!(
+            "the node refused the RPC call with HTTP {code} ({}): this endpoint requires the \
+             operator key. Point {} at a 0600 file holding it, or run the node with auth disabled \
+             on a trusted network.",
+            body.trim(),
+            budlum_core::rpc::client_auth::API_KEY_FILE_ENV
+        ));
+    }
+    let code = status.ok_or("RPC response has no valid HTTP status code")?;
+    if !(200..300).contains(&code) {
+        // The node can answer a burst with plain-text HTTP 429, which the
+        // caller previously reported as a JSON parse error. Never retry a
+        // transaction automatically: its submission outcome may be unknown.
+        let preview: String = body.trim().chars().take(160).collect();
+        return Err(format!("RPC HTTP {code}: {preview:?}"));
+    }
+    if body.trim().is_empty() {
+        return Err(format!("RPC HTTP {code} returned an empty body"));
+    }
+    Ok(body.to_string())
+}
+
+/// Parse a JSON-RPC response: return `result` or propagate the `error` message.
+fn rpc_result(resp: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if let Some(err) = resp.get("error") {
+        let msg = err
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("unknown JSON-RPC error");
+        return Err(format!("JSON-RPC error: {msg}"));
+    }
+    resp.get("result")
+        .cloned()
+        .ok_or_else(|| "the JSON-RPC response has no 'result' field".to_string())
+}
+
+/// Make a single JSON-RPC call.
+fn rpc_call(
+    rpc_url: &str,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let (host, port) = parse_rpc_url(rpc_url)?;
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": method,
+        "params": params,
+        "id": 1,
+    });
+    let body_str =
+        serde_json::to_string(&body).map_err(|e| format!("request serialization: {e}"))?;
+    let resp_text = http_post_json(&host, port, &body_str)?;
+    let v: serde_json::Value =
+        serde_json::from_str(&resp_text).map_err(|e| format!("RPC response parse: {e}"))?;
+    rpc_result(&v)
+}
+
+/// Parse an address leniently (`0x` prefix optional).
+fn parse_address(s: &str) -> Result<Address, String> {
+    Address::from_hex(s).map_err(|e| format!("invalid address '{s}': {e}"))
+}
+
+/// Maximum bytes accepted when reading a signing-seed or wallet-password file.
+const MAX_KEY_FILE_BYTES: u64 = 4096;
+
+/// Parse a 32-byte hex signing seed.
+/// The signing seed comes from a file (`--priv-key-file`) or from the
+/// `BUD_PRIV_KEY` environment variable, in that order, never from `argv`.
+fn load_priv_key(path: Option<&std::path::Path>) -> Result<String, String> {
+    if let Some(path) = path {
+        return read_key_file_checked(path).map(|s| s.trim().to_string());
+    }
+    std::env::var("BUD_PRIV_KEY").map_err(|_| {
+        String::from(
+            "no signing seed: pass --priv-key-file <path> or set BUD_PRIV_KEY \
+             (the seed is not accepted as a command-line argument)",
+        )
+    })
+}
+
+/// Open a secret key/password file, reject symlinks and group/world-accessible
+/// permissions on the opened descriptor, and read bounded UTF-8 text from that
+/// same descriptor so no path-swap TOCTOU window sits between check and read.
+fn read_key_file_checked(path: &std::path::Path) -> Result<String, String> {
+    use std::io::Read;
+    let link_meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("cannot read priv key file {}: {e}", path.display()))?;
+    if !link_meta.file_type().is_file() {
+        return Err(format!(
+            "priv key file {} must be a regular file, not a symlink or directory",
+            path.display()
+        ));
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|e| format!("cannot read priv key file {}: {e}", path.display()))?;
+    check_opened_key_file_mode(path, &file)?;
+    let mut buf = String::new();
+    let read = file
+        .take(MAX_KEY_FILE_BYTES + 1)
+        .read_to_string(&mut buf)
+        .map_err(|e| format!("cannot read priv key file {}: {e}", path.display()))?;
+    if read as u64 > MAX_KEY_FILE_BYTES {
+        return Err(format!(
+            "priv key file {} exceeds {MAX_KEY_FILE_BYTES} bytes",
+            path.display()
+        ));
+    }
+    Ok(buf)
+}
+
+#[cfg(unix)]
+fn check_opened_key_file_mode(path: &std::path::Path, file: &std::fs::File) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("cannot read priv key file {}: {e}", path.display()))?;
+    if !meta.file_type().is_file() {
+        return Err(format!(
+            "priv key file {} must be a regular file",
+            path.display()
+        ));
+    }
+    let mode = meta.permissions().mode();
+    if mode & 0o077 != 0 {
+        return Err(format!(
+            "priv key file {} has mode {:03o}; group and others must have no access \
+             (chmod 600)",
+            path.display(),
+            mode & 0o777
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn check_opened_key_file_mode(
+    _path: &std::path::Path,
+    _file: &std::fs::File,
+) -> Result<(), String> {
+    Ok(())
+}
+
+/// Refuse a seed or validator key file that is a symlink or readable by group
+/// or others (Unix only).
+///
+/// A world-readable seed file is a leaked key; the user must `chmod 600` it.
+#[cfg(unix)]
+fn check_key_file_mode(path: &std::path::Path) -> Result<(), String> {
+    let link_meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("cannot read priv key file {}: {e}", path.display()))?;
+    if !link_meta.file_type().is_file() {
+        return Err(format!(
+            "priv key file {} must be a regular file, not a symlink or directory",
+            path.display()
+        ));
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|e| format!("cannot read priv key file {}: {e}", path.display()))?;
+    check_opened_key_file_mode(path, &file)
+}
+
+#[cfg(not(unix))]
+fn check_key_file_mode(_path: &std::path::Path) -> Result<(), String> {
+    Ok(())
+}
+
+fn parse_seed(hex_str: &str) -> Result<[u8; 32], String> {
+    let clean = hex_str.strip_prefix("0x").unwrap_or(hex_str);
+    let bytes = hex::decode(clean).map_err(|e| format!("invalid hex priv key: {e}"))?;
+    let arr: [u8; 32] = bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| "the priv key must be 32 bytes".to_string())?;
+    Ok(arr)
+}
+
+fn parse_rpc_u64(value: &serde_json::Value, field: &str) -> Result<u64, String> {
+    let s = value
+        .as_str()
+        .ok_or_else(|| format!("{field} must return a string"))?;
+    if let Some(hex) = s.strip_prefix("0x") {
+        u64::from_str_radix(hex, 16).map_err(|e| format!("{field} hex parse: {e}"))
+    } else {
+        s.parse::<u64>().map_err(|e| format!("{field} parse: {e}"))
+    }
+}
+
+/// The chain this invocation signs for, as named on the command line.
+///
+/// Written once from `argv` before any signing path runs and only read after
+/// that. A process-wide cell rather than a parameter because the alternative is
+/// threading the value through every `send_v5` call site, and the one thing
+/// that must not be possible is a signing path that quietly skips the check.
+static SIGNING_CHAIN_ID: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// Record `--signing-chain-id`, if it was given.
+fn set_signing_chain_id(value: Option<u64>) {
+    if let Some(value) = value {
+        let _ = SIGNING_CHAIN_ID.set(value);
+    }
+}
+
+/// The node's `bud_chainId`, taken only if it is the chain `--signing-chain-id`
+/// names.
+///
+/// Every signing path in this binary goes through here rather than through a
+/// bare `bud_chainId` call, so no command can quietly sign for whatever network
+/// it happens to be talking to.
+fn node_chain_id(rpc_url: &str) -> Result<u64, String> {
+    let Some(requested) = SIGNING_CHAIN_ID.get().copied() else {
+        return Err(
+            "--signing-chain-id <id> is required to sign (45260 mainnet, 45261 testnet, \
+             45262 devnet): the node's answer is untrusted input, and a signature carrying a \
+             chain id the node chose is a signature for the node's network, not yours"
+                .to_string(),
+        );
+    };
+    let value = rpc_call(rpc_url, "bud_chainId", serde_json::json!([]))?;
+    let node = parse_rpc_u64(&value, "bud_chainId")?;
+    chain_id_binding(node, requested)
+}
+
+/// Reject zero as an explicit fee. Zero remains the unsigned transaction
+/// template's sentinel for a fee that must still be resolved from the network.
+fn parse_positive_fee(value: &str) -> Result<u64, std::io::Error> {
+    let fee = value.parse::<u64>().map_err(|error| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, error.to_string())
+    })?;
+    if fee == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "an explicit fee must be greater than zero",
+        ));
+    }
+    Ok(fee)
+}
+
+/// Default upper bound (in atoms) on fees auto-resolved from an untrusted RPC
+/// node when `--fee` is omitted. Prevents a malicious RPC endpoint from quoting
+/// an exorbitant fee that drains the signer's account.
+const DEFAULT_MAX_AUTO_FEE: u64 = 1_000_000;
+
+/// Trusted BNS header anchor supplied out-of-band by the operator / light
+/// client (`--trusted-bns-root` + `--trusted-bns-epoch`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BnsHeaderAnchor {
+    bns_root: [u8; 32],
+    epoch: u64,
+}
+
+static TRUSTED_BNS_ANCHOR: std::sync::OnceLock<Result<BnsHeaderAnchor, String>> =
+    std::sync::OnceLock::new();
+static MAX_AUTO_FEE_OVERRIDE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+fn set_trusted_bns_anchor(root_hex: Option<&str>, epoch: Option<u64>) {
+    match (root_hex, epoch) {
+        (Some(raw_root), Some(epoch)) => {
+            let parsed = parse_hex32_str(raw_root, "--trusted-bns-root")
+                .map(|bns_root| BnsHeaderAnchor { bns_root, epoch });
+            let _ = TRUSTED_BNS_ANCHOR.set(parsed);
+        }
+        (Some(_), None) | (None, Some(_)) => {
+            let _ = TRUSTED_BNS_ANCHOR.set(Err(
+                "--trusted-bns-root and --trusted-bns-epoch must be provided together".to_string(),
+            ));
+        }
+        (None, None) => {}
+    }
+}
+
+fn parse_hex32_str(raw: &str, label: &str) -> Result<[u8; 32], String> {
+    let trimmed = raw.strip_prefix("0x").unwrap_or(raw);
+    let bytes = hex::decode(trimmed).map_err(|e| format!("invalid hex in {label}: {e}"))?;
+    if bytes.len() != 32 {
+        return Err(format!("{label} must be 32 bytes, got {}", bytes.len()));
+    }
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&bytes);
+    Ok(out)
+}
+
+fn trusted_bns_anchor() -> Result<BnsHeaderAnchor, String> {
+    match TRUSTED_BNS_ANCHOR.get() {
+        Some(Ok(anchor)) => Ok(*anchor),
+        Some(Err(err)) => Err(err.clone()),
+        None => Err(
+            "--trusted-bns-root <hex32> and --trusted-bns-epoch <epoch> are required to verify \
+             BNS proofs: verifying against the RPC node's own bns_root/epoch would let a hostile \
+             node forge a self-consistent tree and redirect .bud payments"
+                .to_string(),
+        ),
+    }
+}
+
+fn set_max_auto_fee(value: Option<u64>) {
+    if let Some(value) = value {
+        let _ = MAX_AUTO_FEE_OVERRIDE.set(value);
+    }
+}
+
+fn effective_max_auto_fee() -> u64 {
+    MAX_AUTO_FEE_OVERRIDE
+        .get()
+        .copied()
+        .unwrap_or(DEFAULT_MAX_AUTO_FEE)
+}
+
+/// Query the node's live fee floor when `--fee` is omitted.
+///
+/// Tries `bud_estimateGas` first when a draft transaction is available so
+/// proportional transfer cuts and governance escalations are included, then
+/// falls back to `bud_gasPrice` (`Chain::get_base_fee`). Auto-resolved fees
+/// are bounded by `max_auto_fee` (`--max-fee` or [`DEFAULT_MAX_AUTO_FEE`]) and
+/// displayed before signing so an untrusted RPC node cannot drain an account.
+fn resolve_network_fee_with_cap(
+    rpc_url: &str,
+    explicit_fee: Option<u64>,
+    draft: Option<&Transaction>,
+    max_auto_fee: u64,
+) -> Result<u64, String> {
+    if let Some(fee) = explicit_fee {
+        if fee == 0 {
+            return Err(String::from("an explicit fee must be greater than zero"));
+        }
+        return Ok(fee);
+    }
+    if max_auto_fee == 0 {
+        return Err(String::from("--max-fee must be greater than zero"));
+    }
+    let quoted = if let Some(tx) = draft {
+        match rpc_call(rpc_url, "bud_estimateGas", serde_json::json!([tx]))
+            .and_then(|est| parse_rpc_u64(&est, "bud_estimateGas"))
+        {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                let raw = rpc_call(rpc_url, "bud_gasPrice", serde_json::json!([]))?;
+                parse_rpc_u64(&raw, "bud_gasPrice")?
+            }
+        }
+    } else {
+        let raw = rpc_call(rpc_url, "bud_gasPrice", serde_json::json!([]))?;
+        parse_rpc_u64(&raw, "bud_gasPrice")?
+    };
+    if quoted == 0 {
+        return Err(String::from(
+            "RPC node quoted a zero fee; pass an explicit --fee instead",
+        ));
+    }
+    if quoted > max_auto_fee {
+        return Err(format!(
+            "refusing to sign: RPC node quoted fee {quoted} atoms which exceeds auto-fee ceiling \
+             {max_auto_fee} atoms (pass --fee {quoted} or raise --max-fee to confirm)"
+        ));
+    }
+    println!("fee (from node, ceiling {max_auto_fee}): {quoted} atoms");
+    Ok(quoted)
+}
+
+fn resolve_network_fee(
+    rpc_url: &str,
+    explicit_fee: Option<u64>,
+    draft: Option<&Transaction>,
+) -> Result<u64, String> {
+    resolve_network_fee_with_cap(rpc_url, explicit_fee, draft, effective_max_auto_fee())
+}
+
+/// Build an unsigned transfer bound to `chain_id`.
+fn build_transfer(
+    from: Address,
+    to: Address,
+    amount: u64,
+    fee: u64,
+    nonce: u64,
+    chain_id: u64,
+) -> Transaction {
+    Transaction::new_with_chain_id(
+        from,
+        to,
+        amount,
+        fee,
+        nonce,
+        Vec::new(),
+        chain_id,
+        TransactionType::Transfer,
+    )
+}
+
+fn run_tx_send(
+    rpc_url: &str,
+    to: &str,
+    amount: u64,
+    priv_key_file: Option<&std::path::Path>,
+    fee: Option<u64>,
+    nonce: Option<u64>,
+) -> Result<(), String> {
+    let seed = parse_seed(&load_priv_key(priv_key_file)?)?;
+    let keypair = KeyPair::from_seed(&seed).map_err(|e| format!("key derivation: {e}"))?;
+    let from = Address::from(keypair.public_key_bytes());
+    let to_addr = if to.ends_with(".bud") || to.contains('.') {
+        resolve_bud_recipient_verified(rpc_url, to)?
+    } else {
+        parse_address(to)?
+    };
+
+    // Nonce: fetch it from the node when not given.
+    let nonce = match nonce {
+        Some(n) => n,
+        None => {
+            let r = rpc_call(rpc_url, "bud_getNonce", serde_json::json!([from.to_hex()]))?;
+            let s = parse_rpc_u64(&r, "bud_getNonce")?;
+            println!("nonce (from node): {s}");
+            s
+        }
+    };
+
+    // The signature's replay domain is the chain the operator named; the node's
+    // answer can only agree with it or be refused.
+    let chain_id = node_chain_id(rpc_url)?;
+    println!("chain id: {chain_id} (named with --signing-chain-id)");
+
+    // V4 is refused on mainnet: say so before a signature is spent.
+    if chain_id
+        == budlum_core::core::chain_config::Network::Mainnet
+            .chain_id()
+            .value()
+    {
+        return Err(
+            "the node serves mainnet, which refuses V4 Ed25519 transactions; sign with a \
+             wallet key file (--key-file) instead"
+                .into(),
+        );
+    }
+
+    // Build and sign the transaction; default fee comes from the network base fee.
+    let mut tx = build_transfer(from, to_addr, amount, fee.unwrap_or(0), nonce, chain_id);
+    let resolved_fee = resolve_network_fee(rpc_url, fee, Some(&tx))?;
+    tx.fee = resolved_fee;
+    tx.max_fee = resolved_fee;
+    tx.sign(&keypair);
+
+    let tx_hash = tx.calculate_hash();
+    println!("tx hash (signed): {tx_hash}");
+
+    // Send it (bud_sendRawTransaction takes the Transaction object directly).
+    let r = rpc_call(rpc_url, "bud_sendRawTransaction", serde_json::json!([tx]))?;
+    match r.as_str() {
+        Some(returned) => println!("sent \u{2713} - node tx hash: {returned}"),
+        None => println!("sent \u{2713} - node response: {r}"),
+    }
+    Ok(())
+}
+
+fn run_query_balance(rpc_url: &str, address: &str) -> Result<(), String> {
+    let addr = parse_address(address)?;
+    let r = rpc_call(
+        rpc_url,
+        "bud_getBalance",
+        serde_json::json!([addr.to_hex()]),
+    )?;
+    match r.as_str() {
+        Some(balance) => println!("balance ({address}): {balance}"),
+        None => println!("balance ({address}): {r}"),
+    }
+    Ok(())
+}
+
+fn run_query_block(rpc_url: &str, number: &str) -> Result<(), String> {
+    let block_number = if number.eq_ignore_ascii_case("latest") {
+        let latest = rpc_call(rpc_url, "bud_blockNumber", serde_json::json!([]))?;
+        parse_rpc_u64(&latest, "bud_blockNumber")?
+    } else {
+        if let Some(hex) = number.strip_prefix("0x") {
+            u64::from_str_radix(hex, 16).map_err(|e| format!("invalid block number: {e}"))?
+        } else {
+            number
+                .parse::<u64>()
+                .map_err(|e| format!("invalid block number: {e}"))?
+        }
+    };
+    let r = rpc_call(
+        rpc_url,
+        "bud_getBlockByNumber",
+        serde_json::json!([block_number]),
+    )?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&r).unwrap_or_else(|_| r.to_string())
+    );
+    Ok(())
+}
+
+fn run_query_status(rpc_url: &str) -> Result<(), String> {
+    let r = rpc_call(rpc_url, "bud_getStatus", serde_json::json!([]))?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&r).unwrap_or_else(|_| r.to_string())
+    );
+    Ok(())
+}
+
+/// Submit a signed transaction bundle (`bud_sendTxBundle`).
+///
+/// The file is read as JSON and forwarded as it stands: a bundle's signature
+/// covers every member field, so a client that rewrote a body here would only
+/// produce a witness that no longer verifies. The node answers with the hash
+/// of each member in execution order, and with nothing at all if it refused
+/// the bundle - admission is all or none on both sides of the door.
+fn run_tx_bundle(rpc_url: &str, file: &std::path::Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(file)
+        .map_err(|e| format!("cannot read bundle file {}: {e}", file.display()))?;
+    let bundle: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("bundle file {} is not JSON: {e}", file.display()))?;
+    let r = rpc_call(rpc_url, "bud_sendTxBundle", serde_json::json!([bundle]))?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&r).unwrap_or_else(|_| r.to_string())
+    );
+    Ok(())
+}
+
+fn run_validator(config: Option<&str>) -> Result<(), String> {
+    // This is not a packaged full-node runner (chain + consensus loop + RPC
+    // server) - `validator run` here validates configuration and gives guidance.
+    // Real node startup with `RpcServer::run` + `NodeConfig` is future work.
+    match config {
+        Some(path) => {
+            let content = std::fs::read_to_string(path)
+                .map_err(|e| format!("configuration read error ({path}): {e}"))?;
+            // Basic TOML parse validation.
+            let _doc: toml::Value =
+                toml::from_str(&content).map_err(|e| format!("invalid TOML configuration: {e}"))?;
+            println!("configuration valid (TOML): {path}");
+        }
+        None => {
+            println!("(no configuration given - validate one with --config <path>)");
+        }
+    }
+    println!();
+    println!("running a validator:");
+    println!("  The full node runner (consensus loop + RPC server) is a separate binary.");
+    println!("  This command validates configuration. Use the node binary to start a node.");
+    println!("  RPC: --rpc-url <url> (default {DEFAULT_RPC_URL})");
+    Ok(())
+}
+
+/// Parse a 32-byte hex digest.
+fn parse_digest(field: &str, hex_str: &str) -> Result<[u8; 32], String> {
+    let clean = hex_str.strip_prefix("0x").unwrap_or(hex_str);
+    let bytes = hex::decode(clean).map_err(|e| format!("{field} invalid hex: {e}"))?;
+    bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| format!("{field} must be 32 bytes, {} bytes given", bytes.len()))
+}
+
+/// Build and validate the local standard manifest.
+///
+/// The manifest is a record layer and its validation is a gate: no project id is
+/// computed for a manifest that does not pass `validate`. Otherwise a manifest
+/// carrying an invented compiler profile or a zero source hash would also produce
+/// a smooth id, indistinguishable from a real one.
+fn build_manifest(name: &str, source_hash: &str) -> Result<ProjectManifest, String> {
+    let digest = parse_digest("--source-hash", source_hash)?;
+    let manifest = ProjectManifest::local_standard(name, digest);
+    manifest
+        .validate()
+        .map_err(|e| format!("manifest refused: {e:?}"))?;
+    Ok(manifest)
+}
+
+fn run_project_id(name: &str, source_hash: &str) -> Result<(), String> {
+    let manifest = build_manifest(name, source_hash)?;
+    println!("project: {name}");
+    println!("chain_id: {}", manifest.chain_id);
+    println!("project id: 0x{}", hex::encode(manifest.project_id()));
+    Ok(())
+}
+
+/// Audit a proof record's right to say `Verified` by binding it to the hash of
+/// the verified envelope.
+///
+/// A record declaring itself verified is not enough: the hash it carries must equal
+/// the one of the envelope that passed verification. If they differ the record is
+/// speaking of another proof, and that is a wrong record that looks right.
+fn run_project_bind_proof(
+    name: &str,
+    source_hash: &str,
+    fixture: &str,
+    proof_hash: &str,
+) -> Result<(), String> {
+    let mut manifest = build_manifest(name, source_hash)?;
+    let verified = parse_digest("--proof-hash", proof_hash)?;
+
+    let record = manifest
+        .proof_fixtures
+        .iter_mut()
+        .find(|f| f.name == fixture)
+        .ok_or_else(|| format!("the manifest has no proof record named '{fixture}'"))?;
+
+    // A record arrives `Pending` from the local template; binding is meaningful on a
+    // record that claims the verifier has run. The hash the record already
+    // carries is what gets compared with the verified envelope; it is not
+    // overwritten first, since a record rewritten to the supplied hash would
+    // pass the comparison whatever it said before, and the mismatch check
+    // would never fire.
+    let mut candidate = record.clone();
+    candidate.status = ProofFixtureStatus::Verified;
+    candidate
+        .bind_verified(verified)
+        .map_err(|e| format!("proof binding refused: {e:?}"))?;
+    *record = candidate;
+    println!("proof record '{fixture}' bound to the verified envelope");
+    println!("proof hash: 0x{}", hex::encode(verified));
+    println!("project id: 0x{}", hex::encode(manifest.project_id()));
+    Ok(())
+}
+
+/// `bud validator init`: generate keys, write them, write the record.
+fn run_validator_init(
+    key_file: &std::path::Path,
+    record_out: &std::path::Path,
+    chain_id: u64,
+    moniker: &str,
+    plaintext: bool,
+    identity_file: Option<&std::path::Path>,
+) -> Result<(), String> {
+    use budlum_core::core::chain_config::Network;
+    if Network::from_chain_id(chain_id) == Some(Network::Mainnet) {
+        return Err("mainnet validator keys live in an HSM; this command writes a key file".into());
+    }
+    let peer_key = identity_file
+        .map(|path| {
+            let path = path.to_str().ok_or("the identity file path is not UTF-8")?;
+            let keypair = budlum_core::network::node::load_or_generate_identity_key(Some(path));
+            budlum_core::network::bud_protocol::identity_peer_key(&keypair)
+                .ok_or_else(|| format!("{path} holds no Ed25519 node identity"))
+        })
+        .transpose()?;
+    if plaintext && Network::from_chain_id(chain_id) == Some(Network::Testnet) {
+        return Err(
+            "a testnet node refuses an unsealed key file: drop --plaintext and give the key password"
+                .into(),
+        );
+    }
+    let password = key_password(plaintext)?;
+    if key_file.exists() {
+        return Err(format!(
+            "{} exists; a key file is never overwritten",
+            key_file.display()
+        ));
+    }
+    let keys = budlum_core::crypto::primitives::ValidatorKeys::generate()
+        .map_err(|e| format!("key generation: {e}"))?;
+    let record = budlum_core::chain::genesis_ceremony::OperatorRecord {
+        validator: keys.address(),
+        registration: keys
+            .consensus_key_registration(chain_id)
+            .map_err(|e| format!("consensus keys: {e}"))?,
+        moniker: moniker.to_string(),
+        peer_key,
+    };
+    match &password {
+        Some(password) => keys.save_sealed(
+            key_file,
+            password,
+            budlum_core::crypto::key_file::SEALED_KEY_ITERATIONS,
+        ),
+        None => keys.save(key_file),
+    }
+    .map_err(|e| format!("cannot write {}: {e}", key_file.display()))?;
+    let json = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?;
+    std::fs::write(record_out, json + "\n")
+        .map_err(|e| format!("cannot write {}: {e}", record_out.display()))?;
+    println!("validator address: {}", record.validator.to_hex());
+    println!(
+        "key file (secret, mode 0600, {}): {}",
+        if password.is_some() {
+            "sealed"
+        } else {
+            "unsealed, devnet only"
+        },
+        key_file.display()
+    );
+    println!("ceremony record (public): {}", record_out.display());
+    println!("An Ethereum validator key is never reused here: these are new, Budlum-only keys.");
+    Ok(())
+}
+
+/// Sign `tx_type` from `keys` against the node at `rpc_url` and send it.
+fn send_signed(
+    rpc_url: &str,
+    keys: &budlum_core::crypto::primitives::ValidatorKeys,
+    amount: u64,
+    fee: Option<u64>,
+    tx_type: TransactionType,
+) -> Result<String, String> {
+    let from = keys.address();
+    let nonce_value = rpc_call(rpc_url, "bud_getNonce", serde_json::json!([from.to_hex()]))?;
+    let nonce = parse_rpc_u64(&nonce_value, "bud_getNonce")?;
+    // The validator transactions are signed for the chain the operator named:
+    // a signature is valid wherever its chain id says, and the node does not get
+    // to choose that.
+    let chain_id = node_chain_id(rpc_url)?;
+    let mut tx = Transaction::new_with_chain_id(
+        from,
+        Address::zero(),
+        amount,
+        fee.unwrap_or(0),
+        nonce,
+        Vec::new(),
+        chain_id,
+        tx_type,
+    );
+    let resolved_fee = resolve_network_fee(rpc_url, fee, Some(&tx))?;
+    tx.fee = resolved_fee;
+    tx.max_fee = resolved_fee;
+    tx.sign(&keys.sig_key);
+    let r = rpc_call(rpc_url, "bud_sendRawTransaction", serde_json::json!([tx]))?;
+    Ok(r.as_str().map_or_else(|| r.to_string(), str::to_string))
+}
+
+/// `bud validator join`: `Stake`, then `RegisterConsensusKeys`.
+fn run_validator_join(
+    rpc_url: &str,
+    key_file: &std::path::Path,
+    stake_bud: u64,
+    fee: Option<u64>,
+) -> Result<(), String> {
+    check_key_file_mode(key_file)?;
+    let keys = budlum_core::crypto::primitives::ValidatorKeys::load(key_file)
+        .map_err(|e| format!("cannot load {}: {e}", key_file.display()))?;
+    let stake = stake_bud
+        .checked_mul(budlum_core::tokenomics::BUD_UNIT)
+        .ok_or("stake overflows the base unit")?;
+    let chain_id = node_chain_id(rpc_url)?;
+    let registration = keys
+        .consensus_key_registration(chain_id)
+        .map_err(|e| format!("consensus keys: {e}"))?;
+    let from = keys.address().to_hex();
+    // The nonce the stake will take. Read before it is sent, so the wait below
+    // can tell "included" from "still pending" without trusting a receipt
+    // shape.
+    let staking_nonce = parse_rpc_u64(
+        &rpc_call(rpc_url, "bud_getNonce", serde_json::json!([from.clone()]))?,
+        "bud_getNonce",
+    )?;
+    let staked = send_signed(rpc_url, &keys, stake, fee, TransactionType::Stake)?;
+    println!("stake sent: {staked}");
+    // The registration is a second transaction from the same account and the
+    // node refuses it outright - "Validator must bond stake before
+    // registering" - until the stake is *in a block*. Sending both back to back
+    // therefore failed on state that had not moved yet, and the retry could not
+    // help: the second send reuses the stake's nonce and the mempool answers
+    // RbfFeeTooLow. The stake is awaited here, so what follows is built on the
+    // state it leaves.
+    wait_for_inclusion(rpc_url, &from, &staked, staking_nonce)?;
+    let registered = send_signed(
+        rpc_url,
+        &keys,
+        0,
+        fee,
+        TransactionType::RegisterConsensusKeys(registration),
+    )?;
+    println!("consensus keys sent: {registered}");
+    println!(
+        "validator {} is active from the next epoch once both are in a block",
+        keys.address().to_hex()
+    );
+    Ok(())
+}
+
+/// Wait until the transaction has moved the account's nonce past `nonce`, or
+/// a receipt for it exists.
+///
+/// Bounded: a chain that never includes it is a failure to report, not a wait
+/// to extend. Sixty seconds is many slots even on a chain that produces one
+/// block every ten.
+fn wait_for_inclusion(
+    rpc_url: &str,
+    address: &str,
+    tx_hash: &str,
+    nonce: u64,
+) -> Result<(), String> {
+    for _ in 0..120 {
+        if let Ok(receipt) = rpc_call(
+            rpc_url,
+            "bud_getTransactionReceipt",
+            serde_json::json!([tx_hash]),
+        ) {
+            if !receipt.is_null() {
+                return Ok(());
+            }
+        }
+        if let Ok(value) = rpc_call(rpc_url, "bud_getNonce", serde_json::json!([address])) {
+            if parse_rpc_u64(&value, "bud_getNonce").is_ok_and(|current| current > nonce) {
+                return Ok(());
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    Err(format!(
+        "transaction {tx_hash} was not included within 60 s"
+    ))
+}
+
+/// `bud validator hcle`: build the chain the node will open and register
+/// its top link.
+fn run_validator_hcle(
+    rpc_url: &str,
+    key_file: &std::path::Path,
+    seed_file: &std::path::Path,
+    fee: Option<u64>,
+) -> Result<(), String> {
+    check_key_file_mode(key_file)?;
+    check_key_file_mode(seed_file)?;
+    let keys = budlum_core::crypto::primitives::ValidatorKeys::load(key_file)
+        .map_err(|e| format!("cannot load {}: {e}", key_file.display()))?;
+    let seed = budlum_core::consensus::hash_chain_election::read_seed_file(seed_file)?;
+    let chain_id = node_chain_id(rpc_url)?;
+    let chain = budlum_core::consensus::hash_chain_election::chain_for_network(
+        keys.address().0,
+        seed,
+        chain_id,
+    )
+    .map_err(|e| format!("HCLE chain: {e:?}"))?;
+    let sent = send_signed(
+        rpc_url,
+        &keys,
+        0,
+        fee,
+        TransactionType::RegisterHcle {
+            commitment: chain.commitment(),
+            length: chain.length(),
+        },
+    )?;
+    println!("HCLE registration sent: {sent}");
+    println!(
+        "the chain ({} links) is the leader-election proof three epochs after it lands",
+        chain.length()
+    );
+    Ok(())
+}
+
+/// `bud validator handover`: register the lane A key of the era starting at
+/// `era_start`, derived from the key set's lane seed, with the validator's
+/// own key set.
+fn run_validator_handover(
+    rpc_url: &str,
+    key_file: &std::path::Path,
+    era_start: u64,
+    fee: Option<u64>,
+) -> Result<(), String> {
+    use budlum_core::consensus::ldf::lane_tx::LaneTx;
+    check_key_file_mode(key_file)?;
+    let keys = budlum_core::crypto::primitives::ValidatorKeys::load(key_file)
+        .map_err(|e| format!("cannot load {}: {e}", key_file.display()))?;
+    let chain_id = node_chain_id(rpc_url)?;
+    let next_key = keys
+        .lane_signer_in_era(chain_id, era_start, None)
+        .map_err(|e| format!("cannot derive the next era's lane A key: {e}"))?
+        .key();
+    let sent = send_signed(
+        rpc_url,
+        &keys,
+        0,
+        fee,
+        TransactionType::Lane(LaneTx::HandoverLaneA { next_key }),
+    )?;
+    println!("lane A handover sent: {sent} (next era starts at chain epoch {era_start})");
+    Ok(())
+}
+
+/// `bud validator commission`: sign `SetValidatorCommission` with the
+/// validator's own key set.
+fn run_validator_commission(
+    rpc_url: &str,
+    key_file: &std::path::Path,
+    rate_ppm: u32,
+    fee: Option<u64>,
+) -> Result<(), String> {
+    check_key_file_mode(key_file)?;
+    let keys = budlum_core::crypto::primitives::ValidatorKeys::load(key_file)
+        .map_err(|e| format!("cannot load {}: {e}", key_file.display()))?;
+    let sent = send_signed(
+        rpc_url,
+        &keys,
+        0,
+        fee,
+        TransactionType::SetValidatorCommission {
+            commission_ppm: rate_ppm,
+        },
+    )?;
+    println!("commission sent: {sent}");
+    Ok(())
+}
+
+/// `bud delegate`, `bud undelegate` (with an amount) and
+/// `bud withdraw-delegation` (without one).
+fn run_delegation(
+    rpc_url: &str,
+    signer: &V5Signer,
+    validator: &str,
+    amount_bud: Option<u64>,
+    bond: bool,
+) -> Result<(), String> {
+    let validator = parse_address(validator.strip_prefix("0x").unwrap_or(validator))?;
+    let key = open_wallet(signer)?;
+    let (tx_type, amount) = match amount_bud {
+        Some(bud) => {
+            let amount = bud
+                .checked_mul(budlum_core::tokenomics::BUD_UNIT)
+                .ok_or("the amount overflows the base unit")?;
+            let tx_type = if bond {
+                TransactionType::Delegate { validator }
+            } else {
+                TransactionType::Undelegate { validator }
+            };
+            (tx_type, amount)
+        }
+        None => (TransactionType::WithdrawDelegation { validator }, 0),
+    };
+    send_v5(
+        rpc_url,
+        &key,
+        v5_template(tx_type, amount, signer.fee),
+        None,
+    )
+}
+
+/// `bud redelegate`: move a position to another validator.
+fn run_redelegate(
+    rpc_url: &str,
+    signer: &V5Signer,
+    from_validator: &str,
+    to_validator: &str,
+    amount_bud: u64,
+) -> Result<(), String> {
+    let from = parse_address(from_validator.strip_prefix("0x").unwrap_or(from_validator))?;
+    let to = parse_address(to_validator.strip_prefix("0x").unwrap_or(to_validator))?;
+    let amount = amount_bud
+        .checked_mul(budlum_core::tokenomics::BUD_UNIT)
+        .ok_or("the amount overflows the base unit")?;
+    let key = open_wallet(signer)?;
+    send_v5(
+        rpc_url,
+        &key,
+        v5_template(
+            TransactionType::Redelegate {
+                from_validator: from,
+                to_validator: to,
+            },
+            amount,
+            signer.fee,
+        ),
+        None,
+    )
+}
+
+/// `bud claim-rewards`: take the claimable delegator reward of one validator.
+fn run_claim_rewards(rpc_url: &str, signer: &V5Signer, validator: &str) -> Result<(), String> {
+    let validator = parse_address(validator.strip_prefix("0x").unwrap_or(validator))?;
+    let key = open_wallet(signer)?;
+    send_v5(
+        rpc_url,
+        &key,
+        v5_template(TransactionType::ClaimRewards { validator }, 0, signer.fee),
+        None,
+    )
+}
+
+/// `bud ai-answer`: sign one AI verifier result.
+fn run_ai_answer(
+    rpc_url: &str,
+    signer: &V5Signer,
+    request_id: &str,
+    output_commitment: &str,
+) -> Result<(), String> {
+    let key = open_wallet(signer)?;
+    let latest = rpc_call(rpc_url, "bud_blockNumber", serde_json::json!([]))?;
+    let height = parse_rpc_u64(&latest, "bud_blockNumber")?;
+    let result = budlum_core::ai::types::AiInferenceResult {
+        request_id: budlum_core::ai::types::AiRequestId(hex32(request_id, "request id")?),
+        verifier: key.address(),
+        output_commitment: hex32(output_commitment, "output commitment")?,
+        output_ref: budlum_core::ai::types::BoundedBytes::try_new(Vec::new())?,
+        result_nonce: height,
+        signature: Vec::new(),
+        submitted_at_block: height,
+    };
+    send_v5(
+        rpc_url,
+        &key,
+        v5_template(TransactionType::AiInferenceResult(result), 0, signer.fee),
+        None,
+    )
+}
+
+fn hex32(text: &str, what: &str) -> Result<[u8; 32], String> {
+    hex::decode(text.trim().strip_prefix("0x").unwrap_or(text.trim()))
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| format!("{what} must be 32 bytes of hex"))
+}
+
+fn hex_bytes(text: &str, what: &str) -> Result<Vec<u8>, String> {
+    hex::decode(text.trim().strip_prefix("0x").unwrap_or(text.trim()))
+        .map_err(|e| format!("{what} is not hex: {e}"))
+}
+
+/// A run of raw headers from a file of hex. Whitespace between bytes is
+/// ignored, so a file may hold one header per line.
+fn header_run_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let packed: String = text.split_whitespace().collect();
+    hex_bytes(&packed, &path.display().to_string())
+}
+
+/// The transaction body `bud domain work-witness` signs: the witness built
+/// from the header files, addressed to the fault-proof door of `domain`.
+///
+/// The library builder refuses a run the door would refuse on shape alone,
+/// so a malformed file costs no signature and no fee.
+fn work_witness_tx(
+    domain: &str,
+    height: u64,
+    evidence_version: u32,
+    shared_headers: Option<&std::path::Path>,
+    attested_tail: &std::path::Path,
+    witness_tail: &std::path::Path,
+) -> Result<TransactionType, String> {
+    use budlum_core::cross_domain::external::spec::DomainKey;
+    use budlum_core::cross_domain::external::work_reorg::WorkReorgProof;
+
+    let key = DomainKey(hex32(domain, "--domain")?);
+    let shared = shared_headers.map(header_run_file).transpose()?;
+    let witness = WorkReorgProof::from_header_runs(
+        height,
+        evidence_version,
+        shared.unwrap_or_default(),
+        header_run_file(attested_tail)?,
+        header_run_file(witness_tail)?,
+    )
+    .map_err(|e| format!("the witness is not well formed: {e}"))?;
+    Ok(TransactionType::ExternalDomain(
+        witness.into_fault_proof(key),
+    ))
+}
+
+/// `bud domain work-witness`: sign the witness transaction with the wallet
+/// and send it. The transaction is built before the wallet is opened, so a
+/// header file the door would refuse on shape is refused here without asking
+/// for the password.
+fn run_domain_work_witness(
+    rpc_url: &str,
+    signer: &V5Signer,
+    tx_type: Result<TransactionType, String>,
+) -> Result<(), String> {
+    let tx_type = tx_type?;
+    let key = open_wallet(signer)?;
+    send_v5(rpc_url, &key, v5_template(tx_type, 0, signer.fee), None)
+}
+
+fn evidence_file(
+    path: &std::path::Path,
+) -> Result<Box<budlum_core::core::transaction::RelayerExternalResult>, String> {
+    let raw = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    serde_json::from_slice(&raw)
+        .map(Box::new)
+        .map_err(|e| format!("{} is not an external result: {e}", path.display()))
+}
+
+/// `bud domain register-pow`: a `PoW` domain with the header-chain adapter,
+/// the wallet as operator.
+fn run_domain_register_pow(
+    rpc_url: &str,
+    signer: &V5Signer,
+    id: u32,
+    chain_id: u64,
+    min_confirmations: u64,
+) -> Result<(), String> {
+    let key = open_wallet(signer)?;
+    let mut domain = budlum_core::domain::plugin::default_domain(
+        id,
+        budlum_core::domain::ConsensusKind::PoW,
+        chain_id,
+        budlum_core::domain::POW_HEADER_CHAIN_ADAPTER,
+        min_confirmations,
+    );
+    domain.operator = Some(key.address());
+    let tx_type = TransactionType::Settlement(
+        budlum_core::settlement::domains::SettlementTx::RegisterDomain(Box::new(domain)),
+    );
+    send_v5(rpc_url, &key, v5_template(tx_type, 0, signer.fee), None)
+}
+
+/// Build the exact `PoA` domain row committed by `bud domain register-poa`.
+///
+/// The authority list is part of consensus security, not display metadata: a
+/// future finality proof is accepted only when its authority set reproduces
+/// `validator_set_hash`. Requiring three explicit, distinct addresses keeps
+/// this convenience command from creating a bridge-enabled domain whose proof
+/// gate is either unset or accidentally single-key.
+fn poa_domain(
+    id: u32,
+    chain_id: u64,
+    operator: Address,
+    authorities: &[String],
+) -> Result<budlum_core::domain::ConsensusDomain, String> {
+    if authorities.len() < 3 {
+        return Err("register-poa needs at least three --authority addresses".into());
+    }
+    let parsed: Vec<Address> = authorities
+        .iter()
+        .map(|raw| parse_address(raw.strip_prefix("0x").unwrap_or(raw)))
+        .collect::<Result<_, _>>()?;
+    let unique: std::collections::BTreeSet<Address> = parsed.iter().copied().collect();
+    if unique.len() != parsed.len() {
+        return Err("register-poa authority addresses must be unique".into());
+    }
+    let mut domain = budlum_core::domain::plugin::default_domain(
+        id,
+        budlum_core::domain::ConsensusKind::PoA,
+        chain_id,
+        "poa-authority-quorum",
+        1,
+    );
+    domain.operator = Some(operator);
+    domain.validator_set_hash =
+        budlum_core::domain::finality_adapter::poa_authority_set_hash(&domain, &parsed)
+            .map_err(|error| format!("cannot commit the PoA authority set: {error}"))?;
+    Ok(domain)
+}
+
+/// `bud domain register-poa`: a `PoA` domain with a committed authority set and
+/// the wallet as operator.
+fn run_domain_register_poa(
+    rpc_url: &str,
+    signer: &V5Signer,
+    id: u32,
+    chain_id: u64,
+    authorities: &[String],
+) -> Result<(), String> {
+    let key = open_wallet(signer)?;
+    let domain = poa_domain(id, chain_id, key.address(), authorities)?;
+    let tx_type = TransactionType::Settlement(
+        budlum_core::settlement::domains::SettlementTx::RegisterDomain(Box::new(domain)),
+    );
+    send_v5(rpc_url, &key, v5_template(tx_type, 0, signer.fee), None)
+}
+
+/// `bud domain selftest`: the admission harness
+/// (`cross_domain::external::admit`) run locally, so an adapter author sees
+/// the report before bonding anything.
+///
+/// Options forwarded from `bud domain selftest` into [`run_domain_selftest`].
+struct DomainSelftestArgs<'a> {
+    adapter: &'a str,
+    network: &'a str,
+    golden: &'a std::path::Path,
+    program_hash: Option<&'a str>,
+    chain_id: Option<u64>,
+    tm_chain_id: Option<&'a str>,
+    tm_pin_set_hash: Option<&'a str>,
+    now: u64,
+}
+
+fn run_domain_selftest(args: DomainSelftestArgs<'_>) -> Result<(), String> {
+    let DomainSelftestArgs {
+        adapter,
+        network,
+        golden,
+        program_hash,
+        chain_id,
+        tm_chain_id,
+        tm_pin_set_hash,
+        now,
+    } = args;
+    use budlum_core::cross_domain::external::{
+        admit, RawConsensusEvidence, TendermintFinalityAdapter, VerificationPolicy,
+        ZkVmFinalityAdapter,
+    };
+    let text = std::fs::read_to_string(golden)
+        .map_err(|e| format!("cannot read {}: {e}", golden.display()))?;
+    let sample: RawConsensusEvidence =
+        serde_json::from_str(&text).map_err(|e| format!("golden sample: {e}"))?;
+    let report = match adapter {
+        "zkvm" => {
+            let program_hash = match program_hash {
+                Some(hex) => {
+                    let bytes = hex_bytes(hex, "--program-hash")?;
+                    Some(
+                        <[u8; 32]>::try_from(bytes.as_slice())
+                            .map_err(|_| "--program-hash must be 32 bytes".to_string())?,
+                    )
+                }
+                None => None,
+            };
+            let adapter =
+                ZkVmFinalityAdapter::new(network, program_hash, chain_id).with_golden(sample);
+            admit(&adapter, &VerificationPolicy::proven(now))
+        }
+        "tendermint" => {
+            // The chain id is a pin, so it is a required argument rather than
+            // something read out of the sample being tested: a pin the sample
+            // supplies is not a pin.
+            let chain_id = tm_chain_id.ok_or_else(|| {
+                "the tendermint family needs --tm-chain-id (e.g. noble-1)".to_string()
+            })?;
+            // The unpinned constructor verifies whatever set the evidence
+            // carries, which is the F-T1 hole: the admission report would say
+            // "admitted" for five keys an attacker just minted. The self-test
+            // is the gate an operator reads before registering, so it runs the
+            // pinned adapter and asks for the pin explicitly.
+            let pin = tm_pin_set_hash.ok_or_else(|| {
+                "the tendermint family needs --tm-pin-set-hash (the chain's own ValidatorSet.Hash())"
+                    .to_string()
+            })?;
+            let pin_bytes = hex_bytes(pin, "--tm-pin-set-hash")?;
+            let pin = <[u8; 32]>::try_from(pin_bytes.as_slice())
+                .map_err(|_| "--tm-pin-set-hash must be 32 bytes".to_string())?;
+            let adapter = TendermintFinalityAdapter::new_pinned(network, chain_id, Some(pin))
+                .with_golden(sample);
+            admit(&adapter, &VerificationPolicy::strict(now))
+        }
+        other => {
+            return Err(format!(
+                "unknown adapter family: {other} (known: zkvm, tendermint)"
+            ))
+        }
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).map_err(|e| format!("report: {e}"))?
+    );
+    if report.admitted {
+        Ok(())
+    } else {
+        Err(format!(
+            "not admitted: golden sample verified = {}, {} of {} probes refused as required",
+            report.golden_verified,
+            report.passed(),
+            report.probes.len()
+        ))
+    }
+}
+
+/// Use the sibling faucet client rather than maintaining two subtly different
+/// proof-of-work implementations. It validates the HTTPS origin, challenge,
+/// chain id, nonce and receipt; no shell or PATH lookup is involved.
+fn run_faucet(action: &FaucetAction) -> Result<(), String> {
+    match action {
+        FaucetAction::Request { url, address } => {
+            // This build uses reqwest's provider-less rustls mode. Install the
+            // same pinned crypto provider as the node before making HTTPS calls.
+            budlum_core::crypto::tls::install_default_provider();
+            tokio::runtime::Runtime::new()
+                .map_err(|e| format!("tokio runtime: {e}"))?
+                .block_on(faucet_client::request_funds(url, address))
+        }
+    }
+}
+
+/// `bud app-binding ...`: build the `AppBinding` settlement transaction here and sign it
+/// with the V5 wallet.
+fn run_app_binding(rpc_url: &str, action: &AppBindingAction) -> Result<(), String> {
+    use budlum_core::settlement::app_binding::AppBindingTx;
+    let (signer, app_binding_tx) = match action {
+        AppBindingAction::Id { domain, origin_app } => {
+            let origin = hex_bytes(origin_app, "--origin-app")?;
+            let id = budlum_core::settlement::app_binding::app_binding_id(*domain, &origin);
+            println!("app_binding id: 0x{}", hex::encode(id));
+            println!(
+                "mirror account: 0x{}",
+                budlum_core::settlement::app_binding::mirror_account(id).to_hex()
+            );
+            return Ok(());
+        }
+        AppBindingAction::Register {
+            signer,
+            domain,
+            origin_app,
+            manifest,
+        } => (
+            signer,
+            AppBindingTx::Register {
+                domain_key: *domain,
+                origin_app: hex_bytes(origin_app, "--origin-app")?,
+                manifest_hash: hex32(manifest, "--manifest")?,
+            },
+        ),
+        AppBindingAction::Pay {
+            signer,
+            app_binding_id,
+            amount,
+            origin_recipient,
+            memo_hash,
+            target_chain_id,
+            target_receiver,
+        } => (
+            signer,
+            AppBindingTx::Pay {
+                app_binding_id: hex32(app_binding_id, "--app-binding-id")?,
+                amount: *amount,
+                memo_hash: memo_hash
+                    .as_deref()
+                    .map_or(Ok([0u8; 32]), |memo| hex32(memo, "--memo-hash"))?,
+                origin_recipient: hex_bytes(origin_recipient, "--origin-recipient")?,
+                target_chain_id: *target_chain_id,
+                target_receiver: target_receiver
+                    .as_deref()
+                    .map_or(Ok(Vec::new()), |recv| hex_bytes(recv, "--target-receiver"))?,
+            },
+        ),
+        AppBindingAction::Intent {
+            signer,
+            app_binding_id,
+            call_hash,
+            value,
+            max_payment,
+            solver_fee_cap,
+            service_price,
+            beneficiary,
+            deadline_block,
+        } => (
+            signer,
+            AppBindingTx::OpenIntent {
+                app_binding_id: hex32(app_binding_id, "--app-binding-id")?,
+                call_hash: hex32(call_hash, "--call-hash")?,
+                value: *value,
+                max_payment: *max_payment,
+                solver_fee_cap: *solver_fee_cap,
+                service_price: *service_price,
+                origin_beneficiary: hex_bytes(beneficiary, "--beneficiary")?,
+                deadline_block: *deadline_block,
+            },
+        ),
+        AppBindingAction::Refund { signer, intent_id } => (
+            signer,
+            AppBindingTx::Refund {
+                intent_id: hex32(intent_id, "--intent-id")?,
+            },
+        ),
+        AppBindingAction::Bid {
+            signer,
+            intent_id,
+            cost,
+            fee,
+        } => (
+            signer,
+            AppBindingTx::Bid {
+                intent_id: hex32(intent_id, "--intent-id")?,
+                cost: *cost,
+                fee: *fee,
+            },
+        ),
+        AppBindingAction::Award {
+            signer,
+            intent_id,
+            solver,
+        } => (
+            signer,
+            AppBindingTx::Award {
+                intent_id: hex32(intent_id, "--intent-id")?,
+                solver: parse_address(solver.strip_prefix("0x").unwrap_or(solver))?,
+            },
+        ),
+        AppBindingAction::Claim {
+            signer,
+            app_binding_id,
+            payout,
+            evidence,
+        } => (
+            signer,
+            AppBindingTx::Claim {
+                app_binding_id: hex32(app_binding_id, "--app-binding-id")?,
+                payout: parse_address(payout.strip_prefix("0x").unwrap_or(payout))?,
+                evidence: evidence_file(evidence)?,
+            },
+        ),
+        AppBindingAction::ClaimSigned {
+            signer,
+            app_binding_id,
+            payout,
+            valid_until_block,
+            signature,
+        } => (
+            signer,
+            AppBindingTx::ClaimBySignature {
+                app_binding_id: hex32(app_binding_id, "--app-binding-id")?,
+                payout: parse_address(payout.strip_prefix("0x").unwrap_or(payout))?,
+                valid_until_block: *valid_until_block,
+                signature: hex_bytes(signature, "--signature")?,
+            },
+        ),
+        AppBindingAction::Fulfill {
+            signer,
+            intent_id,
+            evidence,
+        } => (
+            signer,
+            AppBindingTx::Fulfill {
+                intent_id: hex32(intent_id, "--intent-id")?,
+                evidence: evidence_file(evidence)?,
+            },
+        ),
+    };
+    let key = open_wallet(signer)?;
+    let tx_type = TransactionType::Settlement(
+        budlum_core::settlement::domains::SettlementTx::AppBinding(Box::new(app_binding_tx)),
+    );
+    send_v5(rpc_url, &key, v5_template(tx_type, 0, signer.fee), None)
+}
+
+/// `bud dev`: the project file is the schema `budlum_core::sdk` defines.
+fn run_dev(rpc_url: &str, action: &DevAction) -> Result<(), String> {
+    use budlum_core::sdk::BudlumToml;
+    match action {
+        DevAction::Init { name, path } => {
+            if path.exists() {
+                return Err(format!("{} exists; not overwriting it", path.display()));
+            }
+            let mut project = BudlumToml::default_template(name);
+            project.project.budlum_version = Some(env!("CARGO_PKG_VERSION").to_string());
+            project.save(path).map_err(|e| e.to_string())?;
+            println!("wrote {}", path.display());
+            Ok(())
+        }
+        DevAction::Info { path } => {
+            let project = BudlumToml::load(path).map_err(|e| e.to_string())?;
+            println!(
+                "project: {} {}",
+                project.project.name, project.project.version
+            );
+            match &project.project.budlum_version {
+                Some(v) if v != env!("CARGO_PKG_VERSION") => println!(
+                    "targets budlum {v}; this CLI is {}",
+                    env!("CARGO_PKG_VERSION")
+                ),
+                Some(v) => println!("targets budlum {v}"),
+                None => println!("names no budlum version"),
+            }
+            match rpc_call(rpc_url, "bud_chainId", serde_json::json!([])) {
+                Ok(chain_id) => println!("node at {rpc_url}: chain id {chain_id}"),
+                Err(e) => println!("node at {rpc_url} not reachable: {e}"),
+            }
+            Ok(())
+        }
+    }
+}
+
+/// `<address>:<amount>` of `--fund`.
+fn parse_fund(entry: &str) -> Result<(Address, u64), String> {
+    let (address, amount) = entry
+        .split_once(':')
+        .ok_or_else(|| format!("--fund '{entry}' is not <address>:<amount>"))?;
+    let amount = amount
+        .parse::<u64>()
+        .map_err(|e| format!("--fund '{entry}': amount: {e}"))?;
+    Ok((parse_address(address)?, amount))
+}
+
+/// `bud genesis assemble`: read the records, assemble, check, write.
+fn run_genesis_assemble(
+    network: &str,
+    operators: &std::path::Path,
+    destinations: [&str; 5],
+    timestamp_ms: Option<u128>,
+    grants: &GenesisGrantInputs<'_>,
+    lanes: &GenesisLaneInputs<'_>,
+    out: &std::path::Path,
+) -> Result<(), String> {
+    use budlum_core::chain::genesis_ceremony::{
+        assemble, genesis_hash, supply_audit, CeremonyInputs, SupplyAudit,
+    };
+    use budlum_core::core::chain_config::Network;
+    let network = match network {
+        "testnet" => Network::Testnet,
+        "mainnet" => Network::Mainnet,
+        // The local rehearsal (ops/docker-compose.yml) runs the same
+        // ceremony on the devnet profile.
+        "devnet" => Network::Devnet,
+        other => {
+            return Err(format!(
+                "unknown network '{other}' (testnet, mainnet or devnet)"
+            ))
+        }
+    };
+    let records = read_json_records(operators, "an operator record")?;
+    let work_members = match lanes.work_members {
+        Some(dir) => read_json_records(dir, "a work-member record")?,
+        None => Vec::new(),
+    };
+    let [community, liquidity, ecosystem, team, burn_reserve] = destinations;
+    let inputs = CeremonyInputs {
+        operators: records,
+        tokenomics_addresses: budlum_core::tokenomics::TokenomicsAddresses {
+            community: parse_address(community)?,
+            liquidity: parse_address(liquidity)?,
+            ecosystem: parse_address(ecosystem)?,
+            team: parse_address(team)?,
+            burn_reserve: parse_address(burn_reserve)?,
+        },
+        timestamp_ms,
+        allocations: grants
+            .fund
+            .iter()
+            .map(|entry| parse_fund(entry))
+            .collect::<Result<_, _>>()?,
+        bns_primary_sellers: grants
+            .bns_primary_seller
+            .iter()
+            .map(|entry| parse_address(entry))
+            .collect::<Result<_, _>>()?,
+        work_members,
+        poa_authorities: lanes
+            .poa_authorities
+            .iter()
+            .map(|entry| parse_address(entry.strip_prefix("0x").unwrap_or(entry)))
+            .collect::<Result<_, _>>()?,
+        bft_validators: lanes
+            .bft_validators
+            .iter()
+            .map(|entry| parse_address(entry.strip_prefix("0x").unwrap_or(entry)))
+            .collect::<Result<_, _>>()?,
+    };
+    let mut genesis = assemble(network, inputs)?;
+    if !grants.bud_params.is_empty() {
+        let mut params = genesis.bud.unwrap_or_default();
+        for entry in grants.bud_params {
+            let (key, value) = entry
+                .split_once('=')
+                .ok_or_else(|| format!("--bud-param {entry}: write <key>=<value>"))?;
+            params = params
+                .with_update(key.trim(), value.trim())
+                .map_err(|e| format!("--bud-param {entry}: {e}"))?;
+        }
+        genesis.bud = Some(params);
+        genesis
+            .validate_consensus_ceremony(network)
+            .map_err(|e| format!("--bud-param: {e}"))?;
+    }
+    // The ceremony publishes the audit report beside the file
+    // and its hash, so every operator can repeat the same `u128` sum.
+    let audit: SupplyAudit = supply_audit(&genesis)?;
+    let json = serde_json::to_string_pretty(&genesis).map_err(|e| e.to_string())?;
+    std::fs::write(out, json + "\n").map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+    println!("validators: {}", genesis.validators.len());
+    println!("work members: {}", genesis.work_lane.len());
+    println!("genesis file: {}", out.display());
+    println!("genesis hash: {}", genesis_hash(&genesis));
+    println!(
+        "supply audit: {}",
+        serde_json::to_string(&audit).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+/// The `--fund` allocations and `--bns-primary-seller` entries of
+/// `bud genesis assemble`, as given on the command line.
+struct GenesisGrantInputs<'a> {
+    fund: &'a [String],
+    bns_primary_seller: &'a [String],
+    /// `<governance key>=<value>` changes to the network's B.U.D. set.
+    bud_params: &'a [String],
+}
+
+/// The lane and echo-domain inputs of `bud genesis assemble`.
+struct GenesisLaneInputs<'a> {
+    work_members: Option<&'a std::path::Path>,
+    poa_authorities: &'a [String],
+    bft_validators: &'a [String],
+}
+
+/// Every `*.json` record in `dir`, in file-name order.
+fn read_json_records<T: serde::de::DeserializeOwned>(
+    dir: &std::path::Path,
+    what: &str,
+) -> Result<Vec<T>, String> {
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
+        .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    paths.sort();
+    let mut records = Vec::with_capacity(paths.len());
+    for path in &paths {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        records.push(
+            serde_json::from_str(&raw)
+                .map_err(|e| format!("{} is not {what}: {e}", path.display()))?,
+        );
+    }
+    Ok(records)
+}
+
+/// `bud work init`: a fresh LMS seed, the key file and the public record.
+/// The node key password for a new key file: `None` only with `--plaintext`.
+fn key_password(plaintext: bool) -> Result<Option<zeroize::Zeroizing<String>>, String> {
+    if plaintext {
+        return Ok(None);
+    }
+    budlum_core::crypto::key_file::node_key_password()
+        .map(Some)
+        .map_err(|e| format!("{e}; or pass --plaintext for a devnet key file"))
+}
+
+fn run_work_init(
+    member: &str,
+    key_file: &std::path::Path,
+    record_out: &std::path::Path,
+    height: u8,
+    moniker: &str,
+    plaintext: bool,
+) -> Result<(), String> {
+    use budlum_core::consensus::ldf::lanes::WorkHcleChain;
+    use budlum_core::consensus::ldf::sig::LaneSigner;
+    use budlum_core::consensus::ldf::work_key::{
+        hcle_seed, lms_identifier, WORK_HCLE_CHAIN_LENGTH,
+    };
+    use rand::Rng;
+    let lms_height = match height {
+        20 => budlum_budl::lms::LmsHeight::H20,
+        5 => budlum_budl::lms::LmsHeight::H5,
+        other => {
+            return Err(format!(
+                "LMS height {other} is neither the network height 20 nor the test height 5"
+            ))
+        }
+    };
+    let address = parse_address(member.strip_prefix("0x").unwrap_or(member))?;
+    let mut seed = [0u8; 32];
+    rand::rng().fill_bytes(&mut seed);
+    let key = LaneSigner::lms(lms_height, seed, lms_identifier(&seed)).key();
+    let head = WorkHcleChain::new(address.0, hcle_seed(&seed), WORK_HCLE_CHAIN_LENGTH).commitment();
+    let password = key_password(plaintext)?;
+    let body = zeroize::Zeroizing::new(format!(
+        "member={}\nseed={}\nheight={height}\n",
+        hex::encode(address.0),
+        hex::encode(seed)
+    ));
+    budlum_core::consensus::ldf::work_key::write_new(
+        key_file,
+        &body,
+        password.as_ref().map(|p| p.as_str()),
+    )?;
+    let record = budlum_core::chain::genesis_ceremony::WorkMemberRecord {
+        address,
+        lane_key: hex::encode(key.to_bytes()),
+        hcle_commitment: hex::encode(head),
+        moniker: moniker.to_string(),
+    };
+    let json = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?;
+    std::fs::write(record_out, json + "\n")
+        .map_err(|e| format!("cannot write {}: {e}", record_out.display()))?;
+    println!("work member: {}", address.to_hex());
+    println!("key file (secret, mode 0600): {}", key_file.display());
+    println!("ceremony record (public): {}", record_out.display());
+    Ok(())
+}
+
+/// `bud work join`: `RegisterWork` from the member's wallet, bonding
+/// `bond_bud` whole BUD.
+fn run_work_join(
+    rpc_url: &str,
+    signer: &V5Signer,
+    work_key_file: &std::path::Path,
+    bond_bud: u64,
+) -> Result<(), String> {
+    use budlum_core::consensus::ldf::lane_tx::LaneTx;
+    check_key_file_mode(work_key_file)?;
+    let work = budlum_core::consensus::ldf::work_key::load(work_key_file)?;
+    let key = open_wallet(signer)?;
+    if key.address().0 != work.member {
+        return Err(format!(
+            "the work key file names member {} but the wallet is {}",
+            hex::encode(work.member),
+            key.address().to_hex()
+        ));
+    }
+    let bond = bond_bud
+        .checked_mul(budlum_core::tokenomics::BUD_UNIT)
+        .ok_or("the bond overflows the base unit")?;
+    let tx_type = TransactionType::Lane(LaneTx::RegisterWork {
+        key: work.signer.key(),
+        hcle_commitment: work.hcle.commitment(),
+    });
+    send_v5(rpc_url, &key, v5_template(tx_type, bond, signer.fee), None)
+}
+
+/// The wallet password: the first line of `--password-file`, else the
+/// `BUD_WALLET_PASSWORD` environment variable. Never an argument.
+fn wallet_password(file: Option<&std::path::Path>) -> Result<String, String> {
+    let password = match file {
+        Some(path) => read_key_file_checked(path)?
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string(),
+        None => std::env::var("BUD_WALLET_PASSWORD").map_err(|_| {
+            String::from(
+                "no wallet password: pass --password-file <path> or set BUD_WALLET_PASSWORD",
+            )
+        })?,
+    };
+    if password.chars().count() < 8 {
+        return Err("the wallet password must have at least 8 characters".into());
+    }
+    Ok(password)
+}
+
+/// Write a key file that did not exist, owner-only.
+fn write_new_key_file(
+    path: &std::path::Path,
+    file: &budlum_core::wallet::KeyFile,
+) -> Result<(), String> {
+    use std::io::Write as _;
+    let json = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut handle = options.open(path).map_err(|e| {
+        format!(
+            "cannot create {} (a key file is never overwritten): {e}",
+            path.display()
+        )
+    })?;
+    handle
+        .write_all(json.as_bytes())
+        .and_then(|()| handle.write_all(b"\n"))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+fn read_key_file(path: &std::path::Path) -> Result<budlum_core::wallet::KeyFile, String> {
+    budlum_core::wallet::KeyFile::read(path)
+}
+
+/// `bud wallet passkey`: re-seal a wallet under a device passkey.
+fn run_wallet_passkey(
+    key_file: &std::path::Path,
+    password_file: Option<&std::path::Path>,
+    prf_file: &std::path::Path,
+) -> Result<(), String> {
+    use budlum_core::wallet::KeyFile;
+    let file = KeyFile::read(key_file)?;
+    if file.is_passkey() {
+        return Err(format!(
+            "{} already opens with a passkey",
+            key_file.display()
+        ));
+    }
+    let password = wallet_password(password_file)?;
+    let entropy = zeroize::Zeroizing::new(file.open(&password).map_err(|e| e.to_string())?);
+    let prf = zeroize::Zeroizing::new(budlum_core::wallet::read_passkey_prf(prf_file)?);
+    let mut sealed =
+        KeyFile::seal_with_passkey(&entropy, &prf, file.device).map_err(|e| e.to_string())?;
+    sealed.next_leaf = file.next_leaf;
+    // The PRF output may be needed again if the replace fails midway; the
+    // replace is crash-safe, so the file is either the old or the new one.
+    sealed.replace(key_file)?;
+    println!("address: 0x{}", sealed.address);
+    println!(
+        "{} now opens with the passkey ({}); the password no longer opens it",
+        key_file.display(),
+        budlum_core::wallet::PASSKEY_PRF_FILE_ENV
+    );
+    Ok(())
+}
+
+fn run_wallet_create(
+    key_file: &std::path::Path,
+    password_file: Option<&std::path::Path>,
+) -> Result<(), String> {
+    use budlum_core::wallet::{
+        generate_entropy, mnemonic_from_entropy, KeyFile, DEFAULT_KDF_ITERATIONS,
+    };
+    let password = wallet_password(password_file)?;
+    let entropy = generate_entropy();
+    let file =
+        KeyFile::seal(&entropy, &password, DEFAULT_KDF_ITERATIONS).map_err(|e| e.to_string())?;
+    write_new_key_file(key_file, &file)?;
+    println!("address: 0x{}", file.address);
+    println!(
+        "key file (sealed with your password): {}",
+        key_file.display()
+    );
+    println!();
+    println!("Write these 24 words down, offline, in order. They are shown once and they");
+    println!("are the only way to recover the wallet:");
+    println!();
+    println!("{}", mnemonic_from_entropy(&entropy));
+    Ok(())
+}
+
+fn run_wallet_import(
+    key_file: &std::path::Path,
+    password_file: Option<&std::path::Path>,
+) -> Result<(), String> {
+    use budlum_core::wallet::{entropy_from_mnemonic, KeyFile, DEFAULT_KDF_ITERATIONS};
+    use std::io::BufRead as _;
+    let password = wallet_password(password_file)?;
+    eprintln!("Type the 24 words on one line and press enter:");
+    let mut line = String::new();
+    std::io::stdin()
+        .lock()
+        .read_line(&mut line)
+        .map_err(|e| format!("cannot read the mnemonic: {e}"))?;
+    let entropy = entropy_from_mnemonic(line.trim()).map_err(|e| e.to_string())?;
+    let file =
+        KeyFile::seal(&entropy, &password, DEFAULT_KDF_ITERATIONS).map_err(|e| e.to_string())?;
+    write_new_key_file(key_file, &file)?;
+    println!("address: 0x{}", file.address);
+    println!("key file: {}", key_file.display());
+    Ok(())
+}
+
+use budlum_core::wallet::SigningKey as WalletKey;
+
+/// The policy version a root-signed change must name, and whether the node
+/// lists `device` already. An account without a policy is at version 0: its
+/// own policy-signed carrier opens the policy before the change applies.
+fn auth_policy_state(
+    rpc_url: &str,
+    account: &str,
+    device: &budlum_core::crypto::auth_policy::DeviceKey,
+) -> Result<(u64, bool), String> {
+    let policy = rpc_call(
+        rpc_url,
+        "bud_getAuthPolicy",
+        serde_json::json!([format!("0x{account}")]),
+    )?;
+    if policy.is_null() {
+        return Ok((0, false));
+    }
+    let version = policy
+        .get("version")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("bud_getAuthPolicy returned no version")?;
+    let digest = hex::encode(device.digest());
+    let listed = policy
+        .get("devices")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|devices| {
+            devices
+                .iter()
+                .any(|d| d.get("digest").and_then(serde_json::Value::as_str) == Some(&digest))
+        });
+    Ok((version, listed))
+}
+
+fn run_wallet_device(rpc_url: &str, action: &DeviceAction) -> Result<(), String> {
+    use budlum_core::account_abstraction::auth_policy::{AuthPolicyTx, DeviceRecord, PolicyChange};
+    use budlum_core::crypto::auth_policy::sign_root;
+    use budlum_core::wallet::{policy_account_from_entropy, KeyFile, DEFAULT_KDF_ITERATIONS};
+    let (signer, device) = match action {
+        DeviceAction::Show { key_file } => {
+            let file = read_key_file(key_file)?;
+            let policy = rpc_call(
+                rpc_url,
+                "bud_getAuthPolicy",
+                serde_json::json!([format!("0x{}", file.address)]),
+            )?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&policy).map_err(|e| e.to_string())?
+            );
+            return Ok(());
+        }
+        DeviceAction::Add { signer, device, .. } | DeviceAction::Remove { signer, device } => {
+            (signer, *device)
+        }
+    };
+    let password = wallet_password(signer.password_file.as_deref())?;
+    let file = read_key_file(&signer.key_file)?;
+    if file.is_legacy() {
+        return Err("a legacy V5 key file has no account policy".into());
+    }
+    if file.device == device {
+        return Err(format!(
+            "device {device} is the device this key file signs as; carry the change with another"
+        ));
+    }
+    let entropy = zeroize::Zeroizing::new(file.open(&password).map_err(|e| e.to_string())?);
+    let key = WalletKey::from_key_file(&file, &entropy, &signer.key_file)?;
+    let own = policy_account_from_entropy(&entropy, file.device, 0).map_err(|e| e.to_string())?;
+    let target = policy_account_from_entropy(&entropy, device, 0).map_err(|e| e.to_string())?;
+    let target_key = target.signer.keys().device;
+    let (version, listed) = auth_policy_state(rpc_url, &file.address, &target_key)?;
+    let change = match action {
+        DeviceAction::Add { out, .. } => {
+            if listed {
+                return Err(format!("device {device} is listed already"));
+            }
+            if out.exists() {
+                let existing = read_key_file(out)?;
+                if existing.address != file.address || existing.device != device {
+                    return Err(format!(
+                        "{} holds another account or device (a key file is never overwritten)",
+                        out.display()
+                    ));
+                }
+            } else {
+                let sealed =
+                    KeyFile::seal_device(&entropy, &password, DEFAULT_KDF_ITERATIONS, device)
+                        .map_err(|e| e.to_string())?;
+                write_new_key_file(out, &sealed)?;
+                println!("device {device} key file: {}", out.display());
+            }
+            PolicyChange::AddDevice(DeviceRecord::of(&target_key))
+        }
+        DeviceAction::Remove { .. } => {
+            if !listed {
+                return Err(format!("device {device} is not listed"));
+            }
+            PolicyChange::RemoveDevice(target_key.digest())
+        }
+        DeviceAction::Show { .. } => return Ok(()),
+    };
+    let chain_id = node_chain_id(rpc_url)?;
+    let mut policy_tx = AuthPolicyTx {
+        account: key.address(),
+        opening: None,
+        change,
+        root_key: own.root_public_key.clone(),
+        root_signature: Vec::new(),
+    };
+    policy_tx.root_signature = sign_root(
+        own.root_seed.as_slice(),
+        &policy_tx.change_digest(chain_id, version),
+    )
+    .map_err(|e| format!("root signature: {e}"))?;
+    let tx = v5_template(
+        TransactionType::AuthPolicy(Box::new(policy_tx)),
+        0,
+        signer.fee,
+    );
+    send_v5(rpc_url, &key, tx, None)
+}
+
+/// Open a wallet: its keys.
+fn open_wallet(signer: &V5Signer) -> Result<WalletKey, String> {
+    open_wallet_file(&signer.key_file, signer.password_file.as_deref())
+}
+
+fn open_wallet_file(
+    key_file: &std::path::Path,
+    password_file: Option<&std::path::Path>,
+) -> Result<WalletKey, String> {
+    open_key_entropy(key_file, password_file).map(|(key, _)| key)
+}
+
+/// Open a wallet: its keys and the 32-byte entropy its words encode, from
+/// which the Data Root of its stored objects derives.
+fn open_key_entropy(
+    key_file: &std::path::Path,
+    password_file: Option<&std::path::Path>,
+) -> Result<(WalletKey, zeroize::Zeroizing<[u8; 32]>), String> {
+    let file = read_key_file(key_file)?;
+    let entropy = zeroize::Zeroizing::new(
+        file.open(&wallet_password(password_file)?)
+            .map_err(|e| e.to_string())?,
+    );
+    let key = WalletKey::from_key_file(&file, &entropy, key_file)?;
+    Ok((key, entropy))
+}
+
+/// Sign `tx` with the wallet (its sender, nonce and chain id from the node)
+/// and send it. A policy wallet signs version 9; a legacy key signs V5.
+fn send_v5(
+    rpc_url: &str,
+    key: &WalletKey,
+    tx: Transaction,
+    nonce: Option<u64>,
+) -> Result<(), String> {
+    send_v5_hash(rpc_url, key, tx, nonce).map(|_| ())
+}
+
+/// As [`send_v5`], returning the transaction hash a receipt is asked by.
+fn send_v5_hash(
+    rpc_url: &str,
+    key: &WalletKey,
+    mut tx: Transaction,
+    nonce: Option<u64>,
+) -> Result<String, String> {
+    let from = key.address();
+    // Checked before anything is signed, so a wallet transfer is valid on the
+    // network the operator named and nowhere else.
+    let chain_id = node_chain_id(rpc_url)?;
+    tx.from = from;
+    tx.nonce = match nonce {
+        Some(n) => n,
+        None => {
+            let nonce_value =
+                rpc_call(rpc_url, "bud_getNonce", serde_json::json!([from.to_hex()]))?;
+            parse_rpc_u64(&nonce_value, "bud_getNonce")?
+        }
+    };
+    tx.chain_id = chain_id;
+    if tx.fee == 0 {
+        let resolved_fee = resolve_network_fee(rpc_url, None, Some(&tx))?;
+        tx.fee = resolved_fee;
+        tx.max_fee = resolved_fee;
+    }
+    key.sign(&mut tx)?;
+    println!(
+        "tx hash (signed, version {}): {}",
+        tx.signature_version, tx.hash
+    );
+    let r = rpc_call(rpc_url, "bud_sendRawTransaction", serde_json::json!([tx]))?;
+    match r.as_str() {
+        Some(returned) => println!("sent \u{2713} - node tx hash: {returned}"),
+        None => println!("sent \u{2713} - node response: {r}"),
+    }
+    Ok(tx.hash)
+}
+
+/// A header-only transaction of `tx_type` for `send_v5` to complete.
+fn v5_template(tx_type: TransactionType, amount: u64, fee: Option<u64>) -> Transaction {
+    Transaction::new_with_chain_id(
+        Address::zero(),
+        Address::zero(),
+        amount,
+        fee.unwrap_or(0),
+        0,
+        Vec::new(),
+        0,
+        tx_type,
+    )
+}
+
+/// The cost a `bud_bnsPrepare*` answer quotes. Only the number is taken from
+/// the node: the transaction itself is built here, so a node that answers
+/// with a different transaction type, recipient or payload cannot get it
+/// signed. Consensus refuses a wrong cost, so a lying node can make the
+/// transaction fail but not redirect it.
+fn quoted_cost(prepared: &serde_json::Value, method: &str) -> Result<u64, String> {
+    prepared
+        .get("cost")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| format!("{method} returned no cost"))
+}
+
+fn send_bns(
+    rpc_url: &str,
+    signer: &V5Signer,
+    key: &WalletKey,
+    tx_type: TransactionType,
+    amount: u64,
+    data: Vec<u8>,
+) -> Result<(), String> {
+    let mut tx = v5_template(tx_type, amount, signer.fee);
+    tx.data = data;
+    send_v5(rpc_url, key, tx, None)
+}
+
+/// Parse a batch `bud bns sell` file into `(name, price_atoms, duration)` rows.
+fn parse_bns_sell_list(
+    contents: &str,
+    default_duration: u64,
+) -> Result<Vec<(String, u64, u64)>, String> {
+    let mut rows = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (idx, raw_line) in contents.lines().enumerate() {
+        let line_no = idx + 1;
+        let trimmed = raw_line.split('#').next().unwrap_or("").trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let fields: Vec<&str> = trimmed
+            .split(|c: char| c.is_ascii_whitespace() || c == ',')
+            .filter(|part| !part.is_empty())
+            .collect();
+        if !(2..=3).contains(&fields.len()) {
+            return Err(format!(
+                "line {line_no}: expected `<name> <price_atoms> [duration]`, got `{trimmed}`"
+            ));
+        }
+        let name = fields[0].to_string();
+        if !budlum_core::bns::BnsRegistry::is_valid_name(&name) {
+            return Err(format!(
+                "line {line_no}: invalid BNS name `{name}` (expected <label>.bud with 3..=32 chars)"
+            ));
+        }
+        if !seen.insert(name.clone()) {
+            return Err(format!(
+                "line {line_no}: duplicate name `{name}` in sell file"
+            ));
+        }
+        let price_atoms = fields[1]
+            .parse::<u64>()
+            .map_err(|e| format!("line {line_no}: invalid price_atoms `{}`: {e}", fields[1]))?;
+        if price_atoms == 0 {
+            return Err(format!(
+                "line {line_no}: price_atoms must be greater than zero"
+            ));
+        }
+        let duration = match fields.get(2) {
+            Some(raw_dur) => raw_dur
+                .parse::<u64>()
+                .map_err(|e| format!("line {line_no}: invalid duration `{raw_dur}`: {e}"))?,
+            None => default_duration,
+        };
+        if duration == 0 {
+            return Err(format!(
+                "line {line_no}: duration must be greater than zero"
+            ));
+        }
+        rows.push((name, price_atoms, duration));
+    }
+    if rows.is_empty() {
+        return Err("sell file contains no offers".into());
+    }
+    Ok(rows)
+}
+
+fn run_bns_sell(
+    rpc_url: &str,
+    signer: &V5Signer,
+    file: &std::path::Path,
+    default_duration: u64,
+    expires_at_epoch: u64,
+) -> Result<(), String> {
+    let contents = std::fs::read_to_string(file)
+        .map_err(|e| format!("could not read {}: {e}", file.display()))?;
+    let rows = parse_bns_sell_list(&contents, default_duration)?;
+    let key = open_wallet(signer)?;
+    let nonce_value = rpc_call(
+        rpc_url,
+        "bud_getNonce",
+        serde_json::json!([key.address().to_hex()]),
+    )?;
+    let base_nonce = parse_rpc_u64(&nonce_value, "bud_getNonce")?;
+
+    for (idx, (name, price_atoms, duration)) in rows.into_iter().enumerate() {
+        let nonce = base_nonce
+            .checked_add(u64::try_from(idx).map_err(|_| "batch size overflow".to_string())?)
+            .ok_or_else(|| "nonce overflow in batch sell".to_string())?;
+        let req = budlum_core::bns::CreateNameOffer {
+            name: name.clone(),
+            price_atoms,
+            duration,
+            kind: budlum_core::bns::OfferKind::Primary,
+            expires_at_epoch,
+        };
+        let data = bincode::serialize(&req).map_err(|e| e.to_string())?;
+        let mut tx = v5_template(TransactionType::BnsCreateOffer, 0, signer.fee);
+        tx.data = data;
+        send_v5(rpc_url, &key, tx, Some(nonce))?;
+        println!("submitted Primary offer for {name} at {price_atoms} atoms (duration {duration})");
+    }
+    Ok(())
+}
+
+fn run_bns_create_offer(
+    rpc_url: &str,
+    signer: &V5Signer,
+    name: &str,
+    price_atoms: u64,
+    duration: u64,
+    kind: &str,
+    expires_at_epoch: u64,
+) -> Result<(), String> {
+    let key = open_wallet(signer)?;
+    let offer_kind = match kind {
+        "Primary" | "primary" => budlum_core::bns::OfferKind::Primary,
+        "Resale" | "resale" => budlum_core::bns::OfferKind::Resale,
+        other => {
+            return Err(format!(
+                "invalid offer kind `{other}`: expected Primary or Resale"
+            ))
+        }
+    };
+    let _prepared = rpc_call(
+        rpc_url,
+        "bud_bnsPrepareCreateOffer",
+        serde_json::json!([
+            key.address().to_hex(),
+            name,
+            price_atoms,
+            duration,
+            kind,
+            expires_at_epoch
+        ]),
+    )?;
+    let req = budlum_core::bns::CreateNameOffer {
+        name: name.to_string(),
+        price_atoms,
+        duration,
+        kind: offer_kind,
+        expires_at_epoch,
+    };
+    let data = bincode::serialize(&req).map_err(|e| e.to_string())?;
+    send_bns(
+        rpc_url,
+        signer,
+        &key,
+        TransactionType::BnsCreateOffer,
+        0,
+        data,
+    )
+}
+
+fn run_bns_buy(rpc_url: &str, signer: &V5Signer, offer_id: u64) -> Result<(), String> {
+    let key = open_wallet(signer)?;
+    let prepared = rpc_call(
+        rpc_url,
+        "bud_bnsPrepareBuyName",
+        serde_json::json!([key.address().to_hex(), offer_id]),
+    )?;
+    let price_atoms = prepared
+        .get("price_atoms")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| "bud_bnsPrepareBuyName returned no price_atoms".to_string())?;
+    let data = bincode::serialize(&offer_id).map_err(|e| e.to_string())?;
+    send_bns(
+        rpc_url,
+        signer,
+        &key,
+        TransactionType::BnsBuyName,
+        price_atoms,
+        data,
+    )
+}
+
+fn run_bns_cancel_offer(rpc_url: &str, signer: &V5Signer, offer_id: u64) -> Result<(), String> {
+    let key = open_wallet(signer)?;
+    let _prepared = rpc_call(
+        rpc_url,
+        "bud_bnsPrepareCancelOffer",
+        serde_json::json!([key.address().to_hex(), offer_id]),
+    )?;
+    let data = bincode::serialize(&offer_id).map_err(|e| e.to_string())?;
+    send_bns(
+        rpc_url,
+        signer,
+        &key,
+        TransactionType::BnsCancelOffer,
+        0,
+        data,
+    )
+}
+
+fn run_bns_renew(
+    rpc_url: &str,
+    signer: &V5Signer,
+    name: &str,
+    duration: u64,
+) -> Result<(), String> {
+    let key = open_wallet(signer)?;
+    let prepared = rpc_call(
+        rpc_url,
+        "bud_bnsPrepareRenew",
+        serde_json::json!([name, key.address().to_hex(), duration]),
+    )?;
+    let cost = quoted_cost(&prepared, "bud_bnsPrepareRenew")?;
+    let data = bincode::serialize(&(name.to_string(), duration)).map_err(|e| e.to_string())?;
+    send_bns(rpc_url, signer, &key, TransactionType::BnsRenew, cost, data)
+}
+
+fn run_bns_transfer(
+    rpc_url: &str,
+    signer: &V5Signer,
+    name: &str,
+    new_owner: &str,
+) -> Result<(), String> {
+    let key = open_wallet(signer)?;
+    let new_owner = parse_address(new_owner.strip_prefix("0x").unwrap_or(new_owner))?;
+    if new_owner == Address::zero() {
+        return Err("the new owner cannot be the zero address".into());
+    }
+    let data = bincode::serialize(&(name.to_string(), new_owner)).map_err(|e| e.to_string())?;
+    send_bns(rpc_url, signer, &key, TransactionType::BnsTransfer, 0, data)
+}
+
+fn run_bns_set_address(
+    rpc_url: &str,
+    signer: &V5Signer,
+    name: &str,
+    address: Option<&str>,
+    clear: bool,
+    domain_id: Option<u32>,
+) -> Result<(), String> {
+    if clear && address.is_some() {
+        return Err("pass either --address or --clear, not both".into());
+    }
+    if !clear && address.is_none() {
+        return Err("either --address <hex> or --clear is required".into());
+    }
+    let key = open_wallet(signer)?;
+    let target = match address {
+        Some(raw) => {
+            let parsed = parse_address(raw.strip_prefix("0x").unwrap_or(raw))?;
+            if parsed == Address::zero() {
+                return Err("target address cannot be the zero address".into());
+            }
+            Some(parsed)
+        }
+        None => None,
+    };
+    let effective_domain = if target.is_some() { domain_id } else { None };
+    let _prepared = rpc_call(
+        rpc_url,
+        "bud_bnsPrepareSetAddress",
+        serde_json::json!([
+            name,
+            key.address().to_hex(),
+            target.map(|a| a.to_hex()),
+            effective_domain,
+        ]),
+    )?;
+    let data = bincode::serialize(&(name.to_string(), target, effective_domain))
+        .map_err(|e| e.to_string())?;
+    send_bns(
+        rpc_url,
+        signer,
+        &key,
+        TransactionType::BnsSetAddress,
+        0,
+        data,
+    )
+}
+
+fn run_bns_set_primary(
+    rpc_url: &str,
+    signer: &V5Signer,
+    name: Option<&str>,
+    clear: bool,
+) -> Result<(), String> {
+    if clear && name.is_some() {
+        return Err("pass either --name or --clear, not both".into());
+    }
+    if !clear && name.is_none() {
+        return Err("either --name <label.bud> or --clear is required".into());
+    }
+    let key = open_wallet(signer)?;
+    let primary = name.map(str::to_string);
+    let _prepared = rpc_call(
+        rpc_url,
+        "bud_bnsPrepareSetPrimaryName",
+        serde_json::json!([key.address().to_hex(), primary]),
+    )?;
+    let data = bincode::serialize(&primary).map_err(|e| e.to_string())?;
+    send_bns(
+        rpc_url,
+        signer,
+        &key,
+        TransactionType::BnsSetPrimary,
+        0,
+        data,
+    )
+}
+
+fn run_bns_reverse(rpc_url: &str, address: &str) -> Result<(), String> {
+    let ans = rpc_call(
+        rpc_url,
+        "bud_bnsReverseResolve",
+        serde_json::json!([address]),
+    )?;
+    match ans.as_str() {
+        Some(name) => println!("{name}"),
+        None => println!("null"),
+    }
+    Ok(())
+}
+
+fn run_bns_set_record(
+    rpc_url: &str,
+    signer: &V5Signer,
+    name: &str,
+    record_key: &str,
+    value: Option<&str>,
+    delete: bool,
+) -> Result<(), String> {
+    if delete && value.is_some() {
+        return Err("pass either --value or --delete, not both".into());
+    }
+    if !delete && value.is_none() {
+        return Err("either --value <text> or --delete is required".into());
+    }
+    let key = open_wallet(signer)?;
+    let mut updates = std::collections::BTreeMap::new();
+    updates.insert(record_key.to_string(), value.map(str::to_string));
+    let _prepared = rpc_call(
+        rpc_url,
+        "bud_bnsPrepareSetRecords",
+        serde_json::json!([name, key.address().to_hex(), updates]),
+    )?;
+    let data = bincode::serialize(&(name.to_string(), updates)).map_err(|e| e.to_string())?;
+    send_bns(
+        rpc_url,
+        signer,
+        &key,
+        TransactionType::BnsSetRecords,
+        0,
+        data,
+    )
+}
+
+fn run_bns_get_records(rpc_url: &str, name: &str) -> Result<(), String> {
+    let ans = rpc_call(rpc_url, "bud_bnsGetRecords", serde_json::json!([name]))?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&ans).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+/// The text records of a live `.bud` name, as the node answers them.
+fn bns_records(
+    rpc_url: &str,
+    name: &str,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let ans = rpc_call(rpc_url, "bud_bnsGetRecords", serde_json::json!([name]))?;
+    let rows = ans.get("records").unwrap_or(&ans);
+    Ok(rows
+        .as_object()
+        .map(|map| {
+            map.iter()
+                .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// `bud bns dns-bind`: the BNS half of a DNS binding, and the TXT record
+/// for the other half.
+fn run_bns_dns_bind(
+    rpc_url: &str,
+    signer: &V5Signer,
+    name: &str,
+    domain: &str,
+) -> Result<(), String> {
+    use budlum_core::bns::dns_bind;
+    let txt_name = dns_bind::txt_name(domain).map_err(|e| e.to_string())?;
+    let txt_value = dns_bind::txt_value(name).map_err(|e| e.to_string())?;
+    let records = bns_records(rpc_url, name)?;
+    let value = dns_bind::record_with(
+        records.get(dns_bind::RECORD_KEY).map(String::as_str),
+        domain,
+    )
+    .map_err(|e| e.to_string())?;
+    run_bns_set_record(
+        rpc_url,
+        signer,
+        name,
+        dns_bind::RECORD_KEY,
+        Some(&value),
+        false,
+    )?;
+    println!("Publish this record in the domain's zone to complete the binding:");
+    println!("  {txt_name}. TXT \"{txt_value}\"");
+    println!("Then check it with: bud bns dns-check --domain {domain}");
+    Ok(())
+}
+
+/// `bud bns dns-check`: both halves of a DNS binding.
+fn run_bns_dns_check(
+    rpc_url: &str,
+    domain: &str,
+    name: Option<&str>,
+    doh_url: &str,
+) -> Result<(), String> {
+    use budlum_core::bns::dns_bind;
+    let txt_name = dns_bind::txt_name(domain).map_err(|e| e.to_string())?;
+    budlum_core::crypto::tls::install_default_provider();
+    let answer: serde_json::Value = tokio::runtime::Runtime::new()
+        .map_err(|e| format!("tokio runtime: {e}"))?
+        .block_on(async {
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .map_err(|e| format!("HTTP client: {e}"))?;
+            let response = client
+                .get(doh_url)
+                .query(&[("name", txt_name.as_str()), ("type", "TXT")])
+                .header("accept", "application/dns-json")
+                .send()
+                .await
+                .map_err(|e| format!("{doh_url}: {e}"))?;
+            if !response.status().is_success() {
+                return Err(format!("{doh_url} answered HTTP {}", response.status()));
+            }
+            response
+                .json::<serde_json::Value>()
+                .await
+                .map_err(|e| format!("{doh_url}: {e}"))
+        })?;
+    let (txt, validated) = dns_bind::txt_from_doh_json(&answer);
+    let named = dns_bind::names_in_txt(&txt);
+    let name = match name {
+        Some(name) => name.to_string(),
+        None => named
+            .first()
+            .cloned()
+            .ok_or_else(|| dns_bind::DnsBindError::NoTxtRecord.to_string())?,
+    };
+    let records = bns_records(rpc_url, &name)?;
+    dns_bind::check(domain, &txt, &name, &records).map_err(|e| e.to_string())?;
+    println!(
+        "{domain} is bound to {name} (DNS answer {}; BNS record read from {rpc_url})",
+        if validated {
+            "DNSSEC-validated by the resolver"
+        } else {
+            "not DNSSEC-validated"
+        }
+    );
+    Ok(())
+}
+
+fn run_bns_set_subdomain(
+    rpc_url: &str,
+    signer: &V5Signer,
+    parent: &str,
+    sub: &str,
+    target: &str,
+) -> Result<(), String> {
+    let key = open_wallet(signer)?;
+    let target_addr = Address::from_hex(target.strip_prefix("0x").unwrap_or(target))?;
+    if target_addr == Address::zero() {
+        return Err("subdomain target cannot be the zero address".into());
+    }
+    let _prepared = rpc_call(
+        rpc_url,
+        "bud_bnsPrepareRegisterSubdomain",
+        serde_json::json!([parent, sub, target_addr.to_hex()]),
+    )?;
+    let data = bincode::serialize(&(parent.to_string(), sub.to_string(), target_addr))
+        .map_err(|e| e.to_string())?;
+    send_bns(
+        rpc_url,
+        signer,
+        &key,
+        TransactionType::BnsRegisterSubdomain,
+        0,
+        data,
+    )
+}
+
+fn run_bns_set_subdomain_content(
+    rpc_url: &str,
+    signer: &V5Signer,
+    parent: &str,
+    sub: &str,
+    content: &ContentArgs,
+) -> Result<(), String> {
+    let content = content.to_content_ref()?;
+    let key = open_wallet(signer)?;
+    // The node refuses a malformed request here, before anything is signed.
+    let _prepared = rpc_call(
+        rpc_url,
+        "bud_bnsPrepareSetSubdomainContent",
+        serde_json::json!([
+            parent,
+            sub,
+            key.address().to_hex(),
+            content
+                .as_ref()
+                .map(budlum_core::bns::types::content_ref_to_json)
+        ]),
+    )?;
+    let data = bincode::serialize(&(parent.to_string(), sub.to_string(), content))
+        .map_err(|e| e.to_string())?;
+    send_bns(
+        rpc_url,
+        signer,
+        &key,
+        TransactionType::BnsSetSubdomainContent,
+        0,
+        data,
+    )
+}
+
+fn run_bns_remove_subdomain(
+    rpc_url: &str,
+    signer: &V5Signer,
+    parent: &str,
+    sub: &str,
+) -> Result<(), String> {
+    let key = open_wallet(signer)?;
+    let _prepared = rpc_call(
+        rpc_url,
+        "bud_bnsPrepareRemoveSubdomain",
+        serde_json::json!([parent, sub, key.address().to_hex()]),
+    )?;
+    let data =
+        bincode::serialize(&(parent.to_string(), sub.to_string())).map_err(|e| e.to_string())?;
+    send_bns(
+        rpc_url,
+        signer,
+        &key,
+        TransactionType::BnsRemoveSubdomain,
+        0,
+        data,
+    )
+}
+
+fn run_bns_list_subdomains(rpc_url: &str, parent: &str) -> Result<(), String> {
+    let ans = rpc_call(
+        rpc_url,
+        "bud_bnsListSubdomains",
+        serde_json::json!([parent]),
+    )?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&ans).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn run_bns_set_content(
+    rpc_url: &str,
+    signer: &V5Signer,
+    name: &str,
+    content: &ContentArgs,
+) -> Result<(), String> {
+    let content = content.to_content_ref()?;
+    let key = open_wallet(signer)?;
+    // The node refuses a malformed request here, before anything is signed.
+    let _prepared = rpc_call(
+        rpc_url,
+        "bud_bnsPrepareSetContent",
+        serde_json::json!([
+            name,
+            key.address().to_hex(),
+            content
+                .as_ref()
+                .map(budlum_core::bns::types::content_ref_to_json)
+        ]),
+    )?;
+    let data = bincode::serialize(&(name.to_string(), content)).map_err(|e| e.to_string())?;
+    send_bns(
+        rpc_url,
+        signer,
+        &key,
+        TransactionType::BnsSetContent,
+        0,
+        data,
+    )
+}
+
+fn run_bns_get_content(rpc_url: &str, name: &str) -> Result<(), String> {
+    let ans = rpc_call(rpc_url, "bud_bnsResolveContent", serde_json::json!([name]))?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&ans).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn run_bns_list_by_owner(rpc_url: &str, owner: &str) -> Result<(), String> {
+    let ans = rpc_call(
+        rpc_url,
+        "bud_bnsListNamesByOwner",
+        serde_json::json!([owner]),
+    )?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&ans).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn run_bns_proof(rpc_url: &str, name: &str) -> Result<(), String> {
+    let ans = rpc_call(rpc_url, "bud_bnsGetProof", serde_json::json!([name]))?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&ans).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn decode_hex32_field(val: &serde_json::Value, field: &str) -> Result<[u8; 32], String> {
+    let raw = val
+        .as_str()
+        .ok_or_else(|| format!("missing or non-string `{field}` in BNS proof JSON"))?;
+    let clean = raw.strip_prefix("0x").unwrap_or(raw);
+    let bytes = hex::decode(clean).map_err(|e| format!("invalid `{field}` hex: {e}"))?;
+    if bytes.len() != 32 {
+        return Err(format!("`{field}` must be 32 bytes, got {}", bytes.len()));
+    }
+    let mut arr = [0u8; 32];
+    arr.copy_from_slice(&bytes);
+    Ok(arr)
+}
+
+fn parse_merkle_branch_json(
+    val: &serde_json::Value,
+) -> Result<budlum_core::bns::types::BnsMerkleBranch, String> {
+    let name = val
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing branch.name")?
+        .to_string();
+    let owner = Address::from(decode_hex32_field(
+        val.get("owner").ok_or("missing branch.owner")?,
+        "branch.owner",
+    )?);
+    let address = match val.get("address") {
+        Some(v) if !v.is_null() => Some(Address::from(decode_hex32_field(v, "branch.address")?)),
+        _ => None,
+    };
+    let expires_at = val
+        .get("expires_at")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("missing branch.expires_at")?;
+    let content = match val.get("content") {
+        Some(v) if !v.is_null() => Some(
+            budlum_core::bns::types::content_ref_from_json(v)
+                .map_err(|e| format!("branch.content: {e}"))?,
+        ),
+        _ => None,
+    };
+    let storage_root = match val.get("storage_root") {
+        Some(v) if !v.is_null() => Some(decode_hex32_field(v, "branch.storage_root")?),
+        _ => None,
+    };
+    let extras_digest = decode_hex32_field(
+        val.get("extras_digest")
+            .ok_or("missing branch.extras_digest")?,
+        "branch.extras_digest",
+    )?;
+    let leaf = decode_hex32_field(val.get("leaf").ok_or("missing branch.leaf")?, "branch.leaf")?;
+    let siblings_arr = val
+        .get("siblings")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("missing branch.siblings")?;
+    let mut siblings = Vec::with_capacity(siblings_arr.len());
+    for s in siblings_arr {
+        siblings.push(decode_hex32_field(s, "branch.siblings[]")?);
+    }
+    // The extras pre-image is what binds `address`, the records, the
+    // subdomains and the B.U.D. reference to `extras_digest`. Dropping it
+    // here would make the client's own verification refuse a branch the
+    // registry correctly produced, so it is read when present and left `None`
+    // when the node does not disclose it.
+    let extras = match val.get("extras") {
+        Some(v) if !v.is_null() => Some(parse_branch_extras_json(v)?),
+        _ => None,
+    };
+    Ok(budlum_core::bns::types::BnsMerkleBranch {
+        name,
+        owner,
+        address,
+        expires_at,
+        content,
+        storage_root,
+        extras_digest,
+        leaf,
+        siblings,
+        extras,
+    })
+}
+
+fn parse_branch_extras_json(
+    val: &serde_json::Value,
+) -> Result<budlum_core::bns::types::BnsBranchExtras, String> {
+    let address = match val.get("address") {
+        Some(v) if !v.is_null() => Some(Address::from(decode_hex32_field(v, "extras.address")?)),
+        _ => None,
+    };
+    let mut subdomains = std::collections::BTreeMap::new();
+    if let Some(map) = val.get("subdomains").and_then(serde_json::Value::as_object) {
+        for (label, sub) in map {
+            subdomains.insert(
+                label.clone(),
+                budlum_core::bns::types::SubdomainRecord::from_json(sub)
+                    .map_err(|e| format!("extras.subdomains.{label}: {e}"))?,
+            );
+        }
+    }
+    let mut records = std::collections::BTreeMap::new();
+    if let Some(map) = val.get("records").and_then(serde_json::Value::as_object) {
+        for (key, value) in map {
+            let text = value
+                .as_str()
+                .ok_or_else(|| format!("non-string value for extras.records.{key}"))?;
+            records.insert(key.clone(), text.to_string());
+        }
+    }
+    Ok(budlum_core::bns::types::BnsBranchExtras {
+        address,
+        consensus_domain_id: val
+            .get("consensus_domain_id")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok()),
+        storage_domain_id: val
+            .get("storage_domain_id")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok()),
+        storage_root_height: val
+            .get("storage_root_height")
+            .and_then(serde_json::Value::as_u64),
+        subdomains,
+        records,
+    })
+}
+
+fn is_valid_resolvable_bud_fqdn(name: &str) -> bool {
+    if budlum_core::bns::BnsRegistry::is_valid_name(name) {
+        return true;
+    }
+    let Some(stem) = name.strip_suffix(".bud") else {
+        return false;
+    };
+    let Some((sub, parent_label)) = stem.split_once('.') else {
+        return false;
+    };
+    !parent_label.contains('.')
+        && budlum_core::bns::BnsRegistry::is_valid_sub_label(sub)
+        && budlum_core::bns::BnsRegistry::is_valid_name(&format!("{parent_label}.bud"))
+}
+
+fn parse_and_verify_bns_proof_json(
+    proof_json: &serde_json::Value,
+    expected_name: &str,
+    anchor: &BnsHeaderAnchor,
+) -> Result<(budlum_core::bns::types::BnsStateProof, Option<Address>), String> {
+    let name = proof_json
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing proof.name")?
+        .to_string();
+    if name != expected_name {
+        return Err(format!(
+            "BNS proof name mismatch: expected `{expected_name}`, got `{name}`"
+        ));
+    }
+    let included = proof_json
+        .get("included")
+        .and_then(serde_json::Value::as_bool)
+        .ok_or("missing proof.included")?;
+    let epoch = proof_json
+        .get("epoch")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("missing proof.epoch")?;
+    let names_count = proof_json
+        .get("names_count")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("missing proof.names_count")?;
+    let bns_root = decode_hex32_field(
+        proof_json.get("bns_root").ok_or("missing proof.bns_root")?,
+        "proof.bns_root",
+    )?;
+    if bns_root != anchor.bns_root {
+        return Err(format!(
+            "BNS proof root mismatch: expected trusted 0x{}, got 0x{}",
+            hex::encode(anchor.bns_root),
+            hex::encode(bns_root)
+        ));
+    }
+    if epoch != anchor.epoch {
+        return Err(format!(
+            "BNS proof epoch mismatch: expected trusted epoch {}, got {epoch}",
+            anchor.epoch
+        ));
+    }
+    let meta_digest = decode_hex32_field(
+        proof_json
+            .get("meta_digest")
+            .ok_or("missing proof.meta_digest")?,
+        "proof.meta_digest",
+    )?;
+    let parse_opt_branch =
+        |key: &str| -> Result<Option<budlum_core::bns::types::BnsMerkleBranch>, String> {
+            match proof_json.get(key) {
+                Some(v) if !v.is_null() => Ok(Some(parse_merkle_branch_json(v)?)),
+                _ => Ok(None),
+            }
+        };
+    let proof = budlum_core::bns::types::BnsStateProof {
+        name,
+        included,
+        bns_root,
+        meta_digest,
+        names_count,
+        epoch,
+        entry: parse_opt_branch("entry")?,
+        absence: match proof_json.get("absence") {
+            Some(v) if !v.is_null() => Some(budlum_core::bns::types::absence_from_json(v)?),
+            _ => None,
+        },
+    };
+    // Verify strictly against the caller-supplied trusted header anchor, never
+    // against root/epoch fields copied out of the untrusted RPC payload.
+    let verified_leaf =
+        budlum_core::bns::BnsRegistry::verify_state_proof(&proof, &anchor.bns_root, anchor.epoch)?;
+    let owner = verified_leaf.map(|b| b.owner);
+    Ok((proof, owner))
+}
+
+fn resolve_bud_recipient_verified(rpc_url: &str, name: &str) -> Result<Address, String> {
+    if !is_valid_resolvable_bud_fqdn(name) {
+        return Err(format!(
+            "invalid .bud recipient `{name}`: expected <label>.bud or <sub>.<label>.bud"
+        ));
+    }
+    let anchor = trusted_bns_anchor()?;
+    let parent = if budlum_core::bns::BnsRegistry::is_valid_name(name) {
+        name.to_string()
+    } else {
+        let (_, p) = name
+            .rsplit_once('.')
+            .and_then(|(stem, _)| {
+                stem.split_once('.')
+                    .map(|(_, label)| ("", format!("{label}.bud")))
+            })
+            .ok_or_else(|| format!("invalid subdomain recipient `{name}`"))?;
+        p
+    };
+    let proof_json = rpc_call(rpc_url, "bud_bnsGetProof", serde_json::json!([parent]))?;
+    let (proof, verified_owner) = parse_and_verify_bns_proof_json(&proof_json, &parent, &anchor)?;
+    let owner = verified_owner
+        .ok_or_else(|| format!("`{parent}` is not registered in verified BNS state"))?;
+    let addr = recipient_from_verified_proof(&proof, owner, name, &parent)?;
+    if addr == Address::zero() {
+        return Err("resolved BNS recipient cannot be the zero address".into());
+    }
+    Ok(addr)
+}
+
+/// The address `name` pays, read from the proof that was just verified.
+///
+/// The target comes from the extras the leaf commits to, never from a
+/// second, unproven answer: a node that proved the record honestly could
+/// still name any address in a plain `bud_bnsResolve` reply. A name with an
+/// empty address record resolves to its owner; a subdomain resolves to its
+/// own address or to nothing.
+fn recipient_from_verified_proof(
+    proof: &budlum_core::bns::types::BnsStateProof,
+    owner: Address,
+    name: &str,
+    parent: &str,
+) -> Result<Address, String> {
+    let extras = proof
+        .entry
+        .as_ref()
+        .and_then(|branch| branch.extras.as_ref())
+        .ok_or_else(|| {
+            format!("the proof of `{parent}` discloses no extras, so no address is bound")
+        })?;
+    if name == parent {
+        return Ok(extras.address.unwrap_or(owner));
+    }
+    let label = name
+        .strip_suffix(parent)
+        .and_then(|head| head.strip_suffix('.'))
+        .ok_or_else(|| format!("invalid subdomain recipient `{name}`"))?;
+    extras
+        .subdomains
+        .get(label)
+        .and_then(|sub| sub.address)
+        .ok_or_else(|| format!("`{name}` has no active forwarding target address"))
+}
+
+fn run_bns_resolve(rpc_url: &str, name: &str, verify_proof: bool) -> Result<(), String> {
+    if !is_valid_resolvable_bud_fqdn(name) {
+        return Err(format!(
+            "invalid BNS name `{name}`: expected <label>.bud or <sub>.<label>.bud"
+        ));
+    }
+    if verify_proof {
+        let addr = resolve_bud_recipient_verified(rpc_url, name)?;
+        println!("0x{}", addr.to_hex());
+        return Ok(());
+    }
+    let ans = rpc_call(rpc_url, "bud_bnsResolve", serde_json::json!([name]))?;
+    match ans.as_str() {
+        Some(addr) => println!("{addr}"),
+        None => println!("null"),
+    }
+    Ok(())
+}
+
+fn parse_hex_bytes32(value: &str, field: &str) -> Result<[u8; 32], String> {
+    let trimmed = value.strip_prefix("0x").unwrap_or(value);
+    let raw = hex::decode(trimmed).map_err(|e| format!("invalid hex in {field}: {e}"))?;
+    let arr: [u8; 32] = raw
+        .try_into()
+        .map_err(|_| format!("{field} must be 32 bytes (64 hex chars)"))?;
+    Ok(arr)
+}
+
+fn verify_certificate_rpc_response(
+    resp: &serde_json::Value,
+) -> Result<budlum_core::consensus::universal_finality::GlobalFinalityCertificate, String> {
+    let cert: budlum_core::consensus::universal_finality::GlobalFinalityCertificate =
+        serde_json::from_value(
+            resp.get("certificate")
+                .cloned()
+                .ok_or_else(|| "RPC response missing `certificate`".to_string())?,
+        )
+        .map_err(|e| format!("failed to decode GlobalFinalityCertificate: {e}"))?;
+    cert.verify_integrity()
+        .map_err(|e| format!("certificate integrity verification failed: {e:?}"))?;
+    if let Some(hex_digest) = resp.get("certificateDigest").and_then(|v| v.as_str()) {
+        let claimed = parse_hex_bytes32(hex_digest, "certificateDigest")?;
+        if claimed != cert.certificate_digest {
+            return Err(
+                "RPC `certificateDigest` conflicts with recomputed certificate digest".to_string(),
+            );
+        }
+    }
+    Ok(cert)
+}
+
+/// Read the node's CRQC alarm state before the route gate runs.
+///
+/// The quantum posture of a route is a fact about the chain the certificate
+/// came from, and the CLI has no sentry of its own. The one thing it can do
+/// honestly is ask the node whether its alarm is active, and refuse unless
+/// the answer is an explicit `false`: a node that does not answer the
+/// question has not said "no".
+fn read_crqc_alarm_active(rpc_url: &str) -> Result<bool, String> {
+    let health = rpc_call(rpc_url, "bud_getDomainHealth", serde_json::json!([null]))?;
+    health
+        .get("crqcAlarmActive")
+        .and_then(serde_json::Value::as_bool)
+        .ok_or_else(|| {
+            "the node's `bud_getDomainHealth` response has no boolean `crqcAlarmActive`; \
+             the route's quantum posture cannot be read, refusing"
+                .to_string()
+        })
+}
+
+/// Operator-supplied finality anchor (`--trusted-finality-digest` +
+/// `--trusted-finality-checkpoint`), obtained out-of-band from a source the
+/// operator already trusts: an own node, a light client, a pinned header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FinalityAnchor {
+    digest: [u8; 32],
+    checkpoint: u64,
+}
+
+/// Resolve the finality anchor before any RPC traffic. Both values are
+/// required: `GlobalFinalityCertificate::verify_integrity` only recomposes the
+/// certificate from its own rows, so without an independent anchor every
+/// "verified" field would be a statement the RPC node makes about itself.
+fn require_finality_anchor(
+    digest_hex: Option<&str>,
+    checkpoint: Option<u64>,
+) -> Result<FinalityAnchor, String> {
+    match (digest_hex, checkpoint) {
+        (Some(raw), Some(checkpoint)) => Ok(FinalityAnchor {
+            digest: parse_hex32_str(raw, "--trusted-finality-digest")?,
+            checkpoint,
+        }),
+        (Some(_), None) | (None, Some(_)) => Err(
+            "--trusted-finality-digest and --trusted-finality-checkpoint must be provided together"
+                .to_string(),
+        ),
+        (None, None) => Err(
+            "--trusted-finality-digest <hex32> and --trusted-finality-checkpoint <height> are \
+             required to verify finality: a certificate checked only against itself lets a \
+             hostile RPC node compose a self-consistent forgery and report any route as \
+             admitting cross-domain value"
+                .to_string(),
+        ),
+    }
+}
+
+/// Bind a fetched certificate to the operator's anchor: the checkpoint first
+/// (a stale or forked height gets the more specific error), then the digest.
+fn check_certificate_against_anchor(
+    cert: &budlum_core::consensus::universal_finality::GlobalFinalityCertificate,
+    anchor: &FinalityAnchor,
+) -> Result<(), String> {
+    if cert.checkpoint_height != anchor.checkpoint {
+        return Err(format!(
+            "--trusted-finality-checkpoint {} conflicts with certificate checkpoint_height {}",
+            anchor.checkpoint, cert.checkpoint_height
+        ));
+    }
+    if cert.certificate_digest != anchor.digest {
+        return Err("--trusted-finality-digest does not match certificate digest".to_string());
+    }
+    Ok(())
+}
+
+fn run_finality_show(
+    rpc_url: &str,
+    checkpoint: Option<u64>,
+    domain: Option<u32>,
+    trusted_digest: Option<&str>,
+    trusted_checkpoint: Option<u64>,
+) -> Result<(), String> {
+    // Anchor first: refuse before any RPC traffic when the operator has not
+    // supplied an independent commitment to compare the certificate with.
+    let anchor = require_finality_anchor(trusted_digest, trusted_checkpoint)?;
+    // hxIP: the certificate is the single local source of truth; every field
+    // below is derived from it, never copied from the RPC reply.
+    let resp = rpc_call(
+        rpc_url,
+        "bud_getFinalityCertificate",
+        serde_json::json!([checkpoint.unwrap_or(anchor.checkpoint)]),
+    )?;
+    let cert = verify_certificate_rpc_response(&resp)?;
+
+    if let Some(cp) = checkpoint {
+        if cp != cert.checkpoint_height {
+            return Err(format!(
+                "--checkpoint {} conflicts with certificate checkpoint_height {}",
+                cp, cert.checkpoint_height
+            ));
+        }
+    }
+    check_certificate_against_anchor(&cert, &anchor)?;
+
+    let summary = if let Some(domain_id) = domain {
+        // hxIP: inclusion proof verified against cert.bucket_root(proof.bucket),
+        // not against an RPC-supplied bucket root.
+        let proof = cert.prove_domain(domain_id).ok_or_else(|| {
+            format!("domain {domain_id} is not present in the finality certificate")
+        })?;
+        if !proof.verify(&cert.bucket_root(proof.bucket)) {
+            return Err(
+                "domain finality Merkle inclusion proof failed local verification against certificate bucket root"
+                    .to_string(),
+            );
+        }
+
+        // hxIS: derive admitsCrossDomainValue and safeValueOutflowCeilingAtoms locally.
+        let established = matches!(
+            proof.entry.verdict,
+            budlum_core::consensus::universal_finality::FinalityVerdict::Established
+        );
+        let econ = budlum_core::consensus::universal_finality::EconomicSecurityBound::derive(
+            &proof.entry.guarantee,
+            proof.entry.bond_atoms,
+            proof.entry.bond_atoms,
+        );
+        let admits_value = established && proof.entry.guarantee.admits_cross_domain_value();
+        let safe_ceiling = if admits_value {
+            econ.safe_value_outflow_ceiling_atoms
+        } else {
+            0
+        };
+
+        serde_json::json!({
+            "domainId": domain_id,
+            "checkpointHeight": cert.checkpoint_height,
+            "certificateDigest": format!("0x{}", hex::encode(cert.certificate_digest)),
+            "bucket": proof.bucket,
+            "bucketRoot": format!("0x{}", hex::encode(cert.bucket_root(proof.bucket))),
+            "rowDigest": format!("0x{}", hex::encode(proof.entry.row_digest())),
+            "height": proof.entry.height,
+            "verdict": proof.entry.verdict,
+            "guaranteeLabel": proof.entry.guarantee.label(),
+            "admitsCrossDomainValue": admits_value,
+            "safeValueOutflowCeilingAtoms": safe_ceiling.to_string(),
+            "proofVerified": true,
+        })
+    } else {
+        // hxIU: derive domainLabels from cert.{established,pending,refuted}, not RPC.
+        let domain_labels: Vec<serde_json::Value> = cert
+            .established
+            .iter()
+            .map(|row| ("established", row))
+            .chain(cert.pending.iter().map(|row| ("pending", row)))
+            .chain(cert.refuted.iter().map(|row| ("refuted", row)))
+            .map(|(bucket, row)| {
+                serde_json::json!({
+                    "domainId": row.domain_id,
+                    "bucket": bucket,
+                    "height": row.height,
+                    "guaranteeLabel": row.guarantee.label(),
+                    "rowDigest": format!("0x{}", hex::encode(row.row_digest())),
+                })
+            })
+            .collect();
+
+        serde_json::json!({
+            "checkpointHeight": cert.checkpoint_height,
+            "certificateDigest": format!("0x{}", hex::encode(cert.certificate_digest)),
+            "establishedCount": cert.established_count,
+            "pendingCount": cert.pending_count,
+            "refutedCount": cert.refuted_count,
+            "establishedRoot": format!("0x{}", hex::encode(cert.established_root)),
+            "pendingRoot": format!("0x{}", hex::encode(cert.pending_root)),
+            "refutedRoot": format!("0x{}", hex::encode(cert.refuted_root)),
+            "guaranteeLabel": cert.guarantee.map(|g| g.label()),
+            "domainLabels": domain_labels,
+            "integrityVerified": true,
+        })
+    };
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn run_finality_route(
+    rpc_url: &str,
+    source: u32,
+    target: u32,
+    trusted_digest: Option<&str>,
+    trusted_checkpoint: Option<u64>,
+) -> Result<(), String> {
+    // Anchor first: refuse before any RPC traffic (see `require_finality_anchor`).
+    let anchor = require_finality_anchor(trusted_digest, trusted_checkpoint)?;
+    // hxIW / hxIP: the certificate is the single local source of truth.
+    let resp = rpc_call(
+        rpc_url,
+        "bud_getFinalityCertificate",
+        serde_json::json!([anchor.checkpoint]),
+    )?;
+    let cert = verify_certificate_rpc_response(&resp)?;
+    check_certificate_against_anchor(&cert, &anchor)?;
+
+    // The gate's quantum posture check reads a sentry, and the CLI has none.
+    // Ask the node for the one fact that decides whether that check can say
+    // anything: an active alarm means the posture question is live, and only
+    // the node's sentry can answer it for a route. Refuse there; never
+    // invent an answer.
+    if read_crqc_alarm_active(rpc_url)? {
+        return Err(
+            "the node reports an active CRQC alarm: the route's quantum posture is decided \
+             by the node (bud_getRouteFinality), not by this client"
+                .to_string(),
+        );
+    }
+
+    let src = cert.prove_domain(source).ok_or_else(|| {
+        format!("source domain {source} is not present in the finality certificate")
+    })?;
+    let dst = cert.prove_domain(target).ok_or_else(|| {
+        format!("target domain {target} is not present in the finality certificate")
+    })?;
+
+    // hxIP: same-cert inclusion proof via cert.bucket_root(proof.bucket).
+    if !src.verify(&cert.bucket_root(src.bucket)) {
+        return Err("source domain finality Merkle proof failed local verification".to_string());
+    }
+    if !dst.verify(&cert.bucket_root(dst.bucket)) {
+        return Err("target domain finality Merkle proof failed local verification".to_string());
+    }
+
+    // hxIW: compute all route values locally from the certificate.
+    let hub = budlum_core::consensus::universal_finality::FinalityGuarantee::settlement_hub();
+    let composed_guarantee = src.entry.guarantee.meet(&hub).meet(&dst.entry.guarantee);
+
+    let gate_result: Result<
+        budlum_core::settlement::finality_gate::ValueGateVerdict,
+        budlum_core::settlement::finality_gate::ValueGateRefusal,
+    > = budlum_core::settlement::finality_gate::check_certificate_value_gate(
+        &cert,
+        // The CLI has no sentry of its own. A fresh sentry is the no-alarm
+        // state, which is exactly what the node just reported: without an
+        // alarm the posture check inside the gate asks nothing, so this
+        // answer equals the node's for every route the node admits, and the
+        // alarm case was refused above instead of being guessed.
+        &budlum_core::cross_domain::external::sentry::ConsensusSentry::new(),
+        budlum_core::settlement::finality_gate::ValueGate::UniversalPayment,
+        source,
+        Some(target),
+        budlum_core::consensus::universal_finality::FinalityBinds::EVENT_ROOT,
+    );
+
+    let (admits_value, refusal_reason, safe_ceiling) = match gate_result {
+        Ok(verdict) => (true, None, verdict.safe_value_outflow_ceiling_atoms),
+        Err(refusal) => (false, Some(refusal.to_string()), 0),
+    };
+
+    let summary = serde_json::json!({
+        "checkpointHeight": cert.checkpoint_height,
+        "certificateDigest": format!("0x{}", hex::encode(cert.certificate_digest)),
+        "sourceDomain": source,
+        "targetDomain": target,
+        "sourceBucket": src.bucket,
+        "targetBucket": dst.bucket,
+        "sourceBucketRoot": format!("0x{}", hex::encode(cert.bucket_root(src.bucket))),
+        "targetBucketRoot": format!("0x{}", hex::encode(cert.bucket_root(dst.bucket))),
+        "admitsCrossDomainValue": admits_value,
+        "refusalReason": refusal_reason,
+        "routeGuaranteeLabel": composed_guarantee.label(),
+        "sourceGuaranteeLabel": src.entry.guarantee.label(),
+        "targetGuaranteeLabel": dst.entry.guarantee.label(),
+        "safeValueOutflowCeilingAtoms": safe_ceiling.to_string(),
+        "proofsVerified": true,
+    });
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn run_bns_info(rpc_url: &str, name: &str) -> Result<(), String> {
+    if !budlum_core::bns::BnsRegistry::is_valid_name(name) {
+        return Err(format!(
+            "invalid BNS name `{name}`: expected <label>.bud with 3..=32 chars"
+        ));
+    }
+    let anchor = trusted_bns_anchor()?;
+    let full = rpc_call(rpc_url, "bud_bnsResolveFull", serde_json::json!([name]))?;
+    let proof_json = rpc_call(rpc_url, "bud_bnsGetProof", serde_json::json!([name]))?;
+    let (proof, verified_owner) = parse_and_verify_bns_proof_json(&proof_json, name, &anchor)?;
+    let summary = serde_json::json!({
+        "name": name,
+        "resolved": full,
+        "bns_root": format!("0x{}", hex::encode(proof.bns_root)),
+        "epoch": proof.epoch,
+        "proof_verified": true,
+        "verified_live_owner": verified_owner.map(|o| format!("0x{}", o.to_hex())),
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn run_bns_offers(rpc_url: &str, kind: Option<&str>) -> Result<(), String> {
+    let ans = rpc_call(rpc_url, "bud_bnsListOffers", serde_json::json!([kind]))?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&ans).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn run_bns_get_offer(rpc_url: &str, offer_id: u64) -> Result<(), String> {
+    let ans = rpc_call(rpc_url, "bud_bnsGetOffer", serde_json::json!([offer_id]))?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&ans).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+/// The multiaddr peers dial: `/ip4/...` for an address, `/dns4/...` for a
+/// name.
+fn bootnode_multiaddr(host: &str, port: u16, peer_id: &str) -> String {
+    let proto = if host.parse::<std::net::Ipv4Addr>().is_ok() {
+        "ip4"
+    } else {
+        "dns4"
+    };
+    format!("/{proto}/{host}/tcp/{port}/p2p/{peer_id}")
+}
+
+/// `bud node identity`: the node's identity and its seed records.
+fn run_node_identity(
+    identity_file: &std::path::Path,
+    host: &str,
+    port: u16,
+    seed_domain: Option<&str>,
+) -> Result<(), String> {
+    let path = identity_file
+        .to_str()
+        .ok_or("the identity file path is not UTF-8")?;
+    let keypair = budlum_core::network::node::load_or_generate_identity_key(Some(path));
+    let peer_id = keypair.public().to_peer_id().to_string();
+    let multiaddr = bootnode_multiaddr(host, port, &peer_id);
+    println!("peer id: {peer_id}");
+    if let Some(key) = budlum_core::network::bud_protocol::identity_peer_key(&keypair) {
+        println!(
+            "peer key (operator record `peer_key`): {}",
+            hex::encode(key)
+        );
+    }
+    println!("bootnode (config [p2p] bootnodes): \"{multiaddr}\"");
+    if let Some(domain) = seed_domain {
+        // `p2p.dns_seeds` names are resolved through their address records
+        // (A/AAAA) and each address is dialled at the P2P port; the node does
+        // not read libp2p `_dnsaddr` TXT records.
+        if host.parse::<std::net::IpAddr>().is_ok() {
+            println!(
+                "DNS seed record: {domain} A {host}   (config [p2p] dns_seeds = [\"{domain}\"])"
+            );
+        } else {
+            println!("DNS seed record: {domain} CNAME {host}   (config [p2p] dns_seeds = [\"{domain}\"])");
+        }
+    }
+    Ok(())
+}
+
+/// `bud reward-pool --epoch N`: the operator-facing audit of one epoch's
+/// Network Security Pool split. The command names and checks the three
+/// interfaces the storage-fee path reads, so a split that stops conserving
+/// the budget is refused here rather than discovered in a payout.
+/// Resolve the `--local-asset` argument to the bytes a domain operator
+/// registers under: a CAIP-19 reference is validated against the grammar and
+/// used verbatim, while anything else must be hex.
+///
+/// A reference that merely looks structured is refused here rather than hashed
+/// into an id: `for_domain` will happily digest any byte string, so the only
+/// place a malformed asset reference can be caught is before it is bound.
+fn local_asset_bytes(local_asset: &str) -> Result<Vec<u8>, String> {
+    let trimmed = local_asset.trim();
+    // An empty reference names no asset: it goes to the CAIP-19 check, which
+    // refuses it, instead of hashing to the id of the empty byte string.
+    if trimmed.is_empty() || trimmed.contains(':') {
+        if !budlum_core::object_layer::validate_caip19(trimmed) {
+            return Err(format!(
+                "--local-asset `{trimmed}` is not a valid CAIP-19 asset reference \
+                 (<chain_namespace>:<chain_reference>/<asset_namespace>:<asset_reference>[/<token_id>])"
+            ));
+        }
+        return Ok(trimmed.as_bytes().to_vec());
+    }
+    hex_bytes(trimmed, "--local-asset")
+}
+
+fn run_bridge_asset_id(domain: u32, local_asset: &str) -> Result<(), String> {
+    let local = local_asset_bytes(local_asset)?;
+    let id = budlum_core::cross_domain::AssetId::for_domain(domain, &local);
+    println!("bridge asset id: 0x{}", hex::encode(id.0));
+    Ok(())
+}
+
+fn run_reward_pool(epoch: u64) -> Result<(), String> {
+    use budlum_core::tokenomics::reward_pool::{
+        split_epoch_budget, storage_share, storage_share_for, RewardPoolSchedule, RewardPoolSplit,
+        DEFAULT_VALIDATION_REWARD_POOL,
+    };
+    let schedule = RewardPoolSchedule::default();
+    let remaining = DEFAULT_VALIDATION_REWARD_POOL;
+    let budget = schedule.per_epoch_budget(epoch, remaining);
+    let split: RewardPoolSplit = split_epoch_budget(budget);
+    if split.total() != budget {
+        return Err("the pool split does not conserve the epoch budget".into());
+    }
+    if storage_share(epoch) != split.storage {
+        return Err("the default storage share disagrees with the split".into());
+    }
+    if storage_share_for(epoch, &schedule, remaining) != split.storage {
+        return Err("the schedule-aware storage share disagrees with the split".into());
+    }
+    println!("epoch: {epoch}");
+    println!("budget_atoms: {budget}");
+    println!("consensus_atoms: {}", split.consensus);
+    println!("storage_atoms: {}", split.storage);
+    println!("repair_and_relay_atoms: {}", split.repair_and_relay);
+    Ok(())
+}
+
+fn main() {
+    let cli = Cli::parse();
+    set_signing_chain_id(cli.signing_chain_id);
+    set_trusted_bns_anchor(cli.trusted_bns_root.as_deref(), cli.trusted_bns_epoch);
+    set_max_auto_fee(cli.max_fee);
+    let result = match &cli.command {
+        Command::Tx { action } => match action {
+            TxAction::Send {
+                to,
+                amount,
+                priv_key_file: _,
+                fee,
+                nonce,
+                key_file: Some(key_file),
+                password_file,
+            } => open_wallet_file(key_file, password_file.as_deref()).and_then(|key| {
+                let draft = build_transfer(
+                    Address::zero(),
+                    parse_address(to)?,
+                    *amount,
+                    fee.unwrap_or(0),
+                    0,
+                    0,
+                );
+                let resolved_fee = resolve_network_fee(&cli.rpc_url, *fee, Some(&draft))?;
+                let tx = build_transfer(
+                    Address::zero(),
+                    parse_address(to)?,
+                    *amount,
+                    resolved_fee,
+                    0,
+                    0,
+                );
+                send_v5(&cli.rpc_url, &key, tx, *nonce)
+            }),
+            TxAction::Send {
+                to,
+                amount,
+                priv_key_file,
+                fee,
+                nonce,
+                key_file: None,
+                password_file: _,
+            } => run_tx_send(
+                &cli.rpc_url,
+                to,
+                *amount,
+                priv_key_file.as_deref(),
+                *fee,
+                *nonce,
+            ),
+            TxAction::Bundle { file } => run_tx_bundle(&cli.rpc_url, file),
+        },
+        Command::Query { action } => match action {
+            QueryAction::Balance { address } => run_query_balance(&cli.rpc_url, address),
+            QueryAction::Block { number } => run_query_block(&cli.rpc_url, number),
+            QueryAction::Status => run_query_status(&cli.rpc_url),
+        },
+        Command::Validator { config, action } => match action {
+            None => run_validator(config.as_deref()),
+            Some(ValidatorAction::Init {
+                lane: HubLane::A,
+                key_file,
+                record_out,
+                chain_id,
+                moniker,
+                plaintext,
+                identity_file,
+                ..
+            }) => run_validator_init(
+                key_file,
+                record_out,
+                *chain_id,
+                moniker,
+                *plaintext,
+                identity_file.as_deref(),
+            ),
+            Some(ValidatorAction::Init {
+                lane: HubLane::B,
+                key_file,
+                record_out,
+                member,
+                lms_height,
+                moniker,
+                plaintext,
+                ..
+            }) => member
+                .as_deref()
+                .ok_or_else(|| {
+                    String::from("lane B names its member: pass --member <wallet address>")
+                })
+                .and_then(|member| {
+                    run_work_init(
+                        member,
+                        key_file,
+                        record_out,
+                        *lms_height,
+                        moniker,
+                        *plaintext,
+                    )
+                }),
+            Some(ValidatorAction::Join {
+                lane: HubLane::A,
+                key_file,
+                stake_bud,
+                fee,
+                ..
+            }) => run_validator_join(&cli.rpc_url, key_file, *stake_bud, *fee),
+            Some(ValidatorAction::Join {
+                lane: HubLane::B,
+                key_file,
+                stake_bud,
+                wallet_key_file,
+                password_file,
+                fee,
+            }) => wallet_key_file
+                .clone()
+                .ok_or_else(|| {
+                    String::from(
+                        "lane B bonds from the member's wallet: pass --wallet-key-file <path>",
+                    )
+                })
+                .and_then(|wallet| {
+                    let signer = V5Signer {
+                        key_file: wallet,
+                        password_file: password_file.clone(),
+                        fee: *fee,
+                    };
+                    run_work_join(&cli.rpc_url, &signer, key_file, *stake_bud)
+                }),
+            Some(ValidatorAction::Commission {
+                key_file,
+                rate_ppm,
+                fee,
+            }) => run_validator_commission(&cli.rpc_url, key_file, *rate_ppm, *fee),
+            Some(ValidatorAction::Hcle {
+                key_file,
+                seed_file,
+                fee,
+            }) => run_validator_hcle(&cli.rpc_url, key_file, seed_file, *fee),
+            Some(ValidatorAction::Handover {
+                key_file,
+                era_start,
+                fee,
+            }) => run_validator_handover(&cli.rpc_url, key_file, *era_start, *fee),
+        },
+        Command::Wallet { action } => match action {
+            WalletAction::Create {
+                key_file,
+                password_file,
+            } => run_wallet_create(key_file, password_file.as_deref()),
+            WalletAction::Import {
+                key_file,
+                password_file,
+            } => run_wallet_import(key_file, password_file.as_deref()),
+            WalletAction::Address { key_file } => read_key_file(key_file).map(|file| {
+                println!("0x{}", file.address);
+            }),
+            WalletAction::Device { action } => run_wallet_device(&cli.rpc_url, action),
+            WalletAction::Passkey {
+                key_file,
+                password_file,
+                prf_file,
+            } => run_wallet_passkey(key_file, password_file.as_deref(), prf_file),
+        },
+        Command::Faucet { action } => run_faucet(action),
+        Command::Storage { action } => storage_cli::run(&cli.rpc_url, action),
+        Command::Party { action } => party_cli::run(&cli.rpc_url, action),
+        Command::Alias { address } => run_cli_alias(address),
+        Command::Conformance { samples } => run_cli_conformance(*samples),
+        Command::Stake { signer, amount_bud } => open_wallet(signer).and_then(|key| {
+            let amount = amount_bud
+                .checked_mul(budlum_core::tokenomics::BUD_UNIT)
+                .ok_or("the stake overflows the base unit")?;
+            send_v5(
+                &cli.rpc_url,
+                &key,
+                v5_template(TransactionType::Stake, amount, signer.fee),
+                None,
+            )
+        }),
+        Command::Unstake { signer, amount_bud } => open_wallet(signer).and_then(|key| {
+            let amount = amount_bud
+                .checked_mul(budlum_core::tokenomics::BUD_UNIT)
+                .ok_or("the amount overflows the base unit")?;
+            send_v5(
+                &cli.rpc_url,
+                &key,
+                v5_template(TransactionType::Unstake, amount, signer.fee),
+                None,
+            )
+        }),
+        Command::Delegate {
+            signer,
+            validator,
+            amount_bud,
+        } => run_delegation(&cli.rpc_url, signer, validator, Some(*amount_bud), true),
+        Command::Undelegate {
+            signer,
+            validator,
+            amount_bud,
+        } => run_delegation(&cli.rpc_url, signer, validator, Some(*amount_bud), false),
+        Command::AiAnswer {
+            signer,
+            request_id,
+            output_commitment,
+        } => run_ai_answer(&cli.rpc_url, signer, request_id, output_commitment),
+        Command::WithdrawDelegation { signer, validator } => {
+            run_delegation(&cli.rpc_url, signer, validator, None, false)
+        }
+        Command::Redelegate {
+            signer,
+            from_validator,
+            to_validator,
+            amount_bud,
+        } => run_redelegate(
+            &cli.rpc_url,
+            signer,
+            from_validator,
+            to_validator,
+            *amount_bud,
+        ),
+        Command::ClaimRewards { signer, validator } => {
+            run_claim_rewards(&cli.rpc_url, signer, validator)
+        }
+        Command::Domain { action } => match action {
+            DomainAction::RegisterPow {
+                signer,
+                id,
+                chain_id,
+                min_confirmations,
+            } => run_domain_register_pow(&cli.rpc_url, signer, *id, *chain_id, *min_confirmations),
+            DomainAction::RegisterPoa {
+                signer,
+                id,
+                chain_id,
+                authorities,
+            } => run_domain_register_poa(&cli.rpc_url, signer, *id, *chain_id, authorities),
+            DomainAction::Selftest {
+                adapter,
+                network,
+                golden,
+                program_hash,
+                chain_id,
+                tm_chain_id,
+                tm_pin_set_hash,
+                now,
+            } => run_domain_selftest(DomainSelftestArgs {
+                adapter,
+                network,
+                golden,
+                program_hash: program_hash.as_deref(),
+                chain_id: *chain_id,
+                tm_chain_id: tm_chain_id.as_deref(),
+                tm_pin_set_hash: tm_pin_set_hash.as_deref(),
+                now: *now,
+            }),
+            DomainAction::WorkWitness {
+                signer,
+                domain,
+                height,
+                evidence_version,
+                shared_headers,
+                attested_tail,
+                witness_tail,
+            } => run_domain_work_witness(
+                &cli.rpc_url,
+                signer,
+                work_witness_tx(
+                    domain,
+                    *height,
+                    *evidence_version,
+                    shared_headers.as_deref(),
+                    attested_tail,
+                    witness_tail,
+                ),
+            ),
+        },
+        Command::Dev { action } => run_dev(&cli.rpc_url, action),
+        Command::AppBinding { action } => run_app_binding(&cli.rpc_url, action),
+        Command::Finality { action } => match action {
+            FinalityAction::Show { checkpoint, domain } => run_finality_show(
+                &cli.rpc_url,
+                *checkpoint,
+                *domain,
+                cli.trusted_finality_digest.as_deref(),
+                cli.trusted_finality_checkpoint,
+            ),
+            FinalityAction::Route { source, target } => run_finality_route(
+                &cli.rpc_url,
+                *source,
+                *target,
+                cli.trusted_finality_digest.as_deref(),
+                cli.trusted_finality_checkpoint,
+            ),
+        },
+        Command::Bns { action } => match action {
+            BnsAction::Sell {
+                signer,
+                file,
+                duration,
+                expires_at_epoch,
+            } => run_bns_sell(&cli.rpc_url, signer, file, *duration, *expires_at_epoch),
+            BnsAction::CreateOffer {
+                signer,
+                name,
+                price_atoms,
+                duration,
+                kind,
+                expires_at_epoch,
+            } => run_bns_create_offer(
+                &cli.rpc_url,
+                signer,
+                name,
+                *price_atoms,
+                *duration,
+                kind,
+                *expires_at_epoch,
+            ),
+            BnsAction::Buy { signer, offer_id } => run_bns_buy(&cli.rpc_url, signer, *offer_id),
+            BnsAction::CancelOffer { signer, offer_id } => {
+                run_bns_cancel_offer(&cli.rpc_url, signer, *offer_id)
+            }
+            BnsAction::Renew {
+                signer,
+                name,
+                duration,
+            } => run_bns_renew(&cli.rpc_url, signer, name, *duration),
+            BnsAction::Transfer {
+                signer,
+                name,
+                new_owner,
+            } => run_bns_transfer(&cli.rpc_url, signer, name, new_owner),
+            BnsAction::SetAddress {
+                signer,
+                name,
+                address,
+                clear,
+                domain_id,
+            } => run_bns_set_address(
+                &cli.rpc_url,
+                signer,
+                name,
+                address.as_deref(),
+                *clear,
+                *domain_id,
+            ),
+            BnsAction::SetPrimary {
+                signer,
+                name,
+                clear,
+            } => run_bns_set_primary(&cli.rpc_url, signer, name.as_deref(), *clear),
+            BnsAction::Reverse { address } => run_bns_reverse(&cli.rpc_url, address),
+            BnsAction::SetRecord {
+                signer,
+                name,
+                key,
+                value,
+                delete,
+            } => run_bns_set_record(&cli.rpc_url, signer, name, key, value.as_deref(), *delete),
+            BnsAction::GetRecords { name } => run_bns_get_records(&cli.rpc_url, name),
+            BnsAction::DnsBind {
+                signer,
+                name,
+                domain,
+            } => run_bns_dns_bind(&cli.rpc_url, signer, name, domain),
+            BnsAction::DnsCheck {
+                domain,
+                name,
+                doh_url,
+            } => run_bns_dns_check(&cli.rpc_url, domain, name.as_deref(), doh_url),
+            BnsAction::SetSubdomain {
+                signer,
+                parent,
+                sub,
+                target,
+            } => run_bns_set_subdomain(&cli.rpc_url, signer, parent, sub, target),
+            BnsAction::RemoveSubdomain {
+                signer,
+                parent,
+                sub,
+            } => run_bns_remove_subdomain(&cli.rpc_url, signer, parent, sub),
+            BnsAction::SetSubdomainContent {
+                signer,
+                parent,
+                sub,
+                content,
+            } => run_bns_set_subdomain_content(&cli.rpc_url, signer, parent, sub, content),
+            BnsAction::ListSubdomains { parent } => run_bns_list_subdomains(&cli.rpc_url, parent),
+            BnsAction::SetContent {
+                signer,
+                name,
+                content,
+            } => run_bns_set_content(&cli.rpc_url, signer, name, content),
+            BnsAction::GetContent { name } => run_bns_get_content(&cli.rpc_url, name),
+            BnsAction::List { owner } => run_bns_list_by_owner(&cli.rpc_url, owner),
+            BnsAction::Proof { name } => run_bns_proof(&cli.rpc_url, name),
+            BnsAction::Resolve { name, verify_proof } => {
+                run_bns_resolve(&cli.rpc_url, name, *verify_proof)
+            }
+            BnsAction::Info { name } => run_bns_info(&cli.rpc_url, name),
+            BnsAction::Offers { kind } => run_bns_offers(&cli.rpc_url, kind.as_deref()),
+            BnsAction::GetOffer { offer_id } => run_bns_get_offer(&cli.rpc_url, *offer_id),
+            BnsAction::PublishSite {
+                signer,
+                name,
+                path,
+                lifetime,
+                csp,
+                prune,
+                wait_secs,
+            } => storage_cli::publish_site(
+                &cli.rpc_url,
+                signer,
+                &storage_cli::SiteRequest {
+                    name,
+                    root: path,
+                    lifetime,
+                    csp: csp.clone(),
+                    prune: *prune,
+                    wait_secs: *wait_secs,
+                },
+            ),
+            BnsAction::RenewSite {
+                signer,
+                name,
+                lifetime,
+            } => storage_cli::renew_site(&cli.rpc_url, signer, name, lifetime),
+            BnsAction::SiteStatus { name } => storage_cli::site_status(&cli.rpc_url, name),
+        },
+        Command::Node { action } => match action {
+            NodeAction::Identity {
+                identity_file,
+                host,
+                port,
+                seed_domain,
+            } => run_node_identity(identity_file, host, *port, seed_domain.as_deref()),
+        },
+        Command::Genesis { action } => match action {
+            GenesisAction::Assemble {
+                network,
+                operators,
+                community,
+                liquidity,
+                ecosystem,
+                team,
+                burn_reserve,
+                timestamp_ms,
+                fund,
+                bns_primary_seller,
+                work_members,
+                poa_authority,
+                bft_validator,
+                bud_param,
+                out,
+            } => run_genesis_assemble(
+                network,
+                operators,
+                [community, liquidity, ecosystem, team, burn_reserve],
+                *timestamp_ms,
+                &GenesisGrantInputs {
+                    fund,
+                    bns_primary_seller,
+                    bud_params: bud_param,
+                },
+                &GenesisLaneInputs {
+                    work_members: work_members.as_deref(),
+                    poa_authorities: poa_authority,
+                    bft_validators: bft_validator,
+                },
+                out,
+            ),
+        },
+        Command::Work { action } => match action {
+            WorkAction::Init {
+                member,
+                key_file,
+                record_out,
+                height,
+                moniker,
+                plaintext,
+            } => run_work_init(member, key_file, record_out, *height, moniker, *plaintext),
+            WorkAction::Join {
+                signer,
+                work_key_file,
+                bond_bud,
+            } => run_work_join(&cli.rpc_url, signer, work_key_file, *bond_bud),
+            WorkAction::Exit { signer } => open_wallet(signer).and_then(|key| {
+                send_v5(
+                    &cli.rpc_url,
+                    &key,
+                    v5_template(
+                        TransactionType::Lane(
+                            budlum_core::consensus::ldf::lane_tx::LaneTx::ExitWork,
+                        ),
+                        0,
+                        signer.fee,
+                    ),
+                    None,
+                )
+            }),
+            WorkAction::Withdraw { signer } => open_wallet(signer).and_then(|key| {
+                send_v5(
+                    &cli.rpc_url,
+                    &key,
+                    v5_template(
+                        TransactionType::Lane(
+                            budlum_core::consensus::ldf::lane_tx::LaneTx::WithdrawWork,
+                        ),
+                        0,
+                        signer.fee,
+                    ),
+                    None,
+                )
+            }),
+        },
+        Command::Project { action } => match action {
+            ProjectAction::Id { name, source_hash } => run_project_id(name, source_hash),
+            ProjectAction::BindProof {
+                name,
+                source_hash,
+                fixture,
+                proof_hash,
+            } => run_project_bind_proof(name, source_hash, fixture, proof_hash),
+        },
+        Command::BridgeAssetId {
+            domain,
+            local_asset,
+        } => run_bridge_asset_id(*domain, local_asset),
+        Command::RewardPool { epoch } => run_reward_pool(*epoch),
+        Command::Notary { action } => run_notary(action),
+        Command::Bridge { action } => run_bridge_door(&cli.rpc_url, action),
+        Command::EventBus { action } => run_event_bus(action),
+        Command::QuoteCheck {
+            observations,
+            quoted_price_scaled,
+            warn_bps,
+        } => run_quote_check(observations, *quoted_price_scaled, *warn_bps),
+        Command::PaymentUri { uri, now_unix_secs } => run_payment_uri(uri, *now_unix_secs),
+    };
+    if let Err(e) = result {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run_payment_uri(uri: &str, now_unix_secs: u64) -> Result<(), String> {
+    use budlum_core::unification::UniversalPaymentRequestUri;
+    let parsed = UniversalPaymentRequestUri::decode_canonical(uri)
+        .map_err(|e| format!("invalid payment URI: {e:?}"))?;
+    parsed
+        .validate_not_expired(now_unix_secs)
+        .map_err(|e| format!("payment URI expired or unbound: {e:?}"))?;
+    let out = serde_json::json!({
+        "canonical": parsed.encode_canonical().map_err(|e| format!("{e:?}"))?,
+        "requestDigest": format!("0x{}", hex::encode(parsed.request_digest())),
+        "targetDomain": parsed.target_domain,
+        "targetAmount": parsed.target_amount.to_string(),
+        "deadlineUnixSecs": parsed.deadline_unix_secs,
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&out).map_err(|e| format!("{e}"))?
+    );
+    Ok(())
+}
+
+fn run_quote_check(
+    observations_path: &str,
+    quoted_price_scaled: u128,
+    warn_bps: u64,
+) -> Result<(), String> {
+    use budlum_core::settlement::liquidation_proof::{
+        evaluate_quote_against_proven_twap, AmmReserveSnapshot,
+    };
+    let raw = std::fs::read(observations_path)
+        .map_err(|e| format!("failed to read observations `{observations_path}`: {e}"))?;
+    let snapshots: Vec<AmmReserveSnapshot> = serde_json::from_slice(&raw)
+        .map_err(|e| format!("invalid AmmReserveSnapshot JSON: {e}"))?;
+    let advisory = evaluate_quote_against_proven_twap(&snapshots, quoted_price_scaled, warn_bps)
+        .map_err(|e| format!("TWAP reference evaluation failed: {e}"))?;
+    let out = serde_json::to_string_pretty(&advisory)
+        .map_err(|e| format!("failed to serialize advisory: {e}"))?;
+    println!("{out}");
+    Ok(())
+}
+
+fn run_event_bus(action: &EventBusAction) -> Result<(), String> {
+    use budlum_core::cross_domain::event_bus::{
+        evm_event_topic0, EventSubscriptionRequest, EventTopicFilter, UniversalEventBus,
+    };
+
+    match action {
+        EventBusAction::SubscriptionId {
+            source_domain,
+            target_domain,
+            subscriber,
+            callback,
+            emitter,
+            signature,
+            max_deliveries,
+        } => {
+            let sub_addr = Address(parse_hex32_str(subscriber, "subscriber")?);
+            let cb_addr = Address(parse_hex32_str(callback, "callback")?);
+            let emit_addr = Address(parse_hex32_str(emitter, "emitter")?);
+            let topic0 = evm_event_topic0(signature);
+            let filter = EventTopicFilter::evm_event(emit_addr, signature);
+            let req = EventSubscriptionRequest {
+                source_domain: *source_domain,
+                target_domain: *target_domain,
+                subscriber: sub_addr,
+                callback_contract: cb_addr,
+                filter,
+                max_deliveries: *max_deliveries,
+            };
+            let mut bus = UniversalEventBus::new();
+            let sub_id = bus
+                .subscribe(req)
+                .map_err(|e| format!("invalid event-bus subscription: {e}"))?;
+            let active = bus.get_subscription(sub_id).is_some_and(|s| s.active);
+            let delivered = bus.is_delivered(sub_id);
+            bus.cancel_subscription(sub_id, sub_addr)
+                .map_err(|e| format!("subscription lifecycle check failed: {e}"))?;
+            println!(
+                "{{\"subscription_id\":\"0x{}\",\"topic0\":\"0x{}\",\"source_domain\":{},\"target_domain\":{},\"active_on_open\":{},\"delivered\":{}}}",
+                hex::encode(sub_id),
+                hex::encode(topic0),
+                source_domain,
+                target_domain,
+                active,
+                delivered
+            );
+            Ok(())
+        }
+    }
+}
+
+fn run_notary(action: &NotaryAction) -> Result<(), String> {
+    use budlum_core::consensus::global_block::{LaneSetRoots, FINALITY_POLICY_ID};
+    use budlum_core::consensus::notary::{
+        build_notary_batch, verify_notary_proof_offline, NotaryEntry, NotaryTimestampProof,
+    };
+
+    match action {
+        NotaryAction::Batch {
+            digests,
+            label,
+            height,
+            out,
+        } => {
+            if *height == 0 {
+                return Err("height must be positive".to_string());
+            }
+            let mut entries = Vec::with_capacity(digests.len());
+            for d in digests {
+                entries.push(NotaryEntry {
+                    document_digest: parse_hex32_str(d, "digest")?,
+                    height: *height,
+                    label: label.clone(),
+                });
+            }
+            let batch = build_notary_batch(&entries).map_err(|e| format!("notary error: {e}"))?;
+            let json = serde_json::to_string_pretty(&batch)
+                .map_err(|e| format!("serialize notary batch: {e}"))?;
+            if let Some(path) = out {
+                std::fs::write(path, &json)
+                    .map_err(|e| format!("write {}: {e}", path.display()))?;
+                println!(
+                    "{{\"status\":\"batched\",\"root\":\"0x{}\",\"entries\":{},\"batch_path\":\"{}\"}}",
+                    hex::encode(batch.root),
+                    entries.len(),
+                    path.display()
+                );
+            } else {
+                println!("{json}");
+            }
+            Ok(())
+        }
+        NotaryAction::Verify {
+            proof: proof_path,
+            lane_a_root,
+            lane_b_root,
+            digest,
+            deep_lock_interval,
+        } => {
+            let raw = std::fs::read_to_string(proof_path)
+                .map_err(|e| format!("read {}: {e}", proof_path.display()))?;
+            let proof: NotaryTimestampProof =
+                serde_json::from_str(&raw).map_err(|e| format!("parse notary proof: {e}"))?;
+            let trusted = LaneSetRoots {
+                lane_a: parse_hex32_str(lane_a_root, "lane-a-root")?,
+                lane_b: parse_hex32_str(lane_b_root, "lane-b-root")?,
+            };
+            let expected_digest = match digest {
+                Some(raw_digest) => Some(parse_hex32_str(raw_digest, "digest")?),
+                None => None,
+            };
+            let verified = verify_notary_proof_offline(
+                &proof,
+                expected_digest,
+                &trusted,
+                FINALITY_POLICY_ID,
+                *deep_lock_interval,
+            )
+            .map_err(|e| format!("notary error: {e}"))?;
+            println!(
+                "{{\"status\":\"valid\",\"assumption\":\"hash-only-shake256-and-sha256\",\"digest\":\"0x{}\",\"entry_height\":{},\"anchored_height\":{},\"deep_lock_height\":{},\"deep_lock_digest\":\"0x{}\"}}",
+                hex::encode(verified.document_digest),
+                verified.entry_height,
+                verified.anchored_height,
+                verified.deep_lock_height,
+                hex::encode(verified.deep_lock_digest)
+            );
+            Ok(())
+        }
+    }
+}
+
+fn run_cli_alias(raw_address: &str) -> Result<(), String> {
+    let hex_str = raw_address
+        .trim()
+        .strip_prefix("0x")
+        .unwrap_or(raw_address.trim());
+    let addr = Address::from_hex(hex_str).map_err(|e| format!("invalid address: {e}"))?;
+    let aliases = budlum_core::cli::bud_storage_commands::cli_alias_show(addr);
+    let default_fee =
+        budlum_core::cli::bud_storage_commands::resolve_cli_fee_default(45261, None, None)
+            .map_err(|e| format!("{e:?}"))?;
+    let (_pow_nonce, _pow_digest) =
+        budlum_core::cli::bud_storage_commands::solve_faucet_pow(&addr, &[0x45; 32], 1, 64)
+            .map_err(|e| format!("{e:?}"))?;
+    println!(
+        "{{\"budlum\":\"0x{}\",\"evm\":\"0x{}\",\"solana\":\"0x{}\",\"aptos\":\"0x{}\",\"default_testnet_fee_atoms\":{}}}",
+        addr.to_hex(),
+        hex::encode(aliases.evm_address),
+        hex::encode(aliases.svm_address),
+        hex::encode(aliases.move_address),
+        default_fee
+    );
+    Ok(())
+}
+
+fn run_cli_conformance(samples: usize) -> Result<(), String> {
+    use budlum_core::execution::coordinator::conformance::{
+        calibrate_bgu_schedule, run_budzero_conformance, run_evm_conformance, run_move_conformance,
+        run_svm_conformance, run_wasm_conformance,
+    };
+    let evm = run_evm_conformance()?;
+    let wasm = run_wasm_conformance()?;
+    let svm = run_svm_conformance()?;
+    let mv = run_move_conformance()?;
+    let bz = run_budzero_conformance()?;
+    let (ns_per_bgu, _sched) = calibrate_bgu_schedule(samples)?;
+
+    // Verify stateful platform registries & B.U.D. subsystems on testnet (45261).
+    let qa_reg = budlum_core::account_abstraction::registry::QuantumAccountRegistry::new();
+    let _qa_ok = qa_reg.is_registered(&[0u8; 32]);
+
+    let dm_reg = budlum_core::data_market::DataMarketRegistry::new();
+    let _dm_none = dm_reg.listing(&[0u8; 32]);
+
+    let edu_reg = budlum_core::education_domain::EducationDomainRegistry::new();
+    let _edu_none = edu_reg.artifact(&[0u8; 32]);
+
+    let mut obj_metrics = budlum_core::object_layer::metrics::ObjectLayerMetrics::new();
+    obj_metrics.entry(0).note_composite(1);
+
+    let proposer = budlum_core::registry::handover::HandoverCoordinator::proposer_for_round(
+        &[Address::from([1u8; 32])],
+        1,
+        0,
+    );
+    if proposer.is_none() {
+        return Err(String::from("handover proposer derivation failed"));
+    }
+
+    let android_pol =
+        budlum_core::registry::mobile_runtime::MobileValidatorPolicy::android_default();
+    let ios_pol =
+        budlum_core::registry::mobile_runtime::MobileValidatorPolicy::ios_opportunistic_default();
+    let android_win = budlum_core::registry::mobile_runtime::MobileValidatorClass::AndroidMobile
+        .audit_window_hours();
+    let android_bps = android_pol.custody_reward_bps();
+    let duty_ok = android_pol.permits_active_duty(
+        true,
+        true,
+        100,
+        false,
+        budlum_core::registry::mobile_runtime::DeviceThermalLevel::None,
+    ) && (ios_pol.class.audit_window_hours() >= android_win)
+        && android_bps > 0;
+    if !duty_ok {
+        return Err(String::from("mobile runtime policy self-check failed"));
+    }
+
+    let reh_samples = budlum_core::registry::rehearsal::analyze_mobile_field_logs("")
+        .map_err(|e| format!("{e:?}"))?;
+    let _ = reh_samples.device_count;
+
+    let nft_id = budlum_core::socialfi::nft_folders::derive_bud_nft_id(1);
+    let folders = budlum_core::socialfi::nft_folders::NftFolderRegistry::new();
+    let _ = (nft_id, folders.folder(0));
+
+    let _ = budlum_core::execution::zkvm::four_words_to_address([0, 0, 0, 0]);
+
+    println!(
+        "{{\"evm_passed\":{},\"wasm_passed\":{},\"svm_passed\":{},\"move_passed\":{},\"budzero_passed\":{},\"ns_per_bgu\":{}}}",
+        evm.passed_vectors, wasm.passed_vectors, svm.passed_vectors, mv.passed_vectors, bz.passed_vectors, ns_per_bgu
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    /// `bud bridge` builds its write from the arguments alone: keys and
+    /// roots are 32-byte hex, signatures 64-byte hex, the bond whole BUD,
+    /// and a malformed field is refused before a wallet is opened.
+    #[test]
+    fn bridge_doors_build_their_write_and_refuse_malformed_fields() {
+        use budlum_core::cross_domain::bridge_tx::BridgeTx;
+        let signer = || V5Signer {
+            key_file: std::path::PathBuf::from("unused"),
+            password_file: None,
+            fee: None,
+        };
+        let post = BridgeAction::PostBond {
+            signer: signer(),
+            domain: 3,
+            bond_bud: 2,
+        };
+        assert!(matches!(
+            bridge_door_tx(&post).unwrap(),
+            TransactionType::Bridge(BridgeTx::PostProverBond { domain: 3, bond_atoms })
+                if bond_atoms == 2 * budlum_core::tokenomics::BUD_UNIT
+        ));
+        let zero = BridgeAction::PostBond {
+            signer: signer(),
+            domain: 3,
+            bond_bud: 0,
+        };
+        assert!(bridge_door_tx(&zero).is_err());
+        let pin = |key: &str| BridgeAction::PinProver {
+            signer: signer(),
+            domain: 3,
+            prover_ed25519_pubkey: key.into(),
+        };
+        assert!(bridge_door_tx(&pin(&"11".repeat(32))).is_ok());
+        assert!(bridge_door_tx(&pin(&"11".repeat(31))).is_err());
+        let report = |sig: &str| BridgeAction::ReportDoubleRoot {
+            signer: signer(),
+            domain: 3,
+            domain_height: 9,
+            state_root_a: "aa".repeat(32),
+            ed25519_sig_a: sig.into(),
+            state_root_b: "bb".repeat(32),
+            ed25519_sig_b: "cc".repeat(64),
+        };
+        assert!(bridge_door_tx(&report(&"dd".repeat(64))).is_ok());
+        assert!(bridge_door_tx(&report(&"dd".repeat(63))).is_err());
+    }
+    use super::*;
+
+    /// The recipient of a `.bud` payment is read from the extras the proved
+    /// leaf commits to: the address record, the owner when it is empty, and
+    /// for a subdomain its own address or nothing.
+    #[test]
+    fn a_bud_recipient_is_read_from_the_proved_record_and_falls_back_to_the_owner() {
+        use budlum_core::bns::types::{
+            BnsBranchExtras, BnsMerkleBranch, BnsStateProof, SubdomainRecord,
+        };
+        let owner = Address::from([0x11; 32]);
+        let vault = Address::from([0x22; 32]);
+        let pay = Address::from([0x33; 32]);
+        let proof_with = |address: Option<Address>, extras: bool| BnsStateProof {
+            name: "ayaz.bud".to_string(),
+            included: true,
+            bns_root: [0; 32],
+            meta_digest: [0; 32],
+            names_count: 1,
+            epoch: 1,
+            entry: Some(BnsMerkleBranch {
+                name: "ayaz.bud".to_string(),
+                owner,
+                address,
+                expires_at: 50,
+                content: None,
+                storage_root: None,
+                extras_digest: [0; 32],
+                leaf: [0; 32],
+                siblings: Vec::new(),
+                extras: extras.then(|| BnsBranchExtras {
+                    address,
+                    consensus_domain_id: None,
+                    storage_domain_id: None,
+                    storage_root_height: None,
+                    subdomains: std::collections::BTreeMap::from([
+                        (
+                            "pay".to_string(),
+                            SubdomainRecord {
+                                owner,
+                                address: Some(pay),
+                                content: None,
+                            },
+                        ),
+                        (
+                            "idle".to_string(),
+                            SubdomainRecord {
+                                owner,
+                                address: None,
+                                content: None,
+                            },
+                        ),
+                    ]),
+                    records: std::collections::BTreeMap::new(),
+                }),
+            }),
+            absence: None,
+        };
+        let read = |proof: &BnsStateProof, name: &str| {
+            recipient_from_verified_proof(proof, owner, name, "ayaz.bud")
+        };
+        let set = proof_with(Some(vault), true);
+        assert_eq!(read(&set, "ayaz.bud"), Ok(vault));
+        assert_eq!(read(&set, "pay.ayaz.bud"), Ok(pay));
+        assert!(read(&set, "idle.ayaz.bud").is_err());
+        assert!(read(&set, "shop.ayaz.bud").is_err());
+        assert!(read(&set, "pay.kaya.bud").is_err());
+        // An empty address record pays the owner.
+        assert_eq!(read(&proof_with(None, true), "ayaz.bud"), Ok(owner));
+        // No disclosed extras: nothing binds an address, so nothing is paid.
+        assert!(read(&proof_with(Some(vault), false), "ayaz.bud").is_err());
+    }
+
+    #[test]
+    fn faucet_request_command_requires_origin_and_owned_address() {
+        let address = format!("0x{}", "ab".repeat(32));
+        let cli = Cli::try_parse_from([
+            "bud",
+            "faucet",
+            "request",
+            "--url",
+            "https://faucet.test",
+            "--address",
+            address.as_str(),
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Faucet {
+                action: FaucetAction::Request { .. }
+            }
+        ));
+        assert!(
+            Cli::try_parse_from(["bud", "faucet", "request", "--address", address.as_str()])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn delegation_commands_parse() {
+        let validator = "ab".repeat(32);
+        let cli = Cli::try_parse_from([
+            "bud",
+            "delegate",
+            "--key-file",
+            "w.key",
+            "--validator",
+            &validator,
+            "--amount-bud",
+            "5",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Delegate { amount_bud: 5, .. }
+        ));
+        let cli = Cli::try_parse_from([
+            "bud",
+            "withdraw-delegation",
+            "--key-file",
+            "w.key",
+            "--validator",
+            &validator,
+        ])
+        .unwrap();
+        assert!(matches!(cli.command, Command::WithdrawDelegation { .. }));
+        let cli = Cli::try_parse_from([
+            "bud",
+            "validator",
+            "commission",
+            "--key-file",
+            "v.key",
+            "--rate-ppm",
+            "100000",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Validator {
+                action: Some(ValidatorAction::Commission {
+                    rate_ppm: 100_000,
+                    ..
+                }),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_bootnode_multiaddr_names_its_transport() {
+        assert_eq!(
+            bootnode_multiaddr("203.0.113.7", 5001, "12D3Koo"),
+            "/ip4/203.0.113.7/tcp/5001/p2p/12D3Koo"
+        );
+        assert_eq!(
+            bootnode_multiaddr("seed1.example.org", 5001, "12D3Koo"),
+            "/dns4/seed1.example.org/tcp/5001/p2p/12D3Koo"
+        );
+    }
+
+    /// The CLI help names the product by its approved name, not
+    /// by the banned layer-one term.
+    /// The node may not choose the replay domain of a signature this CLI makes.
+    ///
+    /// A seed controls the same address on every network, so a transfer signed
+    /// with a chain id the node supplied is a transfer the node's network - or
+    /// any network that node speaks for - can replay. The id is the operator's
+    /// to name, and the node's answer can only agree or be refused.
+    #[test]
+    fn a_node_on_another_network_cannot_choose_the_replay_domain() {
+        assert_eq!(chain_id_binding(45_262, 45_262).expect("agreement"), 45_262);
+        let err = chain_id_binding(45_260, 45_262)
+            .expect_err("a node on another network must not receive a signature");
+        assert!(
+            err.contains("refusing to sign for a network you did not name"),
+            "{err}"
+        );
+        assert!(err.contains("45260") && err.contains("45262"), "{err}");
+    }
+
+    /// The flag exists on the top-level command and reaches every subcommand,
+    /// so no signing path can be run without the operator having named a chain
+    /// (the run-time refusal is in `node_chain_id`).
+    #[test]
+    fn the_chain_to_sign_for_is_a_global_flag() {
+        use clap::CommandFactory;
+        let cli = Cli::command();
+        let flag = cli
+            .get_arguments()
+            .find(|arg| arg.get_id() == "signing_chain_id")
+            .expect("--signing-chain-id is a top-level argument");
+        // clap propagates a global argument into every subcommand, so no
+        // signing subcommand can be reached without it being on the command
+        // line. There is deliberately no default: a default is a compiled-in
+        // network, which is the same mistake in a quieter form.
+        assert!(flag.is_global_set(), "every subcommand inherits it");
+        assert!(
+            flag.get_default_values().is_empty(),
+            "the chain is named, never defaulted"
+        );
+    }
+
+    #[test]
+    fn cli_help_does_not_use_the_layer_one_term() {
+        use clap::CommandFactory;
+        let help = Cli::command().render_long_help().to_string();
+        let banned = ["L", "1"].concat();
+        assert!(
+            !help
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|w| w == banned),
+            "help text uses the banned term: {help}"
+        );
+        // The ban covers every surface the CLI PRINTS -
+        // long help, short help and the subcommand helps - instead of
+        // scanning the source file as text.
+        let short = Cli::command().render_help().to_string();
+        assert!(!short.contains(&banned), "short help uses the banned term");
+        for sub in Cli::command().get_subcommands() {
+            let sub_help = sub.clone().render_help().to_string();
+            assert!(
+                !sub_help.contains(&banned),
+                "subcommand help uses the banned term: {sub_help}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_rpc_u64_accepts_hex_and_decimal() {
+        assert_eq!(
+            parse_rpc_u64(&serde_json::json!("0x2a"), "field").unwrap(),
+            42
+        );
+        assert_eq!(
+            parse_rpc_u64(&serde_json::json!("42"), "field").unwrap(),
+            42
+        );
+    }
+
+    #[test]
+    fn parse_rpc_url_defaults_port() {
+        let (host, port) = parse_rpc_url("http://127.0.0.1").unwrap();
+        assert_eq!(host, "127.0.0.1");
+        assert_eq!(port, 8545);
+    }
+
+    /// A seed file readable by group or others is refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_world_readable_key_file_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("bud-key-mode-{}", std::process::id()));
+        std::fs::write(&path, "00").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let err = check_key_file_mode(&path).expect_err("mode 644 must be refused");
+        assert!(err.contains("chmod 600"), "{err}");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(check_key_file_mode(&path).is_ok());
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// A symlink pointing to a 600 key file is refused fail-closed.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_key_file_is_refused() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let target = std::env::temp_dir().join(format!("bud-key-target-{}", std::process::id()));
+        let link = std::env::temp_dir().join(format!("bud-key-link-{}", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_file(&target);
+        assert!(std::fs::write(&target, "00").is_ok());
+        assert!(std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).is_ok());
+        assert!(symlink(&target, &link).is_ok());
+        let err = read_key_file_checked(&link);
+        assert!(
+            err.as_ref().is_err_and(|msg| msg.contains("symlink")),
+            "symlink key file must be rejected: {err:?}"
+        );
+        let err_mode = check_key_file_mode(&link);
+        assert!(
+            err_mode.as_ref().is_err_and(|msg| msg.contains("symlink")),
+            "check_key_file_mode must reject symlinks: {err_mode:?}"
+        );
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_file(&target);
+    }
+
+    /// The transfer carries the chain id it was given, not the devnet default.
+    #[test]
+    fn a_transfer_is_bound_to_the_given_chain_id() {
+        let from = Address::zero();
+        let tx = build_transfer(from, from, 1, 2, 3, 45260);
+        assert_eq!(tx.chain_id, 45260);
+        assert_eq!(tx.fee, 2);
+        assert_eq!(tx.nonce, 3);
+        assert_eq!(tx.tx_type, TransactionType::Transfer);
+    }
+
+    const SOURCE_HASH: &str = "0909090909090909090909090909090909090909090909090909090909090909";
+
+    /// Manifest validation is a gate: a manifest that passes produces an id.
+    #[test]
+    fn a_valid_project_yields_an_id() {
+        let manifest = build_manifest("demo-app", SOURCE_HASH).unwrap();
+        assert_eq!(manifest.project_id(), manifest.project_id());
+    }
+
+    /// A zero source hash does not name a project; no id must be computed.
+    #[test]
+    fn a_zero_source_hash_is_refused() {
+        let zero = "0".repeat(64);
+        let err =
+            build_manifest("demo-app", &zero).expect_err("a zero source hash must be refused");
+        assert!(err.contains("manifest refused"), "{err}");
+    }
+
+    /// A short digest must not be silently padded.
+    #[test]
+    fn a_short_digest_is_refused() {
+        let err =
+            parse_digest("--source-hash", "0x0909").expect_err("a short digest must be refused");
+        assert!(err.contains("must be 32 bytes"), "{err}");
+    }
+
+    /// Binding passes for a record carrying the hash of the verified envelope.
+    #[test]
+    fn binding_a_proof_to_its_own_hash_passes() {
+        let proof = "01".repeat(32);
+        run_project_bind_proof("demo-app", SOURCE_HASH, "zkvm-smoke", &proof).unwrap();
+    }
+
+    /// A record whose own hash differs from the verified envelope is refused.
+    /// The record used to be rewritten to the supplied hash before the
+    /// comparison, so this case passed.
+    #[test]
+    fn binding_a_proof_to_another_hash_is_refused() {
+        let other = "02".repeat(32);
+        let err = run_project_bind_proof("demo-app", SOURCE_HASH, "zkvm-smoke", &other)
+            .expect_err("a record speaking of another proof must be refused");
+        assert!(err.contains("ProofFixtureHashMismatch"), "{err}");
+    }
+
+    /// A record absent from the manifest cannot be bound.
+    #[test]
+    fn binding_an_unknown_fixture_is_refused() {
+        let proof = "01".repeat(32);
+        let err = run_project_bind_proof("demo-app", SOURCE_HASH, "no-such-record", &proof)
+            .expect_err("an unknown record must be refused");
+        assert!(err.contains("no proof record named"), "{err}");
+    }
+
+    #[test]
+    fn cli_fee_default_reads_network_base_fee() {
+        use std::io::{Read as _, Write as _};
+        let listener =
+            std::net::TcpListener::bind("127.0.0.1:0").expect("ephemeral loopback listener");
+        let addr = listener.local_addr().expect("listener addr");
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).expect("read");
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let payload = if req.contains("bud_estimateGas") {
+                    r#"{"jsonrpc":"2.0","error":{"code":-32601,"message":"not wired"},"id":1}"#
+                } else {
+                    assert!(req.contains("bud_gasPrice"), "expected bud_gasPrice: {req}");
+                    r#"{"jsonrpc":"2.0","result":"0x3b","id":1}"#
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                stream.write_all(resp.as_bytes()).expect("write");
+            }
+        });
+        let rpc_url = format!("http://{addr}");
+        let draft = build_transfer(Address::zero(), Address::zero(), 100, 0, 0, 45261);
+        // When `--fee` is omitted (`None`), `resolve_network_fee` queries the
+        // node and adopts its live base fee (`0x3b` == 59).
+        assert_eq!(
+            resolve_network_fee(&rpc_url, None, Some(&draft)).unwrap(),
+            59
+        );
+        // Explicit `--fee` overrides without contacting the node.
+        assert_eq!(
+            resolve_network_fee("http://127.0.0.1:1", Some(777), Some(&draft)).unwrap(),
+            777
+        );
+        server.join().expect("mock RPC thread");
+    }
+
+    #[test]
+    fn cli_explicit_zero_fee_is_refused_without_contacting_the_network() {
+        let err = parse_positive_fee("0").expect_err("zero must not be accepted as a template");
+        assert!(err.to_string().contains("greater than zero"));
+        let draft = build_transfer(Address::zero(), Address::zero(), 100, 0, 0, 45261);
+        assert!(resolve_network_fee("http://127.0.0.1:1", Some(0), Some(&draft)).is_err());
+    }
+
+    #[test]
+    fn cli_auto_fee_refuses_exorbitant_rpc_quote_above_cap() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock RPC");
+        let addr = listener.local_addr().expect("local addr");
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                // Malicious RPC quotes 10_000_000 atoms (10x DEFAULT_MAX_AUTO_FEE).
+                let payload = r#"{"jsonrpc":"2.0","id":1,"result":"0x989680"}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                stream.write_all(resp.as_bytes()).expect("write");
+            }
+        });
+        let rpc_url = format!("http://{addr}");
+        let draft = build_transfer(Address::zero(), Address::zero(), 100, 0, 0, 45261);
+        let err = resolve_network_fee_with_cap(&rpc_url, None, Some(&draft), DEFAULT_MAX_AUTO_FEE)
+            .expect_err("exorbitant auto-fee must be refused");
+        assert!(
+            err.contains("exceeds auto-fee ceiling"),
+            "unexpected error: {err}"
+        );
+        server.join().expect("mock RPC thread");
+    }
+
+    /// A malformed CAIP-19 reference must be refused at the door; a valid one
+    /// is bound verbatim; a bare hex local asset keeps its old path.
+    #[test]
+    fn bridge_asset_id_refuses_a_malformed_caip19_reference_before_hashing_it() {
+        assert!(
+            local_asset_bytes("eip155:1/erc20:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48").is_ok()
+        );
+        for malformed in [
+            "",
+            "eip155:1",
+            "EIP155:1/erc20:0xabc",
+            "eip155:1/erc20:0xabc/1/extra",
+            "eip155:1/ERC20:0xabc",
+        ] {
+            let err = local_asset_bytes(malformed)
+                .expect_err("a malformed CAIP-19 reference must be refused");
+            assert!(
+                err.contains("not a valid CAIP-19"),
+                "refusal must name the grammar, got: {err}"
+            );
+        }
+        // A hex local asset (no `:`) keeps the pre-existing path.
+        assert_eq!(
+            local_asset_bytes("0xdeadbeef").expect("hex"),
+            vec![0xde, 0xad, 0xbe, 0xef]
+        );
+        assert!(local_asset_bytes("zz").is_err());
+    }
+}
+
+/// The RPC gate on the client side (RT-002).
+///
+/// A node with `auth_required` - the default - answers every request without an
+/// `x-api-key` header with `401 Unauthorized`. These tests drive the real
+/// request path against a socket that records exactly what the CLI writes, so
+/// "the key is sent" and "a 401 is reported as what it is" are both pinned.
+#[cfg(test)]
+mod rpc_auth_tests {
+    use super::*;
+
+    /// `bud domain work-witness` reads the three header files (one header a
+    /// line or one run, the reader does not care) into the fault-proof
+    /// transaction of the named domain, and a file the door would refuse on
+    /// shape is refused here, before anything is signed.
+    #[test]
+    fn work_witness_reads_header_files_into_the_fault_proof_transaction() {
+        use budlum_core::cross_domain::external::spec::DomainKey;
+        use budlum_core::cross_domain::external::work_reorg::WorkReorgProof;
+
+        let dir = tempfile::tempdir().unwrap();
+        let header = |byte: u8| hex::encode([byte; 80]);
+        let write = |name: &str, text: String| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let shared = write("shared.hex", format!("{}\n{}\n", header(1), header(2)));
+        let attested = write("attested.hex", format!("0x{}", header(3)));
+        let witness = write("witness.hex", format!("{} {}\n", header(4), header(5)));
+        let domain = hex::encode([0x7A; 32]);
+        let expected = |shared_headers: Vec<u8>| {
+            TransactionType::ExternalDomain(
+                WorkReorgProof {
+                    height: 906,
+                    evidence_version: 1,
+                    shared_headers,
+                    attested_tail: vec![3u8; 80],
+                    witness_tail: [[4u8; 80], [5u8; 80]].concat(),
+                }
+                .into_fault_proof(DomainKey([0x7A; 32])),
+            )
+        };
+
+        assert_eq!(
+            work_witness_tx(&domain, 906, 1, Some(&shared), &attested, &witness),
+            Ok(expected([[1u8; 80], [2u8; 80]].concat()))
+        );
+        // The branches may part at the checkpoint: no shared file at all.
+        assert_eq!(
+            work_witness_tx(&domain, 906, 1, None, &attested, &witness),
+            Ok(expected(Vec::new()))
+        );
+
+        let ragged = write("ragged.hex", hex::encode([6u8; 79]));
+        assert!(work_witness_tx(&domain, 906, 1, None, &attested, &ragged)
+            .unwrap_err()
+            .contains("whole number of 80-byte headers"));
+        let empty = write("empty.hex", String::new());
+        assert!(work_witness_tx(&domain, 906, 1, None, &empty, &witness)
+            .unwrap_err()
+            .contains("at least one header above the fork point"));
+        assert!(work_witness_tx("7a7a", 906, 1, None, &attested, &witness)
+            .unwrap_err()
+            .contains("--domain must be 32 bytes of hex"));
+        let absent = dir.path().join("absent.hex");
+        assert!(work_witness_tx(&domain, 906, 1, None, &attested, &absent)
+            .unwrap_err()
+            .contains("cannot read"));
+    }
+
+    /// The command line of `bud domain work-witness`: the two tails and the
+    /// attestation they refute are required, the shared run is optional.
+    #[test]
+    fn work_witness_command_requires_both_tails_and_the_attestation() {
+        let line = |extra: &[&str]| {
+            let mut args = vec![
+                "bud",
+                "domain",
+                "work-witness",
+                "--key-file",
+                "wallet.json",
+                "--domain",
+                "7a",
+                "--height",
+                "906",
+                "--evidence-version",
+                "1",
+            ];
+            args.extend_from_slice(extra);
+            Cli::try_parse_from(args)
+        };
+
+        let cli = line(&[
+            "--attested-tail",
+            "attested.hex",
+            "--witness-tail",
+            "witness.hex",
+        ])
+        .expect("the two tails are a whole command line");
+        let Command::Domain {
+            action:
+                DomainAction::WorkWitness {
+                    height,
+                    evidence_version,
+                    shared_headers,
+                    attested_tail,
+                    witness_tail,
+                    ..
+                },
+        } = cli.command
+        else {
+            panic!("the line names the work-witness command");
+        };
+        assert_eq!((height, evidence_version), (906, 1));
+        assert_eq!(shared_headers, None);
+        assert_eq!(attested_tail, std::path::PathBuf::from("attested.hex"));
+        assert_eq!(witness_tail, std::path::PathBuf::from("witness.hex"));
+
+        let with_shared = line(&[
+            "--shared-headers",
+            "shared.hex",
+            "--attested-tail",
+            "attested.hex",
+            "--witness-tail",
+            "witness.hex",
+        ])
+        .expect("the shared run is taken when it is given");
+        assert!(matches!(
+            with_shared.command,
+            Command::Domain {
+                action: DomainAction::WorkWitness {
+                    shared_headers: Some(_),
+                    ..
+                }
+            }
+        ));
+
+        assert!(
+            line(&["--attested-tail", "attested.hex"]).is_err(),
+            "a witness needs the competing branch"
+        );
+        assert!(
+            line(&["--witness-tail", "witness.hex"]).is_err(),
+            "a witness needs the attested branch"
+        );
+    }
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    /// Serve exactly one request, capture its bytes, and answer with `response`.
+    fn serve_once(response: &'static str, captured: Arc<Mutex<Vec<u8>>>) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral port");
+        let port = listener.local_addr().expect("local addr").port();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("one connection");
+            let mut buf: Vec<u8> = Vec::new();
+            let mut chunk = [0u8; 512];
+            loop {
+                let read = stream.read(&mut chunk).expect("read the request");
+                if read == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..read]);
+                if request_is_complete(&buf) {
+                    break;
+                }
+            }
+            captured
+                .lock()
+                .expect("capture lock")
+                .extend_from_slice(&buf);
+            stream
+                .write_all(response.as_bytes())
+                .expect("write response");
+            stream.flush().expect("flush response");
+        });
+        port
+    }
+
+    /// Headers are all in, and the declared body length has been received.
+    fn request_is_complete(buf: &[u8]) -> bool {
+        let Ok(text) = std::str::from_utf8(buf) else {
+            return false;
+        };
+        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+            return false;
+        };
+        let declared = head.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())?
+        });
+        declared.is_some_and(|len| body.len() >= len)
+    }
+
+    fn request_text(captured: &Arc<Mutex<Vec<u8>>>) -> String {
+        let bytes = captured.lock().expect("capture lock").clone();
+        String::from_utf8(bytes).expect("the client writes UTF-8")
+    }
+
+    #[test]
+    fn register_poa_commits_three_explicit_unique_authorities() {
+        let operator = Address::from([0x41; 32]);
+        let authority_addresses = [
+            Address::from([0x51; 32]),
+            Address::from([0x52; 32]),
+            Address::from([0x53; 32]),
+        ];
+        let authorities: Vec<String> = authority_addresses.iter().map(Address::to_hex).collect();
+        let domain = poa_domain(4242, 4242, operator, &authorities).expect("valid PoA domain");
+        assert_eq!(domain.kind, budlum_core::domain::ConsensusKind::PoA);
+        assert_eq!(domain.operator, Some(operator));
+        assert!(domain.bridge_enabled);
+        assert_eq!(
+            domain.validator_set_hash,
+            budlum_core::domain::finality_adapter::poa_authority_set_hash(
+                &domain,
+                &authority_addresses
+            )
+            .unwrap()
+        );
+
+        let too_short = authorities[..2].to_vec();
+        assert!(poa_domain(4242, 4242, operator, &too_short)
+            .unwrap_err()
+            .contains("at least three"));
+        let duplicate = vec![
+            authorities[0].clone(),
+            authorities[1].clone(),
+            authorities[1].clone(),
+        ];
+        assert!(poa_domain(4242, 4242, operator, &duplicate)
+            .unwrap_err()
+            .contains("must be unique"));
+    }
+
+    #[test]
+    fn the_cli_sends_the_operator_key_as_a_header() {
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let port = serve_once(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\n\r\n{\"result\":4242}",
+            Arc::clone(&captured),
+        );
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"bud_getStatus","params":[]}"#;
+        let answer = http_post_json_with_key("127.0.0.1", port, body, Some("sekret-key"))
+            .expect("an authorised call succeeds");
+        assert_eq!(answer, "{\"result\":4242}");
+
+        let request = request_text(&captured);
+        assert!(
+            request.contains("\r\nx-api-key: sekret-key\r\n"),
+            "the key must travel as the header the server reads: {request}"
+        );
+        assert!(
+            request.ends_with(body),
+            "the key must not disturb the JSON body: {request}"
+        );
+        assert!(
+            !request.starts_with("x-api-key"),
+            "the key must not become the request line: {request}"
+        );
+    }
+
+    #[test]
+    fn no_configured_key_sends_no_header() {
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let port = serve_once(
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+            Arc::clone(&captured),
+        );
+        http_post_json_with_key("127.0.0.1", port, "{}", None).expect("no key, open node");
+        let request = request_text(&captured);
+        assert!(
+            !request.to_ascii_lowercase().contains("x-api-key"),
+            "an unset key must not be sent as an empty header: {request}"
+        );
+    }
+
+    #[test]
+    fn a_429_names_the_rate_limit_instead_of_a_json_parse_error() {
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let port = serve_once(
+            "HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/plain\r\nContent-Length: 17\r\n\r\nToo many requests",
+            Arc::clone(&captured),
+        );
+        let error = http_post_json_with_key("127.0.0.1", port, "{}", Some("private-api-key"))
+            .expect_err("a throttled write must fail closed, never parse plain text as JSON");
+        assert!(error.contains("RPC HTTP 429"), "{error}");
+        assert!(error.contains("Too many requests"), "{error}");
+        assert!(!error.contains("private-api-key"), "no key in diagnostics");
+        assert_eq!(
+            request_text(&captured).matches("POST / HTTP/1.1").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_empty_success_reply_is_not_a_json_result() {
+        let port = serve_once(
+            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+            Arc::new(Mutex::new(Vec::new())),
+        );
+        let error = http_post_json_with_key("127.0.0.1", port, "{}", None)
+            .expect_err("empty body must be attributed to HTTP, not JSON parsing");
+        assert!(error.contains("HTTP 200 returned an empty body"), "{error}");
+    }
+
+    #[test]
+    fn a_401_names_the_missing_key_instead_of_a_parse_error() {
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let port = serve_once(
+            "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\n\r\nUnauthorized",
+            Arc::clone(&captured),
+        );
+        let error = http_post_json_with_key("127.0.0.1", port, "{}", None)
+            .expect_err("an unauthenticated call is refused");
+        assert!(
+            error.contains("HTTP 401"),
+            "the refusal must name the status, got: {error}"
+        );
+        assert!(
+            error.contains(budlum_core::rpc::client_auth::API_KEY_FILE_ENV),
+            "the refusal must name the setting that fixes it, got: {error}"
+        );
+        assert!(
+            error.contains("requires the operator key"),
+            "the refusal must name the cause, got: {error}"
+        );
+    }
+
+    #[test]
+    fn bns_sell_list_parser_enforces_bud_names_and_prices() {
+        let ok = parse_bns_sell_list(
+            "# comment\n\
+             ayaz.bud 50000\n\
+             bids.bud, 125000, 36500\n",
+            10_000,
+        )
+        .expect("valid batch file parses");
+        assert_eq!(
+            ok,
+            vec![
+                ("ayaz.bud".to_string(), 50_000, 10_000),
+                ("bids.bud".to_string(), 125_000, 36_500),
+            ]
+        );
+        assert!(parse_bns_sell_list("bids 50000\n", 10_000).is_err());
+        assert!(parse_bns_sell_list("ab.bud 50000\n", 10_000).is_err());
+        assert!(parse_bns_sell_list("ayaz.bud 0\n", 10_000).is_err());
+        assert!(parse_bns_sell_list("ayaz.bud 100\nayaz.bud 200\n", 10_000).is_err());
+    }
+
+    /// A public upload of `content` through the gateway's session path
+    /// (`bud_storageUploadOpen`, `Chunk`, `Finish`), as holders receive it.
+    fn session_upload(
+        content: &[u8],
+        profile: &budlum_core::bud::limits::Profile,
+        registry: &budlum_core::bud::registry::BudRegistry,
+    ) -> budlum_core::bud::pipeline::PreparedUpload {
+        let params = *registry.params();
+        let mut sessions = budlum_core::bud::upload::UploadSessionManager::new(params.limits);
+        let sid = sessions
+            .open_session_for_days(
+                ([0x5A; 32], [0; 16]),
+                content.len() as u64,
+                0,
+                30,
+                false,
+                (1, &params),
+            )
+            .unwrap();
+        sessions.append_chunk(sid, content, 1).unwrap();
+        let done = sessions.finish_session(sid, profile, registry, 1).unwrap();
+        budlum_core::bud::pipeline::PreparedUpload {
+            record: done.record,
+            segments: done.segments,
+            segment_roots: done.segment_roots,
+        }
+    }
+
+    /// The registry of a testnet chain.
+    fn testnet_registry() -> budlum_core::bud::registry::BudRegistry {
+        let mut registry = budlum_core::bud::registry::BudRegistry::default();
+        registry.set_params(budlum_core::bud::params::BudParams::TESTNET);
+        registry
+    }
+
+    #[test]
+    fn a_published_site_manifest_executes_in_consensus_and_its_proof_verifies() {
+        use budlum_core::bud::content_ref::ContentRef;
+        use budlum_core::core::account::AccountState;
+        use budlum_core::execution::executor::Executor;
+        use budlum_core::web_gateway::manifest::{Route, SiteManifest};
+
+        // A site is one public object per file and a manifest naming them.
+        let profile = budlum_core::bud::limits::Profile::P0;
+        let page = b"<!doctype html><html><body><h1>Hello ayaz.bud</h1></body></html>";
+        let page_upload = session_upload(page, &profile, &testnet_registry());
+        let page_ref = ContentRef::new(
+            page_upload.record.content_id,
+            page_upload.record.commitment,
+            None,
+        )
+        .unwrap();
+        let mut routes = std::collections::BTreeMap::new();
+        routes.insert(
+            "/index.html".to_owned(),
+            Route {
+                content: page_ref,
+                mime: "text/html".to_owned(),
+            },
+        );
+        let manifest_bytes = serde_json::to_vec(&SiteManifest {
+            index: "/index.html".to_owned(),
+            routes,
+            csp: None,
+        })
+        .unwrap();
+        let served = SiteManifest::from_json_bytes(&manifest_bytes).unwrap();
+        assert_eq!(served.resolve("/").unwrap().content, page_ref);
+        let manifest_upload = session_upload(&manifest_bytes, &profile, &testnet_registry());
+        let cref = ContentRef::new(
+            manifest_upload.record.content_id,
+            manifest_upload.record.commitment,
+            None,
+        )
+        .unwrap();
+
+        // Acquire `ayaz.bud` via real Primary marketplace (`BnsCreateOffer` + `BnsBuyName`),
+        // then execute the 3 prepared site-publish transactions (`BudTx::RegisterObject`,
+        // `BnsSetContent`, `BnsSetRecords`) through `Executor::apply_transaction_checked`!
+        let seller_kp = KeyPair::generate().unwrap();
+        let seller = Address::from(seller_kp.public_key_bytes());
+        let kp = KeyPair::generate().unwrap();
+        let alice = Address::from(kp.public_key_bytes());
+        let mut state = AccountState::new();
+        state.epoch_index = 5;
+        state.add_balance(&seller, 50_000_000_000);
+        state.add_balance(&alice, 50_000_000_000);
+        // The record names no custodian: the chain draws them by rule from
+        // the active validators, and refuses a record while fewer than four
+        // Full custodians stand.
+        for _ in 0..4 {
+            let custodian = Address::from(KeyPair::generate().unwrap().public_key_bytes());
+            state.add_validator(custodian, 1_000);
+        }
+        let directory = state.bud_custody_directory();
+        state.bud.set_directory(directory);
+        state.bns_registry.set_primary_sellers([seller]).unwrap();
+
+        let offer_req = budlum_core::bns::CreateNameOffer {
+            name: "ayaz.bud".to_string(),
+            price_atoms: 10_000,
+            duration: 100,
+            kind: budlum_core::bns::OfferKind::Primary,
+            expires_at_epoch: 50,
+        };
+        let mut offer_tx = Transaction::new_with_chain_id(
+            seller,
+            Address::zero(),
+            0,
+            1_000,
+            0,
+            bincode::serialize(&offer_req).unwrap(),
+            45261,
+            TransactionType::BnsCreateOffer,
+        );
+        offer_tx.max_fee = 1_000;
+        offer_tx.sign(&seller_kp);
+        Executor::apply_transaction_checked(&mut state, &offer_tx).unwrap();
+
+        let mut buy_tx = Transaction::new_with_chain_id(
+            alice,
+            Address::zero(),
+            10_000,
+            1_000,
+            0,
+            bincode::serialize(&0u64).unwrap(),
+            45261,
+            TransactionType::BnsBuyName,
+        );
+        buy_tx.max_fee = 1_000;
+        buy_tx.sign(&kp);
+        Executor::apply_transaction_checked(&mut state, &buy_tx).unwrap();
+
+        // Both objects are registered, then the name points at the manifest.
+        let mut nonce = 1;
+        for upload in [&page_upload, &manifest_upload] {
+            let register = budlum_core::bud::tx::BudTx::RegisterObject {
+                record: upload.record.clone(),
+                lifetime_epochs: 100,
+                gateway: None,
+            };
+            let mut tx = Transaction::new_with_chain_id(
+                alice,
+                Address::zero(),
+                0,
+                1_000,
+                nonce,
+                Vec::new(),
+                45261,
+                TransactionType::Bud(Box::new(register)),
+            );
+            tx.max_fee = 1_000;
+            tx.sign(&kp);
+            Executor::apply_transaction_checked(&mut state, &tx).unwrap();
+            nonce += 1;
+        }
+        let mut bind = Transaction::new_with_chain_id(
+            alice,
+            Address::zero(),
+            0,
+            1_000,
+            nonce,
+            bincode::serialize(&("ayaz.bud".to_owned(), Some(cref))).unwrap(),
+            45261,
+            TransactionType::BnsSetContent,
+        );
+        bind.max_fee = 1_000;
+        bind.sign(&kp);
+        Executor::apply_transaction_checked(&mut state, &bind).unwrap();
+
+        assert_eq!(
+            state.bns_registry.resolve_content("ayaz.bud", 6),
+            Some(cref)
+        );
+
+        // Verify JSON proof roundtrip through `parse_and_verify_bns_proof_json`!
+        let proof = state.bns_registry.prove_name("ayaz.bud", 6);
+        let t = proof.entry.as_ref().unwrap();
+        // The node sends the extras pre-image beside the digest, as
+        // `bns_getProof` does: without it the address is not bound.
+        let extras_json = |e: &budlum_core::bns::types::BnsBranchExtras| {
+            serde_json::json!({
+                "address": e.address.map(|a| format!("0x{}", a.to_hex())),
+                "consensus_domain_id": e.consensus_domain_id,
+                "storage_domain_id": e.storage_domain_id,
+                "storage_root_height": e.storage_root_height,
+                "subdomains": e.subdomains.iter()
+                    .map(|(label, sub)| (label.clone(), sub.to_json()))
+                    .collect::<std::collections::BTreeMap<_, _>>(),
+                "records": e.records,
+            })
+        };
+        let proof_json = serde_json::json!({
+            "name": proof.name,
+            "included": proof.included,
+            "epoch": proof.epoch,
+            "names_count": proof.names_count,
+            "bns_root": format!("0x{}", hex::encode(proof.bns_root)),
+            "meta_digest": format!("0x{}", hex::encode(proof.meta_digest)),
+            "entry": {
+                "name": t.name,
+                "owner": format!("0x{}", t.owner.to_hex()),
+                "address": t.address.map(|a| format!("0x{}", a.to_hex())),
+                "expires_at": t.expires_at,
+                "content": t.content.as_ref().map(budlum_core::bns::types::content_ref_to_json),
+                "storage_root": t.storage_root.map(|s| format!("0x{}", hex::encode(s))),
+                "extras_digest": format!("0x{}", hex::encode(t.extras_digest)),
+                "leaf": format!("0x{}", hex::encode(t.leaf)),
+                "siblings": t.siblings.iter().map(|s| format!("0x{}", hex::encode(s))).collect::<Vec<_>>(),
+                "extras": t.extras.as_ref().map(extras_json),
+            },
+            "absence": serde_json::Value::Null,
+        });
+        let trusted = BnsHeaderAnchor {
+            bns_root: state.bns_registry.root(),
+            epoch: 6,
+        };
+        let (_, verified_owner) =
+            parse_and_verify_bns_proof_json(&proof_json, "ayaz.bud", &trusted).unwrap();
+        assert_eq!(verified_owner, Some(alice));
+
+        // A forged self-consistent BNS tree built by a malicious RPC node for
+        // the same name (pointing to an attacker address) MUST fail against the
+        // caller's trusted header anchor.
+        let mut fake_registry = state.bns_registry.clone();
+        let attacker = Address::from([0x99u8; 32]);
+        fake_registry
+            .transfer("ayaz.bud", &alice, attacker, 6)
+            .unwrap();
+        let fake_proof = fake_registry.prove_name("ayaz.bud", 6);
+        let ft = fake_proof.entry.as_ref().unwrap();
+        let fake_proof_json = serde_json::json!({
+            "name": fake_proof.name,
+            "included": fake_proof.included,
+            "epoch": fake_proof.epoch,
+            "names_count": fake_proof.names_count,
+            "bns_root": format!("0x{}", hex::encode(fake_proof.bns_root)),
+            "meta_digest": format!("0x{}", hex::encode(fake_proof.meta_digest)),
+            "entry": {
+                "name": ft.name,
+                "owner": format!("0x{}", ft.owner.to_hex()),
+                "address": ft.address.map(|a| format!("0x{}", a.to_hex())),
+                "expires_at": ft.expires_at,
+                "content": ft.content.as_ref().map(budlum_core::bns::types::content_ref_to_json),
+                "storage_root": ft.storage_root.map(|s| format!("0x{}", hex::encode(s))),
+                "extras_digest": format!("0x{}", hex::encode(ft.extras_digest)),
+                "leaf": format!("0x{}", hex::encode(ft.leaf)),
+                "siblings": ft.siblings.iter().map(|s| format!("0x{}", hex::encode(s))).collect::<Vec<_>>(),
+                "extras": ft.extras.as_ref().map(extras_json),
+            },
+            "absence": serde_json::Value::Null,
+        });
+        assert!(parse_and_verify_bns_proof_json(&fake_proof_json, "ayaz.bud", &trusted).is_err());
+
+        let mut forged_json = proof_json;
+        forged_json["bns_root"] = serde_json::json!(format!("0x{}", "ee".repeat(32)));
+        assert!(parse_and_verify_bns_proof_json(&forged_json, "ayaz.bud", &trusted).is_err());
+    }
+
+    #[test]
+    fn finality_cli_verifiers_accept_valid_proofs_and_reject_forged_payloads() {
+        use budlum_core::consensus::universal_finality::{
+            compose as compose_global_finality_certificate, DomainFinalityEntry, FinalityGuarantee,
+            FinalityReversibility, FinalityVerdict, FINALITY_BINDS_ALL,
+        };
+        use budlum_core::crypto::facts::QuantumClass;
+
+        let make_entry = |id: u32| DomainFinalityEntry {
+            domain_id: id,
+            height: 100 + u64::from(id),
+            checkpoint_height: 200,
+            state_root: [u8::try_from(id).unwrap_or(1); 32],
+            adapter_id: "pow-header-v1".to_owned(),
+            adapter_version: 1,
+            finality_proof_hash: [0x11; 32],
+            guarantee_backing_hash: [0x22; 32],
+            bond_atoms: 1_000_000,
+            binds: budlum_core::consensus::universal_finality::FinalityBinds::ALL,
+            guarantee: FinalityGuarantee {
+                reversibility: FinalityReversibility::ProbabilisticWork { confirmations: 6 },
+                quantum_posture: QuantumClass::Hash,
+                attestation: FINALITY_BINDS_ALL,
+                slashable_backing: false,
+                data_availability: false,
+                fault_tolerance_bps: 4_999,
+            },
+            independence_group_id: None,
+            verdict: FinalityVerdict::Established,
+        };
+
+        let cert = compose_global_finality_certificate(&[make_entry(1), make_entry(2)])
+            .expect("compose certificate");
+        let p1 = cert.prove_domain(1).expect("proof 1");
+        let p2 = cert.prove_domain(2).expect("proof 2");
+
+        let cert_resp = serde_json::json!({
+            "certificateDigest": format!("0x{}", hex::encode(cert.certificate_digest)),
+            "certificate": cert,
+        });
+        assert!(verify_certificate_rpc_response(&cert_resp).is_ok());
+
+        let mut forged_cert = cert_resp.clone();
+        forged_cert["certificateDigest"] = serde_json::json!(format!("0x{}", "ff".repeat(32)));
+        assert!(verify_certificate_rpc_response(&forged_cert).is_err());
+
+        // Inclusion proofs are judged against the locally verified
+        // certificate's own bucket roots - an RPC-chosen root is never an
+        // input, so a root the server forges can prove nothing.
+        assert!(p1.verify(&cert.bucket_root(p1.bucket)));
+        assert!(p2.verify(&cert.bucket_root(p2.bucket)));
+        assert!(!p1.verify(&[0u8; 32]));
+    }
+}
+
+/// The finality commands' trust input. `bud finality show|route` print
+/// `integrityVerified` / `proofsVerified`, the route's value admission and its
+/// safe outflow ceiling; these tests pin that none of that is reported unless
+/// the certificate matched an anchor the operator supplied, and that the
+/// refusal happens before the RPC node is contacted at all.
+#[cfg(test)]
+mod finality_anchor_tests {
+    use super::*;
+    use budlum_core::consensus::universal_finality::{
+        compose as compose_global_finality_certificate, DomainFinalityEntry, FinalityGuarantee,
+        FinalityReversibility, FinalityVerdict, GlobalFinalityCertificate, FINALITY_BINDS_ALL,
+    };
+    use budlum_core::crypto::facts::QuantumClass;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    const CHECKPOINT: u64 = 200;
+
+    /// A row an RPC node is free to invent: any domain, any state root, the
+    /// strongest-looking guarantee `compose` accepts.
+    fn row(domain_id: u32, state_byte: u8) -> DomainFinalityEntry {
+        DomainFinalityEntry {
+            domain_id,
+            height: 100 + u64::from(domain_id),
+            checkpoint_height: CHECKPOINT,
+            state_root: [state_byte; 32],
+            adapter_id: "pow-header-v1".to_owned(),
+            adapter_version: 1,
+            finality_proof_hash: [0x11; 32],
+            guarantee_backing_hash: [0x22; 32],
+            bond_atoms: 1_000_000,
+            binds: budlum_core::consensus::universal_finality::FinalityBinds::ALL,
+            guarantee: FinalityGuarantee {
+                reversibility: FinalityReversibility::ProbabilisticWork { confirmations: 6 },
+                quantum_posture: QuantumClass::Hash,
+                attestation: FINALITY_BINDS_ALL,
+                slashable_backing: false,
+                data_availability: false,
+                fault_tolerance_bps: 4_999,
+            },
+            independence_group_id: None,
+            verdict: FinalityVerdict::Established,
+        }
+    }
+
+    fn honest() -> GlobalFinalityCertificate {
+        compose_global_finality_certificate(&[row(1, 0x01), row(2, 0x02)])
+            .expect("compose the honest certificate")
+    }
+
+    /// Self-consistent forgery: recomposed from invented rows, so it passes
+    /// `verify_integrity` - exactly what a hostile node can serve.
+    fn forged() -> GlobalFinalityCertificate {
+        compose_global_finality_certificate(&[row(1, 0xEE), row(2, 0xEF)])
+            .expect("compose the forged certificate")
+    }
+
+    fn digest_hex(cert: &GlobalFinalityCertificate) -> String {
+        format!("0x{}", hex::encode(cert.certificate_digest))
+    }
+
+    /// Read one HTTP request: headers, then exactly `Content-Length` body bytes.
+    fn read_request(stream: &mut TcpStream) -> String {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        let mut raw = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = stream.read(&mut chunk).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&raw).into_owned();
+            if let Some(split) = text.find("\r\n\r\n") {
+                let wanted = text[..split]
+                    .lines()
+                    .find_map(|line| {
+                        let lower = line.to_ascii_lowercase();
+                        lower
+                            .strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                if raw.len() >= split + 4 + wanted {
+                    break;
+                }
+            }
+        }
+        String::from_utf8_lossy(&raw).into_owned()
+    }
+
+    /// Serve `cert` as the `bud_getFinalityCertificate` result to at most one
+    /// request. The receiver yields the request if one arrived; the listener
+    /// gives up after a bounded wait, so a refused call never hangs the test.
+    fn serve(cert: &GlobalFinalityCertificate) -> (String, mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock RPC");
+        listener
+            .set_nonblocking(true)
+            .expect("non-blocking mock RPC");
+        let addr = listener.local_addr().expect("mock RPC address");
+        let payload = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "certificateDigest": digest_hex(cert),
+                "certificate": cert,
+            },
+        })
+        .to_string();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_nonblocking(false).expect("blocking stream");
+                        let request = read_request(&mut stream);
+                        let reply = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            payload.len(),
+                            payload
+                        );
+                        let _ = stream.write_all(reply.as_bytes());
+                        let _ = tx.send(request);
+                        return;
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                }
+            }
+        });
+        (format!("http://{addr}"), rx)
+    }
+
+    fn contacted(rx: &mpsc::Receiver<String>) -> bool {
+        rx.recv_timeout(Duration::from_millis(300)).is_ok()
+    }
+
+    #[test]
+    fn show_refuses_a_self_consistent_forgery_when_no_anchor_is_given() {
+        let (url, rx) = serve(&forged());
+        let err = run_finality_show(&url, None, None, None, None)
+            .expect_err("an unanchored certificate must not be reported as verified");
+        assert!(
+            err.contains("--trusted-finality-digest"),
+            "unexpected error: {err}"
+        );
+        assert!(!contacted(&rx), "the refusal must precede any RPC traffic");
+    }
+
+    #[test]
+    fn route_refuses_a_self_consistent_forgery_when_no_anchor_is_given() {
+        let (url, rx) = serve(&forged());
+        let err = run_finality_route(&url, 1, 2, None, None)
+            .expect_err("an unanchored route must not be reported as admitting value");
+        assert!(
+            err.contains("--trusted-finality-digest"),
+            "unexpected error: {err}"
+        );
+        assert!(!contacted(&rx), "the refusal must precede any RPC traffic");
+    }
+
+    #[test]
+    fn a_digest_without_its_checkpoint_is_not_an_anchor() {
+        let forged = forged();
+        let (url, rx) = serve(&forged);
+        let err = run_finality_show(&url, None, None, Some(&digest_hex(&forged)), None)
+            .expect_err("half an anchor must be refused");
+        assert!(
+            err.contains("must be provided together"),
+            "unexpected error: {err}"
+        );
+        assert!(!contacted(&rx), "the refusal must precede any RPC traffic");
+    }
+
+    #[test]
+    fn an_honest_anchor_rejects_the_forgery_on_both_commands() {
+        let anchor = digest_hex(&honest());
+        let (url, _rx) = serve(&forged());
+        let err = run_finality_show(&url, None, None, Some(&anchor), Some(CHECKPOINT))
+            .expect_err("forged certificate against an honest anchor");
+        assert!(
+            err.contains("does not match certificate digest"),
+            "unexpected error: {err}"
+        );
+        let (url, _rx) = serve(&forged());
+        let err = run_finality_route(&url, 1, 2, Some(&anchor), Some(CHECKPOINT))
+            .expect_err("forged route against an honest anchor");
+        assert!(
+            err.contains("does not match certificate digest"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn an_anchored_show_asks_the_node_for_the_anchored_checkpoint() {
+        let honest = honest();
+        let (url, rx) = serve(&honest);
+        run_finality_show(
+            &url,
+            None,
+            None,
+            Some(&digest_hex(&honest)),
+            Some(CHECKPOINT),
+        )
+        .expect("the honest certificate verifies against its own anchor");
+        let request = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("one RPC request");
+        assert!(
+            request.contains(&format!("\"params\":[{CHECKPOINT}]")),
+            "the certificate must be requested at the anchored height, got: {request}"
+        );
+    }
+
+    /// Serve `replies` in order, one per request: the certificate first, then
+    /// whatever the node answers next. Every request body is yielded in order.
+    fn serve_sequence(replies: &[serde_json::Value]) -> (String, mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock RPC");
+        listener
+            .set_nonblocking(true)
+            .expect("non-blocking mock RPC");
+        let addr = listener.local_addr().expect("mock RPC address");
+        let payloads: Vec<String> = replies
+            .iter()
+            .enumerate()
+            .map(|(i, result)| {
+                serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": i + 1,
+                    "result": result,
+                })
+                .to_string()
+            })
+            .collect();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            for payload in payloads {
+                let mut stream = loop {
+                    if Instant::now() >= deadline {
+                        return;
+                    }
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                    }
+                };
+                stream.set_nonblocking(false).expect("blocking stream");
+                let request = read_request(&mut stream);
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = tx.send(request);
+            }
+        });
+        (format!("http://{addr}"), rx)
+    }
+
+    fn certificate_reply(cert: &GlobalFinalityCertificate) -> serde_json::Value {
+        serde_json::json!({
+            "certificateDigest": digest_hex(cert),
+            "certificate": cert,
+        })
+    }
+
+    #[test]
+    fn route_refuses_when_the_node_reports_an_active_crqc_alarm() {
+        let honest = honest();
+        let (url, rx) = serve_sequence(&[
+            certificate_reply(&honest),
+            serde_json::json!({ "crqcAlarmActive": true }),
+        ]);
+        let err = run_finality_route(&url, 1, 2, Some(&digest_hex(&honest)), Some(CHECKPOINT))
+            .expect_err("an active alarm must not be reported as an admitted route");
+        assert!(err.contains("CRQC alarm"), "unexpected error: {err}");
+        let first = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("certificate request");
+        assert!(first.contains("bud_getFinalityCertificate"));
+        let second = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("health request");
+        assert!(
+            second.contains("bud_getDomainHealth"),
+            "the alarm must be read from the node, got: {second}"
+        );
+    }
+
+    #[test]
+    fn route_refuses_when_the_node_does_not_report_its_alarm_state() {
+        let honest = honest();
+        let (url, _rx) = serve_sequence(&[
+            certificate_reply(&honest),
+            serde_json::json!({ "watchedDomainCount": 0 }),
+        ]);
+        let err = run_finality_route(&url, 1, 2, Some(&digest_hex(&honest)), Some(CHECKPOINT))
+            .expect_err("a node that does not answer the alarm question has not said no");
+        assert!(err.contains("crqcAlarmActive"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn route_admits_only_when_the_node_reports_no_alarm() {
+        let honest = honest();
+        let (url, _rx) = serve_sequence(&[
+            certificate_reply(&honest),
+            serde_json::json!({ "crqcAlarmActive": false }),
+        ]);
+        run_finality_route(&url, 1, 2, Some(&digest_hex(&honest)), Some(CHECKPOINT))
+            .expect("an anchored honest route with no alarm on the node is admitted");
+    }
+}

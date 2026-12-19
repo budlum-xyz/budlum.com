@@ -1,0 +1,512 @@
+# Machine-readable launch verdicts for every named public-testnet feature test.
+# `xtask/gates launch-matrix-tests-exist` requires a one-to-one match between
+# these rows and `#[test] fn <id>_is_{open,closed}_on_testnet` in the tree.
+# Changing a state therefore requires changing and running its behavioral test.
+#
+# Everything is open on the first day. An open row names its launch gates:
+# the acceptance tests the feature passed before it opened (`gates`), each a
+# test the gate finds in the tree. A closed row is a feature whose exit test
+# does not pass yet; it holds the launch rather than open unsafely. Private
+# sealed deduplication is closed by design and is no launch feature.
+version = 1
+
+[[feature]]
+id = "locked_block_ldf"
+state = "open"
+evidence = "locked_block_ldf_is_open_on_testnet"
+gates = [
+    "a_turned_lane_a_cannot_finalize_a_conflicting_checkpoint",
+    "lock_leaders_match_their_golden_vectors",
+    "a_lock_record_fits_the_witness_budget_and_leaves_only_header_fields",
+]
+
+[[feature]]
+id = "echo_grade"
+state = "open"
+evidence = "echo_grade_is_open_on_testnet"
+gates = [
+    "an_echo_domain_that_stops_or_freezes_lowers_the_grade_and_finality_goes_on",
+    "echo_eligibility_matches_its_golden_vectors",
+    "echoes_raise_the_grade_once_per_family_and_a_frozen_domain_drops_out",
+]
+
+[[feature]]
+id = "bud_core"
+state = "open"
+evidence = "bud_core_is_open_on_testnet"
+gates = [
+    "any_f_holders_can_disappear_and_the_object_still_decodes",
+    "a_day_unseen_is_a_loss_and_the_repair_starts",
+    "a_published_object_joins_the_public_copy_of_the_same_content",
+    "half_an_hour_offline_loses_nothing",
+    "every_node_draws_the_same_placement",
+    "the_registration_is_small_and_a_healthy_object_costs_the_same_at_any_size",
+    "a_deleted_or_expired_object_can_be_uploaded_again_by_anyone",
+    "retired_sets_return_to_their_size_after_retention",
+    "the_same_file_sealed_twice_shares_no_field",
+    "the_local_rehearsal_runs_the_seven_storage_steps",
+    "the_large_run_crosses_a_segment_by_one_byte_and_seals_four_gib",
+    "streamed_content_is_the_content_of_the_same_seed",
+]
+
+[[feature]]
+id = "direct_grants"
+state = "open"
+evidence = "direct_grants_is_open_on_testnet"
+gates = [
+    "pre_sealed_upload_rejects_public_or_truncated_bof1_and_accepts_real_sealed_bof1",
+    "publish_and_reseal_change_visibility_the_way_they_say",
+    "grant_rows_are_unlinkable_and_revoke_by_preimage",
+    "a_sealed_upload_shows_neither_its_kind_nor_its_name_nor_its_text",
+    "after_a_reseal_under_a_new_key_the_old_grant_holder_opens_nothing_new",
+]
+
+[[feature]]
+id = "custody_duty_worker"
+state = "open"
+evidence = "custody_duty_worker_is_open_on_testnet"
+gates = [
+    "a_full_node_acknowledges_only_shares_it_holds_whole",
+    "an_open_audit_is_answered_from_the_store_and_the_chain_takes_it",
+    "the_duty_loop_sends_one_duty_transaction_and_waits_for_it",
+    "an_ack_batch_is_cut_to_the_duty_lane_share",
+    "an_ack_batch_with_one_empty_entry_changes_nothing",
+    "a_node_without_a_duty_key_does_no_duty_and_says_so",
+    "a_validator_signs_its_duty_with_its_account_key",
+    "a_lost_share_is_rebuilt_by_the_named_repairer_and_acknowledged",
+    "a_repairer_that_cannot_decode_sends_nothing",
+    "the_repair_duty_moves_to_the_next_holder_after_twenty_blocks",
+]
+
+[[feature]]
+id = "reference_map"
+state = "open"
+evidence = "reference_map_is_open_on_testnet"
+gates = [
+    "a_map_of_copies_and_literals_round_trips",
+    "a_map_streams_a_content_larger_than_memory",
+    "a_wrong_hint_never_yields_accepted_content",
+    "a_public_map_rebuilds_its_content_as_a_stream_and_checks_it",
+    "a_map_registers_its_edges_and_bonds_its_leaf_bases",
+    "a_map_over_an_unknown_retiring_or_private_base_is_refused",
+    "a_fourth_level_of_maps_is_refused",
+    "a_foreign_map_cannot_be_a_base",
+    "the_reference_share_reaches_the_foreign_bases_endowments",
+    "deleting_a_map_drops_its_parts_and_nothing_else",
+    "a_part_cannot_be_deleted_under_its_map",
+    "a_base_never_expires_before_a_map_that_stands_on_it",
+    "a_refused_map_changes_no_base",
+    "the_edge_tables_agree_after_every_operation",
+    "a_map_tells_its_content_length_without_its_bases",
+    "content_longer_than_one_object_registers_as_parts_and_a_map",
+    "a_composite_round_trips_byte_for_byte_with_one_segment_in_memory",
+    "a_composite_reads_part_after_part_with_one_segment_in_memory",
+    "one_grant_opens_every_part_of_a_sealed_composite",
+    "an_interrupted_composite_upload_resumes_without_registering_twice",
+    "more_than_1024_parts_go_under_intermediate_maps",
+    "a_range_of_a_raw_base_is_read_from_its_source_symbols",
+    "a_range_of_a_framed_base_is_read_through_its_hint",
+    "a_base_larger_than_memory_no_longer_exhausts_the_viewer",
+    "a_repeat_inside_one_content_is_stored_once",
+    "an_explicit_reference_copies_only_verified_runs",
+    "a_map_that_does_not_pay_is_not_used",
+    "a_ref_file_names_its_local_copy_and_its_object",
+    "the_plan_prices_a_composite_as_the_sum_of_its_parts",
+    "put_refuses_before_registering_when_the_balance_cannot_cover_the_whole",
+    "the_documented_fee_examples_hold",
+    "the_index_candidates_read_stay_within_the_reference_budget",
+]
+
+[[feature]]
+id = "gateway_upload"
+state = "open"
+evidence = "gateway_upload_is_open_on_testnet"
+gates = [
+    "a_gateway_upload_reaches_every_first_holder",
+    "an_upload_finish_before_registration_delivers_nothing",
+    "a_full_delivery_queue_refuses_new_sessions",
+    "a_failed_push_is_sent_again",
+    "upload_finish_queues_a_new_object_until_its_registration",
+]
+
+[[feature]]
+id = "site_publishing"
+state = "open"
+evidence = "site_publishing_is_open_on_testnet"
+gates = [
+    "a_published_site_is_served_by_the_gateway_from_its_manifest",
+    "publish_site_delivers_every_share_before_it_returns",
+    "a_second_publish_uploads_only_changed_files",
+    "a_site_the_gateway_cannot_serve_is_refused_before_anything_is_paid",
+    "a_published_site_manifest_executes_in_consensus_and_its_proof_verifies",
+    "an_app_bundle_verifies_against_a_trusted_root_and_refuses_a_swapped_manifest",
+    "a_policy_the_name_does_not_bind_is_refused",
+    "a_name_proved_against_another_state_root_is_refused",
+    "the_gateway_decodes_a_site_from_symbols_without_a_paid_decode",
+    "a_site_answer_carries_the_bundle_digest_only_when_it_verifies",
+    "app_bundle_digest_matches_the_wallet_vector",
+    "the_wallet_bundle_digest_is_the_nodes",
+]
+
+[[feature]]
+id = "reference_discovery"
+state = "closed"
+evidence = "reference_discovery_is_closed_on_testnet"
+
+[[feature]]
+id = "object_handover"
+state = "open"
+evidence = "object_handover_is_open_on_testnet"
+gates = [
+    "an_owner_delete_hands_the_object_to_a_standing_nft_holder",
+    "a_base_with_a_foreign_dependent_is_handed_over_not_deleted",
+    "the_successor_is_drawn_from_the_seed_and_weighted_by_lifetime",
+    "a_handover_burns_the_deleters_nft_at_the_draw",
+    "binding_to_another_owners_public_object_pays_its_share",
+    "an_object_with_only_own_dependents_refuses_deletion",
+    "a_non_owner_unbinds_its_last_reference_without_deleting_the_object",
+    "a_no_base_object_is_deleted_at_once_whatever_is_bound_to_it",
+    "a_taken_down_base_serves_only_its_dependents_until_they_leave",
+]
+
+[[feature]]
+id = "text_qr_single_frame"
+state = "open"
+evidence = "text_qr_single_frame_is_open_on_testnet"
+gates = [
+    "bud_text_format_round_trips",
+    "alphanumeric_symbols_hold_base45_text_up_to_version_40",
+    "a_small_object_is_one_symbol_and_reads_back",
+]
+
+[[feature]]
+id = "carriage_fact_ledger"
+state = "open"
+evidence = "carriage_fact_ledger_is_open_on_testnet"
+gates = [
+    "a_fact_is_recorded_once_used_by_id_and_pays_its_prover",
+    "a_commitment_carrier_needs_no_bond_and_the_proof_still_decides",
+]
+
+[[feature]]
+id = "key_release_board"
+state = "open"
+evidence = "key_release_board_is_open_on_testnet"
+gates = [
+    "a_once_grant_is_released_by_the_board_once_and_pays_who_answered",
+    "a_final_request_releases_the_key_and_one_lane_alone_does_not",
+    "selection_keeps_every_lane_below_the_threshold",
+    "a_seller_who_posts_a_wrong_key_is_slashed_and_the_buyer_refunded",
+]
+
+[[feature]]
+id = "polen"
+state = "open"
+evidence = "polen_is_open_on_testnet"
+gates = [
+    "an_optimistic_sale_settles_and_its_object_stays_until_the_lock_ends",
+    "a_seller_who_posts_a_wrong_key_is_slashed_and_the_buyer_refunded",
+    "a_board_sale_opens_only_for_its_buyer_and_pays_on_release",
+]
+
+[[feature]]
+id = "wallet_catalog"
+state = "open"
+evidence = "wallet_catalog_is_open_on_testnet"
+gates = [
+    "a_catalog_seals_names_its_previous_version_and_opens_with_the_seed_alone",
+    "guardians_rebuild_the_data_root_and_never_the_seed",
+    "a_policy_account_spends_with_every_device_and_never_reuses_a_leaf",
+    "a_new_device_with_the_seed_finds_the_catalog_and_opens_every_object",
+]
+
+[[feature]]
+id = "reference_fabric"
+state = "open"
+evidence = "reference_fabric_is_open_on_testnet"
+gates = [
+    "deleted_content_uploads_again_and_is_offered_as_a_base_again",
+    "a_near_copy_is_stored_as_a_delta_under_one_percent_and_views_back",
+    "sealed_content_is_never_offered_as_a_base",
+    "a_base_that_refuses_dependents_or_is_full_is_not_offered",
+    "a_retirement_past_its_deadline_stays_and_its_worker_hands_over",
+]
+
+[[feature]]
+id = "embedded_link"
+state = "open"
+evidence = "embedded_link_is_open_on_testnet"
+gates = [
+    "an_embedded_link_resolves_to_its_public_object_only",
+    "a_marked_preview_reads_back_its_link_and_an_unmarked_one_none",
+    "a_busy_picture_carries_its_link_as_well_as_a_plain_one",
+    "a_screenshot_cut_by_hand_still_reads_its_link",
+]
+
+[[feature]]
+id = "pull_profiles"
+state = "open"
+evidence = "pull_profiles_is_open_on_testnet"
+gates = [
+    "the_evm_ldf_fixture_is_what_the_node_produces",
+    "the_wasm_ldf_fixture_is_what_the_node_produces",
+    "an_external_echo_opens_from_an_evm_slot_a_bitcoin_output_or_a_cosmos_key",
+    "an_external_echo_of_another_certificate_is_not_counted_and_freezes_nothing",
+    "content_facts_leave_the_hub_only_from_final_checkpoints",
+    "a_content_record_fact_is_proven_on_request",
+]
+
+[[feature]]
+id = "ai_execution_proof"
+state = "closed"
+evidence = "ai_execution_proof_is_closed_on_testnet"
+
+[[feature]]
+id = "ai_layer"
+state = "closed"
+evidence = "ai_layer_is_closed_on_testnet"
+
+[[feature]]
+id = "app_binding"
+state = "closed"
+evidence = "app_binding_is_closed_on_testnet"
+
+[[feature]]
+id = "bud_live"
+state = "open"
+evidence = "bud_live_is_open_on_testnet"
+gates = [
+    "a_session_id_binds_its_parties_and_nonce",
+    "a_party_chain_links_every_object_to_the_one_before",
+    "a_sealed_live_object_opens_only_with_its_sender_key",
+    "an_archive_verifies_against_the_heads_it_was_made_from",
+    "a_reordered_or_dropped_link_breaks_the_chain",
+    "a_call_streams_both_ways_and_both_heads_agree",
+    "a_slow_receiver_coalesces_and_loses_nothing",
+    "a_three_party_call_delivers_every_link_to_every_other_party",
+]
+
+[[feature]]
+id = "cairo"
+state = "closed"
+evidence = "cairo_is_closed_on_testnet"
+
+[[feature]]
+id = "compression_context"
+state = "open"
+evidence = "compression_context_is_open_on_testnet"
+gates = [
+    "a_shared_dictionary_payload_decodes_to_its_pinned_vector",
+    "a_post_codes_against_a_published_shared_dictionary_and_views_back",
+    "a_shared_dictionary_serves_public_posts_and_never_sealed_ones",
+]
+
+[[feature]]
+id = "expansion_coordinator"
+state = "closed"
+evidence = "expansion_coordinator_is_closed_on_testnet"
+
+[[feature]]
+id = "ethereum_sync_committee"
+state = "closed"
+evidence = "ethereum_sync_committee_is_closed_on_testnet"
+
+[[feature]]
+id = "foreign_sui"
+state = "closed"
+evidence = "foreign_sui_is_closed_on_testnet"
+
+[[feature]]
+id = "live_stream"
+state = "closed"
+evidence = "live_stream_is_closed_on_testnet"
+
+[[feature]]
+id = "move_sui"
+state = "closed"
+evidence = "move_sui_is_closed_on_testnet"
+
+[[feature]]
+id = "near_wasm"
+state = "closed"
+evidence = "near_wasm_is_closed_on_testnet"
+
+[[feature]]
+id = "note_registry"
+state = "closed"
+evidence = "note_registry_is_closed_on_testnet"
+
+[[feature]]
+id = "object_replacement"
+state = "closed"
+evidence = "object_replacement_is_closed_on_testnet"
+
+[[feature]]
+id = "object_layer"
+state = "closed"
+evidence = "object_layer_is_closed_on_testnet"
+
+[[feature]]
+id = "parallel_scheduler"
+state = "closed"
+evidence = "parallel_scheduler_is_closed_on_testnet"
+
+[[feature]]
+id = "plutus"
+state = "closed"
+evidence = "plutus_is_closed_on_testnet"
+
+[[feature]]
+id = "polkavm"
+state = "closed"
+evidence = "polkavm_is_closed_on_testnet"
+
+[[feature]]
+id = "private_dedup"
+state = "closed"
+evidence = "private_dedup_is_closed_on_testnet"
+
+[[feature]]
+id = "private_transfer"
+state = "closed"
+evidence = "private_transfer_is_closed_on_testnet"
+
+[[feature]]
+id = "shared_security"
+state = "closed"
+evidence = "shared_security_is_closed_on_testnet"
+
+[[feature]]
+id = "starknet_rpc"
+state = "closed"
+evidence = "starknet_rpc_is_closed_on_testnet"
+
+[[feature]]
+id = "sui_rpc"
+state = "closed"
+evidence = "sui_rpc_is_closed_on_testnet"
+
+[[feature]]
+id = "svm_and_move_pointer_deployment"
+state = "closed"
+evidence = "svm_and_move_pointer_deployment_is_closed_on_testnet"
+
+[[feature]]
+id = "svm_move_pointer_policy"
+state = "closed"
+evidence = "svm_move_pointer_policy_is_closed_on_testnet"
+
+[[feature]]
+id = "tvm"
+state = "closed"
+evidence = "tvm_is_closed_on_testnet"
+
+[[feature]]
+id = "utxo"
+state = "closed"
+evidence = "utxo_is_closed_on_testnet"
+
+[[feature]]
+id = "verify_inference"
+state = "closed"
+evidence = "verify_inference_is_closed_on_testnet"
+
+[[feature]]
+id = "verify_merkle"
+state = "closed"
+evidence = "verify_merkle_is_closed_on_testnet"
+
+[[feature]]
+id = "work_reorg_witness"
+state = "open"
+evidence = "work_reorg_witness_is_open_on_testnet"
+gates = [
+    "a_work_witness_past_the_registered_depth_freezes_the_domain_and_slashes_nobody",
+    "an_equal_work_fork_at_the_same_height_neither_freezes_nor_slashes_through_a_work_witness",
+    "a_real_stale_bitcoin_block_is_withdrawn_once_the_canonical_chain_outgrows_it_by_the_depth",
+]
+
+[[feature]]
+id = "optical_layouts"
+state = "open"
+evidence = "optical_layouts_is_open_on_testnet"
+gates = [
+    "frames_stream_from_a_source_with_one_segment_in_memory",
+    "the_video_commitment_is_the_same_streamed_and_whole",
+    "frames_in_any_order_rebuild_the_object",
+    "no_more_than_four_segments_decode_at_once",
+    "forty_eight_symbols_in_one_picture_read_back_by_direct_sampling",
+    "the_three_planes_read_back_through_the_detector",
+    "a_layout_wider_than_the_png_ceiling_is_refused",
+    "a_blank_slot_is_no_frame",
+    "the_detector_never_sees_a_tiled_picture",
+    "one_dense_symbol_is_within_its_size_bound",
+    "a_frame_stream_is_the_frames_plus_four_bytes_each",
+    "an_apng_plays_back_to_the_same_frames",
+    "a_container_is_recognized_by_its_magic",
+    "a_derivative_plays_back_to_its_content_through_its_base",
+    "offline_play_checks_the_expected_commitment",
+    "a_self_contained_directory_plays_without_the_network",
+]
+
+[[feature]]
+id = "optical_camera"
+state = "closed"
+evidence = "optical_camera_is_closed_on_testnet"
+
+[[feature]]
+id = "party_custody"
+state = "open"
+evidence = "party_custody_is_open_on_testnet"
+gates = [
+    "a_voice_message_reaches_the_other_party_and_only_it",
+    "a_push_from_a_peer_that_is_not_the_named_validator_is_refused",
+    "an_offline_party_receives_its_messages_when_it_returns",
+    "a_lost_store_is_refilled_from_the_other_party",
+    "a_full_store_refuses_and_says_so",
+    "no_third_node_ever_holds_a_party_object",
+    "a_call_streams_both_ways_and_both_heads_agree",
+    "a_slow_receiver_coalesces_and_loses_nothing",
+    "a_three_party_call_delivers_every_link_to_every_other_party",
+    "a_party_record_is_confirmed_only_by_every_party",
+    "a_record_naming_a_non_validator_is_refused",
+    "an_unconfirmed_record_expires",
+    "each_party_binds_one_nft_to_a_confirmed_record",
+    "a_party_bound_nft_does_not_transfer",
+    "a_record_past_its_lifetime_drops_with_its_bindings",
+    "a_promoted_session_reads_back_from_the_network_and_matches_its_heads",
+    "a_promoted_nft_moves_from_the_record_to_the_object",
+]
+
+# Opens when libp2p relay, dcutr and autonat are in (behind the dependency
+# gates), a Full validator offering a relay serves a bounded relay, a party
+# node dials through one, and the rehearsal stack shows two nodes whose
+# listen addresses are not reachable completing a session through a relay.
+# The relay carries the encrypted stream only and keeps no link.
+[[feature]]
+id = "party_relay"
+state = "open"
+evidence = "party_relay_is_open_on_testnet"
+gates = [
+    "a_relay_serves_bounded_circuits",
+    "a_node_behind_nat_reserves_on_a_hop_relay",
+    "two_unreachable_nodes_meet_through_a_relay",
+]
+
+# Opens when the mobile core has a peer-to-peer connection and a store, and
+# `mobile/ffi` exposes open, send, call_push, call_next and close; and two
+# phone emulators complete a voice message through a relay.
+[[feature]]
+id = "party_mobile"
+state = "closed"
+evidence = "party_mobile_is_closed_on_testnet"
+
+[[feature]]
+id = "storage_mirror"
+state = "closed"
+evidence = "storage_mirror_is_closed_on_testnet"
+
+[[feature]]
+id = "small_object_volumes"
+state = "closed"
+evidence = "small_object_volumes_is_closed_on_testnet"

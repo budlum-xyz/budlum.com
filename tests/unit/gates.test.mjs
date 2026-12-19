@@ -41,6 +41,18 @@ const canaries = [
   ['tree_is_english', { 'notes.txt': ['bu', 'dosya', 'ic' + 'in'].join(' ') + '\n' }],
   ['garden_no_service', { 'src/garden/x.ts': "const url = 'https://tracker.example.net/collect';\n" }],
   ['garden_test_names', { 'tests/garden/x.test.mjs': "test('unnamed', () => {});\n" }],
+  ['garden_test_names', { 'garden/ffi/src/x.rs': '#[test]\nfn unnamed() {}\n' }],
+  ['garden_no_service', { 'garden/android/app/src/main/java/x/A.kt': 'val url = "https://tracker.example.net/collect"\n' }],
+  ['garden_headings', { 'src/garden/l10n/en/strings.json': JSON.stringify({ 'heading.feed': 'Your feed.' }) }],
+  ['garden_headings', { 'src/pages/X.tsx': 'export const X = () => <h1>Hello, there</h1>;\n' }],
+  ['garden_web_storage', { 'src/garden/x.ts': 'indexedDB.open("posts");\n' }],
+  ['garden_web_storage', { 'src/garden/preferences.ts': "function write(key: string, value: string) { window.localStorage.setItem(key, value); }\nwrite('garden.secret', 'x');\n" }],
+  ['garden_apk_manifest', {
+    'garden/android/app/src/main/AndroidManifest.xml': '<manifest><uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" /><application android:allowBackup="true"><service android:name=".S" android:exported="true" /></application></manifest>\n',
+    'garden/android/app/build.gradle.kts': 'android { defaultConfig { minSdk = 21 } }\n',
+  }],
+  ['garden_protocol_pin', { 'garden/ffi/Cargo.toml': '[dependencies]\nbudlum-core = { git = "https://github.com/budlum-xyz/budlum", branch = "main" }\n' }],
+  ['garden_figma_map', { 'docs/garden/figma-map.json': JSON.stringify({ fileKey: 't144j39IzmJn20oI01jtey', frames: { 'feed/ready/desktop/dark': { id: '1:2', name: 'garden / feed / ready desktop dark', png: 'docs/garden/figma/missing.png' } } }) }],
 ];
 
 for (const [gate, files] of canaries) {
@@ -52,11 +64,31 @@ for (const [gate, files] of canaries) {
 }
 
 test('the workflow gates pass a workflow written by the rules', () => {
-  const root = repository({ '.github/workflows/a.yml': workflow(pinned), 'scripts/prerender.mjs': "\"script-src 'self'\"\n<meta http-equiv=\"Content-Security-Policy\" />\n" });
+  const root = repository({ '.github/workflows/a.yml': workflow(pinned), 'scripts/prerender.mjs': "\"script-src 'self'\"\n\"connect-src 'self' http://127.0.0.1:47613 ws://127.0.0.1:47613\"\n<meta http-equiv=\"Content-Security-Policy\" />\n" });
   for (const gate of ['actions_pinned', 'workflow_permissions', 'checkout_no_credentials', 'no_pull_request_target', 'lockfile_integrity', 'content_policy', 'no_secrets']) {
     const result = run(root, gate);
     assert.equal(result.status, 0, `${gate}:\n${result.stdout}`);
   }
+});
+
+test('gate content_policy rejects a page that may connect to another host', () => {
+  const root = repository({ 'scripts/prerender.mjs': "\"script-src 'self'\"\n\"connect-src 'self' https://collector.example.net\"\n<meta http-equiv=\"Content-Security-Policy\" />\n" });
+  const result = run(root, 'content_policy');
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stdout, /connect-src allows https:\/\/collector\.example\.net/);
+});
+
+test('gate garden_protocol_pin passes the protocol tree by path and rejects one fetched from the network', () => {
+  const rev = 'a'.repeat(40);
+  const byPath = '[dependencies]\nbudlum-core = { path = "../../protocol" }\nbudlum-wallet-core = { path = "../../protocol/crates/wallet-core" }\n';
+  const good = run(repository({ 'garden/ffi/Cargo.toml': byPath, 'protocol/SOURCE': `${rev}\n`, 'protocol/Cargo.toml': '[package]\nname = "budlum-core"\n' }), 'garden_protocol_pin');
+  assert.equal(good.status, 0, good.stdout);
+  const fetched = run(repository({ 'garden/ffi/Cargo.toml': `[dependencies]\nbudlum-core = { git = "https://github.com/budlum-xyz/budlum", rev = "${rev}" }\n`, 'protocol/SOURCE': `${rev}\n` }), 'garden_protocol_pin');
+  assert.equal(fetched.status, 1, fetched.stdout);
+  assert.match(fetched.stdout, /fetches budlum from the network/);
+  const loose = run(repository({ 'garden/ffi/Cargo.toml': byPath, 'protocol/SOURCE': 'main\n', 'protocol/Cargo.toml': '' }), 'garden_protocol_pin');
+  assert.equal(loose.status, 1, loose.stdout);
+  assert.match(loose.stdout, /not a full commit/);
 });
 
 test('gate new_dependencies rejects a package that adds an install script, and passes one that does not', () => {

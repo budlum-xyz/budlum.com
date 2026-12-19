@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ground">#FF060705</color>
+    <color name="line">#FF2D3227</color>
+    <color name="surface">#FF0D0F0B</color>
+    <color name="raised">#FF161912</color>
+    <color name="sage">#FF98AE89</color>
+    <color name="ink">#FFFBFCFA</color>
+    <color name="muted">#FFA0A797</color>
+    <style name="Garden" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:colorAccent">@color/sage</item>
+        <item name="android:statusBarColor">@color/ground</item>
+        <item name="android:navigationBarColor">@color/ground</item>
+        <item name="android:textColorPrimary">@color/ink</item>
+    </style>
+</resources>

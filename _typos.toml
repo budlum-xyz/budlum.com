@@ -1,0 +1,11 @@
+[files]
+# The two places Turkish is allowed: the site's Turkish strings and the
+# app's Turkish resources. tree_is_english allows the same two.
+extend-exclude = [
+  "src/garden/l10n/tr-TR/",
+  "garden/android/app/src/main/res/values-tr/",
+  "garden/android/gradle/verification-metadata.xml",
+  "garden/ffi/Cargo.lock",
+  # budlum-xyz/budlum at the commit protocol/SOURCE names, spell checked there.
+  "protocol/",
+]

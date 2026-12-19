@@ -102,6 +102,6 @@ test('leaving the background hides the active cell without blocking navigation',
   }
   await page.getByRole('link', { name: 'Docs', exact: true }).click();
   await expect(page).toHaveURL(/\/docs\/$/);
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Build with Budlum.');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Build with Budlum');
   await expect(page.locator('.interactive-grid')).toHaveCount(0);
 });

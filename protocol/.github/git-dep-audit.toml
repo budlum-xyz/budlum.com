@@ -1,0 +1,11 @@
+# Git dependency audit record.
+#
+# Zero git dependencies are currently built across all repository Cargo.lock
+# files: libp2p >= 0.57.1 and all its sub-crates now come directly from
+# crates.io with SHA-256 checksums, closing CVE-2026-32314 (yamux),
+# RUSTSEC-2026-0118 / RUSTSEC-2026-0119 (hickory-proto), and RUSTSEC-2026-0534
+# / GHSA-vrx6-jcp8-vm7m (libp2p-gossipsub >= 0.50.1).
+#
+# Any newly added git dependency must record its 40-hex `rev = "..."` entry
+# here with full advisory and code-inspection evidence; the
+# `git-deps-are-audited-by-commit` gate fails on any unrecorded git revision.

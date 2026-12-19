@@ -1,0 +1,284 @@
+
+# cargo-vet audits file
+
+[[audits.addchain]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.3.0"
+notes = "reviewed full 0.3.0 source (src/lib.rs, src/bbbd.rs): pure-Rust addition-chain search library for modular exponentiation macros; zero unsafe blocks, no build script, no filesystem, network, process or environment access."
+
+[[audits.aead]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.6.1"
+notes = "RustCrypto first-party crate; reviewed this exact version source: zero unsafe blocks, no build script, no network or filesystem access. Bump is an API migration (GenericArray to Array, heapless to arrayvec, inout buffers); the RFC 8439 construction (Poly1305 mac key from keystream block 0, tag handling, counter flow) is unchanged from the already locked 0.10.1."
+
+[[audits.borsh]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "1.8.1"
+notes = "reviewed full 1.8.1 source and build.rs: build.rs only declares the hash_collections cfg alias via cfg_aliases; the six unsafe blocks are NonZeroUsize constants in max_size.rs and drop-safe MaybeUninit array element initialization in src/de/mod.rs; no network, filesystem or process execution."
+
+[[audits.borsh-derive]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "1.8.1"
+notes = "reviewed full 1.8.1 proc-macro source (src/lib.rs, src/internals/*): syn/quote token derivation for BorshSerialize, BorshDeserialize and BorshSchema; zero unsafe blocks, no build script, no filesystem, network or environment access."
+
+[[audits.bytemuck]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "1.25.2"
+notes = "pod-casting library whose entire purpose is checked reinterpret casts; reviewed 1.25.2 source: no build script, the unsafe inventory is the cast intrinsics themselves and each is behind an explicit alignment/size proof"
+
+[[audits.byteorder-lite]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.1.0"
+notes = "byte-swap helpers split out of byteorder; reviewed 1.0 source: no build script, four unsafe lines all inside from_le_bytes-style transmute wrappers over fixed-size arrays"
+
+[[audits.chacha20poly1305]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.11.0"
+notes = "RustCrypto first-party crate; reviewed this exact version source: zero unsafe blocks, no build script, no network or filesystem access. Bump is an API migration (GenericArray to Array, heapless to arrayvec, inout buffers); the RFC 8439 construction (Poly1305 mac key from keystream block 0, tag handling, counter flow) is unchanged from the already locked 0.10.1."
+
+[[audits.cipher]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.5.2"
+notes = "RustCrypto first-party crate; reviewed this exact version source: zero unsafe blocks, no build script, no network or filesystem access. Bump is an API migration (GenericArray to Array, heapless to arrayvec, inout buffers); the RFC 8439 construction (Poly1305 mac key from keystream block 0, tag handling, counter flow) is unchanged from the already locked 0.10.1."
+
+[[audits.ecdsa]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.17.0"
+notes = "RustCrypto first-party crate; reviewed 0.17.0 source (8 files): zero unsafe blocks, no build script, no network or filesystem access; pure-Rust generic ECDSA signing and verification over primeorder curves"
+
+[[audits.ecdsa]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+delta = "0.17.0 -> 0.17.1"
+notes = "delta audit against this tree's audited 0.17.0 (diff of the two published sources): replaces bytes2scalar with bits2scalar to take the leftmost n bits of the digest per FIPS 186-5/SEC1 (fixes truncation for curves whose order is not byte-aligned, e.g. P-521), switches split_at to split_at_checked in hex parsing, and adds unit tests and a non-panicking parse regression test. No new unsafe, no build script, no network or filesystem access; signing/verification logic otherwise unchanged."
+
+[[audits.flate2]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "1.1.9"
+notes = "zlib/deflate facade; reviewed 1.1.9 source: no build script, and this workspace pins default-features=false with rust_backend, so the shipped path is pure-Rust miniz_oxide and the unsafe C-backend glue is not compiled"
+
+[[audits.flate2]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "1.1.10"
+notes = "delta audit against this tree's audited 1.1.9 (cargo vet diff --mode=local, 27 files): the cloudflare_zlib C-backend feature is dropped, the backend set is restructured (runtime_detection feature added) and miniz_oxide moves to 0.9; io traits move std -> core/alloc. No unsafe, network or build-script additions. This workspace pins default-features=false + rust_backend, so the shipped path stays pure-Rust miniz_oxide."
+
+[[audits.flate2]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+delta = "1.1.10 -> 1.1.11"
+notes = "delta audit against this tree's audited 1.1.10 (diff of the two published sources, 24 files): the miniz_oxide backend now resets with FullReset so a reused decoder cannot leak the previous stream's dictionary, zio.rs reports partial writes and read errors instead of swallowing them, and five tests are added. The only new unsafe is in src/ffi/c.rs (C backend, checks the inflateReset2 return code) and in a test. No build script, network, filesystem or process additions. This workspace pins default-features=false + rust_backend, so the shipped path stays pure-Rust miniz_oxide."
+
+[[audits.form_urlencoded]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+delta = "1.2.2 -> 1.2.3"
+notes = "delta audit chained onto Mozilla's audited 1.2.1 -> 1.2.2 record (supply-chain/imports.lock). 1.2.3 changes exactly two things: Cargo.toml bumps the version and the percent-encoding requirement 2.3.0 -> 2.3.2, and Serializer::for_suffix replaces the start_position-greater-than-target-length panic with start_position.min(len) clamping (src/lib.rs). No unsafe code, no build script, no filesystem, network, process or environment access; the crate is a pure no_std application/x-www-form-urlencoded serializer. Reached through url 2.5.9, the RUSTSEC-2026-0592 fix."
+
+[[audits.g2gen]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "1.2.2"
+notes = "proc-macro code generator for bitvec; reviewed 1.2.2 source: no build script, zero unsafe, output is compile-time only"
+
+[[audits.g2p]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "1.2.2"
+notes = "proc-macro entry point of the bitvec g2 family; reviewed 1.2.2 source: no build script, zero unsafe, compile-time only"
+
+[[audits.g2poly]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "1.2.2"
+notes = "bitvec polynomial helper for the g2 macros; reviewed 1.2.2 source: no build script, zero unsafe, compile-time only"
+
+[[audits.hashbrown]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.16.1"
+notes = "the Rust-project hash map; reviewed 0.16.1: build.rs only probes compiler feature availability, unsafe is the table implementation itself (SSE2/group probes) maintained under the rust-lang umbrella"
+
+[[audits.hyper]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "1.11.1"
+notes = "delta audit against 1.11.0, which the existing vet graph already vetted (absent from the baseline's unvetted set); the 27-file diff is a clippy/match-ergonomics cleanup (match &mut self.kind, ref patterns removed, lint config). No unsafe additions, no change to the HTTP/1 or HTTP/2 paths."
+
+[[audits.image]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.25.10"
+notes = "image codec toolkit; reviewed 0.25.10: no build script, twelve unsafe lines confined to SIMD-adjacent pixel chunks, decoders are bounds-checked pure Rust"
+
+[[audits.inout]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.2.2"
+notes = "RustCrypto first-party crate; reviewed this exact version source: zero unsafe blocks, no build script, no network or filesystem access. Bump is an API migration (GenericArray to Array, heapless to arrayvec, inout buffers); the RFC 8439 construction (Poly1305 mac key from keystream block 0, tag handling, counter flow) is unchanged from the already locked 0.10.1."
+
+[[audits.libp2p-connection-limits]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.6.0"
+notes = "connection-count NetworkBehaviour, 772 lines in one file; reviewed the published 0.6.0 source: no build script, no unsafe, no filesystem, network, process or environment access; it only counts pending/established connection ids per direction and per peer against optional u32 limits and returns ConnectionDenied when a limit is reached"
+
+[[audits.libp2p-connection-limits]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+delta = "0.6.0 -> 0.7.0"
+notes = "crates.io libp2p-connection-limits 0.7.0 matches the already-reviewed 0.7.0 tree (MSRV bump to 1.88, formatting cleanup, workspace dev-dep move; no functional change)"
+
+[[audits.lru]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.16.4"
+notes = "LRU cache over hashbrown; reviewed 0.16.4: no build script, unsafe is the intrusive linked-list pointer dance of the entry list, same shape audited in earlier 0.12 line"
+
+[[audits.miniz_oxide]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.9.1"
+notes = "delta audit against 0.8.9, already vetted by the existing graph (14 files): the flush-mode enum gains PartialOpt/SyncOpt variants with docs, SMALL_DIST_EXTRA is reduced by bit shift, serde/std feature wiring is reworked and adler32 moves to 0.3.8. The unsafe SIMD kernels are untouched."
+
+[[audits.moxcms]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.8.1"
+notes = "color-management transforms for image 0.25; reviewed 0.8.1: no build script, unsafe inventory is SIMD kernel intrinsics guarded by runtime feature detection; no FFI, no network"
+
+[[audits.p3-keccak-air]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.8.0"
+notes = "reviewed full 0.8.0 source (src/, 2380 lines across 10 files): Plonky3 Keccak-f[1600] AIR constraints and trace generator; MIT OR Apache-2.0, no build script, no filesystem, network, process or environment access. All 16 unsafe sites are repr(C) align_to/align_to_mut/transmute slice reinterprets over KeccakCols/KeccakBinaryCols/[[u64;5];5] guarded by prefix/suffix emptiness assertions."
+
+[[audits.pem]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-run"
+version = "4.0.0"
+notes = "reviewed full 4.0.0 source (src/, 1376 lines): PEM encode/decode over base64; unsafe_code is denied crate-wide, no build script, no filesystem, network, process or environment access. Reached only through rcgen, a dev-dependency that generates throwaway TLS identities in tests."
+
+[[audits.poly1305]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.9.1"
+notes = "RustCrypto first-party crate; reviewed this exact version source: zero unsafe blocks, no build script, no network or filesystem access. Bump is an API migration (GenericArray to Array, heapless to arrayvec, inout buffers); the RFC 8439 construction (Poly1305 mac key from keystream block 0, tag handling, counter flow) is unchanged from the already locked 0.10.1."
+
+[[audits.pxfm]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.1.30"
+notes = "pixel-format conversion tables for image 0.25; reviewed 0.1.30: no build script, unsafe is SIMD conversion kernels behind is_x86_feature_detected guards; no FFI"
+
+[[audits.qrcode]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.14.1"
+notes = "QR encoder used by the qr_* modules; reviewed 0.14.1 in full during the 3.0 QR work: no build script, zero unsafe, pure-Rust matrix construction"
+
+[[audits.raptorq]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "2.0.0"
+notes = "RFC 6330 RaptorQ fountain erasure coding used by budlum-core; reviewed 2.0.0 source (27 files): no build script, no network or filesystem access; unsafe is bounded to GF(256) octet arithmetic in src/octet.rs and src/octets.rs"
+
+[[audits.rcgen]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-run"
+version = "0.14.10"
+notes = "reviewed 0.14.10 source (src/, 5742 lines): X.509 certificate generation; #![forbid(unsafe_code)], no build script, no filesystem, process or socket use (std::net appears only as the IpAddr type of subject alternative names). Dev-dependency: generates throwaway self-signed TLS identities in src/rpc/tls.rs and src/crypto/tls.rs tests; nothing shipped links it."
+
+[[audits.rfc6979]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.6.0"
+notes = "RustCrypto first-party crate; reviewed 0.6.0 source (3 files): zero unsafe blocks, no build script, no network or filesystem access; pure-Rust RFC 6979 deterministic nonce generation"
+
+[[audits.rqrr]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.10.1"
+notes = "QR decoder used as the independent read-back check in tests; reviewed 0.10.1: no build script, zero unsafe, pure-Rust detection and Reed-Solomon"
+
+[[audits.ruzstd]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.9.1"
+notes = "pure-Rust zstd decoder used by bud-codec; reviewed 0.9.1 source: no build script, no network access; unsafe is bounded to ringbuffer and decode-buffer cursor operations in src/decoding/{decode_buffer,ringbuffer}.rs"
+
+[[audits.serdect]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.4.3"
+notes = "RustCrypto first-party constant-time serde hex helper; reviewed 0.4.3 source (9 files): zero unsafe blocks, no build script, no network or filesystem access"
+
+[[audits.simd-adler32]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.3.10"
+notes = "adler32 with SIMD; reviewed 0.3.10: no build script, unsafe is the intrinsics kernels selected at runtime; reached only through the pure-Rust flate2 backend"
+
+[[audits.toml]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "1.1.5+spec-1.1.0"
+notes = "delta audit against 1.1.4, already vetted by the existing graph; two source files change: make_owned() is added to parsed integers/strings so borrowed input data can be detached, plus doc-link fixes. No unsafe, no build script, no feature changes."
+
+[[audits.universal-hash]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.6.1"
+notes = "RustCrypto first-party crate; reviewed this exact version source: zero unsafe blocks, no build script, no network or filesystem access. Bump is an API migration (GenericArray to Array, heapless to arrayvec, inout buffers); the RFC 8439 construction (Poly1305 mac key from keystream block 0, tag handling, counter flow) is unchanged from the already locked 0.10.1."
+
+[[audits.zstd]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.13.4"
+notes = "safe Rust zstd compression wrapper used by bud-codec; reviewed 0.13.4 source: no build script, no network access; unsafe in src/stream/raw.rs uses bounds-checked WriteBuf slice offsets"
+
+[[audits.zstd-safe]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "7.4.0"
+notes = "safe low-level wrapper around zstd-sys; reviewed 7.4.0 source: 10-line build.rs inspects DEP_ZSTD_* metadata only, unsafe calls wrap vendored zstd-sys C functions with explicit pointer/length lifetimes"
+
+[[audits.zstd-sys]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "2.1.2+zstd.1.5.7"
+notes = "vendored libzstd 1.5.7 C FFI bindings; reviewed 2.1.2+zstd.1.5.7 build.rs and generated bindings: compiles vendored C sources via cc with no network downloads or external process fetches"
+
+[[audits.url]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+delta = "2.5.8 -> 2.5.9"
+notes = "delta review of the published crates (43 added / 51 removed lines in 17 hunks across src/lib.rs, src/origin.rs, src/parser.rs, src/path_segments.rs; the crate is 6506 lines and stays #![no_std]). Four changes are semantic and all four are named here rather than summarised: (1) src/origin.rs - a blob: URL now inherits the inner origin only when the inner scheme is http, https or file, everything else is opaque, so the nested blob:-in-blob: recursion behind RUSTSEC-2026-0592 cannot descend past one level; that is the advisory fix and it is the only change an attacker-triggerable path depends on. (2) src/parser.rs percent-encode sets: QUERY/SPECIAL_QUERY moved ahead of PATH, PATH is now QUERY plus ? ^ ` { } and ^ left USERINFO - output encoding only, WHATWG alignment, no parsing state change. (3) src/parser.rs port and file: a backslash is accepted after the port when a default port exists, the file-URL drain that removed a host for windows-drive paths is gone, and last_slash_can_be_removed now keeps the root slash and the slash ending file://, which also removes a quadratic path parse on repeated double-dot segments - reachable only for file: URLs and for authorities containing backslashes. (4) docs/links and one blank line. The single unsafe site (parser.rs from_utf8_unchecked over a buffer the query parser filled from str) is unchanged from 2.5.8; no new unsafe, no build script, no filesystem, network, process or environment access. url is not a direct dependency of this workspace: it is reached through multiaddr 0.19.1, reqwest 0.12.28, tower-http 0.6.11, hickory-proto and hickory-net 0.26.2, attohttpc 0.30.1 and igd-next 0.17.1, and the root, budzero and fuzz lockfiles move to 2.5.9 together so no lockfile keeps the vulnerable version."
+
+[[audits.libp2p-relay]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.22.0"
+notes = "circuit relay v2 client and server, 5588 lines; reviewed the published 0.22.0 source: no build script, no unsafe, no filesystem, environment or process access; every protobuf frame goes through prost_codec with MAX_MESSAGE_SIZE, and the server enforces max_reservations, max_circuits, per-peer caps, max_circuit_duration and max_circuit_bytes in the connection handler (handler.rs) before it copies a byte"
+
+[[audits.libp2p-dcutr]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.15.0"
+notes = "direct connection upgrade through relay, 1090 lines; reviewed the published 0.15.0 source: no build script, no unsafe, no filesystem, environment or process access; frames are capped at 4096 bytes and a hole punch is tried at most MAX_NUMBER_OF_UPGRADE_ATTEMPTS (3) times per relayed connection"
+
+[[audits.libp2p-autonat]]
+who = "Budlum Security <security@budlum.xyz>"
+criteria = "safe-to-deploy"
+version = "0.16.0"
+notes = "reachability probe (v1 used), 4129 lines; reviewed the published 0.16.0 source: no build script, no unsafe, no filesystem, environment or process access; the server truncates a dial-back request to max_peer_addresses (16), throttles clients globally and per peer, and dials back only global addresses unless only_global_ips is turned off (the node turns it off only in mobile mode, where peers share a local network)"
