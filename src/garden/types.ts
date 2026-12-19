@@ -7,7 +7,7 @@ export type Status = {
   gardens: GardenSummary[]; current?: string | null; garden_running?: boolean; paused?: string | null;
 };
 export type Wallet = { address: string; balance?: unknown };
-export type Testnet = { state: TestnetState; retry_at?: number | null; serve: boolean; balance?: unknown };
+export type Testnet = { state: TestnetState; retry_at?: number | null; serve: boolean; balance?: unknown; chain_id?: number };
 export type Post = { id: number; author: string; author_name?: string; title?: string; text?: string; object?: string; media_type?: string; time?: number; tags?: string[]; available?: boolean };
 export type ChatSession = { session: string; parties: string[]; kind?: string };
 export type Message = { from: string; text?: string; voice?: string; seq: number; mine: boolean };

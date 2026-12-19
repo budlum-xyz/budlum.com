@@ -86,7 +86,7 @@ function Frame({ t, screen, state, message, retry, children, side }: {
       </div>}
       {state === 'ready' && children}
     </div>
-    {state === 'ready' && side && <aside className="garden-side">{side}</aside>}
+    {(state === 'ready' || state === 'empty') && side && <aside className="garden-side">{side}</aside>}
   </section>;
 }
 
@@ -217,7 +217,7 @@ function WalletScreen({ t, tick }: { t: T; tick: number }) {
   </Frame>;
 }
 
-function TestnetScreen({ t, tick, chain }: { t: T; tick: number; chain: number }) {
+function TestnetScreen({ t, tick }: { t: T; tick: number }) {
   const testnet = useCall<Testnet>('testnet', {}, () => false, tick);
   const [waiting, setWaiting] = useState(false); const [note, setNote] = useState('');
   const state = testnetState(testnet.data?.state);
@@ -238,7 +238,7 @@ function TestnetScreen({ t, tick, chain }: { t: T; tick: number; chain: number }
     </div>
     <p className="garden-muted garden-small">{t('testnet.exitNote')}</p>
   </Card>}>
-    <p>{t('testnet.lead', { chain })}</p>
+    <p>{t('testnet.lead', { chain: testnet.data?.chain_id ?? '' })}</p>
     <Card>
       <p className="garden-strong" data-testnet-state={state}>{t(`testnet.state.${state}` as Key)}</p>
       {state === 'waiting_faucet' && retryAt && <p className="garden-muted">{t('testnet.retryAt', { time: new Date(retryAt * 1000).toLocaleTimeString() })}</p>}
@@ -249,7 +249,7 @@ function TestnetScreen({ t, tick, chain }: { t: T; tick: number; chain: number }
 }
 
 function Gardens({ t, tick, current, invite, onOpen }: { t: T; tick: number; current?: string | null; invite: string; onOpen: (id: string) => void }) {
-  const gardens = useCall<{ gardens: { chain_id: string; name: string }[] }>('gardens', {}, () => false, tick);
+  const gardens = useCall<{ gardens: { chain_id: string; name: string }[] }>('gardens', {}, (r) => r.gardens.length === 0, tick);
   const [name, setName] = useState(''); const [link, setLink] = useState(invite); const [note, setNote] = useState('');
   useEffect(() => { if (invite) setLink(invite); }, [invite]);
   const found = async (e: FormEvent) => {
@@ -282,7 +282,6 @@ function Gardens({ t, tick, current, invite, onOpen }: { t: T; tick: number; cur
     </form></Card>
   </>}>
     <p>{t('gardens.lead')}</p>
-    {list.length === 0 && <p className="garden-muted">{t('state.empty.gardens')}</p>}
     {list.map((g) => <Card key={g.chain_id} selected={g.chain_id === current}>
       <p className="garden-strong">{g.name}</p>
       <p className="garden-muted garden-small">{t('gardens.chain', { chain: short(g.chain_id) })}</p>
@@ -711,7 +710,7 @@ export function GardenApp() {
     if (window.location.hash.startsWith('#join=')) {
       setInvite(window.location.href); window.history.replaceState(null, '', window.location.pathname + window.location.search);
     }
-    if (takePairing(window.location, window.history)) { setPaired(true); setLink('running'); setScreen('gardens'); }
+    if (takePairing(window.location, window.history)) { setPaired(true); setLink('running'); setScreen('feed'); }
     void loadRelease(import.meta.env.BASE_URL).then((r) => { setRelease(r); void detect(r).then(setDownloadState); });
   }, []);
   useEffect(() => { document.documentElement.lang = language === 'tr-TR' ? 'tr' : 'en'; }, [language]);
@@ -740,13 +739,14 @@ export function GardenApp() {
 
   const inGarden = isPaired && !!current && (RAIL_ICONS.some((r) => r.screen === screen) || RAIL_WORDS.includes(screen));
   const title = !isPaired ? t(screen === 'connection' ? 'place.unpaired' : 'place.site') : inGarden && current ? current.name : t('place.phone');
-  const chain = 45261;
   let body: ReactNode;
+  // A garden screen without an open garden is the list of gardens.
+  const shown: Screen = !current && (RAIL_ICONS.some((r) => r.screen === screen && r.screen !== 'wallet') || RAIL_WORDS.includes(screen)) ? 'gardens' : screen;
   if (!isPaired) body = screen === 'connection' ? <Connection t={t} link={link} onOpen={() => void connect()} onForget={disconnect} /> : <Entry t={t} android={android} onConnect={() => void connect()} />;
   else if (status.state !== 'ready') body = <Frame t={t} screen={screen} state={status.state} message={status.message} retry={status.retry} />;
-  else switch (screen) {
+  else switch (shown) {
     case 'wallet': body = <WalletScreen t={t} tick={tick} />; break;
-    case 'testnet': body = <TestnetScreen t={t} tick={tick} chain={chain} />; break;
+    case 'testnet': body = <TestnetScreen t={t} tick={tick} />; break;
     case 'node': body = <NodeScreen t={t} tick={tick} gardenName={current?.name ?? ''} paused={status.data?.paused} />; break;
     case 'settings': body = <SettingsScreen t={t} tick={tick} theme={theme} setTheme={setTheme} language={language} setLanguage={setLanguage} hasGarden={!!current} onLeft={() => { setTick((n) => n + 1); go('gardens'); }} />; break;
     case 'feed': body = <Feed t={t} tick={tick} onData={(o) => { setObject(o); go('data'); }} onProfile={(a) => { setProfileOf(a); go('profile'); }} />; break;

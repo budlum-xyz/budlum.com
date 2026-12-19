@@ -15,27 +15,38 @@ let delayMs = 0;
 const me = '0x' + 'a1'.repeat(32);
 const ada = '0x' + 'b2'.repeat(32);
 const posts = [
-  { id: '0x' + '01'.repeat(32), author: ada, author_name: 'ada.bud', text: 'First light on the garden.', availability: 'readable', time: 1_766_000_000 },
-  { id: '0x' + '02'.repeat(32), author: me, text: 'A photo of the seedlings.', file: { name: 'seedlings.jpg', size: 482_113 }, availability: 'readable', time: 1_766_003_600 },
-  { id: '0x' + '03'.repeat(32), author: ada, author_name: 'ada.bud', availability: 'unreachable', time: 1_766_007_200 },
+  { id: 1, object: '0x' + '01'.repeat(32), author: ada, author_name: 'ada.bud', title: 'Roadmap', text: 'First light on the garden.', media_type: 'text/plain', tags: ['garden'] },
+  { id: 2, object: '0x' + '02'.repeat(32), author: me, text: 'A photo of the seedlings.', media_type: 'image/jpeg' },
+  { id: 3, object: '0x' + '03'.repeat(32), author: ada, author_name: 'ada.bud', available: false },
 ];
+const chain = '0x4741000000000a11';
+const session = '0x' + '0c'.repeat(32);
 const fixtures = {
-  status: { version: '1.0.0', testnet: { state: 'validator' }, gardens: [{ chain_id: '0x4741000000000a11', name: 'the garden', members: 2 }], current: '0x4741000000000a11' },
-  wallet: { address: me },
-  'wallet.words': { words: Array.from({ length: 24 }, (_, i) => `word${i + 1}`) },
-  node: { height: 1284, peers: 1, chain: '0x4741000000000a11', relay: true },
-  settings: { start_on_boot: true, testnet: true },
-  feed: posts,
-  chats: [{ session: '0x' + '0c'.repeat(32), with: [ada], names: ['ada.bud'], waiting: false }],
-  'chat.next': [{ from: ada, text: 'Are you coming tomorrow', seq: 0, mine: false }, { from: me, text: 'Yes, at nine', seq: 0, mine: true }],
-  'garden.members': [{ address: me, you: true, blocked: false }, { address: ada, name: 'ada.bud', you: false, blocked: false }],
-  search: [posts[0]],
-  lists: [{ folder: '0x' + '0f'.repeat(32), name: 'Seeds', posts: [posts[1].id] }],
-  pinned: [posts[0]],
-  profile: { address: me, posts: [posts[1]] },
-  data: { used_bytes: 12_582_912, quota_bytes: 536_870_912, readable: 41, unreachable: 2, lost: 0 },
+  status: { version: '1.0.0', address: me, name: null, testnet: { state: 'validator' }, gardens: [{ chain_id: chain, name: 'the garden' }], current: chain, garden_running: true, paused: null },
+  gardens: { gardens: [{ chain_id: chain, name: 'the garden' }], current: chain },
+  wallet: { address: me, balance: 110 },
+  'wallet.words': { words: Array.from({ length: 24 }, (_, i) => `word${i + 1}`), checked: true },
+  testnet: { state: 'validator', serve: true, balance: 110, chain_id: 45261 },
+  node: { garden: { blockNumber: 1284, chainId: chain }, blocks: [{ number: 1284, producer: me }, { number: 1283, producer: ada }], peers: 1 },
+  settings: { start_on_boot: true, testnet: true, quota_bytes: 536_870_912, wifi_only: true },
+  data: { used_bytes: 12_582_912, quota_bytes: 536_870_912 },
+  feed: { posts },
+  chats: { chats: { sessions: [{ session, parties: [me, ada] }] } },
+  members: { members: [{ address: me, you: true, blocked: false }, { address: ada, name: 'ada.bud', you: false, blocked: false }] },
+  search: { q: 'light', posts: [posts[0]] },
+  lists: { folders: [{ folder: 7, name: 'Seeds', members: [2] }] },
+  pinned: { members: [ada], posts: [posts[0]] },
+  profile: { posts: [posts[1]] },
+  object: { object: posts[0].object, record: {}, placement: { holders: [me, ada] }, may_view: true },
 };
-const empties = { feed: [], chats: [], search: [], lists: [], pinned: [], 'garden.members': [fixtures['garden.members'][0]], status: { ...fixtures.status, gardens: [], current: undefined } };
+const empties = {
+  feed: { posts: [] }, chats: { chats: { sessions: [] } }, search: { posts: [] }, lists: { folders: [] }, pinned: { members: [], posts: [] },
+  members: { members: [fixtures.members.members[0]] }, gardens: { gardens: [] }, status: { ...fixtures.status, gardens: [], current: null },
+};
+/** Messages the node delivers once each, then nothing. */
+let inbox = [];
+const refill = () => { inbox = [{ sender: ada, first_seq: 0, content_hex: Buffer.from('Are you coming tomorrow').toString('hex') }, { sender: me, first_seq: 1, content_hex: Buffer.from('Yes, at nine').toString('hex') }]; };
+refill();
 
 const allowed = (origin) => origin === 'http://127.0.0.1:8787' || origin === 'http://localhost:8787';
 function headers(origin) {
@@ -64,6 +75,8 @@ const server = createServer((request, response) => {
     const { method } = JSON.parse(body);
     if (mode === 'error' && method !== 'status') { response.writeHead(500, headers(origin)).end(JSON.stringify({ error: { code: 'garden_test_error', message: 'The phone could not answer that.' } })); return; }
     if (mode === 'offline' && method !== 'status') { response.destroy(); return; }
+    if (method === 'chat.next') { response.writeHead(200, headers(origin)).end(JSON.stringify({ result: inbox.shift() ?? null })); return; }
+    if (method === 'status') refill();
     const table = mode === 'empty' && method in empties ? empties : fixtures;
     response.writeHead(200, headers(origin)).end(JSON.stringify({ result: table[method] ?? {} }));
   }, mode === 'loading' && body.includes('"status"') === false ? 60_000 : delayMs));

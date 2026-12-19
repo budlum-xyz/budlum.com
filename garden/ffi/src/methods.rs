@@ -236,7 +236,7 @@ pub async fn call(ctx: &mut Ctx<'_>, method: &str, params: &Value) -> Result<(Va
         }
         "testnet" => {
             let balance = match ctx.testnet { Some(node) => node.rpc.call("bud_getBalance", json!([ctx.address().to_hex()])).await.ok(), None => None };
-            Ok((json!({ "state": ctx.testnet_step, "retry_at": ctx.testnet_retry_at, "serve": ctx.device.testnet, "balance": balance }), none))
+            Ok((json!({ "state": ctx.testnet_step, "retry_at": ctx.testnet_retry_at, "serve": ctx.device.testnet, "balance": balance, "chain_id": ctx.testnet_chain }), none))
         }
         "testnet.set" => {
             ctx.device.testnet = params.get("serve").and_then(Value::as_bool).ok_or_else(|| refuse("bad_request", "serve"))?;
