@@ -1,9 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The app icon of the Budlum Figma file (frame "app icon"), drawn from its shapes. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#FF101210" android:pathData="M0,0h108v108h-108z" />
-    <path android:fillColor="#FFB5C69C" android:pathData="M54,26c-9,10 -14,20 -14,30a14,14 0,0 0,28 0c0,-10 -5,-20 -14,-30zM52,62h4v20h-4z" />
+    <path android:fillColor="#FF060705" android:pathData="M0,0h108v108h-108z" />
+    <group android:translateX="18" android:translateY="40.8" android:scaleX="0.0514" android:scaleY="0.0514">
+        <clip-path android:pathData="M0,0h1400v560h-1400z" />
+        <path android:fillColor="#FF98AE89" android:pathData="M520.33,261.33h861a18.67,18.67 0 0 1 18.67,18.67v0a18.67,18.67 0 0 1 -18.67,18.67h-861a18.67,18.67 0 0 1 -18.67,-18.67v-0a18.67,18.67 0 0 1 18.67,-18.67z" />
+        <path android:fillColor="#FF98AE89" android:pathData="M19.25,279.71a260.46,258.12 0 1 0 520.92,0a260.46,258.12 0 1 0 -520.92,0z" />
+        <path android:fillColor="#FF98AE89" android:pathData="M1106,280.58h0a14,14 0 0 1 14,14v112a14,14 0 0 1 -14,14h0a14,14 0 0 1 -14,-14v-112a14,14 0 0 1 14,-14z" />
+        <path android:fillColor="#FF98AE89" android:pathData="M955.5,290.5h300.42v117.25h-300.42z" />
+        <path android:fillColor="#FF98AE89" android:pathData="M303.33,223.42h291.08v99.75h-291.08z" />
+        <path android:fillColor="#FFFBFCFA" android:pathData="M1116.5,438.67a140,140 0 1 0 280,0a140,140 0 1 0 -280,0z" />
+        <path android:fillColor="#FFFBFCFA" android:pathData="M815.5,438.67a140,140 0 1 0 280,0a140,140 0 1 0 -280,0z" />
+        <path android:fillColor="#FF98AE89" android:pathData="M19.25,21h518.58v519.17h-518.58z" />
+        <path android:fillColor="#FF98AE89" android:pathData="M280,0h0a23.33,23.33 0 0 1 23.33,23.33v513.33a23.33,23.33 0 0 1 -23.33,23.33h-0a23.33,23.33 0 0 1 -23.33,-23.33v-513.33a23.33,23.33 0 0 1 23.33,-23.33z" />
+        <path android:fillColor="#FF98AE89" android:pathData="M23.33,256.67h513.33a23.33,23.33 0 0 1 23.33,23.33v0a23.33,23.33 0 0 1 -23.33,23.33h-513.33a23.33,23.33 0 0 1 -23.33,-23.33v-0a23.33,23.33 0 0 1 23.33,-23.33z" />
+        <path android:fillColor="#FFFBFCFA" android:pathData="M298.67,590.33a291.67,291.67 0 1 0 583.33,0a291.67,291.67 0 1 0 -583.33,0z" />
+        <path android:fillColor="#FFFBFCFA" android:pathData="M-322,590.33a291.67,291.67 0 1 0 583.33,0a291.67,291.67 0 1 0 -583.33,0z" />
+        <path android:fillColor="#FFFBFCFA" android:pathData="M298.67,-30.33a291.67,291.67 0 1 0 583.33,0a291.67,291.67 0 1 0 -583.33,0z" />
+        <path android:fillColor="#FFFBFCFA" android:pathData="M-322,-30.33a291.67,291.67 0 1 0 583.33,0a291.67,291.67 0 1 0 -583.33,0z" />
+    </group>
 </vector>

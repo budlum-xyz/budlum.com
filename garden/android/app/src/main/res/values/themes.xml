@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ground">#FF101210</color>
-    <color name="line">#FF2A2F28</color>
-    <color name="sage">#FFB5C69C</color>
-    <color name="ink">#FFE8EBE4</color>
-    <color name="muted">#FF8E968A</color>
+    <color name="ground">#FF060705</color>
+    <color name="line">#FF2D3227</color>
+    <color name="sage">#FF98AE89</color>
+    <color name="ink">#FFFBFCFA</color>
+    <color name="muted">#FFA0A797</color>
     <style name="Garden" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ground</item>
         <item name="android:colorAccent">@color/sage</item>

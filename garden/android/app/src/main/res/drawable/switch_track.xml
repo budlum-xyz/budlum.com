@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The two-cell switch of the Figma frame "garden / apk / switch": the file's theme toggle, drawn larger. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_checked="true">
+        <shape android:shape="rectangle">
+            <size android:width="140dp" android:height="48dp" />
+            <solid android:color="@color/ground" />
+            <stroke android:width="2dp" android:color="@color/sage" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <size android:width="140dp" android:height="48dp" />
+            <solid android:color="@color/ground" />
+            <stroke android:width="2dp" android:color="@color/ink" />
+        </shape>
+    </item>
+</selector>

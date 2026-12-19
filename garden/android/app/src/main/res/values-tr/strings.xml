@@ -18,4 +18,13 @@
     <string name="testnet_exiting">ayrılıyor</string>
     <string name="testnet_exited">ayrıldı</string>
     <string name="pair_off">Önce anahtarı aç</string>
+    <string name="notification_paused">Bahçe duraklatıldı</string>
+    <string name="paused_battery">Duraklatıldı: pil zayıf</string>
+    <string name="paused_heat">Duraklatıldı: telefon ısındı</string>
+    <string name="paused_metered">Duraklatıldı: ölçümlü ağ; Bahçe yalnızca Wi-Fi\'da çalışıyor</string>
+    <string name="paused_user">Senin tarafından duraklatıldı</string>
+    <string name="pause">Duraklat</string>
+    <string name="resume">Sürdür</string>
+    <string name="auth_title">Bu telefonda onayla</string>
+    <string name="auth_description">budlum.com yalnızca senin görebileceğin ya da yapabileceğin bir şey istiyor</string>
 </resources>

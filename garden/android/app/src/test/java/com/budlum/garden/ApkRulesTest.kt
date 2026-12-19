@@ -34,9 +34,15 @@ class ApkRulesTest {
         val found = controls.flatMap { root.all(it) } + root.all("*").filter { it.android("clickable") == "true" }
         assertEquals("one control", 1, found.size)
         assertEquals("Switch", found.single().tagName)
-        // One activity is the app; the other only answers the site's pairing link.
+        // One activity is the app; one only answers the site's pairing link;
+        // one only opens Android's own confirmation window. The last two set
+        // no layout of their own.
         val activities = xml("src/main/AndroidManifest.xml").all("activity")
-        assertEquals(setOf(".MainActivity", ".PairActivity"), activities.map { it.android("name") }.toSet())
+        assertEquals(setOf(".MainActivity", ".PairActivity", ".AuthActivity"), activities.map { it.android("name") }.toSet())
+        for (name in listOf("PairActivity", "AuthActivity")) {
+            val source = File("src/main/java/com/budlum/garden/$name.kt").readText()
+            assertFalse("$name shows a screen", source.contains("setContentView"))
+        }
     }
 
     @Test

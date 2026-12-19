@@ -7,15 +7,21 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.os.BatteryManager
 import android.os.IBinder
+import android.os.PowerManager
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /**
  * Keeps the switch's work alive: the listener and the nodes run while this
- * foreground service runs, and stop with it.
+ * foreground service runs, and stop with it. The mobile core's own policy
+ * holds here: storage pauses on low battery, on heat and, while the user
+ * keeps "only on Wi-Fi", on a metered network. The notification says which.
  */
 class GardenService : Service() {
     private var ticker: ScheduledExecutorService? = null
@@ -23,42 +29,82 @@ class GardenService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION_ID, notification(getString(R.string.testnet_not_open)), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         val app = Garden.app(this)
-        val worker = ticker ?: Executors.newSingleThreadScheduledExecutor().also { ticker = it }
-        worker.execute {
-            runCatching { app.switchOn() }.onFailure { stopSelf() }
+        when (intent?.action) {
+            ACTION_PAUSE -> userPaused = true
+            ACTION_RESUME -> userPaused = false
         }
-        worker.scheduleWithFixedDelay({
-            val code = runCatching { app.tick() }.getOrDefault("error")
-            if (code == "off") {
-                stopSelf()
-            } else {
-                getSystemService(NotificationManager::class.java)
-                    .notify(NOTIFICATION_ID, notification(Garden.testnetLabel(this, code)))
-            }
-        }, TICK_SECONDS, TICK_SECONDS, TimeUnit.SECONDS)
+        startForeground(NOTIFICATION_ID, notification(getString(R.string.testnet_not_open), null), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        val worker = ticker ?: Executors.newSingleThreadScheduledExecutor().also { ticker = it }
+        if (intent?.action == null) {
+            worker.execute { runCatching { app.switchOn() }.onFailure { stopSelf() } }
+        }
+        worker.execute { step() }
+        if (!scheduled) {
+            worker.scheduleWithFixedDelay({ step() }, TICK_SECONDS, TICK_SECONDS, TimeUnit.SECONDS)
+            scheduled = true
+        }
         running = true
         return START_STICKY
     }
 
+    /** One minute of work: the pause policy, then the native tick. */
+    private fun step() {
+        val app = Garden.app(this)
+        val reason = pauseReason(app.wifiOnly())
+        runCatching { app.setPaused(reason) }
+        val code = runCatching { app.tick() }.getOrDefault("error")
+        if (code == "off") {
+            stopSelf()
+            return
+        }
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIFICATION_ID, notification(Garden.testnetLabel(this, code), reason))
+    }
+
+    /** Why the nodes should pause now, or null to run. */
+    private fun pauseReason(wifiOnly: Boolean): String? {
+        if (userPaused) return "user"
+        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        if (!plugged && level >= 0 && scale > 0 && level * 100 / scale < LOW_BATTERY_PERCENT) return "battery"
+        val power = getSystemService(PowerManager::class.java)
+        if (power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) return "heat"
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        if (wifiOnly && connectivity.isActiveNetworkMetered) return "metered"
+        return null
+    }
+
     override fun onDestroy() {
         running = false
+        scheduled = false
         ticker?.shutdownNow()
         ticker = null
         super.onDestroy()
     }
 
-    private fun notification(testnet: String): Notification {
+    private fun notification(testnet: String, paused: String?): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val toggle = Intent(this, GardenService::class.java).setAction(if (paused == "user") ACTION_RESUME else ACTION_PAUSE)
+        val action = PendingIntent.getService(this, 1, toggle, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val text = when (paused) {
+            null -> getString(R.string.notification_testnet, testnet)
+            "battery" -> getString(R.string.paused_battery)
+            "heat" -> getString(R.string.paused_heat)
+            "metered" -> getString(R.string.paused_metered)
+            else -> getString(R.string.paused_user)
+        }
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(getString(R.string.notification_on))
-            .setContentText(getString(R.string.notification_testnet, testnet))
+            .setContentTitle(getString(if (paused == null) R.string.notification_on else R.string.notification_paused))
+            .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, getString(if (paused == "user") R.string.resume else R.string.pause), action).build())
             .build()
     }
 
@@ -66,10 +112,19 @@ class GardenService : Service() {
         private const val CHANNEL = "garden"
         private const val NOTIFICATION_ID = 1
         private const val TICK_SECONDS = 60L
+        private const val LOW_BATTERY_PERCENT = 20
+        private const val ACTION_PAUSE = "com.budlum.garden.PAUSE"
+        private const val ACTION_RESUME = "com.budlum.garden.RESUME"
 
         @Volatile
         var running: Boolean = false
             private set
+
+        @Volatile
+        private var scheduled: Boolean = false
+
+        @Volatile
+        private var userPaused: Boolean = false
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, GardenService::class.java))
