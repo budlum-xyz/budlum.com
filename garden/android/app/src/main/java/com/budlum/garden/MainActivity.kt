@@ -1,0 +1,60 @@
+package com.budlum.garden
+
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.widget.Switch
+import android.widget.TextView
+
+/** One screen, one switch. */
+class MainActivity : Activity() {
+    private lateinit var toggle: Switch
+    private lateinit var state: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.main)
+        toggle = findViewById(R.id.garden_switch)
+        state = findViewById(R.id.garden_state)
+        Thread {
+            val on = runCatching { Garden.app(this).isOn() }.getOrDefault(false)
+            runOnUiThread { show(on) }
+        }.start()
+        toggle.setOnCheckedChangeListener { _, checked ->
+            if (checked) turnOn() else turnOff()
+        }
+    }
+
+    private fun show(on: Boolean) {
+        toggle.setOnCheckedChangeListener(null)
+        toggle.isChecked = on
+        toggle.setOnCheckedChangeListener { _, checked -> if (checked) turnOn() else turnOff() }
+        state.setText(if (on) R.string.state_on else R.string.state_off)
+    }
+
+    private fun turnOn() {
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+        state.setText(R.string.state_starting)
+        GardenService.start(this)
+        Thread {
+            val result = runCatching { Garden.app(this).switchOn() }
+            runOnUiThread {
+                result.onSuccess { show(true) }.onFailure { error ->
+                    show(false)
+                    state.text = getString(R.string.state_error, error.message ?: "")
+                }
+            }
+        }.start()
+    }
+
+    private fun turnOff() {
+        Thread {
+            runCatching { Garden.app(this).switchOff() }
+            GardenService.stop(this)
+            runOnUiThread { show(false) }
+        }.start()
+    }
+}

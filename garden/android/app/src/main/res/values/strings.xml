@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Budlum Garden</string>
+    <string name="switch_label">Garden</string>
+    <string name="state_off">Off. Nothing runs and nothing listens.</string>
+    <string name="state_on">On. This phone keeps its gardens running.</string>
+    <string name="state_starting">Starting</string>
+    <string name="state_error">It could not start: %1$s</string>
+    <string name="channel_name">Garden</string>
+    <string name="notification_on">Your gardens are running on this phone</string>
+    <string name="notification_testnet">Testnet: %1$s</string>
+    <string name="testnet_not_open">not open yet</string>
+    <string name="testnet_unreachable">unreachable</string>
+    <string name="testnet_waiting_faucet">waiting for the faucet</string>
+    <string name="testnet_registering">registering</string>
+    <string name="testnet_validator">validator</string>
+    <string name="testnet_suspended">suspended</string>
+    <string name="testnet_exiting">leaving</string>
+    <string name="testnet_exited">left</string>
+    <string name="pair_off">Turn the switch on first</string>
+</resources>

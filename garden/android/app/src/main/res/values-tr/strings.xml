@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Budlum Garden</string>
+    <string name="switch_label">Bahçe</string>
+    <string name="state_off">Kapalı. Hiçbir şey çalışmıyor, hiçbir şey dinlemiyor.</string>
+    <string name="state_on">Açık. Bu telefon bahçelerini çalıştırıyor.</string>
+    <string name="state_starting">Başlıyor</string>
+    <string name="state_error">Başlatılamadı: %1$s</string>
+    <string name="channel_name">Bahçe</string>
+    <string name="notification_on">Bahçelerin bu telefonda çalışıyor</string>
+    <string name="notification_testnet">Testnet: %1$s</string>
+    <string name="testnet_not_open">henüz açık değil</string>
+    <string name="testnet_unreachable">ulaşılamıyor</string>
+    <string name="testnet_waiting_faucet">musluk bekleniyor</string>
+    <string name="testnet_registering">kaydediliyor</string>
+    <string name="testnet_validator">doğrulayıcı</string>
+    <string name="testnet_suspended">askıda</string>
+    <string name="testnet_exiting">ayrılıyor</string>
+    <string name="testnet_exited">ayrıldı</string>
+    <string name="pair_off">Önce anahtarı aç</string>
+</resources>
