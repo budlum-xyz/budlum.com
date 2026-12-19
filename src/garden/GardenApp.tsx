@@ -458,7 +458,7 @@ function PostCard({ t, post, selected, onSelect }: { t: T; post: Post; selected?
   const k = kind(post);
   return <article className={`garden-post${selected ? ' garden-post--selected' : ''}`} data-available={post.available === false ? 'no' : 'yes'}>
     <header className="garden-post-head"><Avatar of={post.author_name ?? post.author} /><span className="garden-strong">{post.author_name ?? short(post.author)}</span></header>
-    {k !== 'text' && post.available !== false && <div className={`garden-media garden-media--${k}`} aria-hidden="true"><img src={`${PARTS}flower.png`} alt="" /></div>}
+    {k !== 'text' && post.available !== false && <div className={`garden-media garden-media--${k}`} aria-hidden="true"><img src={ISLAND} alt="" /></div>}
     {post.title && <p className="garden-strong">{post.title}</p>}
     {post.available === false ? <p className="garden-muted">{t('feed.unreachable')}</p> : post.text && <p>{post.text}</p>}
     <footer className="garden-post-foot">
@@ -798,8 +798,7 @@ function Data({ t, tick, object }: { t: T; tick: number; object: string | null }
     </> : <StateBlock t={t} screen="data" state={object ? held.state : 'empty'} message={held.message} retry={held.retry} />}
   </Panel>;
   return <section className="garden-screen" data-screen="data" data-state={object ? held.state : 'empty'} aria-labelledby="garden-data-heading">
-    <div className="garden-main"><Title t={t} screen="data" id="garden-data-heading" /></div>
-    <aside className="garden-side">{side}</aside>
+    <div className="garden-main"><Title t={t} screen="data" id="garden-data-heading" />{side}</div>
   </section>;
 }
 

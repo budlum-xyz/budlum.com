@@ -5,1165 +5,1165 @@
     "name": "garden"
   },
   "kit": {
-    "id": "2434:2",
-    "name": "garden / kit / parts"
+    "id": "2469:3",
+    "name": "garden / kit / v3"
   },
-  "scale": "Each image is its frame exported at one eightieth: 48 x 27 for the 3840 x 2160 desktop frame, 14 x 27 for the 1080 x 2160 phone frame. The browser test reduces both sides to a 16 x 16 grey grid.",
+  "scale": "Each screen image is its frame exported at one eightieth: 48 x 27 for the 3840 x 2160 desktop frame, 14 x 27 for the 1080 x 2160 phone frame. The browser test reduces both sides to a 16 x 16 grey grid. The APK frames are exported 90 wide and the download corner frames 120 wide.",
   "frames": {
     "entry/ready/desktop/dark": {
-      "id": "2447:3",
+      "id": "2471:37147",
       "name": "garden / entry / ready desktop dark",
       "png": "docs/garden/figma/entry-ready-desktop-dark.png"
     },
-    "entry/empty/desktop/dark": {
-      "id": "2447:328",
-      "name": "garden / entry / empty desktop dark",
-      "png": "docs/garden/figma/entry-empty-desktop-dark.png"
-    },
-    "entry/loading/desktop/dark": {
-      "id": "2447:610",
-      "name": "garden / entry / loading desktop dark",
-      "png": "docs/garden/figma/entry-loading-desktop-dark.png"
-    },
-    "entry/error/desktop/dark": {
-      "id": "2447:893",
-      "name": "garden / entry / error desktop dark",
-      "png": "docs/garden/figma/entry-error-desktop-dark.png"
-    },
-    "entry/offline/desktop/dark": {
-      "id": "2447:1174",
-      "name": "garden / entry / offline desktop dark",
-      "png": "docs/garden/figma/entry-offline-desktop-dark.png"
-    },
     "entry/ready/desktop/colored": {
-      "id": "2447:1484",
+      "id": "2471:38008",
       "name": "garden / entry / ready desktop colored",
       "png": "docs/garden/figma/entry-ready-desktop-colored.png"
     },
     "entry/ready/desktop/light": {
-      "id": "2447:1809",
+      "id": "2471:38299",
       "name": "garden / entry / ready desktop light",
       "png": "docs/garden/figma/entry-ready-desktop-light.png"
     },
+    "entry/empty/desktop/dark": {
+      "id": "2471:37438",
+      "name": "garden / entry / empty desktop dark",
+      "png": "docs/garden/figma/entry-empty-desktop-dark.png"
+    },
+    "entry/loading/desktop/dark": {
+      "id": "2471:37579",
+      "name": "garden / entry / loading desktop dark",
+      "png": "docs/garden/figma/entry-loading-desktop-dark.png"
+    },
+    "entry/error/desktop/dark": {
+      "id": "2471:37722",
+      "name": "garden / entry / error desktop dark",
+      "png": "docs/garden/figma/entry-error-desktop-dark.png"
+    },
+    "entry/offline/desktop/dark": {
+      "id": "2471:37864",
+      "name": "garden / entry / offline desktop dark",
+      "png": "docs/garden/figma/entry-offline-desktop-dark.png"
+    },
     "entry/ready/phone/dark": {
-      "id": "2447:2134",
+      "id": "2471:38590",
       "name": "garden / entry / ready phone dark",
       "png": "docs/garden/figma/entry-ready-phone-dark.png"
     },
-    "entry/empty/phone/dark": {
-      "id": "2447:2392",
-      "name": "garden / entry / empty phone dark",
-      "png": "docs/garden/figma/entry-empty-phone-dark.png"
-    },
-    "entry/loading/phone/dark": {
-      "id": "2447:2607",
-      "name": "garden / entry / loading phone dark",
-      "png": "docs/garden/figma/entry-loading-phone-dark.png"
-    },
-    "entry/error/phone/dark": {
-      "id": "2447:2823",
-      "name": "garden / entry / error phone dark",
-      "png": "docs/garden/figma/entry-error-phone-dark.png"
-    },
-    "entry/offline/phone/dark": {
-      "id": "2447:3037",
-      "name": "garden / entry / offline phone dark",
-      "png": "docs/garden/figma/entry-offline-phone-dark.png"
-    },
     "entry/ready/phone/colored": {
-      "id": "2447:3280",
+      "id": "2471:39231",
       "name": "garden / entry / ready phone colored",
       "png": "docs/garden/figma/entry-ready-phone-colored.png"
     },
     "entry/ready/phone/light": {
-      "id": "2447:3538",
+      "id": "2471:39394",
       "name": "garden / entry / ready phone light",
       "png": "docs/garden/figma/entry-ready-phone-light.png"
     },
+    "entry/empty/phone/dark": {
+      "id": "2471:38753",
+      "name": "garden / entry / empty phone dark",
+      "png": "docs/garden/figma/entry-empty-phone-dark.png"
+    },
+    "entry/loading/phone/dark": {
+      "id": "2471:38871",
+      "name": "garden / entry / loading phone dark",
+      "png": "docs/garden/figma/entry-loading-phone-dark.png"
+    },
+    "entry/error/phone/dark": {
+      "id": "2471:38991",
+      "name": "garden / entry / error phone dark",
+      "png": "docs/garden/figma/entry-error-phone-dark.png"
+    },
+    "entry/offline/phone/dark": {
+      "id": "2471:39110",
+      "name": "garden / entry / offline phone dark",
+      "png": "docs/garden/figma/entry-offline-phone-dark.png"
+    },
     "connection/ready/desktop/dark": {
-      "id": "2447:3796",
+      "id": "2471:39642",
       "name": "garden / connection / ready desktop dark",
       "png": "docs/garden/figma/connection-ready-desktop-dark.png"
     },
-    "connection/empty/desktop/dark": {
-      "id": "2447:4051",
-      "name": "garden / connection / empty desktop dark",
-      "png": "docs/garden/figma/connection-empty-desktop-dark.png"
-    },
-    "connection/loading/desktop/dark": {
-      "id": "2447:4296",
-      "name": "garden / connection / loading desktop dark",
-      "png": "docs/garden/figma/connection-loading-desktop-dark.png"
-    },
-    "connection/error/desktop/dark": {
-      "id": "2447:4542",
-      "name": "garden / connection / error desktop dark",
-      "png": "docs/garden/figma/connection-error-desktop-dark.png"
-    },
-    "connection/offline/desktop/dark": {
-      "id": "2447:4786",
-      "name": "garden / connection / offline desktop dark",
-      "png": "docs/garden/figma/connection-offline-desktop-dark.png"
-    },
     "connection/ready/desktop/colored": {
-      "id": "2447:5059",
+      "id": "2471:40355",
       "name": "garden / connection / ready desktop colored",
       "png": "docs/garden/figma/connection-ready-desktop-colored.png"
     },
     "connection/ready/desktop/light": {
-      "id": "2447:5314",
+      "id": "2471:40563",
       "name": "garden / connection / ready desktop light",
       "png": "docs/garden/figma/connection-ready-desktop-light.png"
     },
+    "connection/empty/desktop/dark": {
+      "id": "2471:39789",
+      "name": "garden / connection / empty desktop dark",
+      "png": "docs/garden/figma/connection-empty-desktop-dark.png"
+    },
+    "connection/loading/desktop/dark": {
+      "id": "2471:39937",
+      "name": "garden / connection / loading desktop dark",
+      "png": "docs/garden/figma/connection-loading-desktop-dark.png"
+    },
+    "connection/error/desktop/dark": {
+      "id": "2471:40084",
+      "name": "garden / connection / error desktop dark",
+      "png": "docs/garden/figma/connection-error-desktop-dark.png"
+    },
+    "connection/offline/desktop/dark": {
+      "id": "2471:40233",
+      "name": "garden / connection / offline desktop dark",
+      "png": "docs/garden/figma/connection-offline-desktop-dark.png"
+    },
     "connection/ready/phone/dark": {
-      "id": "2447:5569",
+      "id": "2471:40856",
       "name": "garden / connection / ready phone dark",
       "png": "docs/garden/figma/connection-ready-phone-dark.png"
     },
-    "connection/empty/phone/dark": {
-      "id": "2447:5791",
-      "name": "garden / connection / empty phone dark",
-      "png": "docs/garden/figma/connection-empty-phone-dark.png"
-    },
-    "connection/loading/phone/dark": {
-      "id": "2447:6003",
-      "name": "garden / connection / loading phone dark",
-      "png": "docs/garden/figma/connection-loading-phone-dark.png"
-    },
-    "connection/error/phone/dark": {
-      "id": "2447:6216",
-      "name": "garden / connection / error phone dark",
-      "png": "docs/garden/figma/connection-error-phone-dark.png"
-    },
-    "connection/offline/phone/dark": {
-      "id": "2447:6427",
-      "name": "garden / connection / offline phone dark",
-      "png": "docs/garden/figma/connection-offline-phone-dark.png"
-    },
     "connection/ready/phone/colored": {
-      "id": "2447:6667",
+      "id": "2471:41453",
       "name": "garden / connection / ready phone colored",
       "png": "docs/garden/figma/connection-ready-phone-colored.png"
     },
     "connection/ready/phone/light": {
-      "id": "2447:6889",
+      "id": "2471:41637",
       "name": "garden / connection / ready phone light",
       "png": "docs/garden/figma/connection-ready-phone-light.png"
     },
+    "connection/empty/phone/dark": {
+      "id": "2471:40979",
+      "name": "garden / connection / empty phone dark",
+      "png": "docs/garden/figma/connection-empty-phone-dark.png"
+    },
+    "connection/loading/phone/dark": {
+      "id": "2471:41104",
+      "name": "garden / connection / loading phone dark",
+      "png": "docs/garden/figma/connection-loading-phone-dark.png"
+    },
+    "connection/error/phone/dark": {
+      "id": "2471:41228",
+      "name": "garden / connection / error phone dark",
+      "png": "docs/garden/figma/connection-error-phone-dark.png"
+    },
+    "connection/offline/phone/dark": {
+      "id": "2471:41354",
+      "name": "garden / connection / offline phone dark",
+      "png": "docs/garden/figma/connection-offline-phone-dark.png"
+    },
     "wallet/ready/desktop/dark": {
-      "id": "2447:7111",
+      "id": "2471:42230",
       "name": "garden / wallet / ready desktop dark",
       "png": "docs/garden/figma/wallet-ready-desktop-dark.png"
     },
-    "wallet/empty/desktop/dark": {
-      "id": "2447:7433",
-      "name": "garden / wallet / empty desktop dark",
-      "png": "docs/garden/figma/wallet-empty-desktop-dark.png"
-    },
-    "wallet/loading/desktop/dark": {
-      "id": "2447:7750",
-      "name": "garden / wallet / loading desktop dark",
-      "png": "docs/garden/figma/wallet-loading-desktop-dark.png"
-    },
-    "wallet/error/desktop/dark": {
-      "id": "2447:8068",
-      "name": "garden / wallet / error desktop dark",
-      "png": "docs/garden/figma/wallet-error-desktop-dark.png"
-    },
-    "wallet/offline/desktop/dark": {
-      "id": "2447:8384",
-      "name": "garden / wallet / offline desktop dark",
-      "png": "docs/garden/figma/wallet-offline-desktop-dark.png"
-    },
     "wallet/ready/desktop/colored": {
-      "id": "2447:8729",
+      "id": "2471:43037",
       "name": "garden / wallet / ready desktop colored",
       "png": "docs/garden/figma/wallet-ready-desktop-colored.png"
     },
     "wallet/ready/desktop/light": {
-      "id": "2447:9051",
+      "id": "2471:43286",
       "name": "garden / wallet / ready desktop light",
       "png": "docs/garden/figma/wallet-ready-desktop-light.png"
     },
+    "wallet/empty/desktop/dark": {
+      "id": "2471:42394",
+      "name": "garden / wallet / empty desktop dark",
+      "png": "docs/garden/figma/wallet-empty-desktop-dark.png"
+    },
+    "wallet/loading/desktop/dark": {
+      "id": "2471:42560",
+      "name": "garden / wallet / loading desktop dark",
+      "png": "docs/garden/figma/wallet-loading-desktop-dark.png"
+    },
+    "wallet/error/desktop/dark": {
+      "id": "2471:42725",
+      "name": "garden / wallet / error desktop dark",
+      "png": "docs/garden/figma/wallet-error-desktop-dark.png"
+    },
+    "wallet/offline/desktop/dark": {
+      "id": "2471:42892",
+      "name": "garden / wallet / offline desktop dark",
+      "png": "docs/garden/figma/wallet-offline-desktop-dark.png"
+    },
     "wallet/ready/phone/dark": {
-      "id": "2447:9373",
+      "id": "2471:43621",
       "name": "garden / wallet / ready phone dark",
       "png": "docs/garden/figma/wallet-ready-phone-dark.png"
     },
-    "wallet/empty/phone/dark": {
-      "id": "2447:9593",
-      "name": "garden / wallet / empty phone dark",
-      "png": "docs/garden/figma/wallet-empty-phone-dark.png"
-    },
-    "wallet/loading/phone/dark": {
-      "id": "2447:9808",
-      "name": "garden / wallet / loading phone dark",
-      "png": "docs/garden/figma/wallet-loading-phone-dark.png"
-    },
-    "wallet/error/phone/dark": {
-      "id": "2447:10024",
-      "name": "garden / wallet / error phone dark",
-      "png": "docs/garden/figma/wallet-error-phone-dark.png"
-    },
-    "wallet/offline/phone/dark": {
-      "id": "2447:10238",
-      "name": "garden / wallet / offline phone dark",
-      "png": "docs/garden/figma/wallet-offline-phone-dark.png"
-    },
     "wallet/ready/phone/colored": {
-      "id": "2447:10481",
+      "id": "2471:44303",
       "name": "garden / wallet / ready phone colored",
       "png": "docs/garden/figma/wallet-ready-phone-colored.png"
     },
     "wallet/ready/phone/light": {
-      "id": "2447:10701",
+      "id": "2471:44509",
       "name": "garden / wallet / ready phone light",
       "png": "docs/garden/figma/wallet-ready-phone-light.png"
     },
+    "wallet/empty/phone/dark": {
+      "id": "2471:43760",
+      "name": "garden / wallet / empty phone dark",
+      "png": "docs/garden/figma/wallet-empty-phone-dark.png"
+    },
+    "wallet/loading/phone/dark": {
+      "id": "2471:43901",
+      "name": "garden / wallet / loading phone dark",
+      "png": "docs/garden/figma/wallet-loading-phone-dark.png"
+    },
+    "wallet/error/phone/dark": {
+      "id": "2471:44041",
+      "name": "garden / wallet / error phone dark",
+      "png": "docs/garden/figma/wallet-error-phone-dark.png"
+    },
+    "wallet/offline/phone/dark": {
+      "id": "2471:44183",
+      "name": "garden / wallet / offline phone dark",
+      "png": "docs/garden/figma/wallet-offline-phone-dark.png"
+    },
     "testnet/ready/desktop/dark": {
-      "id": "2447:10921",
+      "id": "2471:44800",
       "name": "garden / testnet / ready desktop dark",
       "png": "docs/garden/figma/testnet-ready-desktop-dark.png"
     },
-    "testnet/empty/desktop/dark": {
-      "id": "2447:11259",
-      "name": "garden / testnet / empty desktop dark",
-      "png": "docs/garden/figma/testnet-empty-desktop-dark.png"
-    },
-    "testnet/loading/desktop/dark": {
-      "id": "2447:11579",
-      "name": "garden / testnet / loading desktop dark",
-      "png": "docs/garden/figma/testnet-loading-desktop-dark.png"
-    },
-    "testnet/error/desktop/dark": {
-      "id": "2447:11900",
-      "name": "garden / testnet / error desktop dark",
-      "png": "docs/garden/figma/testnet-error-desktop-dark.png"
-    },
-    "testnet/offline/desktop/dark": {
-      "id": "2447:12219",
-      "name": "garden / testnet / offline desktop dark",
-      "png": "docs/garden/figma/testnet-offline-desktop-dark.png"
-    },
     "testnet/ready/desktop/colored": {
-      "id": "2447:12567",
+      "id": "2471:45616",
       "name": "garden / testnet / ready desktop colored",
       "png": "docs/garden/figma/testnet-ready-desktop-colored.png"
     },
     "testnet/ready/desktop/light": {
-      "id": "2447:12905",
+      "id": "2471:45847",
       "name": "garden / testnet / ready desktop light",
       "png": "docs/garden/figma/testnet-ready-desktop-light.png"
     },
+    "testnet/empty/desktop/dark": {
+      "id": "2471:44967",
+      "name": "garden / testnet / empty desktop dark",
+      "png": "docs/garden/figma/testnet-empty-desktop-dark.png"
+    },
+    "testnet/loading/desktop/dark": {
+      "id": "2471:45135",
+      "name": "garden / testnet / loading desktop dark",
+      "png": "docs/garden/figma/testnet-loading-desktop-dark.png"
+    },
+    "testnet/error/desktop/dark": {
+      "id": "2471:45302",
+      "name": "garden / testnet / error desktop dark",
+      "png": "docs/garden/figma/testnet-error-desktop-dark.png"
+    },
+    "testnet/offline/desktop/dark": {
+      "id": "2471:45471",
+      "name": "garden / testnet / offline desktop dark",
+      "png": "docs/garden/figma/testnet-offline-desktop-dark.png"
+    },
     "testnet/ready/phone/dark": {
-      "id": "2447:13243",
+      "id": "2471:46163",
       "name": "garden / testnet / ready phone dark",
       "png": "docs/garden/figma/testnet-ready-phone-dark.png"
     },
-    "testnet/empty/phone/dark": {
-      "id": "2447:13479",
-      "name": "garden / testnet / empty phone dark",
-      "png": "docs/garden/figma/testnet-empty-phone-dark.png"
-    },
-    "testnet/loading/phone/dark": {
-      "id": "2447:13697",
-      "name": "garden / testnet / loading phone dark",
-      "png": "docs/garden/figma/testnet-loading-phone-dark.png"
-    },
-    "testnet/error/phone/dark": {
-      "id": "2447:13916",
-      "name": "garden / testnet / error phone dark",
-      "png": "docs/garden/figma/testnet-error-phone-dark.png"
-    },
-    "testnet/offline/phone/dark": {
-      "id": "2447:14133",
-      "name": "garden / testnet / offline phone dark",
-      "png": "docs/garden/figma/testnet-offline-phone-dark.png"
-    },
     "testnet/ready/phone/colored": {
-      "id": "2447:14379",
+      "id": "2471:46853",
       "name": "garden / testnet / ready phone colored",
       "png": "docs/garden/figma/testnet-ready-phone-colored.png"
     },
     "testnet/ready/phone/light": {
-      "id": "2447:14615",
+      "id": "2471:47058",
       "name": "garden / testnet / ready phone light",
       "png": "docs/garden/figma/testnet-ready-phone-light.png"
     },
+    "testnet/empty/phone/dark": {
+      "id": "2471:46304",
+      "name": "garden / testnet / empty phone dark",
+      "png": "docs/garden/figma/testnet-empty-phone-dark.png"
+    },
+    "testnet/loading/phone/dark": {
+      "id": "2471:46447",
+      "name": "garden / testnet / loading phone dark",
+      "png": "docs/garden/figma/testnet-loading-phone-dark.png"
+    },
+    "testnet/error/phone/dark": {
+      "id": "2471:46589",
+      "name": "garden / testnet / error phone dark",
+      "png": "docs/garden/figma/testnet-error-phone-dark.png"
+    },
+    "testnet/offline/phone/dark": {
+      "id": "2471:46733",
+      "name": "garden / testnet / offline phone dark",
+      "png": "docs/garden/figma/testnet-offline-phone-dark.png"
+    },
     "gardens/ready/desktop/dark": {
-      "id": "2447:14851",
+      "id": "2471:6038",
       "name": "garden / gardens / ready desktop dark",
       "png": "docs/garden/figma/gardens-ready-desktop-dark.png"
     },
-    "gardens/empty/desktop/dark": {
-      "id": "2447:15250",
-      "name": "garden / gardens / empty desktop dark",
-      "png": "docs/garden/figma/gardens-empty-desktop-dark.png"
-    },
-    "gardens/loading/desktop/dark": {
-      "id": "2447:15570",
-      "name": "garden / gardens / loading desktop dark",
-      "png": "docs/garden/figma/gardens-loading-desktop-dark.png"
-    },
-    "gardens/error/desktop/dark": {
-      "id": "2447:15891",
-      "name": "garden / gardens / error desktop dark",
-      "png": "docs/garden/figma/gardens-error-desktop-dark.png"
-    },
-    "gardens/offline/desktop/dark": {
-      "id": "2447:16210",
-      "name": "garden / gardens / offline desktop dark",
-      "png": "docs/garden/figma/gardens-offline-desktop-dark.png"
-    },
     "gardens/ready/desktop/colored": {
-      "id": "2447:16558",
+      "id": "2471:6874",
       "name": "garden / gardens / ready desktop colored",
       "png": "docs/garden/figma/gardens-ready-desktop-colored.png"
     },
     "gardens/ready/desktop/light": {
-      "id": "2447:16957",
+      "id": "2471:7166",
       "name": "garden / gardens / ready desktop light",
       "png": "docs/garden/figma/gardens-ready-desktop-light.png"
     },
+    "gardens/empty/desktop/dark": {
+      "id": "2471:6210",
+      "name": "garden / gardens / empty desktop dark",
+      "png": "docs/garden/figma/gardens-empty-desktop-dark.png"
+    },
+    "gardens/loading/desktop/dark": {
+      "id": "2471:6383",
+      "name": "garden / gardens / loading desktop dark",
+      "png": "docs/garden/figma/gardens-loading-desktop-dark.png"
+    },
+    "gardens/error/desktop/dark": {
+      "id": "2471:6555",
+      "name": "garden / gardens / error desktop dark",
+      "png": "docs/garden/figma/gardens-error-desktop-dark.png"
+    },
+    "gardens/offline/desktop/dark": {
+      "id": "2471:6729",
+      "name": "garden / gardens / offline desktop dark",
+      "png": "docs/garden/figma/gardens-offline-desktop-dark.png"
+    },
     "gardens/ready/phone/dark": {
-      "id": "2447:17356",
+      "id": "2471:7604",
       "name": "garden / gardens / ready phone dark",
       "png": "docs/garden/figma/gardens-ready-phone-dark.png"
     },
-    "gardens/empty/phone/dark": {
-      "id": "2447:17653",
-      "name": "garden / gardens / empty phone dark",
-      "png": "docs/garden/figma/gardens-empty-phone-dark.png"
-    },
-    "gardens/loading/phone/dark": {
-      "id": "2447:17871",
-      "name": "garden / gardens / loading phone dark",
-      "png": "docs/garden/figma/gardens-loading-phone-dark.png"
-    },
-    "gardens/error/phone/dark": {
-      "id": "2447:18090",
-      "name": "garden / gardens / error phone dark",
-      "png": "docs/garden/figma/gardens-error-phone-dark.png"
-    },
-    "gardens/offline/phone/dark": {
-      "id": "2447:18307",
-      "name": "garden / gardens / offline phone dark",
-      "png": "docs/garden/figma/gardens-offline-phone-dark.png"
-    },
     "gardens/ready/phone/colored": {
-      "id": "2447:18553",
+      "id": "2471:8314",
       "name": "garden / gardens / ready phone colored",
       "png": "docs/garden/figma/gardens-ready-phone-colored.png"
     },
     "gardens/ready/phone/light": {
-      "id": "2447:18850",
+      "id": "2471:8580",
       "name": "garden / gardens / ready phone light",
       "png": "docs/garden/figma/gardens-ready-phone-light.png"
     },
+    "gardens/empty/phone/dark": {
+      "id": "2471:7750",
+      "name": "garden / gardens / empty phone dark",
+      "png": "docs/garden/figma/gardens-empty-phone-dark.png"
+    },
+    "gardens/loading/phone/dark": {
+      "id": "2471:7898",
+      "name": "garden / gardens / loading phone dark",
+      "png": "docs/garden/figma/gardens-loading-phone-dark.png"
+    },
+    "gardens/error/phone/dark": {
+      "id": "2471:8045",
+      "name": "garden / gardens / error phone dark",
+      "png": "docs/garden/figma/gardens-error-phone-dark.png"
+    },
+    "gardens/offline/phone/dark": {
+      "id": "2471:8194",
+      "name": "garden / gardens / offline phone dark",
+      "png": "docs/garden/figma/gardens-offline-phone-dark.png"
+    },
     "node/ready/desktop/dark": {
-      "id": "2447:19147",
+      "id": "2471:47367",
       "name": "garden / node / ready desktop dark",
       "png": "docs/garden/figma/node-ready-desktop-dark.png"
     },
-    "node/empty/desktop/dark": {
-      "id": "2447:19486",
-      "name": "garden / node / empty desktop dark",
-      "png": "docs/garden/figma/node-empty-desktop-dark.png"
-    },
-    "node/loading/desktop/dark": {
-      "id": "2447:19798",
-      "name": "garden / node / loading desktop dark",
-      "png": "docs/garden/figma/node-loading-desktop-dark.png"
-    },
-    "node/error/desktop/dark": {
-      "id": "2447:20113",
-      "name": "garden / node / error desktop dark",
-      "png": "docs/garden/figma/node-error-desktop-dark.png"
-    },
-    "node/offline/desktop/dark": {
-      "id": "2447:20426",
-      "name": "garden / node / offline desktop dark",
-      "png": "docs/garden/figma/node-offline-desktop-dark.png"
-    },
     "node/ready/desktop/colored": {
-      "id": "2447:20768",
+      "id": "2471:48159",
       "name": "garden / node / ready desktop colored",
       "png": "docs/garden/figma/node-ready-desktop-colored.png"
     },
     "node/ready/desktop/light": {
-      "id": "2447:21107",
+      "id": "2471:48409",
       "name": "garden / node / ready desktop light",
       "png": "docs/garden/figma/node-ready-desktop-light.png"
     },
+    "node/empty/desktop/dark": {
+      "id": "2471:47528",
+      "name": "garden / node / empty desktop dark",
+      "png": "docs/garden/figma/node-empty-desktop-dark.png"
+    },
+    "node/loading/desktop/dark": {
+      "id": "2471:47690",
+      "name": "garden / node / loading desktop dark",
+      "png": "docs/garden/figma/node-loading-desktop-dark.png"
+    },
+    "node/error/desktop/dark": {
+      "id": "2471:47851",
+      "name": "garden / node / error desktop dark",
+      "png": "docs/garden/figma/node-error-desktop-dark.png"
+    },
+    "node/offline/desktop/dark": {
+      "id": "2471:48014",
+      "name": "garden / node / offline desktop dark",
+      "png": "docs/garden/figma/node-offline-desktop-dark.png"
+    },
     "node/ready/phone/dark": {
-      "id": "2447:21446",
+      "id": "2471:48763",
       "name": "garden / node / ready phone dark",
       "png": "docs/garden/figma/node-ready-phone-dark.png"
     },
-    "node/empty/phone/dark": {
-      "id": "2447:21683",
-      "name": "garden / node / empty phone dark",
-      "png": "docs/garden/figma/node-empty-phone-dark.png"
-    },
-    "node/loading/phone/dark": {
-      "id": "2447:21893",
-      "name": "garden / node / loading phone dark",
-      "png": "docs/garden/figma/node-loading-phone-dark.png"
-    },
-    "node/error/phone/dark": {
-      "id": "2447:22106",
-      "name": "garden / node / error phone dark",
-      "png": "docs/garden/figma/node-error-phone-dark.png"
-    },
-    "node/offline/phone/dark": {
-      "id": "2447:22317",
-      "name": "garden / node / offline phone dark",
-      "png": "docs/garden/figma/node-offline-phone-dark.png"
-    },
     "node/ready/phone/colored": {
-      "id": "2447:22557",
+      "id": "2471:49429",
       "name": "garden / node / ready phone colored",
       "png": "docs/garden/figma/node-ready-phone-colored.png"
     },
     "node/ready/phone/light": {
-      "id": "2447:22794",
+      "id": "2471:49653",
       "name": "garden / node / ready phone light",
       "png": "docs/garden/figma/node-ready-phone-light.png"
     },
+    "node/empty/phone/dark": {
+      "id": "2471:48898",
+      "name": "garden / node / empty phone dark",
+      "png": "docs/garden/figma/node-empty-phone-dark.png"
+    },
+    "node/loading/phone/dark": {
+      "id": "2471:49035",
+      "name": "garden / node / loading phone dark",
+      "png": "docs/garden/figma/node-loading-phone-dark.png"
+    },
+    "node/error/phone/dark": {
+      "id": "2471:49171",
+      "name": "garden / node / error phone dark",
+      "png": "docs/garden/figma/node-error-phone-dark.png"
+    },
+    "node/offline/phone/dark": {
+      "id": "2471:49309",
+      "name": "garden / node / offline phone dark",
+      "png": "docs/garden/figma/node-offline-phone-dark.png"
+    },
     "settings/ready/desktop/dark": {
-      "id": "2447:23031",
+      "id": "2471:11595",
       "name": "garden / settings / ready desktop dark",
       "png": "docs/garden/figma/settings-ready-desktop-dark.png"
     },
-    "settings/empty/desktop/dark": {
-      "id": "2447:23367",
-      "name": "garden / settings / empty desktop dark",
-      "png": "docs/garden/figma/settings-empty-desktop-dark.png"
-    },
-    "settings/loading/desktop/dark": {
-      "id": "2447:23688",
-      "name": "garden / settings / loading desktop dark",
-      "png": "docs/garden/figma/settings-loading-desktop-dark.png"
-    },
-    "settings/error/desktop/dark": {
-      "id": "2447:24010",
-      "name": "garden / settings / error desktop dark",
-      "png": "docs/garden/figma/settings-error-desktop-dark.png"
-    },
-    "settings/offline/desktop/dark": {
-      "id": "2447:24330",
-      "name": "garden / settings / offline desktop dark",
-      "png": "docs/garden/figma/settings-offline-desktop-dark.png"
-    },
     "settings/ready/desktop/colored": {
-      "id": "2447:24679",
+      "id": "2471:12419",
       "name": "garden / settings / ready desktop colored",
       "png": "docs/garden/figma/settings-ready-desktop-colored.png"
     },
     "settings/ready/desktop/light": {
-      "id": "2447:25015",
+      "id": "2471:12682",
       "name": "garden / settings / ready desktop light",
       "png": "docs/garden/figma/settings-ready-desktop-light.png"
     },
+    "settings/empty/desktop/dark": {
+      "id": "2471:11764",
+      "name": "garden / settings / empty desktop dark",
+      "png": "docs/garden/figma/settings-empty-desktop-dark.png"
+    },
+    "settings/loading/desktop/dark": {
+      "id": "2471:11934",
+      "name": "garden / settings / loading desktop dark",
+      "png": "docs/garden/figma/settings-loading-desktop-dark.png"
+    },
+    "settings/error/desktop/dark": {
+      "id": "2471:12103",
+      "name": "garden / settings / error desktop dark",
+      "png": "docs/garden/figma/settings-error-desktop-dark.png"
+    },
+    "settings/offline/desktop/dark": {
+      "id": "2471:12274",
+      "name": "garden / settings / offline desktop dark",
+      "png": "docs/garden/figma/settings-offline-desktop-dark.png"
+    },
     "settings/ready/phone/dark": {
-      "id": "2447:25351",
+      "id": "2471:13062",
       "name": "garden / settings / ready phone dark",
       "png": "docs/garden/figma/settings-ready-phone-dark.png"
     },
-    "settings/empty/phone/dark": {
-      "id": "2447:25585",
-      "name": "garden / settings / empty phone dark",
-      "png": "docs/garden/figma/settings-empty-phone-dark.png"
-    },
-    "settings/loading/phone/dark": {
-      "id": "2447:25804",
-      "name": "garden / settings / loading phone dark",
-      "png": "docs/garden/figma/settings-loading-phone-dark.png"
-    },
-    "settings/error/phone/dark": {
-      "id": "2447:26024",
-      "name": "garden / settings / error phone dark",
-      "png": "docs/garden/figma/settings-error-phone-dark.png"
-    },
-    "settings/offline/phone/dark": {
-      "id": "2447:26242",
-      "name": "garden / settings / offline phone dark",
-      "png": "docs/garden/figma/settings-offline-phone-dark.png"
-    },
     "settings/ready/phone/colored": {
-      "id": "2447:26489",
+      "id": "2471:13760",
       "name": "garden / settings / ready phone colored",
       "png": "docs/garden/figma/settings-ready-phone-colored.png"
     },
     "settings/ready/phone/light": {
-      "id": "2447:26723",
+      "id": "2471:13997",
       "name": "garden / settings / ready phone light",
       "png": "docs/garden/figma/settings-ready-phone-light.png"
     },
+    "settings/empty/phone/dark": {
+      "id": "2471:13205",
+      "name": "garden / settings / empty phone dark",
+      "png": "docs/garden/figma/settings-empty-phone-dark.png"
+    },
+    "settings/loading/phone/dark": {
+      "id": "2471:13350",
+      "name": "garden / settings / loading phone dark",
+      "png": "docs/garden/figma/settings-loading-phone-dark.png"
+    },
+    "settings/error/phone/dark": {
+      "id": "2471:13494",
+      "name": "garden / settings / error phone dark",
+      "png": "docs/garden/figma/settings-error-phone-dark.png"
+    },
+    "settings/offline/phone/dark": {
+      "id": "2471:13640",
+      "name": "garden / settings / offline phone dark",
+      "png": "docs/garden/figma/settings-offline-phone-dark.png"
+    },
     "feed/ready/desktop/dark": {
-      "id": "2447:26957",
+      "id": "2471:49974",
       "name": "garden / feed / ready desktop dark",
       "png": "docs/garden/figma/feed-ready-desktop-dark.png"
     },
-    "feed/empty/desktop/dark": {
-      "id": "2447:27166",
-      "name": "garden / feed / empty desktop dark",
-      "png": "docs/garden/figma/feed-empty-desktop-dark.png"
-    },
-    "feed/loading/desktop/dark": {
-      "id": "2447:27320",
-      "name": "garden / feed / loading desktop dark",
-      "png": "docs/garden/figma/feed-loading-desktop-dark.png"
-    },
-    "feed/error/desktop/dark": {
-      "id": "2447:27475",
-      "name": "garden / feed / error desktop dark",
-      "png": "docs/garden/figma/feed-error-desktop-dark.png"
-    },
-    "feed/offline/desktop/dark": {
-      "id": "2447:27628",
-      "name": "garden / feed / offline desktop dark",
-      "png": "docs/garden/figma/feed-offline-desktop-dark.png"
-    },
     "feed/ready/desktop/colored": {
-      "id": "2447:27810",
+      "id": "2471:50903",
       "name": "garden / feed / ready desktop colored",
       "png": "docs/garden/figma/feed-ready-desktop-colored.png"
     },
     "feed/ready/desktop/light": {
-      "id": "2447:28019",
+      "id": "2471:51171",
       "name": "garden / feed / ready desktop light",
       "png": "docs/garden/figma/feed-ready-desktop-light.png"
     },
+    "feed/empty/desktop/dark": {
+      "id": "2471:50163",
+      "name": "garden / feed / empty desktop dark",
+      "png": "docs/garden/figma/feed-empty-desktop-dark.png"
+    },
+    "feed/loading/desktop/dark": {
+      "id": "2471:50353",
+      "name": "garden / feed / loading desktop dark",
+      "png": "docs/garden/figma/feed-loading-desktop-dark.png"
+    },
+    "feed/error/desktop/dark": {
+      "id": "2471:50542",
+      "name": "garden / feed / error desktop dark",
+      "png": "docs/garden/figma/feed-error-desktop-dark.png"
+    },
+    "feed/offline/desktop/dark": {
+      "id": "2471:50733",
+      "name": "garden / feed / offline desktop dark",
+      "png": "docs/garden/figma/feed-offline-desktop-dark.png"
+    },
     "feed/ready/phone/dark": {
-      "id": "2447:28228",
+      "id": "2471:51536",
       "name": "garden / feed / ready phone dark",
       "png": "docs/garden/figma/feed-ready-phone-dark.png"
     },
-    "feed/empty/phone/dark": {
-      "id": "2447:28393",
-      "name": "garden / feed / empty phone dark",
-      "png": "docs/garden/figma/feed-empty-phone-dark.png"
-    },
-    "feed/loading/phone/dark": {
-      "id": "2447:28544",
-      "name": "garden / feed / loading phone dark",
-      "png": "docs/garden/figma/feed-loading-phone-dark.png"
-    },
-    "feed/error/phone/dark": {
-      "id": "2447:28696",
-      "name": "garden / feed / error phone dark",
-      "png": "docs/garden/figma/feed-error-phone-dark.png"
-    },
-    "feed/offline/phone/dark": {
-      "id": "2447:28846",
-      "name": "garden / feed / offline phone dark",
-      "png": "docs/garden/figma/feed-offline-phone-dark.png"
-    },
     "feed/ready/phone/colored": {
-      "id": "2447:29025",
+      "id": "2471:52204",
       "name": "garden / feed / ready phone colored",
       "png": "docs/garden/figma/feed-ready-phone-colored.png"
     },
     "feed/ready/phone/light": {
-      "id": "2447:29190",
+      "id": "2471:52364",
       "name": "garden / feed / ready phone light",
       "png": "docs/garden/figma/feed-ready-phone-light.png"
     },
+    "feed/empty/phone/dark": {
+      "id": "2471:51672",
+      "name": "garden / feed / empty phone dark",
+      "png": "docs/garden/figma/feed-empty-phone-dark.png"
+    },
+    "feed/loading/phone/dark": {
+      "id": "2471:51810",
+      "name": "garden / feed / loading phone dark",
+      "png": "docs/garden/figma/feed-loading-phone-dark.png"
+    },
+    "feed/error/phone/dark": {
+      "id": "2471:51947",
+      "name": "garden / feed / error phone dark",
+      "png": "docs/garden/figma/feed-error-phone-dark.png"
+    },
+    "feed/offline/phone/dark": {
+      "id": "2471:52086",
+      "name": "garden / feed / offline phone dark",
+      "png": "docs/garden/figma/feed-offline-phone-dark.png"
+    },
     "share/ready/desktop/dark": {
-      "id": "2447:29355",
+      "id": "2471:52588",
       "name": "garden / share / ready desktop dark",
       "png": "docs/garden/figma/share-ready-desktop-dark.png"
     },
-    "share/empty/desktop/dark": {
-      "id": "2447:29542",
-      "name": "garden / share / empty desktop dark",
-      "png": "docs/garden/figma/share-empty-desktop-dark.png"
-    },
-    "share/loading/desktop/dark": {
-      "id": "2447:29698",
-      "name": "garden / share / loading desktop dark",
-      "png": "docs/garden/figma/share-loading-desktop-dark.png"
-    },
-    "share/error/desktop/dark": {
-      "id": "2447:29855",
-      "name": "garden / share / error desktop dark",
-      "png": "docs/garden/figma/share-error-desktop-dark.png"
-    },
-    "share/offline/desktop/dark": {
-      "id": "2447:30010",
-      "name": "garden / share / offline desktop dark",
-      "png": "docs/garden/figma/share-offline-desktop-dark.png"
-    },
     "share/ready/desktop/colored": {
-      "id": "2447:30194",
+      "id": "2471:53512",
       "name": "garden / share / ready desktop colored",
       "png": "docs/garden/figma/share-ready-desktop-colored.png"
     },
     "share/ready/desktop/light": {
-      "id": "2447:30381",
+      "id": "2471:53746",
       "name": "garden / share / ready desktop light",
       "png": "docs/garden/figma/share-ready-desktop-light.png"
     },
+    "share/empty/desktop/dark": {
+      "id": "2471:52775",
+      "name": "garden / share / empty desktop dark",
+      "png": "docs/garden/figma/share-empty-desktop-dark.png"
+    },
+    "share/loading/desktop/dark": {
+      "id": "2471:52964",
+      "name": "garden / share / loading desktop dark",
+      "png": "docs/garden/figma/share-loading-desktop-dark.png"
+    },
+    "share/error/desktop/dark": {
+      "id": "2471:53152",
+      "name": "garden / share / error desktop dark",
+      "png": "docs/garden/figma/share-error-desktop-dark.png"
+    },
+    "share/offline/desktop/dark": {
+      "id": "2471:53342",
+      "name": "garden / share / offline desktop dark",
+      "png": "docs/garden/figma/share-offline-desktop-dark.png"
+    },
     "share/ready/phone/dark": {
-      "id": "2447:30568",
+      "id": "2471:54044",
       "name": "garden / share / ready phone dark",
       "png": "docs/garden/figma/share-ready-phone-dark.png"
     },
-    "share/empty/phone/dark": {
-      "id": "2447:30752",
-      "name": "garden / share / empty phone dark",
-      "png": "docs/garden/figma/share-empty-phone-dark.png"
-    },
-    "share/loading/phone/dark": {
-      "id": "2447:30905",
-      "name": "garden / share / loading phone dark",
-      "png": "docs/garden/figma/share-loading-phone-dark.png"
-    },
-    "share/error/phone/dark": {
-      "id": "2447:31059",
-      "name": "garden / share / error phone dark",
-      "png": "docs/garden/figma/share-error-phone-dark.png"
-    },
-    "share/offline/phone/dark": {
-      "id": "2447:31211",
-      "name": "garden / share / offline phone dark",
-      "png": "docs/garden/figma/share-offline-phone-dark.png"
-    },
     "share/ready/phone/colored": {
-      "id": "2447:31392",
+      "id": "2471:54708",
       "name": "garden / share / ready phone colored",
       "png": "docs/garden/figma/share-ready-phone-colored.png"
     },
     "share/ready/phone/light": {
-      "id": "2447:31576",
+      "id": "2471:54890",
       "name": "garden / share / ready phone light",
       "png": "docs/garden/figma/share-ready-phone-light.png"
     },
+    "share/empty/phone/dark": {
+      "id": "2471:54179",
+      "name": "garden / share / empty phone dark",
+      "png": "docs/garden/figma/share-empty-phone-dark.png"
+    },
+    "share/loading/phone/dark": {
+      "id": "2471:54316",
+      "name": "garden / share / loading phone dark",
+      "png": "docs/garden/figma/share-loading-phone-dark.png"
+    },
+    "share/error/phone/dark": {
+      "id": "2471:54452",
+      "name": "garden / share / error phone dark",
+      "png": "docs/garden/figma/share-error-phone-dark.png"
+    },
+    "share/offline/phone/dark": {
+      "id": "2471:54590",
+      "name": "garden / share / offline phone dark",
+      "png": "docs/garden/figma/share-offline-phone-dark.png"
+    },
     "chats/ready/desktop/dark": {
-      "id": "2447:31760",
+      "id": "2471:19470",
       "name": "garden / chats / ready desktop dark",
       "png": "docs/garden/figma/chats-ready-desktop-dark.png"
     },
-    "chats/empty/desktop/dark": {
-      "id": "2447:31957",
-      "name": "garden / chats / empty desktop dark",
-      "png": "docs/garden/figma/chats-empty-desktop-dark.png"
-    },
-    "chats/loading/desktop/dark": {
-      "id": "2447:32113",
-      "name": "garden / chats / loading desktop dark",
-      "png": "docs/garden/figma/chats-loading-desktop-dark.png"
-    },
-    "chats/error/desktop/dark": {
-      "id": "2447:32270",
-      "name": "garden / chats / error desktop dark",
-      "png": "docs/garden/figma/chats-error-desktop-dark.png"
-    },
-    "chats/offline/desktop/dark": {
-      "id": "2447:32425",
-      "name": "garden / chats / offline desktop dark",
-      "png": "docs/garden/figma/chats-offline-desktop-dark.png"
-    },
     "chats/ready/desktop/colored": {
-      "id": "2447:32609",
+      "id": "2471:20407",
       "name": "garden / chats / ready desktop colored",
       "png": "docs/garden/figma/chats-ready-desktop-colored.png"
     },
     "chats/ready/desktop/light": {
-      "id": "2447:32806",
+      "id": "2471:20633",
       "name": "garden / chats / ready desktop light",
       "png": "docs/garden/figma/chats-ready-desktop-light.png"
     },
+    "chats/empty/desktop/dark": {
+      "id": "2471:19661",
+      "name": "garden / chats / empty desktop dark",
+      "png": "docs/garden/figma/chats-empty-desktop-dark.png"
+    },
+    "chats/loading/desktop/dark": {
+      "id": "2471:19853",
+      "name": "garden / chats / loading desktop dark",
+      "png": "docs/garden/figma/chats-loading-desktop-dark.png"
+    },
+    "chats/error/desktop/dark": {
+      "id": "2471:20044",
+      "name": "garden / chats / error desktop dark",
+      "png": "docs/garden/figma/chats-error-desktop-dark.png"
+    },
+    "chats/offline/desktop/dark": {
+      "id": "2471:20237",
+      "name": "garden / chats / offline desktop dark",
+      "png": "docs/garden/figma/chats-offline-desktop-dark.png"
+    },
     "chats/ready/phone/dark": {
-      "id": "2447:33003",
+      "id": "2471:20914",
       "name": "garden / chats / ready phone dark",
       "png": "docs/garden/figma/chats-ready-phone-dark.png"
     },
-    "chats/empty/phone/dark": {
-      "id": "2447:33171",
-      "name": "garden / chats / empty phone dark",
-      "png": "docs/garden/figma/chats-empty-phone-dark.png"
-    },
-    "chats/loading/phone/dark": {
-      "id": "2447:33324",
-      "name": "garden / chats / loading phone dark",
-      "png": "docs/garden/figma/chats-loading-phone-dark.png"
-    },
-    "chats/error/phone/dark": {
-      "id": "2447:33478",
-      "name": "garden / chats / error phone dark",
-      "png": "docs/garden/figma/chats-error-phone-dark.png"
-    },
-    "chats/offline/phone/dark": {
-      "id": "2447:33630",
-      "name": "garden / chats / offline phone dark",
-      "png": "docs/garden/figma/chats-offline-phone-dark.png"
-    },
     "chats/ready/phone/colored": {
-      "id": "2447:33811",
+      "id": "2471:21590",
       "name": "garden / chats / ready phone colored",
       "png": "docs/garden/figma/chats-ready-phone-colored.png"
     },
     "chats/ready/phone/light": {
-      "id": "2447:33979",
+      "id": "2471:21763",
       "name": "garden / chats / ready phone light",
       "png": "docs/garden/figma/chats-ready-phone-light.png"
     },
+    "chats/empty/phone/dark": {
+      "id": "2471:21052",
+      "name": "garden / chats / empty phone dark",
+      "png": "docs/garden/figma/chats-empty-phone-dark.png"
+    },
+    "chats/loading/phone/dark": {
+      "id": "2471:21192",
+      "name": "garden / chats / loading phone dark",
+      "png": "docs/garden/figma/chats-loading-phone-dark.png"
+    },
+    "chats/error/phone/dark": {
+      "id": "2471:21331",
+      "name": "garden / chats / error phone dark",
+      "png": "docs/garden/figma/chats-error-phone-dark.png"
+    },
+    "chats/offline/phone/dark": {
+      "id": "2471:21472",
+      "name": "garden / chats / offline phone dark",
+      "png": "docs/garden/figma/chats-offline-phone-dark.png"
+    },
     "members/ready/desktop/dark": {
-      "id": "2447:34147",
+      "id": "2471:55202",
       "name": "garden / members / ready desktop dark",
       "png": "docs/garden/figma/members-ready-desktop-dark.png"
     },
-    "members/empty/desktop/dark": {
-      "id": "2447:34390",
-      "name": "garden / members / empty desktop dark",
-      "png": "docs/garden/figma/members-empty-desktop-dark.png"
-    },
-    "members/loading/desktop/dark": {
-      "id": "2447:34551",
-      "name": "garden / members / loading desktop dark",
-      "png": "docs/garden/figma/members-loading-desktop-dark.png"
-    },
-    "members/error/desktop/dark": {
-      "id": "2447:34713",
-      "name": "garden / members / error desktop dark",
-      "png": "docs/garden/figma/members-error-desktop-dark.png"
-    },
-    "members/offline/desktop/dark": {
-      "id": "2447:34873",
-      "name": "garden / members / offline desktop dark",
-      "png": "docs/garden/figma/members-offline-desktop-dark.png"
-    },
     "members/ready/desktop/colored": {
-      "id": "2447:35062",
+      "id": "2471:56155",
       "name": "garden / members / ready desktop colored",
       "png": "docs/garden/figma/members-ready-desktop-colored.png"
     },
     "members/ready/desktop/light": {
-      "id": "2447:35305",
+      "id": "2471:56456",
       "name": "garden / members / ready desktop light",
       "png": "docs/garden/figma/members-ready-desktop-light.png"
     },
+    "members/empty/desktop/dark": {
+      "id": "2471:55397",
+      "name": "garden / members / empty desktop dark",
+      "png": "docs/garden/figma/members-empty-desktop-dark.png"
+    },
+    "members/loading/desktop/dark": {
+      "id": "2471:55593",
+      "name": "garden / members / loading desktop dark",
+      "png": "docs/garden/figma/members-loading-desktop-dark.png"
+    },
+    "members/error/desktop/dark": {
+      "id": "2471:55788",
+      "name": "garden / members / error desktop dark",
+      "png": "docs/garden/figma/members-error-desktop-dark.png"
+    },
+    "members/offline/desktop/dark": {
+      "id": "2471:55985",
+      "name": "garden / members / offline desktop dark",
+      "png": "docs/garden/figma/members-offline-desktop-dark.png"
+    },
     "members/ready/phone/dark": {
-      "id": "2447:35548",
+      "id": "2471:56887",
       "name": "garden / members / ready phone dark",
       "png": "docs/garden/figma/members-ready-phone-dark.png"
     },
-    "members/empty/phone/dark": {
-      "id": "2447:35733",
-      "name": "garden / members / empty phone dark",
-      "png": "docs/garden/figma/members-empty-phone-dark.png"
-    },
-    "members/loading/phone/dark": {
-      "id": "2447:35891",
-      "name": "garden / members / loading phone dark",
-      "png": "docs/garden/figma/members-loading-phone-dark.png"
-    },
-    "members/error/phone/dark": {
-      "id": "2447:36050",
-      "name": "garden / members / error phone dark",
-      "png": "docs/garden/figma/members-error-phone-dark.png"
-    },
-    "members/offline/phone/dark": {
-      "id": "2447:36207",
-      "name": "garden / members / offline phone dark",
-      "png": "docs/garden/figma/members-offline-phone-dark.png"
-    },
     "members/ready/phone/colored": {
-      "id": "2447:36393",
+      "id": "2471:57579",
       "name": "garden / members / ready phone colored",
       "png": "docs/garden/figma/members-ready-phone-colored.png"
     },
     "members/ready/phone/light": {
-      "id": "2447:36578",
+      "id": "2471:57827",
       "name": "garden / members / ready phone light",
       "png": "docs/garden/figma/members-ready-phone-light.png"
     },
+    "members/empty/phone/dark": {
+      "id": "2471:57029",
+      "name": "garden / members / empty phone dark",
+      "png": "docs/garden/figma/members-empty-phone-dark.png"
+    },
+    "members/loading/phone/dark": {
+      "id": "2471:57173",
+      "name": "garden / members / loading phone dark",
+      "png": "docs/garden/figma/members-loading-phone-dark.png"
+    },
+    "members/error/phone/dark": {
+      "id": "2471:57316",
+      "name": "garden / members / error phone dark",
+      "png": "docs/garden/figma/members-error-phone-dark.png"
+    },
+    "members/offline/phone/dark": {
+      "id": "2471:57461",
+      "name": "garden / members / offline phone dark",
+      "png": "docs/garden/figma/members-offline-phone-dark.png"
+    },
     "search/ready/desktop/dark": {
-      "id": "2447:36763",
+      "id": "2471:24975",
       "name": "garden / search / ready desktop dark",
       "png": "docs/garden/figma/search-ready-desktop-dark.png"
     },
-    "search/empty/desktop/dark": {
-      "id": "2447:36927",
-      "name": "garden / search / empty desktop dark",
-      "png": "docs/garden/figma/search-empty-desktop-dark.png"
-    },
-    "search/loading/desktop/dark": {
-      "id": "2447:37083",
-      "name": "garden / search / loading desktop dark",
-      "png": "docs/garden/figma/search-loading-desktop-dark.png"
-    },
-    "search/error/desktop/dark": {
-      "id": "2447:37242",
-      "name": "garden / search / error desktop dark",
-      "png": "docs/garden/figma/search-error-desktop-dark.png"
-    },
-    "search/offline/desktop/dark": {
-      "id": "2447:37399",
-      "name": "garden / search / offline desktop dark",
-      "png": "docs/garden/figma/search-offline-desktop-dark.png"
-    },
     "search/ready/desktop/colored": {
-      "id": "2447:37585",
+      "id": "2471:25907",
       "name": "garden / search / ready desktop colored",
       "png": "docs/garden/figma/search-ready-desktop-colored.png"
     },
     "search/ready/desktop/light": {
-      "id": "2447:37749",
+      "id": "2471:26113",
       "name": "garden / search / ready desktop light",
       "png": "docs/garden/figma/search-ready-desktop-light.png"
     },
+    "search/empty/desktop/dark": {
+      "id": "2471:25164",
+      "name": "garden / search / empty desktop dark",
+      "png": "docs/garden/figma/search-empty-desktop-dark.png"
+    },
+    "search/loading/desktop/dark": {
+      "id": "2471:25355",
+      "name": "garden / search / loading desktop dark",
+      "png": "docs/garden/figma/search-loading-desktop-dark.png"
+    },
+    "search/error/desktop/dark": {
+      "id": "2471:25545",
+      "name": "garden / search / error desktop dark",
+      "png": "docs/garden/figma/search-error-desktop-dark.png"
+    },
+    "search/offline/desktop/dark": {
+      "id": "2471:25737",
+      "name": "garden / search / offline desktop dark",
+      "png": "docs/garden/figma/search-offline-desktop-dark.png"
+    },
     "search/ready/phone/dark": {
-      "id": "2447:37913",
+      "id": "2471:26355",
       "name": "garden / search / ready phone dark",
       "png": "docs/garden/figma/search-ready-phone-dark.png"
     },
-    "search/empty/phone/dark": {
-      "id": "2447:38074",
-      "name": "garden / search / empty phone dark",
-      "png": "docs/garden/figma/search-empty-phone-dark.png"
-    },
-    "search/loading/phone/dark": {
-      "id": "2447:38227",
-      "name": "garden / search / loading phone dark",
-      "png": "docs/garden/figma/search-loading-phone-dark.png"
-    },
-    "search/error/phone/dark": {
-      "id": "2447:38383",
-      "name": "garden / search / error phone dark",
-      "png": "docs/garden/figma/search-error-phone-dark.png"
-    },
-    "search/offline/phone/dark": {
-      "id": "2447:38537",
-      "name": "garden / search / offline phone dark",
-      "png": "docs/garden/figma/search-offline-phone-dark.png"
-    },
     "search/ready/phone/colored": {
-      "id": "2447:38720",
+      "id": "2471:27027",
       "name": "garden / search / ready phone colored",
       "png": "docs/garden/figma/search-ready-phone-colored.png"
     },
     "search/ready/phone/light": {
-      "id": "2447:38881",
+      "id": "2471:27181",
       "name": "garden / search / ready phone light",
       "png": "docs/garden/figma/search-ready-phone-light.png"
     },
+    "search/empty/phone/dark": {
+      "id": "2471:26492",
+      "name": "garden / search / empty phone dark",
+      "png": "docs/garden/figma/search-empty-phone-dark.png"
+    },
+    "search/loading/phone/dark": {
+      "id": "2471:26631",
+      "name": "garden / search / loading phone dark",
+      "png": "docs/garden/figma/search-loading-phone-dark.png"
+    },
+    "search/error/phone/dark": {
+      "id": "2471:26769",
+      "name": "garden / search / error phone dark",
+      "png": "docs/garden/figma/search-error-phone-dark.png"
+    },
+    "search/offline/phone/dark": {
+      "id": "2471:26909",
+      "name": "garden / search / offline phone dark",
+      "png": "docs/garden/figma/search-offline-phone-dark.png"
+    },
     "lists/ready/desktop/dark": {
-      "id": "2447:39042",
+      "id": "2471:27382",
       "name": "garden / lists / ready desktop dark",
       "png": "docs/garden/figma/lists-ready-desktop-dark.png"
     },
-    "lists/empty/desktop/dark": {
-      "id": "2447:39276",
-      "name": "garden / lists / empty desktop dark",
-      "png": "docs/garden/figma/lists-empty-desktop-dark.png"
-    },
-    "lists/loading/desktop/dark": {
-      "id": "2447:39432",
-      "name": "garden / lists / loading desktop dark",
-      "png": "docs/garden/figma/lists-loading-desktop-dark.png"
-    },
-    "lists/error/desktop/dark": {
-      "id": "2447:39589",
-      "name": "garden / lists / error desktop dark",
-      "png": "docs/garden/figma/lists-error-desktop-dark.png"
-    },
-    "lists/offline/desktop/dark": {
-      "id": "2447:39744",
-      "name": "garden / lists / offline desktop dark",
-      "png": "docs/garden/figma/lists-offline-desktop-dark.png"
-    },
     "lists/ready/desktop/colored": {
-      "id": "2447:39928",
+      "id": "2471:28307",
       "name": "garden / lists / ready desktop colored",
       "png": "docs/garden/figma/lists-ready-desktop-colored.png"
     },
     "lists/ready/desktop/light": {
-      "id": "2447:40162",
+      "id": "2471:28525",
       "name": "garden / lists / ready desktop light",
       "png": "docs/garden/figma/lists-ready-desktop-light.png"
     },
+    "lists/empty/desktop/dark": {
+      "id": "2471:27570",
+      "name": "garden / lists / empty desktop dark",
+      "png": "docs/garden/figma/lists-empty-desktop-dark.png"
+    },
+    "lists/loading/desktop/dark": {
+      "id": "2471:27759",
+      "name": "garden / lists / loading desktop dark",
+      "png": "docs/garden/figma/lists-loading-desktop-dark.png"
+    },
+    "lists/error/desktop/dark": {
+      "id": "2471:27947",
+      "name": "garden / lists / error desktop dark",
+      "png": "docs/garden/figma/lists-error-desktop-dark.png"
+    },
+    "lists/offline/desktop/dark": {
+      "id": "2471:28137",
+      "name": "garden / lists / offline desktop dark",
+      "png": "docs/garden/figma/lists-offline-desktop-dark.png"
+    },
     "lists/ready/phone/dark": {
-      "id": "2447:40396",
+      "id": "2471:28790",
       "name": "garden / lists / ready phone dark",
       "png": "docs/garden/figma/lists-ready-phone-dark.png"
     },
-    "lists/empty/phone/dark": {
-      "id": "2447:40627",
-      "name": "garden / lists / empty phone dark",
-      "png": "docs/garden/figma/lists-empty-phone-dark.png"
-    },
-    "lists/loading/phone/dark": {
-      "id": "2447:40780",
-      "name": "garden / lists / loading phone dark",
-      "png": "docs/garden/figma/lists-loading-phone-dark.png"
-    },
-    "lists/error/phone/dark": {
-      "id": "2447:40934",
-      "name": "garden / lists / error phone dark",
-      "png": "docs/garden/figma/lists-error-phone-dark.png"
-    },
-    "lists/offline/phone/dark": {
-      "id": "2447:41086",
-      "name": "garden / lists / offline phone dark",
-      "png": "docs/garden/figma/lists-offline-phone-dark.png"
-    },
     "lists/ready/phone/colored": {
-      "id": "2447:41267",
+      "id": "2471:29454",
       "name": "garden / lists / ready phone colored",
       "png": "docs/garden/figma/lists-ready-phone-colored.png"
     },
     "lists/ready/phone/light": {
-      "id": "2447:41498",
+      "id": "2471:29619",
       "name": "garden / lists / ready phone light",
       "png": "docs/garden/figma/lists-ready-phone-light.png"
     },
+    "lists/empty/phone/dark": {
+      "id": "2471:28925",
+      "name": "garden / lists / empty phone dark",
+      "png": "docs/garden/figma/lists-empty-phone-dark.png"
+    },
+    "lists/loading/phone/dark": {
+      "id": "2471:29062",
+      "name": "garden / lists / loading phone dark",
+      "png": "docs/garden/figma/lists-loading-phone-dark.png"
+    },
+    "lists/error/phone/dark": {
+      "id": "2471:29198",
+      "name": "garden / lists / error phone dark",
+      "png": "docs/garden/figma/lists-error-phone-dark.png"
+    },
+    "lists/offline/phone/dark": {
+      "id": "2471:29336",
+      "name": "garden / lists / offline phone dark",
+      "png": "docs/garden/figma/lists-offline-phone-dark.png"
+    },
     "pinned/ready/desktop/dark": {
-      "id": "2447:41729",
+      "id": "2471:29820",
       "name": "garden / pinned / ready desktop dark",
       "png": "docs/garden/figma/pinned-ready-desktop-dark.png"
     },
-    "pinned/empty/desktop/dark": {
-      "id": "2447:41895",
-      "name": "garden / pinned / empty desktop dark",
-      "png": "docs/garden/figma/pinned-empty-desktop-dark.png"
-    },
-    "pinned/loading/desktop/dark": {
-      "id": "2447:42045",
-      "name": "garden / pinned / loading desktop dark",
-      "png": "docs/garden/figma/pinned-loading-desktop-dark.png"
-    },
-    "pinned/error/desktop/dark": {
-      "id": "2447:42198",
-      "name": "garden / pinned / error desktop dark",
-      "png": "docs/garden/figma/pinned-error-desktop-dark.png"
-    },
-    "pinned/offline/desktop/dark": {
-      "id": "2447:42349",
-      "name": "garden / pinned / offline desktop dark",
-      "png": "docs/garden/figma/pinned-offline-desktop-dark.png"
-    },
     "pinned/ready/desktop/colored": {
-      "id": "2447:42529",
+      "id": "2471:30752",
       "name": "garden / pinned / ready desktop colored",
       "png": "docs/garden/figma/pinned-ready-desktop-colored.png"
     },
     "pinned/ready/desktop/light": {
-      "id": "2447:42695",
+      "id": "2471:30958",
       "name": "garden / pinned / ready desktop light",
       "png": "docs/garden/figma/pinned-ready-desktop-light.png"
     },
+    "pinned/empty/desktop/dark": {
+      "id": "2471:30009",
+      "name": "garden / pinned / empty desktop dark",
+      "png": "docs/garden/figma/pinned-empty-desktop-dark.png"
+    },
+    "pinned/loading/desktop/dark": {
+      "id": "2471:30200",
+      "name": "garden / pinned / loading desktop dark",
+      "png": "docs/garden/figma/pinned-loading-desktop-dark.png"
+    },
+    "pinned/error/desktop/dark": {
+      "id": "2471:30390",
+      "name": "garden / pinned / error desktop dark",
+      "png": "docs/garden/figma/pinned-error-desktop-dark.png"
+    },
+    "pinned/offline/desktop/dark": {
+      "id": "2471:30582",
+      "name": "garden / pinned / offline desktop dark",
+      "png": "docs/garden/figma/pinned-offline-desktop-dark.png"
+    },
     "pinned/ready/phone/dark": {
-      "id": "2447:42861",
+      "id": "2471:31200",
       "name": "garden / pinned / ready phone dark",
       "png": "docs/garden/figma/pinned-ready-phone-dark.png"
     },
-    "pinned/empty/phone/dark": {
-      "id": "2447:43024",
-      "name": "garden / pinned / empty phone dark",
-      "png": "docs/garden/figma/pinned-empty-phone-dark.png"
-    },
-    "pinned/loading/phone/dark": {
-      "id": "2447:43171",
-      "name": "garden / pinned / loading phone dark",
-      "png": "docs/garden/figma/pinned-loading-phone-dark.png"
-    },
-    "pinned/error/phone/dark": {
-      "id": "2447:43321",
-      "name": "garden / pinned / error phone dark",
-      "png": "docs/garden/figma/pinned-error-phone-dark.png"
-    },
-    "pinned/offline/phone/dark": {
-      "id": "2447:43469",
-      "name": "garden / pinned / offline phone dark",
-      "png": "docs/garden/figma/pinned-offline-phone-dark.png"
-    },
     "pinned/ready/phone/colored": {
-      "id": "2447:43646",
+      "id": "2471:31872",
       "name": "garden / pinned / ready phone colored",
       "png": "docs/garden/figma/pinned-ready-phone-colored.png"
     },
     "pinned/ready/phone/light": {
-      "id": "2447:43809",
+      "id": "2471:32026",
       "name": "garden / pinned / ready phone light",
       "png": "docs/garden/figma/pinned-ready-phone-light.png"
     },
+    "pinned/empty/phone/dark": {
+      "id": "2471:31337",
+      "name": "garden / pinned / empty phone dark",
+      "png": "docs/garden/figma/pinned-empty-phone-dark.png"
+    },
+    "pinned/loading/phone/dark": {
+      "id": "2471:31476",
+      "name": "garden / pinned / loading phone dark",
+      "png": "docs/garden/figma/pinned-loading-phone-dark.png"
+    },
+    "pinned/error/phone/dark": {
+      "id": "2471:31614",
+      "name": "garden / pinned / error phone dark",
+      "png": "docs/garden/figma/pinned-error-phone-dark.png"
+    },
+    "pinned/offline/phone/dark": {
+      "id": "2471:31754",
+      "name": "garden / pinned / offline phone dark",
+      "png": "docs/garden/figma/pinned-offline-phone-dark.png"
+    },
     "profile/ready/desktop/dark": {
-      "id": "2447:43972",
+      "id": "2471:32223",
       "name": "garden / profile / ready desktop dark",
       "png": "docs/garden/figma/profile-ready-desktop-dark.png"
     },
-    "profile/empty/desktop/dark": {
-      "id": "2447:44142",
-      "name": "garden / profile / empty desktop dark",
-      "png": "docs/garden/figma/profile-empty-desktop-dark.png"
-    },
-    "profile/loading/desktop/dark": {
-      "id": "2447:44302",
-      "name": "garden / profile / loading desktop dark",
-      "png": "docs/garden/figma/profile-loading-desktop-dark.png"
-    },
-    "profile/error/desktop/dark": {
-      "id": "2447:44463",
-      "name": "garden / profile / error desktop dark",
-      "png": "docs/garden/figma/profile-error-desktop-dark.png"
-    },
-    "profile/offline/desktop/dark": {
-      "id": "2447:44622",
-      "name": "garden / profile / offline desktop dark",
-      "png": "docs/garden/figma/profile-offline-desktop-dark.png"
-    },
     "profile/ready/desktop/colored": {
-      "id": "2447:44810",
+      "id": "2471:33164",
       "name": "garden / profile / ready desktop colored",
       "png": "docs/garden/figma/profile-ready-desktop-colored.png"
     },
     "profile/ready/desktop/light": {
-      "id": "2447:44980",
+      "id": "2471:33378",
       "name": "garden / profile / ready desktop light",
       "png": "docs/garden/figma/profile-ready-desktop-light.png"
     },
+    "profile/empty/desktop/dark": {
+      "id": "2471:32415",
+      "name": "garden / profile / empty desktop dark",
+      "png": "docs/garden/figma/profile-empty-desktop-dark.png"
+    },
+    "profile/loading/desktop/dark": {
+      "id": "2471:32608",
+      "name": "garden / profile / loading desktop dark",
+      "png": "docs/garden/figma/profile-loading-desktop-dark.png"
+    },
+    "profile/error/desktop/dark": {
+      "id": "2471:32800",
+      "name": "garden / profile / error desktop dark",
+      "png": "docs/garden/figma/profile-error-desktop-dark.png"
+    },
+    "profile/offline/desktop/dark": {
+      "id": "2471:32994",
+      "name": "garden / profile / offline desktop dark",
+      "png": "docs/garden/figma/profile-offline-desktop-dark.png"
+    },
     "profile/ready/phone/dark": {
-      "id": "2447:45150",
+      "id": "2471:33635",
       "name": "garden / profile / ready phone dark",
       "png": "docs/garden/figma/profile-ready-phone-dark.png"
     },
-    "profile/empty/phone/dark": {
-      "id": "2447:45305",
-      "name": "garden / profile / empty phone dark",
-      "png": "docs/garden/figma/profile-empty-phone-dark.png"
-    },
-    "profile/loading/phone/dark": {
-      "id": "2447:45462",
-      "name": "garden / profile / loading phone dark",
-      "png": "docs/garden/figma/profile-loading-phone-dark.png"
-    },
-    "profile/error/phone/dark": {
-      "id": "2447:45620",
-      "name": "garden / profile / error phone dark",
-      "png": "docs/garden/figma/profile-error-phone-dark.png"
-    },
-    "profile/offline/phone/dark": {
-      "id": "2447:45776",
-      "name": "garden / profile / offline phone dark",
-      "png": "docs/garden/figma/profile-offline-phone-dark.png"
-    },
     "profile/ready/phone/colored": {
-      "id": "2447:45961",
+      "id": "2471:34315",
       "name": "garden / profile / ready phone colored",
       "png": "docs/garden/figma/profile-ready-phone-colored.png"
     },
     "profile/ready/phone/light": {
-      "id": "2447:46116",
+      "id": "2471:34476",
       "name": "garden / profile / ready phone light",
       "png": "docs/garden/figma/profile-ready-phone-light.png"
     },
+    "profile/empty/phone/dark": {
+      "id": "2471:33774",
+      "name": "garden / profile / empty phone dark",
+      "png": "docs/garden/figma/profile-empty-phone-dark.png"
+    },
+    "profile/loading/phone/dark": {
+      "id": "2471:33915",
+      "name": "garden / profile / loading phone dark",
+      "png": "docs/garden/figma/profile-loading-phone-dark.png"
+    },
+    "profile/error/phone/dark": {
+      "id": "2471:34055",
+      "name": "garden / profile / error phone dark",
+      "png": "docs/garden/figma/profile-error-phone-dark.png"
+    },
+    "profile/offline/phone/dark": {
+      "id": "2471:34197",
+      "name": "garden / profile / offline phone dark",
+      "png": "docs/garden/figma/profile-offline-phone-dark.png"
+    },
     "data/ready/desktop/dark": {
-      "id": "2447:46271",
+      "id": "2471:34692",
       "name": "garden / data / ready desktop dark",
       "png": "docs/garden/figma/data-ready-desktop-dark.png"
     },
-    "data/empty/desktop/dark": {
-      "id": "2447:46580",
-      "name": "garden / data / empty desktop dark",
-      "png": "docs/garden/figma/data-empty-desktop-dark.png"
-    },
-    "data/loading/desktop/dark": {
-      "id": "2447:46737",
-      "name": "garden / data / loading desktop dark",
-      "png": "docs/garden/figma/data-loading-desktop-dark.png"
-    },
-    "data/error/desktop/dark": {
-      "id": "2447:46897",
-      "name": "garden / data / error desktop dark",
-      "png": "docs/garden/figma/data-error-desktop-dark.png"
-    },
-    "data/offline/desktop/dark": {
-      "id": "2447:47055",
-      "name": "garden / data / offline desktop dark",
-      "png": "docs/garden/figma/data-offline-desktop-dark.png"
-    },
     "data/ready/desktop/colored": {
-      "id": "2447:47242",
+      "id": "2471:35624",
       "name": "garden / data / ready desktop colored",
       "png": "docs/garden/figma/data-ready-desktop-colored.png"
     },
     "data/ready/desktop/light": {
-      "id": "2447:47551",
+      "id": "2471:35849",
       "name": "garden / data / ready desktop light",
       "png": "docs/garden/figma/data-ready-desktop-light.png"
     },
+    "data/empty/desktop/dark": {
+      "id": "2471:34881",
+      "name": "garden / data / empty desktop dark",
+      "png": "docs/garden/figma/data-empty-desktop-dark.png"
+    },
+    "data/loading/desktop/dark": {
+      "id": "2471:35072",
+      "name": "garden / data / loading desktop dark",
+      "png": "docs/garden/figma/data-loading-desktop-dark.png"
+    },
+    "data/error/desktop/dark": {
+      "id": "2471:35262",
+      "name": "garden / data / error desktop dark",
+      "png": "docs/garden/figma/data-error-desktop-dark.png"
+    },
+    "data/offline/desktop/dark": {
+      "id": "2471:35454",
+      "name": "garden / data / offline desktop dark",
+      "png": "docs/garden/figma/data-offline-desktop-dark.png"
+    },
     "data/ready/phone/dark": {
-      "id": "2447:47860",
+      "id": "2471:36129",
       "name": "garden / data / ready phone dark",
       "png": "docs/garden/figma/data-ready-phone-dark.png"
     },
-    "data/empty/phone/dark": {
-      "id": "2447:48154",
-      "name": "garden / data / empty phone dark",
-      "png": "docs/garden/figma/data-empty-phone-dark.png"
-    },
-    "data/loading/phone/dark": {
-      "id": "2447:48308",
-      "name": "garden / data / loading phone dark",
-      "png": "docs/garden/figma/data-loading-phone-dark.png"
-    },
-    "data/error/phone/dark": {
-      "id": "2447:48465",
-      "name": "garden / data / error phone dark",
-      "png": "docs/garden/figma/data-error-phone-dark.png"
-    },
-    "data/offline/phone/dark": {
-      "id": "2447:48620",
-      "name": "garden / data / offline phone dark",
-      "png": "docs/garden/figma/data-offline-phone-dark.png"
-    },
     "data/ready/phone/colored": {
-      "id": "2447:48804",
+      "id": "2471:36801",
       "name": "garden / data / ready phone colored",
       "png": "docs/garden/figma/data-ready-phone-colored.png"
     },
     "data/ready/phone/light": {
-      "id": "2447:49098",
+      "id": "2471:36974",
       "name": "garden / data / ready phone light",
       "png": "docs/garden/figma/data-ready-phone-light.png"
+    },
+    "data/empty/phone/dark": {
+      "id": "2471:36266",
+      "name": "garden / data / empty phone dark",
+      "png": "docs/garden/figma/data-empty-phone-dark.png"
+    },
+    "data/loading/phone/dark": {
+      "id": "2471:36405",
+      "name": "garden / data / loading phone dark",
+      "png": "docs/garden/figma/data-loading-phone-dark.png"
+    },
+    "data/error/phone/dark": {
+      "id": "2471:36543",
+      "name": "garden / data / error phone dark",
+      "png": "docs/garden/figma/data-error-phone-dark.png"
+    },
+    "data/offline/phone/dark": {
+      "id": "2471:36683",
+      "name": "garden / data / offline phone dark",
+      "png": "docs/garden/figma/data-offline-phone-dark.png"
     }
   },
   "app": {
     "apk / switch off": {
-      "id": "2447:49392",
+      "id": "2471:41821",
       "name": "garden / apk / switch off",
       "png": "docs/garden/figma-app/apk-switch-off.png"
     },
     "apk / switch on": {
-      "id": "2447:49476",
+      "id": "2471:41854",
       "name": "garden / apk / switch on",
       "png": "docs/garden/figma-app/apk-switch-on.png"
     },
     "apk / notification": {
-      "id": "2447:49562",
+      "id": "2471:41888",
       "name": "garden / apk / notification",
       "png": "docs/garden/figma-app/apk-notification.png"
     },
     "download / download": {
-      "id": "2447:49601",
+      "id": "2471:41898",
       "name": "garden / download / download",
       "png": "docs/garden/figma-app/download-download.png"
     },
     "download / unpublished": {
-      "id": "2447:49606",
+      "id": "2471:41955",
       "name": "garden / download / unpublished",
       "png": "docs/garden/figma-app/download-unpublished.png"
     },
     "download / installed": {
-      "id": "2447:49611",
+      "id": "2471:42012",
       "name": "garden / download / installed",
       "png": "docs/garden/figma-app/download-installed.png"
     },
     "download / update": {
-      "id": "2447:49616",
+      "id": "2471:42069",
       "name": "garden / download / update",
       "png": "docs/garden/figma-app/download-update.png"
     }
@@ -1340,9 +1340,10 @@
     }
   ],
   "components": {
-    "id": "2454:15",
-    "name": "garden / kit / components",
+    "id": "2469:3",
+    "name": "garden / kit / v3",
     "variables": "VariableCollectionId:2454:3",
-    "note": "Button, chip, status, row, field and toggle components and the garden colour variables with the modes dark, colored and light. Every Garden frame binds its colours to these variables and sets its theme as the collection mode."
+    "parts": "garden / kit / parts (2434:2): the Budlum heading glyphs and the rail icons",
+    "note": "The floating garden, the grow and cultivate lettering, the sparkle mark and the wordmark as components taken from the page web; the ground with its halo and 60 px grid; the desktop and phone top bars; the place pill; button, chip, status and download corner variants. Every frame binds its colours to the garden variables (dark, colored, light) and sets its theme as the collection mode. Headings are drawn from the Budlum glyph outlines."
   }
 }
