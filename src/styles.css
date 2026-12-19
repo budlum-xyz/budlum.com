@@ -56,7 +56,7 @@ h1, h2, h3, h4, h5, h6 { font-family: 'Budlum', 'Bricolage Grotesque', Arial, sa
 .site-header--landing .header-actions { margin-left: auto; gap: .46875vw; }
 .docs-link { display: flex; align-items: center; justify-content: center; min-width: 126px; min-height: 46px; background: var(--ground); font-size: 16px; transition: background 150ms ease; }
 .docs-link:hover { background: #181c13; }
-.garden-launch { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 96px; padding: 11px 18px; background: #b5c69c; color: #0d1608; border: 1px solid #b5c69c; font-size: 14px; transition: background 150ms ease; }
+.garden-launch { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 96px; padding: 11px 18px; background: #98ae89; color: #0d1608; border: 1px solid #98ae89; font-size: 14px; transition: background 150ms ease; }
 .garden-launch:hover { background: #d0dfb9; }
 .site-header--landing .docs-link { width: 9.270833vw; min-width: 80px; min-height: 44px; height: 3.020833vw; font-size: max(14px, 1.041667vw); }
 .navigation-disclosure { position: relative; }
