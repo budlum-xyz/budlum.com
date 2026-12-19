@@ -39,13 +39,32 @@ pub struct Device {
     pub blocked: BTreeSet<String>,
     /// When to ask the faucet again, if it asked to wait.
     pub faucet_retry_at: Option<u64>,
+    /// Serve storage only on an unmetered network.
+    #[serde(default = "yes")]
+    pub wifi_only: bool,
+    /// This phone's own marks on chats, by session.
+    #[serde(default)]
+    pub chats: BTreeMap<String, ChatMarks>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// What this phone notes about one chat.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct ChatMarks {
+    /// Muted until this time, in seconds; 0 when not muted, `u64::MAX` until unmuted.
+    pub muted_until: u64,
+    /// Marked unread by the user.
+    pub unread: bool,
 }
 
 impl Device {
     /// A new phone: switch off, start on boot, serve the testnet, 512 MiB.
     #[must_use]
     pub fn fresh() -> Self {
-        Self { start_on_boot: true, testnet: true, quota_bytes: 512 << 20, ..Self::default() }
+        Self { start_on_boot: true, testnet: true, quota_bytes: 512 << 20, wifi_only: true, ..Self::default() }
     }
 
     /// The file under `data_dir`.

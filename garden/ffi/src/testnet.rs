@@ -4,18 +4,6 @@
 
 use budlum_core::garden::duty::{self, FinalizedEntry, Observation, TestnetStep};
 
-/// The public testnet's endpoints. Empty until the public testnet opens:
-/// the app then says so and starts no testnet node.
-pub struct Endpoints {
-    /// Bootnode multiaddrs.
-    pub bootnodes: &'static [&'static str],
-    /// The faucet's base address.
-    pub faucet: Option<&'static str>,
-}
-
-/// What this build carries.
-pub const ENDPOINTS: Endpoints = Endpoints { bootnodes: &[], faucet: None };
-
 /// What the faucet answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FaucetAnswer {
@@ -118,6 +106,13 @@ pub struct NodeIo<'a> {
     pub node: Option<&'a crate::nodes::Running>,
     /// The phone's keys.
     pub keys: &'a budlum_core::crypto::primitives::ValidatorKeys,
+    /// The testnet chain id, from the APK's network definition. Every
+    /// signature is bound to it; the node's own report is never trusted.
+    pub chain_id: u64,
+    /// The faucet's base address, from the same definition.
+    pub faucet: Option<&'a str>,
+    /// The app that carries HTTPS for the faucet.
+    pub host: Option<&'a dyn crate::host::AppHost>,
 }
 
 impl NodeIo<'_> {
@@ -125,9 +120,9 @@ impl NodeIo<'_> {
         budlum_core::core::address::Address::from(self.keys.sig_key.public_key_bytes())
     }
 
-    async fn chain_id(&self, node: &crate::nodes::Running) -> Option<u64> {
-        let v = node.rpc.call("bud_chainId", serde_json::json!([])).await.ok()?;
-        v.as_u64().or_else(|| v.as_str().and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok()))
+    #[allow(clippy::unused_async)]
+    async fn chain_id(&self, _node: &crate::nodes::Running) -> Option<u64> {
+        (self.chain_id != 0).then_some(self.chain_id)
     }
 
     async fn submit(&self, tx_type: budlum_core::core::transaction::TransactionType, amount: u64) -> Result<(), String> {
@@ -136,7 +131,7 @@ impl NodeIo<'_> {
         let me = self.address();
         let nonce = node.rpc.call("bud_getNonce", serde_json::json!([me.to_hex()])).await?;
         let nonce = nonce.as_str().and_then(|s| s.parse().ok()).or_else(|| nonce.as_u64()).ok_or("nonce")?;
-        let mut tx = budlum_core::core::transaction::Transaction::new_with_chain_id(me, budlum_core::core::address::Address::zero(), amount, 0, nonce, Vec::new(), chain_id, tx_type);
+        let mut tx = budlum_core::core::transaction::Transaction::new_with_chain_id(me, budlum_core::core::address::Address::zero(), amount, budlum_core::core::account::MIN_TX_FEE, nonce, Vec::new(), chain_id, tx_type);
         tx.sign(&self.keys.sig_key);
         node.rpc.call("bud_sendRawTransaction", serde_json::json!([tx])).await.map(|_| ())
     }
@@ -157,9 +152,29 @@ impl TestnetIo for NodeIo<'_> {
     }
 
     async fn faucet(&mut self) -> FaucetAnswer {
-        // This build carries no faucet address: the public testnet is not
-        // open yet. The duty never reaches here while it has no endpoints.
-        FaucetAnswer::Refused
+        // The faucet's own protocol: a work challenge for this address, the
+        // nonce that answers it, then the request.
+        let (Some(base), Some(host)) = (self.faucet, self.host) else { return FaucetAnswer::Refused };
+        let me = self.address();
+        let challenge = host.get(format!("{base}/challenge?address={}", me.to_hex()));
+        if let Some(wait) = crate::host::faucet_wait(&challenge) {
+            return FaucetAnswer::Wait(wait);
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&challenge.body) else { return FaucetAnswer::Refused };
+        let token_hex = value.get("challenge").and_then(serde_json::Value::as_str).unwrap_or_default();
+        let bits = value.get("difficulty_bits").and_then(serde_json::Value::as_u64).and_then(|b| u8::try_from(b).ok()).unwrap_or(32);
+        let chain = value.get("chain_id").and_then(serde_json::Value::as_u64).unwrap_or(0);
+        if chain != self.chain_id {
+            return FaucetAnswer::Refused;
+        }
+        let Some(token) = hex16(token_hex) else { return FaucetAnswer::Refused };
+        let Some(nonce) = duty::solve_faucet(chain, &token, &me, bits, 1 << 28) else { return FaucetAnswer::Refused };
+        let body = serde_json::json!({ "address": me.to_hex(), "challenge": token_hex, "nonce": nonce }).to_string();
+        let answer = host.post(format!("{base}/request"), body);
+        if let Some(wait) = crate::host::faucet_wait(&answer) {
+            return FaucetAnswer::Wait(wait);
+        }
+        if (200..300).contains(&answer.status) { FaucetAnswer::Funded } else { FaucetAnswer::Refused }
     }
 
     async fn finalized(&mut self) -> Option<FinalizedEntry> {
@@ -202,6 +217,18 @@ impl TestnetIo for NodeIo<'_> {
     async fn send(&mut self, tx: budlum_core::core::transaction::TransactionType, amount: u64) -> Result<(), String> {
         self.submit(tx, amount).await
     }
+}
+
+fn hex16(s: &str) -> Option<[u8; 16]> {
+    let s = s.trim_start_matches("0x");
+    if s.len() != 32 {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(out)
 }
 
 fn hex32(s: &str) -> Option<[u8; 32]> {

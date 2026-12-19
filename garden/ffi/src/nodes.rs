@@ -43,6 +43,9 @@ pub struct Spec {
     pub key_file: PathBuf,
     /// The name of the environment variable holding this start's RPC key.
     pub key_env: String,
+    /// Addresses whose party sessions this node refuses: the members this
+    /// phone blocked. Nobody else is affected.
+    pub deny: Vec<String>,
 }
 
 impl Spec {
@@ -111,7 +114,16 @@ impl Spec {
             op = self.operator_port(),
             env = self.key_env,
             metrics = self.metrics_port(),
-        )
+        ) + &self.party_section()
+    }
+
+    /// The `[party]` section: the node's own deny list.
+    fn party_section(&self) -> String {
+        if self.deny.is_empty() {
+            return String::new();
+        }
+        let list: Vec<String> = self.deny.iter().filter(|a| a.trim_start_matches("0x").chars().all(|c| c.is_ascii_hexdigit())).map(|a| format!("\"{a}\"")).collect();
+        format!("\n[party]\ndeny = [{}]\n", list.join(", "))
     }
 }
 
@@ -190,7 +202,7 @@ mod tests {
     use super::*;
 
     fn spec(network: Network, first_port: u16) -> Spec {
-        Spec { network, dir: PathBuf::from("/data/n"), first_port, peers: Vec::new(), key_file: PathBuf::from("/data/key"), key_env: "K".into() }
+        Spec { network, dir: PathBuf::from("/data/n"), first_port, peers: Vec::new(), key_file: PathBuf::from("/data/key"), key_env: "K".into(), deny: Vec::new() }
     }
 
     #[test]

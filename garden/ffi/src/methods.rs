@@ -68,6 +68,8 @@ pub struct Ctx<'a> {
     pub testnet_retry_at: Option<u64>,
     /// The app version.
     pub version: &'a str,
+    /// The testnet chain id, from the APK's network definition.
+    pub testnet_chain: u64,
 }
 
 /// What a call asks of the app beyond its answer.
@@ -78,6 +80,9 @@ pub enum Effect {
     None,
     /// Start or stop nodes to match the device file.
     Reconcile,
+    /// Stop the open garden's node and start it again with the device file
+    /// as it is now (its deny list).
+    Restart,
 }
 
 impl Ctx<'_> {
@@ -190,7 +195,29 @@ pub async fn call(ctx: &mut Ctx<'_>, method: &str, params: &Value) -> Result<(Va
                 "garden_running": ctx.garden.is_some_and(Running::is_running),
             }), none))
         }
-        "wallet" => Ok((json!({ "address": ctx.address().to_hex() }), none)),
+        "wallet" => {
+            let balance = match ctx.testnet { Some(node) => node.rpc.call("bud_getBalance", json!([ctx.address().to_hex()])).await.ok(), None => None };
+            Ok((json!({ "address": ctx.address().to_hex(), "balance": balance }), none))
+        }
+        "wallet.send" => {
+            // Value moves on the testnet only: a garden carries none.
+            let node = ctx.testnet.ok_or_else(|| refuse("testnet_not_open", "the testnet node does not run"))?;
+            let to = text("to").ok_or_else(|| refuse("bad_request", "to"))?;
+            let to = parse_address(&to).ok_or_else(|| refuse("bad_request", "to"))?;
+            let amount = params.get("amount").and_then(Value::as_u64).filter(|a| *a > 0).ok_or_else(|| refuse("bad_request", "amount"))?;
+            let nonce = ctx.nonce(node).await?;
+            let mut tx = Transaction::new_with_chain_id(ctx.address(), to, amount, budlum_core::core::account::MIN_TX_FEE, nonce, Vec::new(), ctx.testnet_chain, TransactionType::Transfer);
+            tx.sign(ctx.key);
+            let sent = node.rpc.call("bud_sendRawTransaction", json!([tx])).await.map_err(|e| refuse("refused", e))?;
+            Ok((json!({ "tx": sent }), none))
+        }
+        "testnet.exit" => {
+            // The duty releases the shares and unbonds once the phone no
+            // longer serves; the gardens keep running.
+            ctx.device.testnet = false;
+            ctx.device.save(ctx.data_dir).map_err(|e| refuse("storage", e))?;
+            Ok((json!({ "serve": false }), none))
+        }
         "testnet" => {
             let balance = match ctx.testnet { Some(node) => node.rpc.call("bud_getBalance", json!([ctx.address().to_hex()])).await.ok(), None => None };
             Ok((json!({ "state": ctx.testnet_step, "retry_at": ctx.testnet_retry_at, "serve": ctx.device.testnet, "balance": balance }), none))
@@ -273,9 +300,14 @@ pub async fn call(ctx: &mut Ctx<'_>, method: &str, params: &Value) -> Result<(Va
         }
         "block" | "unblock" => {
             let address = text("address").ok_or_else(|| refuse("bad_request", "address"))?;
+            if address.trim_start_matches("0x").len() != 64 || !address.trim_start_matches("0x").chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err(refuse("bad_request", "address"));
+            }
             if method == "block" { ctx.device.blocked.insert(address.clone()); } else { ctx.device.blocked.remove(&address); }
             ctx.device.save(ctx.data_dir).map_err(|e| refuse("storage", e))?;
-            Ok((json!({ "address": address, "blocked": method == "block" }), none))
+            // The node's own `[party] deny` list: only this phone refuses
+            // the member's sessions. The garden node starts again with it.
+            Ok((json!({ "address": address, "blocked": method == "block" }), Effect::Restart))
         }
         "feed" => {
             let node = ctx.garden()?;
@@ -327,6 +359,70 @@ pub async fn call(ctx: &mut Ctx<'_>, method: &str, params: &Value) -> Result<(Va
             let session = text("session").ok_or_else(|| refuse("bad_request", "session"))?;
             let next = node.operator.call("bud_partyNext", json!([session])).await.map_err(|e| refuse("node", e))?;
             Ok((next, none))
+        }
+        "chat.delete" => {
+            // Only this phone's copy goes; the other parties keep theirs.
+            let node = ctx.garden()?;
+            let session = text("session").ok_or_else(|| refuse("bad_request", "session"))?;
+            let deleted = node.operator.call("bud_partyDelete", json!([session])).await.map_err(|e| refuse("node", e))?;
+            ctx.device.chats.remove(&session);
+            ctx.device.save(ctx.data_dir).map_err(|e| refuse("storage", e))?;
+            Ok((deleted, none))
+        }
+        "chat.prefs" => {
+            // Muted and unread are this phone's own choices.
+            let session = text("session").ok_or_else(|| refuse("bad_request", "session"))?;
+            let entry = ctx.device.chats.entry(session.clone()).or_default();
+            if let Some(until) = params.get("muted_until").and_then(Value::as_u64) { entry.muted_until = until; }
+            if let Some(unread) = params.get("unread").and_then(Value::as_bool) { entry.unread = unread; }
+            let answer = json!({ "session": session, "muted_until": entry.muted_until, "unread": entry.unread });
+            ctx.device.save(ctx.data_dir).map_err(|e| refuse("storage", e))?;
+            Ok((answer, none))
+        }
+        "chat.voice" => {
+            // A voice message is one more message of the session: its bytes
+            // go to the parties and nowhere else.
+            let node = ctx.garden()?;
+            let session = text("session").ok_or_else(|| refuse("bad_request", "session"))?;
+            let audio = text("audio_hex").filter(|h| h.len() % 2 == 0 && h.chars().all(|c| c.is_ascii_hexdigit())).ok_or_else(|| refuse("bad_request", "audio_hex"))?;
+            let framed = format!("{}{audio}", hex(b"voice:"));
+            let sent = node.operator.call("bud_partySend", json!([session, framed, false])).await.map_err(|e| refuse("node", e))?;
+            Ok((sent, none))
+        }
+        "call.push" => {
+            let node = ctx.garden()?;
+            let session = text("session").ok_or_else(|| refuse("bad_request", "session"))?;
+            let segment = text("segment_hex").filter(|h| h.len() % 2 == 0 && h.chars().all(|c| c.is_ascii_hexdigit())).ok_or_else(|| refuse("bad_request", "segment_hex"))?;
+            let pushed = node.operator.call("bud_partyCallPush", json!([session, segment])).await.map_err(|e| refuse("node", e))?;
+            Ok((pushed, none))
+        }
+        "call.next" => {
+            let node = ctx.garden()?;
+            let session = text("session").ok_or_else(|| refuse("bad_request", "session"))?;
+            let next = node.operator.call("bud_partyCallNext", json!([session, 16])).await.map_err(|e| refuse("node", e))?;
+            Ok((next, none))
+        }
+        "object" => {
+            // One B.U.D. object as the node holds it: its record, who holds
+            // its shares, and whether this phone may read it.
+            let node = ctx.garden()?;
+            let object = text("object").ok_or_else(|| refuse("bad_request", "object"))?;
+            let record = node.rpc.call("bud_storageGetObject", json!([{ "object": object }])).await.map_err(|e| refuse("node", e))?;
+            let placement = node.rpc.call("bud_storageGetPlacement", json!([{ "object": object }])).await.unwrap_or(Value::Null);
+            let may_view = node.rpc.call("bud_storageMayView", json!([{ "object": object, "viewer": ctx.address().to_hex() }])).await.unwrap_or(Value::Null);
+            Ok((json!({ "object": object, "record": record, "placement": placement, "may_view": may_view }), none))
+        }
+        "object.text" => {
+            let node = ctx.garden()?;
+            let object = text("object").ok_or_else(|| refuse("bad_request", "object"))?;
+            let text = node.rpc.call("bud_storageGetText", json!([{ "object": object }])).await.map_err(|e| refuse("node", e))?;
+            Ok((text, none))
+        }
+        "object.qr" => {
+            let node = ctx.garden()?;
+            let object = text("object").ok_or_else(|| refuse("bad_request", "object"))?;
+            let frames = node.rpc.call("bud_storageQrFeedFrames", json!([{ "object": object }])).await.map_err(|e| refuse("node", e))?;
+            Ok((frames, none))
         }
         "search" => {
             // On the device: the open garden's feed and names, matched here.
@@ -388,11 +484,12 @@ pub async fn call(ctx: &mut Ctx<'_>, method: &str, params: &Value) -> Result<(Va
             ctx.device.save(ctx.data_dir).map_err(|e| refuse("storage", e))?;
             Ok((json!({ "quota_bytes": ctx.device.quota_bytes }), Effect::Reconcile))
         }
-        "settings" => Ok((json!({ "start_on_boot": ctx.device.start_on_boot, "testnet": ctx.device.testnet, "quota_bytes": ctx.device.quota_bytes }), none)),
+        "settings" => Ok((json!({ "start_on_boot": ctx.device.start_on_boot, "testnet": ctx.device.testnet, "quota_bytes": ctx.device.quota_bytes, "wifi_only": ctx.device.wifi_only }), none)),
         "settings.set" => {
             if let Some(b) = params.get("start_on_boot").and_then(Value::as_bool) { ctx.device.start_on_boot = b; }
+            if let Some(b) = params.get("wifi_only").and_then(Value::as_bool) { ctx.device.wifi_only = b; }
             ctx.device.save(ctx.data_dir).map_err(|e| refuse("storage", e))?;
-            Ok((json!({ "start_on_boot": ctx.device.start_on_boot }), none))
+            Ok((json!({ "start_on_boot": ctx.device.start_on_boot, "wifi_only": ctx.device.wifi_only }), none))
         }
         "node" => {
             let garden = match ctx.garden { Some(n) => n.rpc.call("bud_getStatus", json!([])).await.ok(), None => None };
@@ -443,6 +540,16 @@ pub fn search_posts(feed: Value, query: &str, blocked: &std::collections::BTreeS
     posts.into_iter().filter(|p| p.to_string().to_lowercase().contains(query)).collect()
 }
 
+/// A 32-byte address written as hex, with or without `0x`.
+fn parse_address(s: &str) -> Option<Address> {
+    let s = s.trim_start_matches("0x");
+    if s.len() != 64 {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = (0..32).map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()).collect();
+    bytes?.try_into().ok()
+}
+
 fn dir_bytes(dir: &std::path::Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
     entries.flatten().map(|e| match e.metadata() {
@@ -489,6 +596,10 @@ mod tests {
         let block_arm = source.split("\"block\" | \"unblock\" =>").nth(1).and_then(|s| s.split("\"feed\" =>").next()).unwrap_or_default();
         assert!(block_arm.contains("device.save"));
         assert!(!block_arm.contains("send("));
+        // The node of this phone, and no other, refuses the member's sessions.
+        assert!(block_arm.contains("Effect::Restart"));
+        let spec = crate::nodes::Spec { network: crate::nodes::Network::Testnet, dir: "/d".into(), first_port: 1, peers: Vec::new(), key_file: "/k".into(), key_env: "K".into(), deny: vec!["bb".repeat(32)] };
+        assert!(spec.config().contains(&format!("[party]\ndeny = [\"{}\"]", "bb".repeat(32))));
     }
 
     #[tokio::test]
@@ -497,7 +608,7 @@ mod tests {
         let keys = budlum_core::garden::identity::phone_keys(&words());
         let Ok(keys) = keys else { panic!("keys") };
         let mut device = Device::fresh();
-        let mut ctx = Ctx { data_dir: &dir, device: &mut device, key: &keys.sig_key, garden: None, testnet: None, testnet_step: "not_open", testnet_retry_at: None, version: "1" };
+        let mut ctx = Ctx { data_dir: &dir, device: &mut device, key: &keys.sig_key, garden: None, testnet: None, testnet_step: "not_open", testnet_retry_at: None, version: "1", testnet_chain: 45261 };
         let (found, _) = call(&mut ctx, "garden.found", &json!({"name": "Allotment"})).await.unwrap_or_default();
         let id = found.get("chain_id").and_then(Value::as_str).unwrap_or_default().to_string();
         assert!(id.starts_with("0x4741"));
@@ -518,7 +629,7 @@ mod tests {
         let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
         let Ok(keys) = budlum_core::garden::identity::phone_keys(&words()) else { panic!("keys") };
         let mut device = Device::fresh();
-        let mut ctx = Ctx { data_dir: &dir, device: &mut device, key: &keys.sig_key, garden: None, testnet: None, testnet_step: "not_open", testnet_retry_at: None, version: "1" };
+        let mut ctx = Ctx { data_dir: &dir, device: &mut device, key: &keys.sig_key, garden: None, testnet: None, testnet_step: "not_open", testnet_retry_at: None, version: "1", testnet_chain: 45261 };
         let refused = call(&mut ctx, "garden.join", &json!({"invite": "not an invite"})).await;
         assert_eq!(refused.err().map(|r| r.0), Some("malformed".to_string()));
         assert!(ctx.device.gardens.is_empty());
