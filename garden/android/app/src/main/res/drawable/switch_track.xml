@@ -1,18 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The two-cell switch of the Figma frame "garden / apk / switch": the file's theme toggle, drawn larger. -->
+<!-- The track of the Figma frames "garden / apk / switch off" and "switch on": a pill, sage when on. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_checked="true">
         <shape android:shape="rectangle">
-            <size android:width="140dp" android:height="48dp" />
-            <solid android:color="@color/ground" />
-            <stroke android:width="2dp" android:color="@color/sage" />
+            <size android:width="168dp" android:height="88dp" />
+            <corners android:radius="44dp" />
+            <solid android:color="@color/sage" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
-            <size android:width="140dp" android:height="48dp" />
-            <solid android:color="@color/ground" />
-            <stroke android:width="2dp" android:color="@color/ink" />
+            <size android:width="168dp" android:height="88dp" />
+            <corners android:radius="44dp" />
+            <solid android:color="@color/raised" />
+            <stroke android:width="2dp" android:color="@color/line" />
         </shape>
     </item>
 </selector>

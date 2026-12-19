@@ -2,8 +2,11 @@
 <resources>
     <string name="app_name">Budlum Garden</string>
     <string name="switch_label">Bahçe</string>
-    <string name="state_off">Kapalı. Hiçbir şey çalışmıyor, hiçbir şey dinlemiyor.</string>
-    <string name="state_on">Açık. Bu telefon bahçelerini çalıştırıyor.</string>
+    <string name="state_off">Hiçbir şey çalışmıyor, hiçbir şey sunulmuyor.</string>
+    <string name="state_on">Bu telefon testneti ve bahçelerini doğruluyor.</string>
+    <string name="word_on">açık</string>
+    <string name="word_off">kapalı</string>
+    <string name="word_starting">başlıyor</string>
     <string name="state_starting">Başlıyor</string>
     <string name="state_error">Başlatılamadı: %1$s</string>
     <string name="channel_name">Bahçe</string>

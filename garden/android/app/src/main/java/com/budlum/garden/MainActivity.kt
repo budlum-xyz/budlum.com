@@ -11,12 +11,14 @@ import android.widget.TextView
 class MainActivity : Activity() {
     private lateinit var toggle: Switch
     private lateinit var state: TextView
+    private lateinit var word: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.main)
         toggle = findViewById(R.id.garden_switch)
         state = findViewById(R.id.garden_state)
+        word = findViewById(R.id.garden_word)
         Thread {
             val on = runCatching { Garden.app(this).isOn() }.getOrDefault(false)
             runOnUiThread { show(on) }
@@ -30,6 +32,7 @@ class MainActivity : Activity() {
         toggle.setOnCheckedChangeListener(null)
         toggle.isChecked = on
         toggle.setOnCheckedChangeListener { _, checked -> if (checked) turnOn() else turnOff() }
+        word.setText(if (on) R.string.word_on else R.string.word_off)
         state.setText(if (on) R.string.state_on else R.string.state_off)
     }
 
@@ -37,6 +40,7 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+        word.setText(R.string.word_starting)
         state.setText(R.string.state_starting)
         GardenService.start(this)
         Thread {

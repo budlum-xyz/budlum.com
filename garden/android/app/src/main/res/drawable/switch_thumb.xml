@@ -1,25 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The knob of the same frames: a round knob carrying the sparkle, dark on sage when on. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_checked="true">
         <layer-list>
-            <item android:top="2dp" android:bottom="2dp" android:left="2dp" android:right="2dp">
-                <shape android:shape="rectangle">
-                    <size android:width="68dp" android:height="44dp" />
-                    <solid android:color="@color/sage" />
+            <item android:top="6dp" android:bottom="6dp" android:left="6dp" android:right="6dp">
+                <shape android:shape="oval">
+                    <size android:width="76dp" android:height="76dp" />
+                    <solid android:color="@color/ground" />
                 </shape>
             </item>
-            <item android:drawable="@drawable/ic_notification_ground" android:gravity="center" android:width="24dp" android:height="24dp" />
+            <item android:drawable="@drawable/ic_notification" android:gravity="center" android:width="32dp" android:height="32dp" />
         </layer-list>
     </item>
     <item>
         <layer-list>
-            <item android:top="2dp" android:bottom="2dp" android:left="2dp" android:right="2dp">
-                <shape android:shape="rectangle">
-                    <size android:width="68dp" android:height="44dp" />
-                    <solid android:color="@color/ink" />
+            <item android:top="6dp" android:bottom="6dp" android:left="6dp" android:right="6dp">
+                <shape android:shape="oval">
+                    <size android:width="76dp" android:height="76dp" />
+                    <solid android:color="@color/surface" />
+                    <stroke android:width="1dp" android:color="@color/line" />
                 </shape>
             </item>
-            <item android:drawable="@drawable/ic_notification_ground" android:gravity="center" android:width="24dp" android:height="24dp" />
+            <item android:drawable="@drawable/ic_notification" android:gravity="center" android:width="32dp" android:height="32dp" />
         </layer-list>
     </item>
 </selector>

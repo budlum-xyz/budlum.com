@@ -2,8 +2,11 @@
 <resources>
     <string name="app_name">Budlum Garden</string>
     <string name="switch_label">Garden</string>
-    <string name="state_off">Off. Nothing runs and nothing listens.</string>
-    <string name="state_on">On. This phone keeps its gardens running.</string>
+    <string name="state_off">Nothing runs and nothing is served.</string>
+    <string name="state_on">This phone validates the testnet and your gardens.</string>
+    <string name="word_on">on</string>
+    <string name="word_off">off</string>
+    <string name="word_starting">starting</string>
     <string name="state_starting">Starting</string>
     <string name="state_error">It could not start: %1$s</string>
     <string name="channel_name">Garden</string>
