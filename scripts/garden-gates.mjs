@@ -301,6 +301,14 @@ const gates = {
       if (!frame.png || !existsSync(frame.png)) found.push(`${FIGMA_MAP}: ${key} has no exported image`);
     }
     for (const key of Object.keys(frames)) if (!expected.includes(key)) found.push(`${FIGMA_MAP}: ${key} is not a screen state`);
+    // Every function the designs draw says where the node serves it, or that
+    // it does not (null), in which case the interface leaves it out.
+    const functions = Array.isArray(map.functions) ? map.functions : [];
+    if (!functions.length) found.push(`${FIGMA_MAP}: no design functions`);
+    for (const [i, fn] of functions.entries()) {
+      if (typeof fn?.figma !== 'string' || !fn.figma) found.push(`${FIGMA_MAP}: function ${i} names no Figma layer`);
+      if (!fn || !('node' in fn) || (fn.node !== null && typeof fn.node !== 'string')) found.push(`${FIGMA_MAP}: function ${i} says nothing of its node source`);
+    }
     return found;
   },
   actions_pinned() {

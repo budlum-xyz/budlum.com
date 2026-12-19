@@ -353,7 +353,7 @@ function SettingsScreen({ t, tick, theme, setTheme, language, setLanguage, hasGa
       <label className="garden-check"><input type="checkbox" checked={wifi} onChange={(e) => setWifi(e.target.checked)} />{t('settings.wifiOnly')}</label>
       <label className="garden-check"><input type="checkbox" checked={boot} onChange={(e) => setBoot(e.target.checked)} />{t('settings.boot')}</label>
       <Tags label={t('theme.label')} value={theme} onChange={(v) => setTheme(v as Theme)} items={THEMES.map((x) => [x, t(`theme.${x}` as Key)] as [string, string])} />
-      <Tags label={t('language.label')} value={language} onChange={(v) => setLanguage(v as Language)} items={[['en', 'English'], ['tr-TR', 'Türkçe']]} />
+      <Tags label={t('language.label')} value={language} onChange={(v) => setLanguage(v as Language)} items={[['en', 'English'], ['tr-TR', 'T\u00fcrk\u00e7e']]} />
       <button type="submit" className="garden-button garden-button--primary">{t('settings.save')}</button>
     </form></Card>
     {waiting && <p className="garden-note" role="status">{t('confirm.waiting')}</p>}
