@@ -1,0 +1,56 @@
+[package]
+name = "budlum-garden-ffi"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.97.1"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+description = "Glue between the Garden Android app and the Budlum node it runs in process"
+publish = false
+
+[lib]
+name = "budlum_garden_ffi"
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+# Generates the Kotlin bindings from the built library:
+# cargo run --features cli --bin uniffi-bindgen -- generate --library <lib> --language kotlin
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli", "uniffi/cargo-metadata"]
+# Debug builds also accept the local development origins.
+dev-origins = []
+
+[dependencies]
+# The node, the Garden profile and the testnet duty, from the protocol tree
+# kept in this repository under protocol/ (protocol/SOURCE names the
+# budlum-xyz/budlum commit it is). garden_protocol_pin checks both.
+budlum-core = { path = "../../protocol", features = ["p2p-mdns"] }
+budlum-wallet-core = { path = "../../protocol/crates/wallet-core", features = ["production"] }
+uniffi = { version = "=0.32.2", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
+tokio-tungstenite = { version = "0.27", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+getrandom = "0.3"
+zeroize = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.release]
+overflow-checks = true
+panic = "unwind"
+lto = true
+codegen-units = 1
+strip = "symbols"

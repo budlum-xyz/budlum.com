@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Budlum Garden</string>
+    <string name="switch_label">Garden</string>
+    <string name="state_off">Nothing runs and nothing is served.</string>
+    <string name="state_on">This phone validates the testnet and your gardens.</string>
+    <string name="word_on">on</string>
+    <string name="word_off">off</string>
+    <string name="word_starting">starting</string>
+    <string name="state_starting">Starting</string>
+    <string name="state_error">It could not start: %1$s</string>
+    <string name="channel_name">Garden</string>
+    <string name="notification_on">Your gardens are running on this phone</string>
+    <string name="notification_testnet">Testnet: %1$s</string>
+    <string name="testnet_not_open">not open yet</string>
+    <string name="testnet_unreachable">unreachable</string>
+    <string name="testnet_waiting_faucet">waiting for the faucet</string>
+    <string name="testnet_registering">registering</string>
+    <string name="testnet_validator">validator</string>
+    <string name="testnet_suspended">suspended</string>
+    <string name="testnet_exiting">leaving</string>
+    <string name="testnet_exited">left</string>
+    <string name="pair_off">Turn the switch on first</string>
+    <string name="notification_paused">Garden is paused</string>
+    <string name="paused_battery">Paused: the battery is low</string>
+    <string name="paused_heat">Paused: the phone is hot</string>
+    <string name="paused_metered">Paused: a metered network, and Garden runs only on Wi-Fi</string>
+    <string name="paused_user">Paused by you</string>
+    <string name="pause">Pause</string>
+    <string name="resume">Resume</string>
+    <string name="auth_title">Confirm on this phone</string>
+    <string name="auth_description">budlum.com asks for something only you may see or do</string>
+</resources>

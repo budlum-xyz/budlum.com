@@ -1,0 +1,112 @@
+# Post-quantum audit scope
+
+Six packages. Each package names its scope, the threat it answers
+(see `THREAT_MODEL.md`), and the tests and gates that carry its evidence. A
+package closes when every finding of the external report has a task, and every
+task has a commit SHA and a CI run number. Claim rung I-4 opens only
+when all six packages are closed.
+
+| Package | Status |
+|---|---|
+| A1 Signatures, account policy, key derivation | OPEN (not yet sent) |
+| A2 HCLE chain | OPEN (not yet sent) |
+| A3 Quantum canary alarm | OPEN (not yet sent) |
+| A4 PUL-Lite, Seal Layer, regeneration | OPEN (not yet sent) |
+| A5 BudZero parameters, VerifyMerkle, Poseidon set | OPEN (not yet sent) |
+| A6 Network PQ layer and HPKE | OPEN (not yet sent) |
+
+## A1 Signatures, account policy, key derivation
+
+Scope:
+
+- `src/crypto/scheme.rs`: scheme ids, the status ladder and the
+  chain-state registry.
+- `src/crypto/pq.rs`: the verification facade and the dual ML-DSA verifier
+  (RustCrypto `ml-dsa` and `libcrux-ml-dsa`, portable backend), the
+  disagreement metric.
+- `src/crypto/auth_policy.rs`: the policy message representative, the
+  three-domain verification (Ed25519, ML-DSA-87, device BUDL), the root key
+  and Address V4.
+- `src/crypto/authority.rs`: the `PoA` authority pair (Ed25519 and ML-DSA-87).
+- `src/crypto/ctx.rs`: FIPS 204/205 context strings.
+- `src/crypto/key_derivation.rs`, `crates/wallet-core`: the SHAKE256 branch
+  derivation, 24-word entropy, passphrase, account and index.
+- `src/core/transaction.rs`: the policy transaction (version 9) and the
+  device leaf rule; `src/account_abstraction/auth_policy.rs`: the policy
+  state and the policy change door.
+
+Threat: a forged user or authority signature; a scheme confusion; a context
+substitution; a reused device leaf; key branch correlation.
+
+Evidence: `src/crypto/pq_vector_tests.rs` (ACVP, Wycheproof and known-bug
+vectors), the rejection tests in `src/crypto/auth_policy.rs` and
+`src/crypto/authority.rs`,
+`crates/wallet-core/kat/`, gates `scheme-is-never-inferred`, `pq-ctx-is-bound`,
+`wallet-node-address-agree`, `classical-crypto-is-paired`.
+
+## A2 HCLE chain
+
+Scope: `src/consensus/hash_chain_election.rs`, including the chain
+registration and its activation delay, and the epoch randomness derivation.
+
+Threat: leader prediction before the reveal, grinding, commitment copying,
+chain exhaustion.
+
+Evidence: unit tests in `src/consensus/hash_chain_election.rs` (valid reveal, wrong
+preimage, uniqueness, activation delay, exhaustion, threshold distribution).
+
+## A3 Quantum canary alarm
+
+Scope: `src/security/quantum_canary.rs`, `src/security/alarm_effects.rs`, the
+`CanaryCommit` and `CanaryReveal` executor arms.
+
+Threat: a false alarm (a proof accepted that does not show the capability), a
+missed alarm, front-running of a claim, a state transition that differs
+between nodes.
+
+Evidence: pinned genesis digests of the canary set, commit and reveal tests,
+alarm effect tests per level.
+
+## A4 PUL-Lite, LDF, regeneration
+
+Scope: witness budgets and pruning (`src/consensus/budget.rs`,
+`src/chain/snapshot.rs` pruning), the LDF dual-lane finality
+(`src/consensus/ldf/`: lane signatures, lanes, certificate, deep lock, block
+lock, echo, leak), the LMS signer (`crates/budl/src/lms.rs`), and
+regeneration (`src/domain/pq_canonical.rs`, `regen_health.rs`,
+`regen_mempool.rs`, `regeneration_stage.rs`).
+
+Threat: a witness deleted before finality, a one-lane certificate, a deep lock
+without its bridge, or a lane set change that `next_lane_set_root` does not
+commit accepted, an LMS leaf reused,
+a node regenerated onto a fork from a classical or unsigned source.
+
+Evidence: INV-06, INV-10, INV-13 and INV-14 tests (see `CLAIMS.md`).
+
+## A5 BudZero parameters, VerifyMerkle, Poseidon set
+
+Scope: `budzero/bud-proof/src/plonky3_prover.rs` (`build_config`), the
+`stark-soundness` tool, the Poseidon set in `budzero/bud-vm` and the AIR,
+the 256-bit VerifyMerkle node, the `budzero/bud-pul` chips.
+
+Threat: a soundness level below 128 provable bits; a 64-bit binding; a VM and
+AIR mismatch.
+
+Evidence: the `stark-soundness` tool output in `MEASUREMENTS.md`, the
+`security-parameters` and `no-pairing-snark-in-verification-path` gates, VM
+and AIR parity tests.
+
+## A6 Network PQ layer and HPKE
+
+Scope: `src/crypto/tls.rs` (rustls with aws-lc-rs, X25519MLKEM768 only), the
+RPC TLS listener, `src/crypto/hpke.rs` (KEM 0x647a, HKDF-SHA256,
+ChaCha20-Poly1305), the B.U.D. key package (`src/bud/keys.rs`), the
+Data market policy (`src/data_market/data_rights.rs`). Peer identity on the
+transport is libp2p's Noise handshake; there is no separate ML-DSA peer
+identity proof in the tree.
+
+Threat: a classical-only key exchange, a downgrade, a recipient confusion in
+HPKE, a gossip author signature treated as consensus input.
+
+Evidence: negotiated group tests, HPKE KAT and round-trip tests, the Pollen
+policy rejection test, the gossip author test.

@@ -1,0 +1,3029 @@
+name: CI
+
+on:
+  push:
+    # The stacked branches (testnet-quantum, testnet) are validated by the
+    # pull_request event below. A push trigger on them ran every job twice per
+    # commit under two concurrency groups (`refs/heads/<branch>` and
+    # `refs/pull/<n>/merge`), which doubled the queue and starved the runners.
+    branches: [main]
+  pull_request:
+    # Run on the normal protected bases and on stacked continuation bases.
+    branches: [main, consensus-of-consensuses, testnet-50, testnet-quantum, testnet, garden, budlum-stack, agg/phase-5-pcs-claims, agg-phase-2, agg/phase-2-sig-claims, agg/phase-3-recursion-stark, agg/phase-4-program-claims, audit-2026-11-16, audit-testnet-2026-11, budlum, budlum-4-you, budlum-osv-coverage-agent, budlum-unification, budlum-universal, diag-rehearsal-a, diag-rehearsal-b, ortak-teslim]
+  # A manual run on a snapshot ref (a branch or a tag that names one commit).
+  # Its concurrency group is the snapshot ref, so a push to a stacked branch
+  # cannot cancel it, and a head gets one complete result.
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A new run of the group supersedes the one in progress; a re-run does not.
+  # Re-running an older head's run used to land in the same group and cancel
+  # the current head's run before its library test finished (measured
+  # 2026-11-23: a re-run queued at 08:20 cancelled nine jobs of the head's run,
+  # then the run). A re-run (attempt 2 and later) now waits for the group.
+  #
+  # The integration line is exempt. A pull request into `testnet` or
+  # `ortak-teslim` is the one place a complete verdict is required, and a push
+  # to its head arrives faster than the suite runs: measured on
+  # `arena/ajan-teslim` on 2026-11-24, six pushes landed between 08:22 and
+  # 08:38 (one every 2.7 minutes) and 72 of the 74 check runs on the head ended
+  # `cancelled`. Cancelling a working branch's run costs nothing that is not
+  # re-measured by the next push; cancelling the integration head's run costs
+  # the verdict the branch exists to produce.
+  #
+  # `testnet-50` and `consensus-of-consensuses` are exempt for the same reason,
+  # measured on the Garden branch on 2026-11-27: of the last 100 runs on it, 59
+  # ended `cancelled`, and the last 40 CI runs carried only 4 distinct heads in
+  # 51 minutes (one every 13 minutes). On the head sampled at 22:50 the counters
+  # read 86 queued, 6 in progress, 2 skipped and 1 success, so the suite never
+  # produced a table to read. A queued run costs wall clock; a cancelled one
+  # costs the measurement, and these two branches exist to produce one.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.run_attempt == '1' &&
+    github.base_ref != 'testnet' && github.base_ref != 'ortak-teslim' &&
+    github.base_ref != 'testnet-50' &&
+    github.base_ref != 'consensus-of-consensuses' }}
+
+permissions:
+  contents: read
+
+jobs:
+  budlum-pq-build:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    name: Budlum Core PQ build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Read only. The badge used to be self-committed from this job, which is
+    # why it once held `contents: write` and a persisted token; the badge is
+    # now verified by `badges-are-current` and nothing here pushes. A job
+    # that compiles and runs code from a pull request must not hold a
+    # write-capable token in its git configuration.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+      - id: protoc
+        name: Install protoc
+        if: always() && steps.rust.outcome == 'success'
+        run: python3 .github/scripts/install_protoc.py
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core-pq-build
+      - name: "Feature matrix: no default features"
+        if: always() && steps.rust.outcome == 'success'
+        run: |
+          set -euo pipefail
+          cargo check --no-default-features
+          cargo clippy --no-default-features --all-targets -- -D warnings
+  budlum-pq-crypto:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    name: Budlum Core PQ crypto test
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+      - id: protoc
+        name: Install protoc
+        if: always() && steps.rust.outcome == 'success'
+        run: python3 .github/scripts/install_protoc.py
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core-pq-crypto
+      - name: PQ crypto tests
+        if: always() && steps.rust.outcome == 'success'
+        run: |
+          set -euo pipefail
+          # `check` and `clippy` prove it compiles. They do not run a single
+          # signature. The ML-DSA-87 account-policy component is in every
+          # build, so the crypto module's own tests are the minimum bar.
+          cargo test --no-default-features --lib crypto:: 2>&1 | tee /tmp/mldsa-tests.log
+          # Guard against the filter silently matching nothing: a `cargo test`
+          # that runs zero tests exits 0 and looks identical to a pass.
+          if grep -qE 'running 0 tests' /tmp/mldsa-tests.log; then
+            echo "ERROR: 0 tests ran under crypto:: -> the filter did not match (vacuous)"
+            exit 1
+          fi
+          # And that the ones that matter are among them. `crypto::` also
+          # matches PKCS#11 parsing and policy tests, which would pass without
+          # a single signature being produced.
+          for t in test_keypair_generation test_sign_and_verify test_deterministic_signature; do
+            grep -qE "primitives::tests::$t \.\.\. ok" /tmp/mldsa-tests.log \
+              || { echo "ERROR: $t did not run/pass"; exit 1; }
+          done
+          grep -E 'test result:' /tmp/mldsa-tests.log
+  budlum-pq-aa:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    name: Budlum Core PQ account abstraction test
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+      - id: protoc
+        name: Install protoc
+        if: always() && steps.rust.outcome == 'success'
+        run: python3 .github/scripts/install_protoc.py
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core-pq-aa
+      - name: PQ account abstraction tests
+        if: always() && steps.rust.outcome == 'success'
+        run: |
+          set -euo pipefail
+          # `account_abstraction` is part of every build.
+          # The directory sat unreachable from lib.rs and never compiled at
+          # all: invalid Rust was written into it and `cargo check --lib` still
+          # passed. Inside it three functions named like security checks could
+          # not reject anything. The crypto test job stops at `crypto::`, so
+          # without this test the checks would not run.
+          # Guardian approvals moved to the identity registry, where each one
+          # is an account-policy signature checked at the crypto door, so the
+          # run takes its tests too.
+          cargo test --no-default-features --lib -- \
+            account_abstraction:: registry::identity::tests:: 2>&1 | tee /tmp/aa-tests.log
+          if ! grep -qE '^test account_abstraction::' /tmp/aa-tests.log; then
+            echo "ERROR: 0 tests ran under account_abstraction -> the module may be unwired again"
+            exit 1
+          fi
+          # Name the signature-verification locks explicitly. An approval
+          # that is not a sound signature, a recovery short of its guardian
+          # quorum, a transfer whose amount moves after committing and the
+          # closed unmasked transfer door must all stay rejected.
+          for t in \
+            registry::identity::tests::unsound_approvals_die_at_the_crypto_door_not_in_the_quorum \
+            registry::identity::tests::recovery_needs_the_quorum_it_promised \
+            account_abstraction::private_transfer_auth::tests::a_well_formed_unmasked_transfer_is_refused_as_closed \
+            account_abstraction::private_transfer_auth::tests::raising_the_amount_after_committing_is_refused; do
+            grep -qE "^test $t \.\.\. ok" /tmp/aa-tests.log \
+              || { echo "ERROR: $t did not run/pass"; exit 1; }
+          done
+          grep -E 'test result:' /tmp/aa-tests.log
+  budlum-lib-test:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    name: Budlum Core library test
+    runs-on: ubuntu-latest
+    # Warm-cache runs take ~69m across 6,739 library tests; cold-cache runs hit
+    # the old 90m ceiling and reported a green suite as cancelled.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+      - id: protoc
+        name: Install protoc
+        if: always() && steps.rust.outcome == 'success'
+        run: python3 .github/scripts/install_protoc.py
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core-lib-test
+      - name: Test
+        if: always() && steps.rust.outcome == 'success'
+        # Pipefail is required: tee alone returns exit 0; otherwise a test failure
+        # makes the Core job falsely green (evidence: d815561 Test=success, 1 hidden fail;
+        # Coverage nextest went red on the same fail - 2026-07-19).
+        run: |
+          set -euo pipefail
+          cargo test --lib --verbose 2>&1 | tee /tmp/libtests.log
+      - name: Database backup retention tests
+        if: always() && steps.rust.outcome == 'success'
+        run: |
+          set -euo pipefail
+          cargo test --bin budlum-core 2>&1 | tee /tmp/node-tests.log
+          for name in zero_retention_refuses_backup_without_deleting_existing_files retention_uses_numeric_timestamps_and_preserves_current_and_unknown_files backup_refuses_concurrent_writer_without_pruning backup_returns_a_verified_existing_snapshot; do
+            grep -Eq "${name} \.\.\. ok" /tmp/node-tests.log || {
+              echo "::error::backup regression $name did not pass"
+              exit 1
+            }
+          done
+      - name: CLI (bud) tests
+        if: always() && steps.rust.outcome == 'success'
+        # The CLI carries the publish path's own end-to-end tests - the site
+        # manifest, the B.U.D. registration and the proof JSON a user is shown.
+        # Nothing tested them: `bud` was built in the rehearsal workflow and
+        # never run, so a payload fixture that the executor had started refusing
+        # stayed red without a single job saying so.
+        run: |
+          set -euo pipefail
+          cargo test --bin bud 2>&1 | tee /tmp/bud-tests.log
+          for name in a_published_site_manifest_executes_in_consensus_and_its_proof_verifies publish_site_delivers_every_share_before_it_returns a_second_publish_uploads_only_changed_files offline_play_checks_the_expected_commitment a_derivative_plays_back_to_its_content_through_its_base a_self_contained_directory_plays_without_the_network the_cli_text_form_is_the_canonical_text_byte_for_byte text_imports_back_to_the_content_it_came_from text_and_frames_convert_both_ways_without_the_chain the_text_of_a_fully_referenced_content_fits_in_one_kibibyte a_map_text_imports_to_the_whole_content call_records_round_trip_and_an_oversized_one_is_refused a_party_record_needs_consent_and_reads_its_heads_in_party_order a_party_confirms_only_the_heads_it_keeps_and_mints_the_latest_confirmed_record a_promotion_grants_each_other_party_once; do
+            grep -Eq "${name} \.\.\. ok" /tmp/bud-tests.log || {
+              echo "::error::CLI regression $name did not pass"
+              exit 1
+            }
+          done
+      - name: Service binary tests
+        if: always() && steps.rust.outcome == 'success'
+        # `budlum-gateway`, `budlum-indexer`, `budlum-light` and
+        # `budlum-relayer` each carry their own tests and none of them ran in
+        # any workflow. The relayer's client construction panicked with "No
+        # provider set" the moment its tests were actually executed: it is built
+        # with the provider-less rustls feature and only `main` installed the
+        # process-wide provider, so every unit test that built a client hit it.
+        run: |
+          set -euo pipefail
+          cargo test --bin budlum-gateway --bin budlum-indexer --bin budlum-light --bin budlum-relayer 2>&1 | tee /tmp/service-bin-tests.log
+          for name in deposit_proof_builder_is_fail_closed_until_real_impl_exists the_gateway_serves_an_objects_text_from_proven_symbols the_served_text_decodes_to_the_registered_commitment; do
+            grep -Eq "${name} \.\.\. ok" /tmp/service-bin-tests.log || {
+              echo "::error::service binary regression $name did not pass"
+              exit 1
+            }
+          done
+      - name: Public service admission tests
+        if: always() && steps.rust.outcome == 'success'
+        run: |
+          set -euo pipefail
+          cargo test --bin budlum-faucet --bin budlum-indexer 2>&1 | tee /tmp/public-service-tests.log
+          for name in direct_and_proxy_modes_are_explicit_and_fail_closed a_partial_request_body_times_out incomplete_headers_expire_and_release_a_connection_slot; do
+            grep -Eq "${name} \.\.\. ok" /tmp/public-service-tests.log || {
+              echo "::error::public service regression $name did not pass"
+              exit 1
+            }
+          done
+      # The root `tests/` targets. Each file there (and each directory with a
+      # `main.rs`) is its own test crate, and none ran in any workflow: five
+      # of them sat red unnoticed. The target list is read from the tree, so a
+      # new file joins without editing this step; `tests/aggregation/` holds
+      # only the feature-gated devnet target, which the next step runs.
+      - name: Root integration tests
+        if: always() && steps.rust.outcome == 'success'
+        run: |
+          set -euo pipefail
+          targets=()
+          for f in tests/*.rs; do targets+=(--test "$(basename "$f" .rs)"); done
+          for d in tests/*/main.rs; do targets+=(--test "$(basename "$(dirname "$d")")"); done
+          echo "integration targets: $(( ${#targets[@]} / 2 ))"
+          cargo test --locked "${targets[@]}" 2>&1 | tee /tmp/integration-tests.log
+          # A run that executed nothing is not a pass.
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed' /tmp/integration-tests.log
+      # Aggregation phase 1 exit: a real node built with the native backend
+      # runs a devnet whose genesis turns the layer on, takes account-policy
+      # transfers over JSON-RPC and carries them inline. The
+      # feature is not a default one, so nothing else in this job builds or
+      # runs this test. The grep refuses a run that matched no test.
+      - name: Aggregation devnet (native backend, real node)
+        if: always() && steps.rust.outcome == 'success'
+        run: |
+          set -euo pipefail
+          cargo test --locked --features agg-native-backend --test agg_devnet -- --nocapture 2>&1 | tee /tmp/agg-devnet.log
+          grep -Eq 'a_devnet_with_the_aggregation_layer_on_carries_policy_transfers \.\.\. ok' /tmp/agg-devnet.log
+  bud-real-size:
+    # The per-change real-size B.U.D. run: an object of 64 MiB and one byte,
+    # public and sealed, on the network profile through placement on seven
+    # holders, audits, the loss of `f` holders, the repair on fresh symbols
+    # and the view from the survivors and the repair alone. Too heavy for a
+    # debug build, so the library test ignores it and this job runs it in
+    # release. The 4 GiB, 16 GiB and RaptorQ acceptance runs are nightly
+    # (`bud-nightly.yml`).
+    if: github.actor != 'dependabot[bot]'
+    name: B.U.D. real size (64 MiB + 1 byte)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+      - id: protoc
+        name: Install protoc
+        if: always() && steps.rust.outcome == 'success'
+        run: python3 .github/scripts/install_protoc.py
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: bud-real-size
+      - name: Real-size custody, repair and view (release)
+        if: always() && steps.rust.outcome == 'success'
+        run: |
+          set -euo pipefail
+          cargo test --release --lib -- --ignored real_size_ 2>&1 | tee /tmp/bud-real-size.log
+          grep -Eq 'real_size_an_object_of_64_mib_and_one_byte_survives_f_losses_through_repair \.\.\. ok' /tmp/bud-real-size.log || {
+            echo "::error::the real-size B.U.D. run did not pass"
+            exit 1
+          }
+  budlum-budl:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # Crates/budl was a package no workflow tested - the
+    # fuzz target and a cargo-hack check were not a test gate. The research
+    # line's KAT freeze, its quota counter and its verifier refusals all live
+    # here, and a silent break in them is exactly what a gate exists for.
+    name: Budlum-BUDL (research crate gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-budl
+      - name: Format
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path crates/budl/Cargo.toml --all -- --check
+      - name: Clippy
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo clippy --manifest-path crates/budl/Cargo.toml --all-targets -- -D warnings
+      - name: Test
+        if: always() && steps.rust.outcome == 'success'
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path crates/budl/Cargo.toml --verbose 2>&1 | tee /tmp/budltests.log
+      - name: Ceremony-scale keygen (release, ignored test)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo test --release --manifest-path crates/budl/Cargo.toml -- --ignored full_size_ceremony_l5
+  budlum-quality:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    name: Budlum Core quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+      - id: protoc
+        name: Install protoc
+        if: always() && steps.rust.outcome == 'success'
+        run: python3 .github/scripts/install_protoc.py
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core-quality
+      # No two features are mutually exclusive, so --all-features MUST BUILD.
+      # A refusal here means a feature combination broke.
+      - name: "Feature canary - --all-features MUST BUILD"
+        if: always() && steps.rust.outcome == 'success'
+        run: |
+          set -uo pipefail
+          cargo check --all-features > /tmp/all-features.log 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::error::--all-features failed to build - a feature combination is broken."
+            tail -n 30 /tmp/all-features.log | sed -e 's/^/::error::/'
+            exit 1
+          fi
+          echo "Canary OK: --all-features builds (all validator backends coexist)."
+      - name: cargo doc (Item 6 - public API documentation)
+        if: always() && steps.rust.outcome == 'success'
+        run: |
+          set -euo pipefail
+          RUSTDOCFLAGS="-D warnings" cargo doc --no-deps 2>&1 | tee /tmp/doc.log
+          echo "cargo doc: warnings as errors - passed"
+  # The gate suite used to sit at the tail of `budlum`, after Format, Clippy and Test.
+  # GitHub Actions skips every step after the first failure of a job, and run 50
+  # measured what that costs on a branch carrying a formatting diff: one red `Format`,
+  # and 47 of 56 steps skipped - including the repository gates, and
+  # the canary that is supposed to prove they can fail. A protection that cannot run is
+  # not a protection, and nothing about that job said so: the failing step reported its
+  # own diff, which is exactly what it is for. So the gates are a job of their own; a red
+  # `cargo fmt --check` can no longer reach them, and `budlum` keeps the verdict on
+  # format, clippy, tests and docs, where a formatting failure should stop the job.
+            # Style last, verdicts first, and this order is load-bearing: in the old
+            # arrangement Format was the fifth step of this job, so a rustfmt failure
+            # skipped Clippy, the feature canary, Test and cargo doc - 47 skipped steps at
+            # one point, with the job's red mark saying nothing about whether the code
+            # builds. A style check is worth failing on, not worth hiding a compile error
+            # behind; do not move these three steps up because they are cheap.
+      - name: Clippy
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo clippy --all-targets -- -D warnings
+      # `--all-targets` compiles the test target too, so a function that only
+      # a `#[cfg(test)]` caller reaches counts as used and the step above stays
+      # green. That is the exact shape of production code that ships to nobody:
+      # it reads like a live helper in review, it has a passing test, and no
+      # build that leaves the repository contains a single call to it. The vote
+      # history writer had one - a four-argument wrapper that filled
+      # `prevote_hash` and `precommit_hash` with `None`. Had any production
+      # path ever picked it over the real writer it would have erased the two
+      # marks that stop a restarted validator from signing a second hash at a
+      # height it already voted on, and the test next to it would still have
+      # passed. Dropping `--all-targets` asks rustc the one question the line
+      # above cannot: is this item reachable in the library we actually ship.
+      - name: Clippy (lib only - no test target to prop dead code up)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo clippy --lib -- -D warnings
+      - name: Clippy pedantic/nursery ratchet (monitoring)
+        if: always() && steps.rust.outcome == 'success'
+        # Warning visibility + ratchet against count growth (baseline 191,
+        # evidence .github/clippy-extra-baseline.txt). Driving to zero is gradual and deliberate.
+        run: |
+          set -euo pipefail
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- clippy-extra --self-test
+          # `|| true` is unavoidable here - clippy exits non-zero precisely when
+          # it has warnings to report, which is the normal state of a ratchet -
+          # but on its own it also swallows clippy DYING. An empty or absent
+          # JSON then reaches the ratchet as "0 pedantic warnings", i.e. the
+          # best score this gate can print, produced by a tool that never ran.
+          # A ratchet that reports its baseline as beaten when the compiler
+          # crashes is worse than no ratchet, so the output is checked before
+          # it is counted.
+          # clippy exits non-zero precisely when it has warnings to report,
+          # which is the normal state of a ratchet - so the exit code is
+          # CAPTURED rather than discarded, and the two non-zero reasons are
+          # separated: warnings (expected) versus a compiler that died (a
+          # missing measurement). The emptiness check stays as a second,
+          # independent guard.
+          set +e
+          cargo clippy --all-targets --message-format=json -- -W clippy::pedantic -W clippy::nursery > /tmp/clippy-extra.json 2>/tmp/clippy-extra.err
+          clippy_status=$?
+          set -e
+          echo "CLIPPY_EXTRA_EXIT: $clippy_status (non-zero is normal: it means warnings were reported)"
+          if [ ! -s /tmp/clippy-extra.json ]; then
+            echo "::error::clippy produced no JSON at all - the pedantic ratchet would read this as zero warnings, its best possible score, from a tool that did not run."
+            if [ -s /tmp/clippy-extra.err ]; then
+              tail -n 20 /tmp/clippy-extra.err >&2
+            else
+              echo "::error::and it wrote no error body either, so the reason is on the log host." >&2
+            fi
+            exit 1
+          fi
+          # Diagnostic only: the ratchet reports a count, and the JSON it counts
+          # lives in the runner's /tmp, so a trip leaves nothing to inspect.
+          # This prints the per-lint tally and every first-party file:line.
+          # It writes nothing and runs before the gate, so it cannot change the
+          # verdict.
+          cargo run -q --release --manifest-path xtask/tools/Cargo.toml -- clippy-extra-report /tmp/clippy-extra.json
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- clippy-extra /tmp/clippy-extra.json
+      - name: Format
+        id: format
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --all -- --check
+      # Same reason as the build surface in rust.yml: `cargo fmt --check` prints a
+      # diff to stdout, and stdout is on the log host. Here it is an annotation,
+      # so the fix is mechanical even from a sandbox that cannot read logs.
+      - name: Format diff surface (annotations)
+        if: failure() && steps.format.outcome == 'failure'
+        run: |
+          set +o pipefail
+          # A check run keeps ten annotations and drops the earlier ones, so the
+          # first version of this step (120 raw lines) reported the tail of the
+          # diff and lost its head. What survives instead: up to eight `Diff in`
+          # file headers, then a count line last, so the reader can see which
+          # files and how many, and cannot mistake a truncated sample for the
+          # whole debt. The fix is unchanged: `cargo fmt --all`. The escapes are stripped
+          # first: under `CARGO_TERM_COLOR: always` the diff is colored, and an anchored
+          # pattern would report an empty debt while hunks waited.
+          tmp=$(mktemp)
+          # This is a SURFACE step under `if: failure()`: the verdict was
+          # already cast by the Format step, and its job is to carry the reason
+          # to a reader who cannot open the log host. So it must not die on an
+          # empty grep - but it must also not stay silent when the pipeline
+          # itself broke. The status is captured and checked below.
+          set +e
+          cargo fmt --all -- --check 2>&1 | sed -e 's/\x1b\[[0-9;]*m//g' | grep -E "^Diff in " > "$tmp"
+          grep_status=$?
+          set -e
+          if [ "$grep_status" -gt 1 ]; then
+            printf '::error::the format surface could not run (exit %s) - the Format step is red and this annotation cannot say why.\n' "$grep_status"
+          fi
+          head -n 8 "$tmp" | sed -e "s/^/::error::/"
+          # The backticks around Diff in were a live command substitution inside a
+          # double-quoted printf format: the step ran `Diff in`, and the message it
+          # printed was whatever that left behind, which is nothing. Quoting is now
+          # single, and the fragment is plain text - actionlint's SC2006 fired on
+          # exactly this, and security-audit.yml already documents the trap.
+          printf '::error::%s "Diff in" hunks total (first 8 shown)\n' "$(grep -c . "$tmp")"
+          rm -f "$tmp"
+      - name: Format (kani proof harnesses)
+        if: always() && steps.rust.outcome == 'success'
+        # kani/ is not a member of the root workspace, so the step above never
+        # walks it: two drift hunks sat in kani/src/lib.rs while the root fmt
+        # step stayed green. Measured 2026-08-28 and pinned here so the gap
+        # cannot reopen.
+        run: cargo fmt --manifest-path kani/Cargo.toml --all -- --check
+  budlum:
+    name: Budlum Core
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # `always()` also holds after a cancel. A push that cancelled the run of the
+    # commit before it left this job queued behind a full pool, the old run
+    # stayed open, and the run for the new commit waited as `pending` with no
+    # jobs. `!cancelled()` still runs the job after a failure and lets a
+    # cancelled run end. The gate `ci-jobs-end-on-cancel` holds the rule.
+    if: ${{ !cancelled() }}
+    needs:
+      - budlum-pq-build
+      - budlum-pq-crypto
+      - budlum-pq-aa
+      - budlum-lib-test
+      - budlum-quality
+    steps:
+      - name: Require every core split
+        env:
+          PQ_BUILD: ${{ needs.budlum-pq-build.result }}
+          PQ_CRYPTO: ${{ needs.budlum-pq-crypto.result }}
+          PQ_AA: ${{ needs.budlum-pq-aa.result }}
+          LIB_TEST: ${{ needs.budlum-lib-test.result }}
+          QUALITY: ${{ needs.budlum-quality.result }}
+        run: |
+          for result in "$PQ_BUILD" "$PQ_CRYPTO" "$PQ_AA" "$LIB_TEST" "$QUALITY"; do
+            if [ "$result" != success ]; then
+              echo "::error::Budlum Core split result: $result"
+              exit 1
+            fi
+          done
+  gates:
+    name: Gates (a suite that cannot run is not a protection)
+    runs-on: ubuntu-latest
+    # Full gate suite measured ~80m on b441ed62; give headroom without changing any gate.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+      - name: Install protoc
+        run: python3 .github/scripts/install_protoc.py
+      - name: Audit Guard aggregation (the gate itself must be alive)
+        run: |
+          set -euo pipefail
+          cargo run -q --release --manifest-path xtask/tools/Cargo.toml -- audit-guard --self-test
+          cargo run -q --release --manifest-path xtask/tools/Cargo.toml -- audit-guard
+      # The fail-closed actionlint gate runs inside this suite as well; without
+      # the binary installed here the suite fails on the tool, not on a finding
+      # (measured on the run for eafdbb4, 2026-09-13).
+      - name: Install actionlint v1.7.12 (sha256 pinned)
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/actionlint.tar.gz -C /usr/local/bin actionlint
+          actionlint --version
+      # The fail-closed typos gate (xtask/gates, mirrors the standalone Typos
+      # workflow, same calibration file) runs inside this suite as well; same
+      # install-step reason as actionlint above. Version and hash match
+      # typos.yml exactly so both spell checks run the same binary.
+      - name: Install typos v1.48.0 (sha256 pinned)
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/typos.tar.gz \
+            https://github.com/crate-ci/typos/releases/download/v1.48.0/typos-v1.48.0-x86_64-unknown-linux-musl.tar.gz
+          echo "72a930c9a94fc3914aa56835c5b859c892a797d40c1c42638b98d93f16ff519c  /tmp/typos.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/typos-bin
+          tar -xzf /tmp/typos.tar.gz -C /tmp/typos-bin ./typos
+          sudo install -m 0755 /tmp/typos-bin/typos /usr/local/bin/typos
+          typos --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core
+      # Every step below invokes the same binary, and until now the first one that
+      # invoked it was a canary: a build failure in `xtask/gates` (its own workspace,
+      # so no other job's clippy covers it) was reported as "the gate found a defect"
+      # in six jobs at once - measured on 2026-09-10, where Budlum Explorer's canary flipped
+      # success -> exit 101 while its own Format and Clippy steps stayed green, which
+      # proves nothing about this crate. A build step of its own names the real cause;
+      # the surface below puts rustc's lines in annotations because the log host is
+      # not reachable from everywhere, and a red job whose reason lives only in a log
+      # nobody can open is a red job with no finding.
+      - name: Build the gate binary
+        id: build
+        run: cargo build --release --manifest-path xtask/gates/Cargo.toml 2>&1 | tee /tmp/gates-build.log; exit "${PIPESTATUS[0]}"
+      - name: Build surface (annotations)
+        if: failure()
+        run: |
+          set +o pipefail
+          tmp=$(mktemp)
+          # Surface step (`if: failure()`): it carries the reason for a verdict
+          # already cast. `2>/dev/null || true` hid the one state it cannot
+          # tolerate - no log to read at all - behind the same silence as a
+          # clean strip, so that state is now named.
+          set +e
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/gates-build.log > "$tmp" 2>/tmp/sed-build.err
+          sed_status=$?
+          set -e
+          if [ "$sed_status" -ne 0 ] || [ ! -s "$tmp" ]; then
+            echo "::error::the build surface has no log to read (/tmp/gates-build.log missing or empty, sed exit $sed_status) - the Build step is red and its reason is only on the log host."
+          fi
+          grep -E "^error" -A4 "$tmp" | head -n 40 | sed -e 's/^/::error::/'
+          printf '::error::build surface: %s error line(s), first 40 shown - the Build step holds the rest\n' "$(grep -cE '^error' "$tmp")"
+          rm -f "$tmp"
+      # `badges-are-current` reads the test log the badge is derived from. In `budlum`
+      # that log is written by the authoritative `Test` step; here it is regenerated for
+      # the gate, and `continue-on-error` because the verdict on the suite belongs to
+      # `budlum`: a job whose only failing step is a copy of another job's verdict teaches
+      # nothing and hides the steps after it, which is the disease being cured.
+      # The gates crate is its own cargo workspace, so no root `--workspace` clippy
+      # ever saw it, and the pedantic debt it carries is invisible: measured 2026-09-10
+      # only after a build failure in it red six jobs' canaries at once. This step is
+      # monitoring, not enforcement - the same monitoring shape the pedantic ratchet
+      # uses in `budlum` - because making a lint surface visible and enforcing it in the
+      # same commit is how a repo ends up reverting the visibility. The count is an
+      # annotation, so the number survives a log host nobody can reach.
+      - name: Clippy (gates workspace)
+        # Graduated from monitoring on 2026-09-11: the step's own
+        # surface annotation measured `0 warning/error headline line(s)` in the run
+        # for aaf491e, three denied lints in dead_pub_api.rs fixed and nothing else
+        # outstanding. It refuses now. Enforcing it is only safe because every step
+        # in this job carries `if: always() && steps.build.outcome == 'success'` -
+        # a red step here cannot hide a neighbour's verdict any more, which is the
+        # property that made the earlier count-only staging necessary. Every cargo
+        # step in this job carries the same guard; the surfaces carry `always()`.
+        # No `FAIL [..]` headline is written, so the Tally does not list this one:
+        # the step's own failure and the surface below are the report. It carries
+        # the job's standard cargo guard so that a broken build does not also
+        # produce a clippy failure nobody asked for.
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -euo pipefail
+          cargo clippy --release --manifest-path xtask/gates/Cargo.toml --all-targets 2>&1 \
+            | tee /tmp/gates-clippy.log | tail -n 5
+      - name: Clippy surface (annotations)
+        if: always()
+        run: |
+          set +o pipefail
+          tmp=$(mktemp)
+          # Same as the build surface above: an unreadable log is the one state
+          # this step must not report as "0 warnings".
+          set +e
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/gates-clippy.log > "$tmp" 2>/tmp/sed-clippy.err
+          sed_status=$?
+          set -e
+          if [ "$sed_status" -ne 0 ] || [ ! -s "$tmp" ]; then
+            echo "::error::the clippy surface has no log to read (/tmp/gates-clippy.log missing or empty, sed exit $sed_status) - the count below would be 0 from an unread file, not from a clean workspace."
+          fi
+          # -A1 pairs each headline with its `--> file:line:col`, because a lint
+          # surface without a location is a to-do list, not a fix. The count stays a
+          # count of headlines: `head` truncates the pairs, the number does not lie.
+          grep -E "^(warning|error)(\[|:)" "$tmp" -A1 | grep -v "^--$" | head -n 16 | sed -e 's/^/::notice::/'
+          printf '::notice::gates-workspace clippy: %s warning/error headline line(s), first 8 shown with their locations\n' "$(grep -cE '^(warning|error)(\[|:)' "$tmp")"
+          rm -f "$tmp"
+
+      - name: Test log for the badge gate (the verdict lives in budlum)
+        # A log producer, so it must run whatever else is red: the badge gate reads
+        # this file, and if a neighbouring failure skipped it the badge gate would
+        # report "no log" - a tooling artefact dressed up as a content finding.
+        #
+        # `continue-on-error: true` was here and swallowed EVERY outcome, including
+        # the one it was not meant to cover: a run that produced no log at all.
+        # Two different things were hiding behind one flag, so they are now
+        # separated by hand.
+        #
+        #   * The suite's VERDICT genuinely belongs to the `budlum` job. A red
+        #     copy of another job's red teaches nothing, so a non-zero exit from
+        #     `cargo test` is recorded as an annotation here, not as a failure.
+        #   * The LOG is this step's own product, and its absence is a tooling
+        #     failure with no other owner. Empty or missing = red, right here.
+        #     Under the old flag that state reached the badge gate as "no log",
+        #     i.e. a broken producer dressed up as a content finding - exactly
+        #     what the comment above says must not happen.
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -uo pipefail
+          cargo test --lib --verbose 2>&1 | tee /tmp/libtests.log
+          status="${PIPESTATUS[0]}"
+          if [ ! -s /tmp/libtests.log ]; then
+            echo "::error::the badge gate's test log is empty or missing - this step's own product failed to appear, which is a tooling failure and belongs to nobody else."
+            exit 1
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::notice::cargo test --lib exited $status here; the verdict on the suite belongs to the budlum job, this copy only produces the log the badge gate reads."
+          fi
+          exit 0
+      - name: Badge canary (independent of the log)
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- badges-are-current --self-test 2>&1 | tee -a /tmp/gate-out.log
+          exit "${PIPESTATUS[0]}"
+      - name: Is the badge current (README = measured test count)
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- badges-are-current /tmp/libtests.log 2>&1 | tee -a /tmp/gate-out.log
+          exit "${PIPESTATUS[0]}"
+      - name: Consolidated invariant, domain, BNS, and tree gates
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -uo pipefail
+          rc=0
+          for g in \
+            paid-content-cannot-be-read-for-free \
+            bud-module-claims-do-not-collide \
+            bud-proto-is-total \
+            no-numbered-bud \
+            bud-params-from-genesis \
+            no-legacy-signature-names \
+            scheme-registry-is-the-chains \
+            no-legacy-storage \
+            no-private-blob-store \
+            module-contract \
+            guards-are-reachable \
+            dead-public-api-is-ratcheted \
+            source-reading-tests-are-narrowed \
+            no-conflict-markers \
+            no-upstream-brands \
+            no-float-in-consensus-paths \
+            workflows-cover-every-workspace \
+            nightly-workflows-are-required \
+            ai-inference-reads-but-does-not-generate \
+            indexing-is-not-new \
+            reduction-claims-state-both-units \
+            readme-definition-block-is-verbatim \
+            readme-has-no-placeholders \
+            testnet-runtime-hardening \
+            launch-matrix-tests-exist \
+            domain-tags \
+            serialize-map-keys-are-strings \
+            economy-invariants \
+            fork-choice \
+            node-classification \
+            network-hardening \
+            poa-compliance \
+            governance-invariants \
+            bns-gate \
+            gateway-gate; do
+            cargo run --release --manifest-path xtask/gates/Cargo.toml -- "$g" --self-test 2>&1 | tee -a /tmp/gate-out.log || rc=1
+          done
+          for g in \
+            paid-content-cannot-be-read-for-free \
+            bud-module-claims-do-not-collide \
+            bud-proto-is-total \
+            no-numbered-bud \
+            bud-params-from-genesis \
+            no-legacy-signature-names \
+            scheme-registry-is-the-chains \
+            no-legacy-storage \
+            no-private-blob-store \
+            module-contract \
+            guards-are-reachable \
+            dead-public-api-is-ratcheted \
+            source-reading-tests-are-narrowed \
+            no-conflict-markers \
+            no-upstream-brands \
+            no-float-in-consensus-paths \
+            workflows-cover-every-workspace \
+            nightly-workflows-are-required \
+            ai-inference-reads-but-does-not-generate \
+            indexing-is-not-new \
+            reduction-claims-state-both-units \
+            readme-definition-block-is-verbatim \
+            readme-has-no-placeholders \
+            testnet-runtime-hardening \
+            launch-matrix-tests-exist \
+            domain-tags \
+            serialize-map-keys-are-strings; do
+            cargo run --release --manifest-path xtask/gates/Cargo.toml -- "$g" 2>&1 | tee -a /tmp/gate-out.log || rc=1
+          done
+          for g in \
+            economy-invariants \
+            fork-choice \
+            node-classification \
+            network-hardening \
+            poa-compliance \
+            governance-invariants \
+            bns-gate \
+            gateway-gate; do
+            cargo run --release --manifest-path xtask/gates/Cargo.toml -- "$g" /tmp/libtests.log 2>&1 | tee -a /tmp/gate-out.log || rc=1
+          done
+          exit "$rc"
+      - name: Step reachability canary
+        if: always()
+        run: |
+          cargo run -q --release --manifest-path xtask/tools/Cargo.toml -- step-reachability --self-test 2>&1 | tee -a /tmp/gate-out.log
+          exit "${PIPESTATUS[0]}"
+      - name: No guard can hide a step
+        if: always()
+        run: |
+          cargo run -q --release --manifest-path xtask/tools/Cargo.toml -- step-reachability 2>&1 | tee -a /tmp/gate-out.log
+          exit "${PIPESTATUS[0]}"
+      - name: AI inference, gateway binary, and rehearsal preflight checks
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -euo pipefail
+          cargo clippy --manifest-path crates/ai-inference/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path crates/ai-inference/Cargo.toml
+          cargo test --bin budlum-gateway
+          python3 -m py_compile ops/rehearsal/genesis_rehearsal.py ops/testnet-local-validator.py
+          python3 -m unittest discover -s ops/rehearsal/tests -p 'test_*.py' -v
+      # One red gate used to skip every gate step after it, which is the disease this
+      # whole job was created to cure - it had simply inherited the shape. So every
+      # gate step runs on `always()` (guarded by the build, because a failed build
+      # makes 36 identical failures a wall of noise), each one appends its own output
+      # to a shared file, and this step reads that file: the full list of red gates as
+      # annotations, then the job's verdict. It exits 1 when the list is non-empty so
+      # the job cannot go green, and it says so out loud when the file is empty but the
+      # job is red anyway - a compound step (the two that build and test crates) can
+      # fail without printing `FAIL [gate]`, and silence here would be a masked
+      # failure with a nicer name.
+      - name: Tally (every red gate, annotated)
+        if: always()
+        run: |
+          set +o pipefail
+          log=/tmp/gate-out.log
+          [ -f "$log" ] || : > "$log"
+          # no -n: an annotation that starts with a line number of a scratch file is
+          # noise, and the gate's own message already names the gate and the reason.
+          grep "^FAIL \[" "$log" | tail -n 40 | sed -e 's/^/::error::/'
+          # Same distinction the other counters now make: grep exits 1 for "no
+          # match" and >1 for "could not read". A tally that cannot read its own
+          # log must not report zero red gates - that is the best-looking number
+          # this step can print, from a measurement that did not happen.
+          set +e
+          n=$(grep -c "^FAIL \[" "$log")
+          grep_status=$?
+          set -e
+          if [ "$grep_status" -gt 1 ]; then
+            printf '::error::the gate tally could not read %s (grep exit %s) - "no red gates" here would be an unread log, not a clean run.\n' "$log" "$grep_status"
+            exit 1
+          fi
+          if [ "$n" -eq 0 ]; then
+            echo "gate tally: no FAIL headlines recorded; if this job is red the cause is the step that owns it"
+            exit 0
+          fi
+          printf '::error::gate tally: %s red gate(s) - every step ran, this is the whole list\n' "$n"
+          exit 1
+
+      - name: Canary surface (annotations)
+        # A tally can only surface a verdict that was already cast: the
+        # self-test below runs the whole suite a second time, and on a machine
+        # without actionlint or typos it fails on the tools and reports that as
+        # a gate defect. Measured 2026-11-25: a green suite went red only
+        # because this step ran its self-test on a runner where those two
+        # binaries are absent. So it runs when a gate step actually failed.
+        if: failure() && steps.build.outcome == 'success'
+        run: |
+          set +o pipefail
+          tmp=$(mktemp)
+          # Surface step (`if: failure()`). The self-test is EXPECTED to be able
+          # to fail here - that is the information being surfaced - but its exit
+          # code is evidence, not noise, so it is printed rather than erased.
+          set +e
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- --self-test > "$tmp" 2>&1
+          selftest_status=$?
+          set -e
+          echo "::notice::gate self-test re-run exit: $selftest_status"
+          # `thread 'main' panicked at ...` does not start with the word panicked, so
+          # the first version of this filter dropped the panic and kept only the line
+          # after it - the one thing it existed to report. `thread ` is matched, and
+          # -A1 carries the message that follows both a panic and a rustc error.
+          sed -e 's/\x1b\[[0-9;]*m//g' "$tmp" | grep -E "^(FAIL |error|thread |panicked)" -A1 | head -n 20 | sed -e 's/^/::error::/'
+          printf '::error::canary surface: %s reason line(s) above; 0 means the self-tests pass when re-run - the failing step itself is the finding\n' "$(sed -e 's/\x1b\[[0-9;]*m//g' "$tmp" | grep -cE '^(FAIL |error|thread |panicked)')"
+          rm -f "$tmp"
+  budzero:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    name: BudZero / BudZKVM
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: budzero
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        # NOTE: master 2026-07-16 and later make the `toolchain` input MANDATORY
+        # (CI evidence: job 87741629986 - "'toolchain' is a required input").
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budzero
+          workspaces: budzero
+      - name: Check
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo check --workspace --all-targets
+      - name: Clippy
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo test --workspace
+      - name: Test compiler with the experimental ISA
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo test -p bud-compiler --features experimental
+      - name: Format
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --all -- --check
+
+  pq-core:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # to and: the scheme registry, the dual-verifier facade (RustCrypto
+    # ml-dsa and libcrux-ml-dsa must both accept), the NIST ACVP and Wycheproof vectors,
+    # the explicit bug vectors, the composite signature and the seed wiping. The named
+    # tests are required (`pq-core-gate`); the differential test then runs a million
+    # inputs through both libraries in release.
+    name: PQ Core
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core
+      - name: Install protoc
+        run: python3 .github/scripts/install_protoc.py
+      - name: PQ core gate self-test
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- pq-core-gate --self-test
+      - name: PQ core tests
+        run: |
+          set -euo pipefail
+          cargo test --lib crypto:: 2>&1 | tee /tmp/pq-core-gate.txt
+          cargo test --lib pq_verifier_disagreement_is_exported 2>&1 | tee -a /tmp/pq-core-gate.txt
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- pq-core-gate /tmp/pq-core-gate.txt
+      - name: Differential test, one million inputs through both ML-DSA libraries
+        run: |
+          set -euo pipefail
+          BUDLUM_PQ_DIFF_CASES=1000000 cargo test --release --manifest-path crates/wallet-core/Cargo.toml --lib pq_vectors_differential_random_inputs -- --nocapture
+      - name: Vectors in release (SLH-DSA-SHAKE-256s signing included)
+        run: |
+          set -euo pipefail
+          cargo test --release --manifest-path crates/wallet-core/Cargo.toml --lib pq_vectors_
+
+  wallet-core-gate:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # wallet-core: mnemonics, account-policy signing and the browser build.
+    name: Wallet Core
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: wallet-core
+          workspaces: crates/wallet-core
+      - name: Wallet Core gate self-test
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- wallet-core-gate --self-test
+      - name: wallet-core tests
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path crates/wallet-core/Cargo.toml 2>&1 | tee /tmp/wallet-core-gate.txt
+          cargo test --manifest-path crates/wallet-core/Cargo.toml --features uniffi --lib binding 2>&1 | tee -a /tmp/wallet-core-gate.txt
+          cargo test --manifest-path crates/wallet-core/Cargo.toml --features wasm --lib binding 2>&1 | tee -a /tmp/wallet-core-gate.txt
+          # The production feature is the build that reads OS entropy and signs hedged.
+          cargo test --manifest-path crates/wallet-core/Cargo.toml --features production --lib
+          # the JSON-RPC bodies and readers.
+          cargo test --manifest-path crates/wallet-core/Cargo.toml --features rpc --lib rpc
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- wallet-core-gate /tmp/wallet-core-gate.txt
+      - name: wallet-core browser build (wasm32, BrowserWallet exports)
+        run: |
+          set -euo pipefail
+          rustup target add wasm32-unknown-unknown
+          cargo build --manifest-path crates/wallet-core/Cargo.toml --lib --release \
+            --target wasm32-unknown-unknown --features wasm
+      # The extension's host parser, lookalike refusal and payment URI codec
+      # are plain modules; the runner's Node runs their tests without a build.
+      - name: browser extension tests (host parser, lookalike refusal, payment URI)
+        run: node --test browser-extension/extension.test.mjs
+
+  # ============================ Mobile core ============================
+  mobile-core:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # The mobile validator core is its own crate so a phone does not link
+    # budlum-core. Root `cargo test --lib` never runs it. Without this job a
+    # break in custody proofs, presence, quota or relay switch stays green.
+    name: Mobile core
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: mobile-core
+          workspaces: mobile/core
+      - name: Format
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path mobile/core/Cargo.toml --all -- --check
+      - name: Clippy
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo clippy --manifest-path mobile/core/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Tests
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo test --manifest-path mobile/core/Cargo.toml --locked
+
+  mobile-core-targets:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # Cross-check five mobile targets and run the host test suite
+    # `mobile_core_builds_for_all_targets` is this job. A host-only build hides
+    # a target break (a pointer-width assumption on armv7, a dependency with no
+    # Android or iOS support) until somebody tries a phone build. The library
+    # is built as an rlib, so no NDK or Xcode linker is involved; linking is
+    # the bindings' job. armv7 is a compile check only, as the card says.
+    name: mobile_core_builds_for_all_targets (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      # Five targets, one shared pool; capped for the same reason as the two
+      # matrices above. Every target is still built.
+      max-parallel: 3
+      matrix:
+        target:
+          - aarch64-linux-android
+          - armv7-linux-androideabi
+          - x86_64-linux-android
+          - aarch64-apple-ios
+          - aarch64-apple-ios-sim
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: mobile-core-${{ matrix.target }}
+          workspaces: mobile/core
+      - name: Build the library for the target
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --manifest-path mobile/core/Cargo.toml --locked --lib --target "$TARGET"
+
+  mobile-ffi:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # The Kotlin and Swift bindings of the mobile core come from
+    # mobile/ffi. Besides format, clippy and tests, the job builds the shared
+    # library and generates both bindings from it with the pinned generator,
+    # so a type UniFFI cannot express fails here and not in the app builds.
+    # The phone targets are type-checked only: linking the cdylib needs the
+    # NDK and Xcode, which belong to the mobile app build jobs.
+    name: Mobile FFI bindings
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android, aarch64-apple-ios, aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: mobile-ffi
+          workspaces: |
+            mobile/ffi
+      - name: Format
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path mobile/ffi/Cargo.toml --all -- --check
+      - name: Clippy
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo clippy --manifest-path mobile/ffi/Cargo.toml --locked --all-targets --all-features -- -D warnings
+      - name: Tests
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo test --manifest-path mobile/ffi/Cargo.toml --locked
+      - name: Generate the Kotlin and Swift bindings
+        if: always() && steps.rust.outcome == 'success'
+        working-directory: mobile/ffi
+        run: |
+          set -euo pipefail
+          cargo build --locked --lib
+          lib=target/debug/libbudlum_mobile_ffi.so
+          for language in kotlin swift; do
+            cargo run --locked --features cli --bin uniffi-bindgen -- \
+              generate --library "$lib" --language "$language" \
+              --out-dir "target/bindings/$language"
+          done
+          grep -rq "class MobileNode" target/bindings/kotlin
+          grep -rq "class MobileNode" target/bindings/swift
+      - name: Type-check the phone targets
+        if: always() && steps.rust.outcome == 'success'
+        run: |
+          set -euo pipefail
+          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android \
+            aarch64-apple-ios aarch64-apple-ios-sim; do
+            cargo check --manifest-path mobile/ffi/Cargo.toml --locked --lib --target "$target"
+          done
+
+  # ============================ Budlum Explorer (web3 tarayici cekirdegi) ============================
+  budlum-explorer:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # Budlum Explorer does not link against `budlum-core` and duplicates two definitions: the name rule
+    # and ContentId. Copies can diverge silently and their divergence is a silent
+    # results (the explorer accepts a name the chain does not; or
+    # the explorer says a byte verified while the chain computes a different identity).
+    # `explorer-name-rule-parity` turns those two silences into noise.
+    name: Budlum Explorer (explorer core + patch layer)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-explorer
+          workspaces: budlum-explorer
+      - name: Format
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path crates/budlum-explorer/Cargo.toml --all -- --check
+      - name: Clippy (pedantic, -D warnings)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo clippy --manifest-path crates/budlum-explorer/Cargo.toml --all-targets -- -D warnings
+      - name: budlum-explorer tests
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo test --manifest-path crates/budlum-explorer/Cargo.toml
+      - name: budlum-explorer own canaries
+        if: always() && steps.rust.outcome == 'success'
+        # The binary runs its own internal canaries: a schema never becomes a name, an empty
+        # proof does not say `verified`, a dangling patch does not pass the check.
+        run: cargo run --manifest-path crates/budlum-explorer/Cargo.toml --bin budlum-explorer -- self-test
+      - name: Gate canary (proof it is not vacuous)
+        if: always() && steps.rust.outcome == 'success'
+        run: |
+          set -euo pipefail
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- explorer-name-rule-parity --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- explorer-patchset --self-test
+      - name: Name rule and ContentId parity
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- explorer-name-rule-parity
+      - name: Patch layer (list=disk, no foreign brand)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- explorer-patchset
+
+  # ============================ Standalone crates: budl and note-packing ============================
+  standalone-crates:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # Both crates carry their own lock file and are not members of the root
+    # package, so `cargo test --lib` at the root never runs their tests. Without this
+    # job a break in the note packing code or in the BUDL research line stays green.
+    name: Standalone crates (budl, note-packing)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: standalone-crates
+          workspaces: |
+            crates/budl
+            crates/bud-codec
+            crates/budlum-nipopow
+            crates/note-packing
+            crates/uel-abi
+            execution/budzero
+            execution/cairo
+            execution/conformance
+            execution/evm
+            execution/move
+            execution/move-sui
+            execution/near
+            execution/plutus
+            execution/polkavm
+            execution/svm
+            execution/tvm
+            execution/utxo
+            execution/wasm
+      - id: protoc
+        name: Install protoc
+        if: always() && steps.rust.outcome == 'success'
+        run: python3 .github/scripts/install_protoc.py
+      - name: Format (budl)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path crates/budl/Cargo.toml --all -- --check
+      - name: Format (bud-codec)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path crates/bud-codec/Cargo.toml --all -- --check
+      - name: Format (note-packing)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path crates/note-packing/Cargo.toml --all -- --check
+      - name: Format (uel-abi)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path crates/uel-abi/Cargo.toml --all -- --check
+      - name: Format (ee-budzero)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path execution/budzero/Cargo.toml --all -- --check
+      - name: Format (ee-cairo)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path execution/cairo/Cargo.toml --all -- --check
+      - name: Format (ee-conformance)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path execution/conformance/Cargo.toml --all -- --check
+      - name: Format (ee-evm)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path execution/evm/Cargo.toml --all -- --check
+      - name: Format (ee-move)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path execution/move/Cargo.toml --all -- --check
+      - name: Format (ee-move-sui)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path execution/move-sui/Cargo.toml --all -- --check
+      - name: Format (ee-near)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path execution/near/Cargo.toml --all -- --check
+      - name: Format (ee-plutus)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path execution/plutus/Cargo.toml --all -- --check
+      - name: Format (ee-polkavm)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path execution/polkavm/Cargo.toml --all -- --check
+      - name: Format (ee-svm)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path execution/svm/Cargo.toml --all -- --check
+      - name: Format (ee-tvm)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path execution/tvm/Cargo.toml --all -- --check
+      - name: Format (ee-utxo)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path execution/utxo/Cargo.toml --all -- --check
+      - name: Format (ee-wasm)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path execution/wasm/Cargo.toml --all -- --check
+      - name: Clippy (budl)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo clippy --manifest-path crates/budl/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (bud-codec)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo clippy --manifest-path crates/bud-codec/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (note-packing)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo clippy --manifest-path crates/note-packing/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (uel-abi)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path crates/uel-abi/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (ee-budzero)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path execution/budzero/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (ee-cairo)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path execution/cairo/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (ee-conformance)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path execution/conformance/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (ee-evm)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path execution/evm/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (ee-move)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path execution/move/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (ee-move-sui)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path execution/move-sui/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (ee-near)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path execution/near/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (ee-plutus)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path execution/plutus/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (ee-polkavm)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path execution/polkavm/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (ee-svm)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path execution/svm/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (ee-tvm)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path execution/tvm/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (ee-utxo)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path execution/utxo/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy (ee-wasm)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo clippy --manifest-path execution/wasm/Cargo.toml --all-targets -- -D warnings
+      - name: Tests (budl)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo test --manifest-path crates/budl/Cargo.toml
+      - name: Tests (bud-codec)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo test --manifest-path crates/bud-codec/Cargo.toml
+      - name: Tests (note-packing)
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo test --manifest-path crates/note-packing/Cargo.toml
+      - name: Tests (uel-abi)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path crates/uel-abi/Cargo.toml
+      - name: Tests (budlum-nipopow)
+        # The crate is not a dependency of the root package, so `cargo test
+        # --lib` at the root never compiles it and its proof verification
+        # tests would never run. Named here for the same reason the other
+        # standalone crates are: an unbuilt test is not evidence.
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo test --manifest-path crates/budlum-nipopow/Cargo.toml
+      - name: Tests (ee-mock)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/mock/Cargo.toml
+      - name: Tests (ee-budzero)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/budzero/Cargo.toml
+      - name: Tests (ee-cairo)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/cairo/Cargo.toml
+      - name: Tests (ee-conformance)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/conformance/Cargo.toml
+      - name: Tests (ee-evm)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/evm/Cargo.toml
+      - name: Tests (ee-move)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/move/Cargo.toml
+      - name: Tests (ee-move-sui)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/move-sui/Cargo.toml
+      - name: Tests (ee-near)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/near/Cargo.toml
+      - name: Tests (ee-plutus)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/plutus/Cargo.toml
+      - name: Tests (ee-polkavm)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/polkavm/Cargo.toml
+      - name: Tests (ee-svm)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/svm/Cargo.toml
+      - name: Tests (ee-tvm)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/tvm/Cargo.toml
+      - name: Tests (ee-utxo)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/utxo/Cargo.toml
+      - name: Tests (ee-wasm)
+        if: always() && steps.protoc.outcome == 'success'
+        run: cargo test --manifest-path execution/wasm/Cargo.toml
+
+  # ============================  /  (P0) ============================
+  # Strict mode: every job below is a FAIL gate from day one (by intent).
+  # Canary tests prove on every run that the gates are not vacuous.
+
+  poa-isolation:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # CI Extension Item 9: PoA/permissionless isolation test set.
+    # 5 distinct leak scenarios + 2 extra invariant tests.
+    name: PoA Isolation (7/7 leak-locked) (CI Item 9)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core
+      - name: Install protoc
+        run: python3 .github/scripts/install_protoc.py
+      - name: PoA isolation tests (7 tests, 5 leak scenarios)
+        run: |
+          # pipefail: `tee` alone returns 0, and seven passing tests next to
+          # one failing test satisfied the count below. The filter must run
+          # green AND reach the expected count.
+          set -euo pipefail
+          cargo test --lib poa_isolation 2>&1 | tee /tmp/poa-isolation.txt
+          # `grep -c` exits 1 when it matches nothing and >1 when it could not
+          # read the file at all. `|| true` collapsed those two into the same
+          # thing, and the second one is a missing measurement, not a zero.
+          set +e
+          N=$(grep -c "^test.*ok$" /tmp/poa-isolation.txt)
+          grep_status=$?
+          set -e
+          if [ "$grep_status" -gt 1 ]; then
+            echo "FAIL: could not read /tmp/poa-isolation.txt (grep exit $grep_status) - the PoA isolation count is missing, not zero."
+            exit 1
+          fi
+          echo "PoA isolation test count: $N"
+          if [ "$N" -lt 7 ]; then
+            echo "FAIL: PoA isolation test count is below 7 ($N)"
+            exit 1
+          fi
+
+  dependency-audit:
+    # cargo audit + SBOM generation + SBOM artifact.
+    name: Dependency Audit + SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core
+      - name: cargo audit (CVE = fail)
+        run: cargo run --release --manifest-path xtask/tools/Cargo.toml -- audit-deps
+      - name: Generate SBOM (CycloneDX)
+        run: cargo run --release --manifest-path xtask/tools/Cargo.toml -- generate-sbom
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ github.sha }}
+          path: sbom.cdx.json
+          retention-days: 90
+
+  cargo-deny:
+    # Every committed lockfile graph is checked sequentially inside one job so
+    # the whole set is audited without fanning out one runner VM per manifest.
+    # The count in the name is the length of the loop below: it said 14 while
+    # the loop held 12 manifests and the root ran in an action container of its
+    # own, which is a number nobody measured. 13 is what runs.
+    name: Cargo Deny (13 manifests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: cargo-deny-tool
+      # The scan runs on the runner, in the toolchain this repository pins,
+      # rather than inside a prebuilt action container. Measured on run
+      # 46432705635: the container answered the repository's rust-toolchain.toml
+      # with "override toolchain '1.97.1-x86_64-unknown-linux-musl' is not
+      # installed", so the advisory scan of the most important manifest was
+      # performed by whatever toolchain the image happened to carry. A
+      # supply-chain gate that judges the lockfile graph from an unpinned
+      # toolchain cannot report the repository's verdict.
+      #
+      # dependabot/github_actions/actions-minor-patch-5387e08a96 proposed
+      # bumping EmbarkStudios/cargo-deny-action, the action this runner-based
+      # install replaced for exactly the reason above. Keeping the pinned
+      # runner install instead of reintroducing that action is intentional,
+      # not a missed update.
+      - name: Install cargo-deny (pinned)
+        run: |
+          set -euo pipefail
+          cargo install --locked --version 0.20.2 cargo-deny
+          cargo deny --version
+      - name: cargo deny check every manifest (advisories, bans, licenses, sources)
+        run: |
+          set -euo pipefail
+          entries=(
+            "root|Cargo.toml|--config .quality/deny.toml"
+            "budzero|budzero/Cargo.toml|"
+            "fuzz|fuzz/Cargo.toml|--config .quality/deny-fuzz.toml"
+            "ai-inference|crates/ai-inference/Cargo.toml|--config .quality/deny.toml"
+            "budl|crates/budl/Cargo.toml|--config .quality/deny.toml"
+            "budlum-explorer|crates/budlum-explorer/Cargo.toml|--config .quality/deny.toml"
+            "note-packing|crates/note-packing/Cargo.toml|--config .quality/deny.toml"
+            "wallet-core|crates/wallet-core/Cargo.toml|--config .quality/deny.toml"
+            "xtask-gates|xtask/gates/Cargo.toml|--config .quality/deny.toml"
+            "xtask-tools|xtask/tools/Cargo.toml|--config .quality/deny.toml"
+            "budlum-types|crates/budlum-types/Cargo.toml|--config .quality/deny.toml"
+            "mobile-core|mobile/core/Cargo.toml|--config .quality/deny.toml"
+            "mobile-ffi|mobile/ffi/Cargo.toml|--config .quality/deny-mobile-ffi.toml"
+          )
+          overall=0
+          for entry in "${entries[@]}"; do
+            IFS='|' read -r name manifest config <<< "$entry"
+            echo "=== cargo deny check: $name ($manifest) ==="
+            set +e
+            # shellcheck disable=SC2086
+            cargo deny --all-features --manifest-path "$manifest" $config check
+            rc=$?
+            set -e
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::cargo deny check failed for $name ($manifest) with exit $rc"
+              overall=1
+            fi
+          done
+          exit "$overall"
+
+  license-compliance:
+    # Dependency licence compatibility, kept as its own job on purpose.
+    #
+    # `cargo-deny check` (the job above) already covers licences as one of its
+    # four sections, but a failure there surfaces as one red "Cargo Deny" check
+    # and the reason has to be dug out of the log. Licence compatibility is a
+    # legal-exposure question rather than a hygiene one, so it gets a check
+    # that says in its own name what broke. Checking all 14 manifests inside
+    # one job installs cargo-deny once instead of repeating 14 installs.
+    name: License Compliance (dependency licences)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: license-compliance-cargo-deny
+      - name: Install cargo-deny (pinned)
+        run: cargo install --locked --version 0.20.2 cargo-deny
+
+      # Canary: prove the licence gate can reject something before trusting a
+      # green result. A tree checked against an empty allow-list must fail; if
+      # it passes, the gate is not evaluating licences at all.
+      - name: Gate canary (an empty allow-list must fail)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/lic-canary
+          printf '[licenses]\nallow = []\nconfidence-threshold = 0.8\n' > /tmp/lic-canary/deny.toml
+          set +e
+          cargo deny --manifest-path "./Cargo.toml" \
+            --config /tmp/lic-canary/deny.toml check licenses > /tmp/lic-canary.log 2>&1
+          canary_status=$?
+          set -e
+          if [ "$canary_status" -eq 0 ]; then
+            echo "FAIL: an empty allow-list was accepted - the licence gate is vacuous." >&2
+            exit 1
+          fi
+          if ! grep -qiE "licen[cs]e|rejected|denied" /tmp/lic-canary.log; then
+            echo "FAIL: cargo deny exited $canary_status but not over a licence - this canary cannot tell a working gate from a broken invocation." >&2
+            tail -n 20 /tmp/lic-canary.log >&2
+            exit 1
+          fi
+          echo "Canary rejected as expected; the gate evaluates licences."
+
+      - name: Check licences across all 13 manifests
+        run: |
+          set -euo pipefail
+          entries=(
+            "root|./Cargo.toml|--config .quality/deny.toml"
+            "budzero|budzero/Cargo.toml|"
+            "fuzz|fuzz/Cargo.toml|--config .quality/deny-fuzz.toml"
+            "ai-inference|crates/ai-inference/Cargo.toml|--config .quality/deny.toml"
+            "budl|crates/budl/Cargo.toml|--config .quality/deny.toml"
+            "budlum-explorer|crates/budlum-explorer/Cargo.toml|--config .quality/deny.toml"
+            "note-packing|crates/note-packing/Cargo.toml|--config .quality/deny.toml"
+            "wallet-core|crates/wallet-core/Cargo.toml|--config .quality/deny.toml"
+            "xtask-gates|xtask/gates/Cargo.toml|--config .quality/deny.toml"
+            "xtask-tools|xtask/tools/Cargo.toml|--config .quality/deny.toml"
+            "budlum-types|crates/budlum-types/Cargo.toml|--config .quality/deny.toml"
+            "mobile-core|mobile/core/Cargo.toml|--config .quality/deny.toml"
+            "mobile-ffi|mobile/ffi/Cargo.toml|--config .quality/deny-mobile-ffi.toml"
+          )
+          overall=0
+          for entry in "${entries[@]}"; do
+            IFS='|' read -r name manifest config <<< "$entry"
+            echo "=== license check: $name ($manifest) ==="
+            set +e
+            # shellcheck disable=SC2086
+            cargo deny --all-features --manifest-path "$manifest" $config check licenses
+            rc=$?
+            set -e
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::license compliance failed for $name ($manifest) with exit $rc"
+              overall=1
+            fi
+          done
+          exit "$overall"
+
+      # Inventory for the audit trail: what each dependency is licensed under,
+      # not merely whether the run passed.
+      - name: Licence inventory (summary)
+        if: always()
+        run: |
+          set -uo pipefail
+          entries=(
+            "root|./Cargo.toml|--config .quality/deny.toml"
+            "budzero|budzero/Cargo.toml|"
+            "fuzz|fuzz/Cargo.toml|--config .quality/deny-fuzz.toml"
+            "ai-inference|crates/ai-inference/Cargo.toml|--config .quality/deny.toml"
+            "budl|crates/budl/Cargo.toml|--config .quality/deny.toml"
+            "budlum-explorer|crates/budlum-explorer/Cargo.toml|--config .quality/deny.toml"
+            "note-packing|crates/note-packing/Cargo.toml|--config .quality/deny.toml"
+            "wallet-core|crates/wallet-core/Cargo.toml|--config .quality/deny.toml"
+            "xtask-gates|xtask/gates/Cargo.toml|--config .quality/deny.toml"
+            "xtask-tools|xtask/tools/Cargo.toml|--config .quality/deny.toml"
+            "budlum-types|crates/budlum-types/Cargo.toml|--config .quality/deny.toml"
+            "mobile-core|mobile/core/Cargo.toml|--config .quality/deny.toml"
+            "mobile-ffi|mobile/ffi/Cargo.toml|--config .quality/deny-mobile-ffi.toml"
+          )
+          for entry in "${entries[@]}"; do
+            IFS='|' read -r name manifest config <<< "$entry"
+            set +e
+            # shellcheck disable=SC2086
+            cargo deny --all-features --manifest-path "$manifest" $config list > /tmp/deny-list.log 2>&1
+            status=$?
+            set -e
+            {
+              echo "### Dependency licences - $name"
+              echo ""
+              echo '```'
+              cut -c1-200 /tmp/deny-list.log
+              echo '```'
+              echo "(cargo deny list exit: $status)"
+            } >> "$GITHUB_STEP_SUMMARY"
+            if [ ! -s /tmp/deny-list.log ]; then
+              echo "::error::cargo deny list ($name) exited $status and produced no inventory - an empty licence list is a missing measurement, not a clean tree."
+              exit 1
+            fi
+          done
+
+  fuzz-quick:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # Covers all active fuzz targets including consensus, relayer, and zk.
+    # Long runs are handled by fuzz-nightly.yml (schedule, 4h/target, corpus cache).
+    # Quick: 60 s per target. The build cache is cold on every run ("No cache
+    # found"): in the passing runs the first target's build took about 23
+    # minutes and the whole job 36 to 43, and one run hit the old 60 minute
+    # limit before it finished. 90 minutes leaves room for a slow runner
+    # without hiding a hang.
+    name: Fuzz Quick (60s x 13 targets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust (nightly, which cargo-fuzz requires)
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          # Pin this nightly to avoid the later compiler ICE in p3-goldilocks.
+          toolchain: nightly-2026-10-09
+      - name: Install protoc
+        run: python3 .github/scripts/install_protoc.py
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz
+          shared-key: fuzz
+      - name: Install cargo-fuzz
+        run: cargo +nightly-2026-10-09 install --locked cargo-fuzz
+      # The sanitized, coverage-instrumented budlum-core is one compiler
+      # process close to the runner's memory: main's build finishes in about
+      # 23 minutes, and a larger tree had the runner stopped ("received a
+      # shutdown signal") 22 to 25 minutes in, mid-build, three runs in a row.
+      # A swap file turns that cliff into a slower build. The process is one
+      # process because cargo-fuzz compiles a release build as a single
+      # codegen unit unless told otherwise: with swap alone the runner was
+      # still lost twice an hour in ("lost communication with the server"),
+      # so the fuzz step asks for 16 units, which cargo-fuzz documents as
+      # the faster build at the cost of a somewhat slower run, the right
+      # trade for a 60 second round.
+      - name: Swap for the instrumented build
+        run: |
+          set -euo pipefail
+          sudo fallocate -l 12G /swapfile-fuzz
+          sudo chmod 600 /swapfile-fuzz
+          sudo mkswap /swapfile-fuzz
+          sudo swapon /swapfile-fuzz
+          free -m
+          df -h /
+      # The corpus is carried across runs. Without this every run starts from
+      # an empty corpus, so the same 60 seconds re-explores the same shallow
+      # surface each time and the gate never gets deeper. `fuzz-nightly.yml`
+      # already caches per target; this is the same pattern for the quick set,
+      # in one entry because the quick job runs every target in a single job.
+      #
+      # `restore-keys` is the part that matters: the exact key contains the
+      # run id and will never hit, so the prefix match is what pulls the most
+      # recent corpus forward.
+      - name: Corpus cache (rolling, all quick targets together)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            fuzz/corpus
+          key: fuzz-quick-corpus-${{ github.run_id }}
+          restore-keys: |
+            fuzz-quick-corpus-
+      - name: Fuzz each target for 60 seconds
+        # cargo-fuzz resolves fuzz/Cargo.toml relative to the CURRENT crate root;
+        # it must be run from the repo root (calling from fuzz/ gives a fuzz/fuzz error).
+        run: |
+          set -euo pipefail
+          targets=(
+            block_deserialize
+            consensus_validate
+            fuzz_blockchain_serialize
+            snapshot_deserialize
+            transaction_deserialize
+            consensus_state_transition
+            reputation
+            relayer_escrow
+            zk_verifier
+            budl_compile
+            vm_execute
+            # BUDL WOTS chain-walk refusal safety (crates/budl, M2 fuzz
+            # harness): two chain-set builds per iteration, far inside the
+            # 60 second budget; long coverage in fuzz-nightly.
+            budl_wots_reject
+            # Light-client header segment linking: one hash per header and at
+            # most 32 headers per input.
+            light_client_header_chain
+          )
+          # evm_rlp_decode and evm_mpt_verify run in fuzz-nightly.yml. This
+          # comment used to say "nightly/manual" while the nightly matrix did
+          # not list them either, so for as long as it stood the two targets
+          # compiled and never ran. `every-fuzz-target-is-run` now measures
+          # that instead of trusting the sentence.
+          #
+          # `vm_execute` runs here rather than only nightly: it caps the
+          # program at 4096 instructions and the gas at fifty thousand, so a
+          # loop terminates in milliseconds and the target keeps up with a
+          # sixty second budget.
+          #
+          # `budl_compile` runs here because the front end is cheap to drive:
+          # it parses and type checks and returns. `budl_compile_then_run`
+          # executes what it emitted and is left to fuzz-nightly, since an
+          # accepted program can spend the whole gas limit before halting and
+          # one slow input would eat the 60 second budget for the target.
+          for t in "${targets[@]}"; do
+            echo "=== fuzz-quick: $t (60s) ==="
+            cargo +nightly-2026-10-09 fuzz run --codegen-units 16 "$t" -- -max_total_time=60 -timeout=25 -print_final_stats=1
+          done
+          echo "All fuzz targets clean."
+      - name: Crash artifact (if any)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-quick-crashes-${{ github.sha }}
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  secret-scan:
+    # secret scan over the FULL git history (fetch-depth: 0).
+    # We use the gitleaks OSS binary: the official GitHub Action asks organisation
+    # repos for GITLEAKS_LICENSE (an external registration); the binary runs the same engine
+    # without a licence. Version + sha256 are pinned. Moving to the official action
+    # can be considered once a licence key is obtained (the security output
+    # is byte-identical).
+    name: Secret Scan (gitleaks, full history)
+    runs-on: ubuntu-latest
+    # security-events: write is needed so gitleaks findings upload to the Security tab as
+    # required so it uploads as such. The workflow-wide setting is `contents: read`;
+    # The elevation is granted to this job only.
+    permissions:
+      contents: read
+      security-events: write
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install gitleaks v8.30.1 (version + sha256 pinned)
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/gitleaks.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks
+          gitleaks version
+      - name: Canary - proof the gitleaks alarm fires
+        run: |
+          set -euo pipefail
+          # NOTE: the fake token is never written to this file as one piece;
+          # the parts are joined at runtime. Otherwise the repo's
+          # own history scan would take this pattern for a leak and FAIL.
+          PFX="gh""p_"
+          S1="xK9mQ2vR7pL4nT8w"
+          S2="Y3zB6cF1hJ5sD0gE42uI"
+          mkdir -p /tmp/gitleaks-canary
+          cd /tmp/gitleaks-canary
+          git init -q .
+          printf 'example_key = "%s%s%s"\n' "$PFX" "$S1" "$S2" > canary.txt
+          git add .
+          git -c user.email=ci@budlum.xyz -c user.name=ci commit -qm canary
+          if gitleaks detect --source . --redact --no-banner; then
+            echo "ERROR: gitleaks did not catch the canary -> the scan is untrustworthy (vacuous gate)!"
+            exit 1
+          fi
+          echo "Canary caught -> the gitleaks alarm works."
+      # Two steps: first generate SARIF (--exit-code 0 -> the step does not fall
+      # even with findings), then upload to the Security tab, and run the gate last.
+      # If one step is asked for both a report and a fail, the step dies right there when a
+      # dies and the upload never runs; that is, the findings most critical to see
+      # finding appears and nothing reaches the Security tab.
+      - name: Full history scan - generate SARIF (reporting, not a gate)
+        run: |
+          gitleaks detect --source . --config .gitleaks.toml --redact \
+            --report-format sarif --report-path gitleaks.sarif --exit-code 0
+      - name: Upload gitleaks SARIF (Security tab)
+        if: always()
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: gitleaks.sarif
+          category: gitleaks
+      - name: Full history scan (a finding = fail)
+        run: gitleaks detect --source . --config .gitleaks.toml --redact --verbose
+
+  timing-safe:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # Static scan for raw equality in RPC/crypto + dudect-style
+    # statistical timing regression benchmark (cargo bench).
+    name: Timing-Safe Regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+      - name: Install protoc
+        run: python3 .github/scripts/install_protoc.py
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core
+      - name: Static scan + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- timing-safe
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- timing-safe --self-test
+      - name: Dudect-style statistical timing test
+        run: cargo bench --bench timing_safe
+      # Ratio packing throughput with a determinism refusal: the step fails if the
+      # rayon path produces different bytes than the serial path, so the numbers
+      # printed here are measurements of a path that is provably equivalent.
+      - name: Ratio rayon vs serial throughput
+        run: cargo bench --bench ratio_rayon
+      # Aggregation Phase 0 baseline: post-quantum witness bytes and verify
+      # time per scheme and per block of 100 and 1000 transfers. The harness
+      # exits 2 without numbers if a signature it made does not verify or a
+      # length differs from the scheme table.
+      - name: Aggregation baseline (witness share of a block)
+        run: cargo bench --bench agg_baseline
+      # Aggregation Phase 2 measurement: the reference programs (verify_sig,
+      # AggTick) run on the virtual machine; steps per stage and per tick of
+      # 1 and 16 objects. The harness exits 2 without numbers when a run
+      # stops or publishes another tick_pi than the node computes.
+      - name: Aggregation tick steps (reference programs on the VM)
+        run: cargo bench --bench agg_tick_steps
+
+  docker-security:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # Dockerfile static lint (hadolint) + repo fs trivy scan.
+    # The hadolint binary is version+sha256 pinned (the gitleaks pattern). DL3008 (apt
+    # version pinning) is left at warning level against bookworm apt churn.
+    # A deliberate calibration: with failure-threshold: error only error+ FAILs.
+    name: Docker Security (trivy + hadolint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # security-events: write is needed so Trivy findings upload to the Security tab as
+    # required so it uploads as such. The workflow-wide setting is `contents: read`;
+    # The elevation is granted to this job only.
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install hadolint v2.14.0 (version + sha256 pinned)
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/hadolint \
+            https://github.com/hadolint/hadolint/releases/download/v2.14.0/hadolint-Linux-x86_64
+          echo "6bf226944684f56c84dd014e8b979d27425c0148f61b3bd99bcc6f39e9dc5a47  /tmp/hadolint" | sha256sum -c -
+          sudo install -m 0755 /tmp/hadolint /usr/local/bin/hadolint
+          hadolint --version
+      - name: Dockerfile lint (failure-threshold=error)
+        run: hadolint --failure-threshold error ops/Dockerfile
+      # Two steps: first generate SARIF (exit-code 0 -> the step does not break the job), then
+      # upload to the Security tab, and run the gate last. Asking one step for both SARIF
+      # if exit-code 1 is also given, the step dies when a finding appears and the upload
+      # never runs; findings do not reach the Security tab. In this order a finding
+      # becomes visible AND the job still turns red.
+      - name: Trivy fs scan - generate SARIF (reporting, not a gate)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          # `vuln` is what `ignore-unfixed: false` below is about: without it
+          # the step never reads a lockfile and the unfixed-advisory setting
+          # governs nothing. The root and workspace Cargo.lock files are the
+          # inputs; osv-scanner and cargo-deny read the same files, and a
+          # finding needs a fix or a written, scoped exception in each tool.
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL,HIGH
+          format: sarif
+          output: trivy-fs.sarif
+          exit-code: "0"
+          # Unfixed advisories are reported too: hiding them keeps a known
+          # hole out of the Security tab and out of the gate.
+          ignore-unfixed: false
+      - name: Trivy SARIF yukle (Security sekmesi)
+        if: always()
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+      - name: Trivy fs gate (vuln + secret + misconfig; CRITICAL/HIGH = fail)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          # Unfixed advisories are reported too: hiding them keeps a known
+          # hole out of the Security tab and out of the gate.
+          ignore-unfixed: false
+
+  coverage:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # nextest + llvm-cov, ratchet gate (Q-7b1(a)).
+    # Baseline evidence 2026-07-17: lines 64.15% (14493/22594), 531/531 PASS.
+    # Tools are version+sha256 pinned (nextest verified byte for byte against the official .sha256 asset).
+    name: Coverage (nextest + llvm-cov, ratchet)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # 45 minutes used to be enough and stopped being enough without the suite
+    # getting slower: it got longer. The run on `7535554` was still walking the
+    # suite at 44 minutes (2383 of 4355 tests at 17 minutes, plus the instrumented
+    # build, plus a single cold-quorum test that took over a minute), and the
+    # runner cancelled it at 45:00 - a green suite reported as a red gate. At
+    # `b441ed62` the suite reached 6739 budlum library tests (passing the
+    # coverage ratchet in 81m 39s) plus 661 budzero workspace tests, so 90:00
+    # cancelled the job inside the budzero pass. The budget is raised, the
+    # ratchet is untouched.
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: llvm-tools-preview
+      - name: Install protoc
+        run: python3 .github/scripts/install_protoc.py
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-core
+      - name: cargo-llvm-cov v0.8.7 + nextest 0.9.140 install (sha256 pinned)
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/clcov.tar.gz \
+            https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.8.7/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz
+          echo "9a75fe29538d3800b3da57f6f6efb64cba5c720a257bf0cb8b51f39d495a9168  /tmp/clcov.tar.gz" | sha256sum -c -
+          # The hash is fixed HERE. Previously the neighbouring `.sha256` file was downloaded from the same
+          # release and verified against it: whoever changes the artefact
+          # also changes the hash file next to it, so the check was validating
+          # itself. The step name said "sha256 pinned" and it was not a pin.
+          # This value was downloaded and computed independently (2026-07-31).
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/nextest.tar.gz \
+            https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.140/cargo-nextest-0.9.140-x86_64-unknown-linux-gnu.tar.gz
+          echo "4ee9aaa0d0171a985a5d0eb735b87355894c1c455972e9674fb9fdbd1387c9a3  /tmp/nextest.tar.gz" | sha256sum -c -
+          mkdir -p ~/.cargo/bin
+          tar -xzf /tmp/clcov.tar.gz -C ~/.cargo/bin/
+          tar -xzf /tmp/nextest.tar.gz -C ~/.cargo/bin/
+          cargo llvm-cov --version && cargo nextest --version
+      - name: Gate canary (vacuous-gate protection)
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- coverage --self-test
+      - name: Measurement + ratchet gate
+        run: |
+          mkdir -p coverage
+          cargo llvm-cov nextest --lib --json --output-path coverage/cov.json
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- coverage coverage/cov.json
+          cargo llvm-cov report --cobertura --output-path coverage/cobertura.xml
+          test -s coverage/cobertura.xml
+      - name: Upload Cobertura coverage (GitHub Code Quality)
+        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
+        with:
+          file: coverage/cobertura.xml
+          language: Rust
+          label: code-coverage/llvm-cov
+          fail-on-error: false
+      - name: Module analysis canary (not vacuous)
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- module-coverage --self-test
+      - name: Module coverage report - budlum (baselines in step 2, NO vacuous gate)
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- module-coverage coverage/cov.json
+      - name: BudZero coverage measurement (llvm-cov nextest, budzero workspace)
+        # `cd` was used without checking its exit code. If the directory is not found
+        # the shell stays at the root, the next command measures the ROOT workspace and
+        # it writes the output as `budzero-cov.json`: the next step
+        # reports it as if it were budzero's coverage. Not a wrong number, but
+        # a number from one tree, under the right file name.
+        run: |
+          set -euo pipefail
+          cd budzero
+          cargo llvm-cov nextest --workspace --json --output-path ../coverage/budzero-cov.json
+      - name: Module coverage report - budzero (report mode)
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- module-coverage coverage/budzero-cov.json
+      - name: Coverage artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ github.sha }}
+          path: coverage/   # cov.json + budzero-cov.json (module baselines come from this artifact)
+          retention-days: 30
+
+  repo-lint:
+    # actionlint + buf + genesis schema (one combined static gate).
+    # Tools are version+sha256 pinned. buf breaking, when buf.yaml is present on main,
+    # becomes active (the baseline is established with this wave - SKIP on the first run is an honest marker).
+    # the zizmor workflow security lint also runs in this job (with canary, zero-finding policy).
+    name: Repo Lint (actionlint + buf + genesis + zizmor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install pinned Rust for repository gates
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+      - name: Build repository gates
+        id: build
+        run: cargo build --release --manifest-path xtask/gates/Cargo.toml
+      - name: actionlint v1.7.12 install (sha256 pinned)
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/actionlint.tar.gz -C /usr/local/bin actionlint
+          actionlint --version
+      - name: actionlint gate + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- actionlint --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- actionlint
+      - name: Install typos v1.48.0 (sha256 pinned)
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/typos.tar.gz \
+            https://github.com/crate-ci/typos/releases/download/v1.48.0/typos-v1.48.0-x86_64-unknown-linux-musl.tar.gz
+          echo "72a930c9a94fc3914aa56835c5b859c892a797d40c1c42638b98d93f16ff519c  /tmp/typos.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/typos-bin
+          tar -xzf /tmp/typos.tar.gz -C /tmp/typos-bin ./typos
+          sudo install -m 0755 /tmp/typos-bin/typos /usr/local/bin/typos
+          typos --version
+      - name: typos gate + canary (whole-tree spell check, calibrated)
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- typos --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- typos
+      - name: zizmor gate + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- zizmor --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- zizmor
+      # Gate scripts that no workflow invokes prove nothing but still get
+      # counted as gates. Four had accumulated that way before this check.
+      - name: gate wiring + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- gates-are-wired --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- gates-are-wired
+      # The gates are moving to Rust. A gate decides what enters the main branch,
+      # it is inside the trust boundary, and the shell is a bad language for that:
+      # a misspelled variable is not an error but an empty string, so a check
+      # can examine nothing and say OK. On this branch two gates passed while missing
+      # the very defect they were written for. The Rust version stops if it does not compile.
+      # fuzz/Cargo.lock drifted to p3 0.6.2 while bud-proof's manifest
+      # already demanded 0.6.3 and nothing caught it, because every
+      # consumer resolves the lock silently at build time. From this step
+      # on, drift is a red check: full `cargo metadata --locked` fails the
+      # moment any workspace's lockfile stops matching its manifests
+      # ("cannot update the lock file ... because --locked was passed";
+      # measured: stale lock exits 101, fresh exits 0; --no-deps does NOT
+      # validate, measured the same day). The discovery is dynamic, like
+      # the machete gate: hand-kept lists go stale silently.
+      - name: lockfiles match their manifests (--locked metadata)
+        run: |
+          set -euo pipefail
+          n=0
+          while IFS= read -r lock; do
+            dir="$(dirname "$lock")"
+            echo "── $dir ──"
+            (cd "$dir" && cargo metadata --format-version 1 --locked > /dev/null)
+            n=$((n + 1))
+          done < <(find . -name Cargo.lock -not -path '*/target/*' | sort)
+          echo "lock freshness: $n workspace lockfile(s) verified."
+      - name: Gate source provenance canary
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- gate-source-provenance --self-test
+      - name: Gate source provenance
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- gate-source-provenance
+      # One push to a branch that heads an open pull request queues every
+      # workflow that triggers on that event, and the pool those jobs share is
+      # finite. The budget this gate pins is what keeps the queue shorter than
+      # the interval between pushes, so a run can reach a conclusion instead of
+      # being cancelled by the commit behind it. The canary runs first: a gate
+      # that cannot fail proves nothing.
+      - name: Pull-request fan-out budget canary
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- ci-pull-request-fanout-is-budgeted --self-test
+      - name: Pull-request fan-out is budgeted
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- ci-pull-request-fanout-is-budgeted
+      - name: Rust gates canary
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- --all --self-test
+      - name: Rust gates
+        # This job does not install cargo-vet; the dedicated Cargo Vet job
+        # makes the ratchet decision, so a missing tool is allowed here only.
+        env:
+          BUDLUM_VET_OPTIONAL: "1"
+        run: cargo run --release --manifest-path xtask/gates/Cargo.toml -- --all
+      - name: Rust gates clippy (pedantic, no allow)
+        run: cargo clippy --release --manifest-path xtask/gates/Cargo.toml --all-targets -- -D warnings
+      - name: Rust gates rustfmt
+        run: cargo fmt --manifest-path xtask/gates/Cargo.toml --check
+      - name: Rust gates unit tests (concept-names canary and ratchet tests included)
+        run: cargo test --release --manifest-path xtask/gates/Cargo.toml
+      # xtask/tools is its own workspace and runs five CI tools (audit-guard,
+      # step-reachability, audit-deps, generate-sbom, the smoke tools). Its
+      # lints are pedantic-deny and its unit tests (the committed FSF document
+      # equals the generated one, the real workflows have no dangling step
+      # references) were never executed, so a regression in a tool was found
+      # only when the tool itself broke.
+      - name: Tools clippy (pedantic, no allow)
+        run: cargo clippy --release --manifest-path xtask/tools/Cargo.toml --all-targets -- -D warnings
+      - name: Tools rustfmt
+        run: cargo fmt --manifest-path xtask/tools/Cargo.toml --check
+      - name: Tools unit tests
+        run: cargo test --release --manifest-path xtask/tools/Cargo.toml
+      - name: Tools canary (seed-corpus, devnet, backup-drill, pre-push)
+        run: cargo run -q --release --manifest-path xtask/tools/Cargo.toml -- --self-test
+      # A typographic dash in a workflow `name:` silently unlists the job from
+      # branch protection: it runs, it passes, and it stops counting. Three
+      # required checks were carrying one. A hand count already missed them
+      # once, so the count is now a gate.
+      # Two independent implementations derive a user's address: the wallet's
+      # (crates/wallet-core, a separate workspace built as a cdylib) and the
+      # node's (src/crypto/primitives.rs, on the live block and transaction
+      # path). Neither crate depends on the other, so the compiler cannot see
+      # the pair. If they diverge, a wallet shows an address the chain will
+      # never credit and the funds sent there cannot be spent - with no error
+      # anywhere, because both sides work and disagree.
+      - name: wallet/node address agreement gate + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- wallet-node-address-agree --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- wallet-node-address-agree
+      # no object is accepted on a classical signature alone. Every use of
+      # ed25519_dalek, schnorrkel, bls12_381, x25519 or libp2p::noise in production
+      # code needs an entry in docs/pq/classical_allowlist.toml. Count mode: the
+      # baseline only falls and is locked at zero when Phase 3 ends.
+      - name: classical crypto is paired gate + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- classical-crypto-is-paired --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- classical-crypto-is-paired
+      # INV-03: a scheme is named, never guessed from a length.
+      - name: scheme is never inferred gate + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- scheme-is-never-inferred --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- scheme-is-never-inferred
+      # every ML-DSA and SLH-DSA call carries a context from src/crypto/ctx.rs,
+      # and the library primitives are called only inside the facade.
+      - name: PQ contexts are bound gate + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- pq-ctx-is-bound --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- pq-ctx-is-bound
+      # The tree is written in English. Turkish is allowed in exactly three
+      # places: README.tr.md, a Turkish localisation directory whose strings are
+      # what the Turkish user reads, and the word "Türkçe" as the label on the
+      # link that points at that README. The translation is unfinished, so the gate ratchets
+      # off .github/turkish-baseline.txt: counts only go down, and a count that
+      # is higher than what is actually in the file also fails, so finishing
+      # the work is the only way to keep this green.
+      - name: tree is English gate + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- tree-is-english --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- tree-is-english
+      # A public item nothing outside its own file names is idle: the code that
+      # was meant to call it does not. The wiring gates ask this per module, so
+      # one exported symbol marked a whole module "wired" and the rest coasted.
+      # This asks per item, ratcheted off .github/idle-code-baseline.txt.
+      - name: no idle code gate + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- no-idle-code --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- no-idle-code
+      # A registered Prometheus metric that nothing writes is a dashboard lie:
+      # scrapes report a permanent zero next to real counters. Ratched off
+      # .github/unwritten-metrics-baseline.txt; the baseline only shrinks.
+      - name: metrics are written gate + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- metrics-are-written --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- metrics-are-written
+      - name: typographic dash gate + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- no-unicode-dashes --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- no-unicode-dashes
+      - name: internal identifier and commit identity gate + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- no-internal-ids --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- no-internal-ids
+      # BudZero proofs are STARKs and rest on a hash only. A Groth16, KZG or
+      # BN254 crate in any manifest, or a verifier arm for the external labels,
+      # would put a pairing assumption on a verification path.
+      - name: no pairing-based SNARK on a verification path + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- no-pairing-snark-in-verification-path --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- no-pairing-snark-in-verification-path
+      # INV-12: a function named like a security verdict whose whole body is a
+      # literal tells the reader a question was asked and answered when nothing
+      # was checked.
+      - name: no constant security verdicts + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- no-constant-security-verdicts --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- no-constant-security-verdicts
+      # INV-11: a quantum statement in a README or in docs/ carries a claim id from
+      # docs/pq/CLAIMS.md, the claim's evidence exists, and the claim has reached
+      # its rung. Nothing stands in the repository that the register does not back.
+      - name: quantum claims are backed + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- pq-claims-are-backed --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- pq-claims-are-backed
+      # A fuzz target only fuzzes if three files agree: the harness, the
+      # [[bin]] in fuzz/Cargo.toml, and a workflow that runs it. If one of the
+      # three is missing the target appears in the list and does nothing.
+      - name: fuzz target wiring + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- fuzz-targets-are-wired --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- fuzz-targets-are-wired
+      # COL_REG_SAME gated register continuity while being a free column
+      # itself: no booleanity, no constraint on the 1-r_same side, and absent
+      # from the LogUp argument. Writing zero before a read deleted the rule
+      # that a read returns what was written, and register values are the
+      # inputs to every arithmetic constraint. The memory table has the same
+      # shape and was never vulnerable, because there 1-m_same gates "first
+      # read of a new address returns zero", so the lie costs something.
+      - name: are constraint-disabling flags pinned + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- gating-flags-are-pinned --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- gating-flags-are-pinned
+      # Every per opcode rule in the AIR runs under `builder.when(is_<op>)`.
+      # Booleanity and the exclusivity sum force exactly one selector per row
+      # but never say which one, so 29 of the 35 were free: an honest Assert
+      # row could set is_mul instead and have the multiplication identity
+      # (0 == x * 0, since rd and rs2 are zero there) stand in for the
+      # assertion that was supposed to run. This gate keeps the next selector
+      # from being added unbound.
+      - name: AIR selector-opcode binding + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- air-selectors-are-opcode-bound --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- air-selectors-are-opcode-bound
+      # The memory argument decided whether a CPU row demands a memory entry
+      # with `(is_load + is_store) * rs1_idx`, and rs1_idx is a register
+      # number. `Store r0, r7, r2` asked the bus for seven copies of a row the
+      # memory table supplies once, so every correct program whose pointer was
+      # not in r1 had no valid proof, and the multiplier feeding the argument
+      # was a prover-supplied field element rather than a flag. Every test in
+      # the tree happened to use r1.
+      - name: are LogUp multiplicities boolean + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- logup-multipliers-are-boolean --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- logup-multipliers-are-boolean
+      # The AIR packs the CPU, register and memory tables into one matrix and
+      # nothing keeps them the same length. A constraint reading a side table
+      # must fire on the last row, not on the last CPU row. The register image
+      # accumulator learned this the hard way: three register events per step
+      # made that table outrun the CPU table, the fold was still running when
+      # the CPU side halted, and four honest proofs stopped verifying. The
+      # memory image had the identical shape and survived only because no
+      # opcode currently emits two memory events in one step.
+      - name: are cross-table checks on the last row + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- cross-table-checks-use-last-row --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- cross-table-checks-use-last-row
+      # The Fiat-Shamir transcript carried the degrees, the commitments and the
+      # public values, but not the FRI parameters, and those decide what a
+      # proof is worth: the stark-soundness tool puts the current set at 128 bits
+      # or more provable, while 1 query with log_blowup 1 and no
+      # grinding is one bit and produces a proof of the same shape. Least
+      # Authority found this exact class in Plonky3. Absorbing them is half the
+      # fix; the other half is that the absorbed numbers must be read out of
+      # the FriParameters value in force rather than written down a second
+      # time, because two sources of truth for one parameter set drift.
+      - name: are FRI parameters in the transcript and derived + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- security-parameters-are-derived --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- security-parameters-are-derived
+      # the measured soundness of the configuration. The generated section of
+      # docs/pq/MEASUREMENTS.md must be the one computed from build_config, and the
+      # provable reading (no assumption) must reach 128 bits.
+      - name: is the STARK provably 128 bit and the measurement current + canary
+        run: |
+          cargo run -q --release --manifest-path xtask/tools/Cargo.toml -- stark-soundness --self-test
+          cargo run -q --release --manifest-path xtask/tools/Cargo.toml -- stark-soundness --check
+      # `pq-measure --timings` builds examples/pq_measure.rs, and that is the
+      # node library, whose build script compiles proto/budlum/network/protocol.proto.
+      # Every other job that builds the library installs protoc first; this one
+      # did not, because until the steps above stopped failing no run had ever
+      # reached this step. It failed with `Could not find protoc` from build.rs.
+      - name: Install protoc
+        run: python3 .github/scripts/install_protoc.py
+      # the size, LDF certificate and daily traffic tables of docs/pq/MEASUREMENTS.md come
+      # from the node library (examples/pq_measure.rs) and must be current. The timings
+      # depend on the machine: they are produced here and uploaded, never compared.
+      - name: are the post-quantum measurement tables current + timings artifact
+        run: |
+          cargo run -q --release --manifest-path xtask/tools/Cargo.toml -- pq-measure --self-test
+          cargo run -q --release --manifest-path xtask/tools/Cargo.toml -- pq-measure --check
+          cargo run -q --release --manifest-path xtask/tools/Cargo.toml -- propagation-sim --check
+          mkdir -p pq-measure-out
+          cargo run -q --release --manifest-path xtask/tools/Cargo.toml -- pq-measure --timings | tee pq-measure-out/timings.md
+      - name: upload the post-quantum timings
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pq-measure-timings
+          path: pq-measure-out/timings.md
+      # A transition constrains the difference between consecutive rows and
+      # never says where the sequence starts. COL_EVENT_DIGEST_0 had only a
+      # transition and a last-row comparison, so the whole accumulator could
+      # slide: write D on the first row, every relative step still holds, and
+      # the proof announces an event digest for events that were never
+      # emitted. storage_deal.rs packs its entire replay context into that
+      # field. Every other accumulator in the AIR already pinned its first
+      # row, which is exactly why the missing one was easy to miss.
+      - name: is the first row of accumulators fixed + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- accumulators-pin-their-first-row --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- accumulators-pin-their-first-row
+      # Lt/Gt/Lte/Gte and And/Or/Xor answer from 64 bit columns, and the only
+      # thing tying those to the register value was booleanity plus
+      # sum(b_i * 2^i) == val. Goldilocks is 2^64 - 2^32 + 1, so every value
+      # below 2^32 - 1 has a second valid bit string: 5 and 5 + P both
+      # reconstitute to 5, and the second sets the top bit. The comparison
+      # reads the bits, so the prover picked the answer, and a contract
+      # checking balance >= amount through any of these had a check the prover
+      # decided.
+      - name: is bit decomposition canonical + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- bit-decompositions-are-canonical --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- bit-decompositions-are-canonical
+      # The VM halts Assert only on a zero condition; the AIR demanded exactly
+      # 1. Those agree on 0 and 1 and nowhere else, and every test fed it a
+      # comparison result, which is 0 or 1. BudL constrain(...) lowers to this
+      # opcode, so constrain(flags & MASK) was a contract the VM ran and no
+      # prover could prove. A field element has no order, so "non-zero" needs
+      # an inverse witness rather than a comparison against a constant.
+      - name: do zero tests use an inverse witness + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- zero-tests-use-an-inverse-witness --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- zero-tests-use-an-inverse-witness
+      # WalletBindingCapabilities reported uniffi_mobile: true and
+      # wasm_browser: true while the tree had no .udl file, no
+      # uniffi::export, and no #[wasm_bindgen] anywhere. Both binding modules
+      # held a single function returning that same struct. It is a capability
+      # descriptor, so something reads it to decide what it can call, and a
+      # flag that is true regardless of the work being done cannot be told
+      # apart from one that means the work is done.
+      - name: does the binding claim match reality + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- binding-claims-match-reality --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- binding-claims-match-reality
+      # A module can compile, lint, pass its own tests and still never run.
+      # `storage/mobile_self.rs` holds the rule that critical B.U.D. content
+      # needs a paid replica rather than a phone that is only sometimes online.
+      # It is written, it is tested, and no production caller reaches it, so
+      # nothing enforces it. Green tests are the strongest evidence for the
+      # wrong conclusion here: they pass because the function is correct, not
+      # because anything invokes it. Fifteen other modules measured the same.
+      - name: are capability modules wired + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- capability-wiring --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- capability-wiring
+      # A test module that imports specific names from its parent rather than
+      # globbing is good practice and also a trap: tests appended to the file
+      # land in the last module, and a narrow import does not bring the new
+      # function along. `cargo check --lib` does not compile test bodies, so
+      # the library builds clean locally and the failure surfaces only here,
+      # as `cannot find function ... in this scope`. That happened once and
+      # cost a full CI round trip; this gate answers the same question in
+      # three seconds.
+      - name: do test modules see what they call + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- test-module-imports --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- test-module-imports
+      # Storage is priced in **physical** bytes. The two numbers that
+      # are easy to mistake for it are the content length the uploader started
+      # from and the symbol count the fountain produced. Pricing either one
+      # charges for bytes nobody holds, or prices the same object differently
+      # after every repair. The fee module keeps the inputs apart by name and
+      # this step keeps the distinction from being edited out.
+      - name: is the B.U.D. fee priced in physical bytes + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- bud-fee-uses-physical-bytes --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- bud-fee-uses-physical-bytes
+      # The endowment pays symbol bytes times the presence multiplier, pays a
+      # share nothing for a window it missed, and sends what it could not
+      # distribute to the network security pool. Each rule is one line of code
+      # that a later edit can delete without any test in the tree noticing, so
+      # the shape of all three is held here.
+      - name: do custody rewards follow audits and presence + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- bud-custody-rewards --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- bud-custody-rewards
+      # Evidence a caller supplies names where it came from, and every opcode
+      # carries a test that tries to forge its result.
+      - name: is evidence provenance checked + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- evidence-provenance-is-checked --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- evidence-provenance-is-checked
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- every-opcode-has-a-forgery-test --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- every-opcode-has-a-forgery-test
+      # A self-derived id is a commitment to the fields it hashes and to
+      # nothing else. `AiInferenceRequest.effort` was added to the struct and
+      # to `calculate_id` in one change; had it landed in the struct alone,
+      # an operator could take a 5.0x request, rewrite the tier to 0.5x, keep
+      # the id it was handed, and claim the deep fee, with every test still
+      # green because the tests assert a round-trip and not that changing the
+      # tier changes the id.
+      - name: does a self-derived id cover every field + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- self-derived-ids-cover-every-field --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- self-derived-ids-cover-every-field
+      # The id gate has a sibling hole. An id binds a field only to whoever
+      # re-derives it; the signature is what every node checks first, and
+      # `Transaction::signing_hash` builds its preimage by hand, so a field
+      # added to a struct, to the protobuf and to the conversions can miss the
+      # one place 700 lines away that commits it. Three had:
+      # `AiModelSpec.execution_weights_digest` and `.execution_dims`, which are
+      # what separate two models sharing an architecture, and
+      # `AiExecutionProof.public_inputs`, which is the claim the STARK is
+      # checked against. A relaying node could rewrite any of them and the
+      # signature still verified.
+      - name: is every field from the wire signed + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- wire-fields-are-signed --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- wire-fields-are-signed
+      # Four consensus digests appended a validator's key fields with nothing
+      # between them. Concatenation without lengths is not injective: a
+      # 96-byte BLS key plus a 48-byte PoP is byte-identical to a 144-byte BLS
+      # key plus an empty PoP. `Validator` crosses the wire inside a snapshot
+      # with all four fields `#[serde(default)]` and the restore copies them
+      # verbatim, so a peer could reproduce an honest state root while
+      # installing a validator with no PoP, which `is_consensus_ready` then
+      # drops from the active set. Same root, different validator set, no
+      # error naming the cause.
+      - name: are hash inputs length-prefixed + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- hash-inputs-length-prefixed --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- hash-inputs-length-prefixed
+      # `settle_agent_payment_immediate` removed the payment from the live map
+      # and then decided whether to accept it. One refusal put it back and the
+      # other did not, so a second settle reported failure and consumed the
+      # entry on its way out. Nothing rolls that back: `apply_block_checked`
+      # propagates with `?`. The same shape cost `reclaim_agent_payment` worse
+      # than that, since its success path then removed a second time and
+      # unwrapped a `None`, and it stranded a storage operator's only chance
+      # to answer a challenge before the deadline took its bond.
+      - name: is there mutation before refusal + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- refusals-do-not-mutate-first --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- refusals-do-not-mutate-first
+      # `node.rs` recovers from a poisoned PeerManager mutex in 76 places and
+      # in four it did not: the /24 eclipse bound, the outbound-diversity
+      # bound and both peer-count sites read `.lock()..unwrap_or(true)`, and
+      # `true` is the permissive answer. One panic anywhere near the peer
+      # table therefore switched the eclipse bound OFF, letting a single
+      # operator fill the table from one subnet and surround the node.
+      - name: a lock error must not open a boundary + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- lock-failures-do-not-open-a-bound --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- lock-failures-do-not-open-a-bound
+      # `validate_transaction` required only `fee >= base_fee`, and `tx.amount`
+      # reached pricing nowhere: it appeared in the overflow guard and the
+      # balance check and nowhere else. Moving one base unit and moving a
+      # quadrillion cost the same. This is the transfer twin of the storage
+      # deal that charged the same for 1 KiB and 16 MiB.
+      - name: are value transfers priced by value + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- value-transfers-are-priced-by-value --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- value-transfers-are-priced-by-value
+      # `cargo test --workspace` says every test that ran passed; it says
+      # nothing about which tests exist. The forgery tests are the only
+      # evidence the AIR constrains anything, and one deleted in a refactor
+      # leaves the suite exactly as green. `rejects_a_jump_past_the_end_of_the
+      # _program` is the reason: nothing in the AIR bounds COL_PC, and what
+      # refuses an out-of-range jump is the Program CTL, in a constraint that
+      # never mentions jumps. SP1 shipped the neighbouring bug, Polygon zkEVM
+      # the severe one.
+      - name: are forgery tests name-locked + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- forgery-tests-are-named --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- forgery-tests-are-named
+      # The licence is named in LICENSE.md, budzero/LICENSE, every Cargo.toml,
+      # the README badge and docs/NOTICE. They once contradicted each other
+      # (MIT in one file, Apache-2.0 in the next) and the python check that
+      # was meant to notice ran in no workflow and skipped any manifest with
+      # no licence line at all. Every package now resolves to the one SPDX
+      # expression, inheritance included, and the upstream attributions stay.
+      - name: every licence declaration agrees + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- license-consistency --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- license-consistency
+      # B35: the fixed-point slash expression was written out at five call
+      # sites across two workspaces, and the narrowing was not spelled the same
+      # way in all of them. `as u64` truncated where the Kani mirror panicked,
+      # so a ratio one unit above the ceiling took a millionth of the bond
+      # instead of all of it.
+      - name: does the slash expression have one home + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- slash-expression-has-one-home --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- slash-expression-has-one-home
+      # A gate that names its required tests by hand is only as good as those
+      # names. Merging the hardening branches moved a `#[test]` attribute onto
+      # the wrong function and silently un-tested
+      # `total_bud_committed_counts_stake_and_unbonding`, which
+      # check-economy-invariants.sh lists as required.
+      - name: are required tests actually tests + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- required-tests-are-tests --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- required-tests-are-tests
+      # A HashMap folded into a root() hashes its entries in a per-process
+      # random order, so two honest nodes disagree. Thorchain halted on exactly
+      # this; determinism.yml compares digests across three OSes and cannot see
+      # a per-process seed, so this reads the source instead.
+      - name: are consensus maps ordered + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- consensus-maps-are-ordered --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- consensus-maps-are-ordered
+      # A MAX_* ceiling on a table that transactions grow is a global pool:
+      # the first account to fill it locks everyone else out. Every such table
+      # also bounds one owner's share or prices its rows.
+      - name: do bounded state tables carry an owner share + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- bounded-state-tables-have-owner-share --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- bounded-state-tables-have-owner-share
+      # New supply has one door, `try_mint_balance`, which checks the ceiling.
+      # Every other balance credit (transfer calls and direct `.balance`
+      # writes) is counted per file against a written justification.
+      - name: are minting paths counted + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- minting-paths-are-counted --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- minting-paths-are-counted
+      # The Dockerfile said it had been moved to 1.94.0 and was still on
+      # 1.97.1 - tag *and* digest, verified against the registry. Codegen
+      # differs between releases, so the shipped container was outside the
+      # reproducibility claim determinism.yml makes. rust-toolchain.toml was
+      # not copied into the build context either, so nothing corrected it.
+      - name: docker toolchain pin + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- docker-toolchain-matches-pin --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- docker-toolchain-matches-pin
+      # The nextest step was named "(sha256 pinned)" and fetched the .sha256
+      # from the same release as the tarball. Whoever can replace one can
+      # replace the other, so it verified transit and not provenance.
+      - name: are download pins actually pins + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- pinned-downloads-are-really-pinned --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- pinned-downloads-are-really-pinned
+      # A git dependency's version field is whatever the manifest says at that commit,
+      # is that, and it does not move when the code changes. In the pinned rust-libp2p tree,
+      # uc commit de `libp2p-gossipsub 0.50.0` der: 8541b83b'de backoff.rs'te
+      # no checked_add (both overflow paths open), a7d59cbf closes the addition side,
+      # 5d47d9d5 closes the heartbeat side. One version string, three distinct security
+      # postures. 0.50.0 was never published to crates.io, so nothing
+      # no advisory range covers it either. cargo-vet treats a git dependency as
+      # "unauditable" and counts none of the 23 packages; Cargo writes no
+      # checksum into the lock for a git source. The only remaining method: read
+      # the source at the pinned revision, write down what was read, and force a
+      # fresh read whenever the pin moves.
+      - name: are git dependencies audited per commit + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- git-deps-are-audited-by-commit --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- git-deps-are-audited-by-commit
+      # regeneration: the canonical hash that says which program a zk proof was produced for
+      # lives in four places in the tree, across three crates, with two hash libraries
+      # is computed. That all four return the same result was an assumption and
+      # assumptions go stale. If they diverge, the value written to the allowlist and
+      # the value the verifier computes from the proof differ: either every honest
+      # proof is refused, or a program not on the list counts as being on it.
+      # The gate reproduces the value with an independent Keccak-256; it does not
+      # trust what the code claims.
+      - name: canonical-programs-reproduce (canonical code reproduced, convergent) + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- canonical-programs-reproduce --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- canonical-programs-reproduce
+      # Relay: ships the regeneration consensus (tokens + proof-side canonical
+      # set + signed relay-status.json) to external consumers. Runs after
+      # regeneration because it consumes its output line; the proof-side
+      # live report is picked up from budzero's target/relay when the
+      # bud-proof suite published one in this run.
+      - name: relay (signed canonical-production status report) + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- relay --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- relay
+      # Tree-pin: the whole budzero source tree must match its integrity
+      # pins (any added/deleted/modified .rs file is a red relay). Pins are
+      # committed with the changes they describe; re-pin with `--pin`.
+      - name: tree-pin (budzero source-tree integrity) + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- tree-pin --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- tree-pin
+      # CI workflow guards: the protected gates must be invoked with their
+      # self-test canaries in the workflows (deleting a gate from CI or
+      # dropping its canary is a red relay, not a silent pass).
+      - name: ci-workflow-guards (security gates are live in CI) + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- ci-workflow-guards --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- ci-workflow-guards
+      - name: security-quality-tools-are-wired (SARIF, coverage, dependency graph, Wolfi, PR gates) + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- security-quality-tools-are-wired --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- security-quality-tools-are-wired
+      # A test name is the claim a reader trusts when counting coverage.
+      # `pow_empty_block_rejected_by_validation` asserted is_some();
+      # `pos_double_producer_address_rejected` asserted both blocks succeed;
+      # four quorum tests once never called the import function they named.
+      - name: do tests claiming refusal assert the refusal + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- rejection-tests-assert-rejection --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- rejection-tests-assert-rejection
+      # A .rs file no `mod` declares is never read by rustc: not linted, not
+      # covered, not tested -- while reading like live code in grep and in
+      # review. proto_bridge.rs sat there duplicating proto_conversions.rs,
+      # and bud-proof/src/memory_air.rs had drifted to an older p3-air API
+      # (row_slice vs current_slice) without anything noticing.
+      - name: are there orphan source files + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- no-orphan-source-files --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- no-orphan-source-files
+      # Containment-first: a gate that is off by default must stay off, and the
+      # path that reaches it must consult it. bud-vm hard-coded
+      # MainnetActivation::full() while ContractCall passed mainnet=false, so
+      # the staged-rollout flags were dead code and user bytecode never met
+      # them.
+      - name: containment defaults + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- containment-defaults --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- containment-defaults
+      - name: Install buf v1.71.0 (sha256 pinned)
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/buf \
+            https://github.com/bufbuild/buf/releases/download/v1.71.0/buf-Linux-x86_64
+          echo "d3de2838c68a5759ca276884254bc70df4e4ad185d6ed5f65f327b6ce6363eab  /tmp/buf" | sha256sum -c -
+          sudo install -m 0755 /tmp/buf /usr/local/bin/buf
+          buf --version
+      - name: buf build + lint
+        run: |
+          set -o pipefail
+          buf build
+          buf lint
+      - name: "buf breaking: against main, owner-accepted changes listed"
+        run: |
+          set -euo pipefail
+          # Without buf.yaml on main the against-resolve would fail with a
+          # misleading "file deleted" error, so that case is an honest SKIP.
+          # On non-main branches there is no 'branch=main' ref -> Repo Lint goes red.
+          # The correct form is 'origin/main' (GitHub docs: .git#branch=<remote>/<branch>).
+          # `git cat-file -e` is a boolean question, so its stderr is the noise
+          # of the "no" answer - but the SKIP branch below is a real risk: it
+          # cannot tell "main genuinely has no buf.yaml yet" from "origin/main
+          # is not present in this checkout", and the second one makes the
+          # breaking-change gate skip itself on every run, permanently and
+          # quietly. The ref is therefore proven to exist first, and only the
+          # file's absence is allowed to skip.
+          if ! git rev-parse --verify --quiet origin/main >/dev/null; then
+            echo "::error::origin/main is not in this checkout, so the buf breaking baseline cannot be resolved - this would SKIP as if main simply had no buf.yaml. Check the checkout depth/refs, not the protos."
+            exit 1
+          fi
+          if ! git cat-file -e origin/main:buf.yaml 2>/dev/null; then
+            echo "SKIP (honest marker): main has no buf.yaml yet - the baseline is established by this wave."
+            exit 0
+          fi
+          # Every finding must be listed in .github/buf-breaking-accepted.txt
+          # exactly (position dropped); anything else fails the step.
+          rc=0
+          buf breaking --against '.git#branch=origin/main' > /tmp/buf-breaking.txt 2>&1 || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "buf breaking: clean against main."
+            exit 0
+          fi
+          # A rename keeps only its new name, and a deleted file under the
+          # retired storage/v3 directory is named by its directory (main holds
+          # one file there): the old names are retired concept names that the
+          # tree no longer spells. The field number still pins each change.
+          sed -E -e 's/^([^:]+):[0-9]+:[0-9]+:/\1:/' \
+            -e 's/changed name from "[^"]+" to /changed name to /' \
+            -e 's#^<input>:Previously present file "budlum/storage/v3/[^"]+" was deleted\.$#<input>:Previously present file under "budlum/storage/v3/" was deleted.#' \
+            /tmp/buf-breaking.txt > /tmp/buf-breaking-found.txt
+          sed -e '/^#/d' -e '/^$/d' .github/buf-breaking-accepted.txt > /tmp/buf-breaking-accepted.txt
+          if grep -vxFf /tmp/buf-breaking-accepted.txt /tmp/buf-breaking-found.txt > /tmp/buf-breaking-new.txt; then
+            echo "::error::buf breaking found changes nobody accepted:"
+            cat /tmp/buf-breaking-new.txt
+            exit 1
+          fi
+          echo "buf breaking: $(wc -l < /tmp/buf-breaking-found.txt) change(s) against main, every one owner-accepted."
+      # The scheduling keys (chain_id, epochs_per_year, slot_duration_secs,
+      # epoch_length_slots) must be strictly positive; the python version
+      # declared that set and never applied it, so a zero-slot epoch passed.
+      - name: genesis schema gate + canary
+        run: |
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- genesis-schema --self-test
+          cargo run --release --manifest-path xtask/gates/Cargo.toml -- genesis-schema
+
+  budlum-types:
+    # Not on a dependency-bot pull request. A bot PR changes a version string
+    # and its own diff cannot be reviewed as consensus code; making it pay for
+    # two full builds, a Miri sweep, coverage and a fuzz round is what filled
+    # the runner queue - measured 2026-11-30: 58 runs queued, 0 running, 52 of
+    # them two `dependabot/github_actions/*` branches, while a dispatched CI run
+    # on `slice` waited hours and was then cancelled by the next dispatch.
+    # The step that must run for a dependency bump - `dependency-audit`,
+    # `cargo-deny`, `license-compliance`, `secret-scan`, `repo-lint` - is not
+    # in this list and is unaffected. The heavy battery still runs on every
+    # push and on every human pull request.
+    if: github.actor != 'dependabot[bot]'
+    # The shared wire types carry their own lock file and are not a member of the
+    # root package, so `cargo test --lib` at the root never runs their tests. The
+    # node re-exports `budlum_types::Address`, which means a break here is a break
+    # in the address every account is named by. Same reason as standalone-crates.
+    name: Shared types (budlum-types)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-09-12
+        with:
+          toolchain: "1.97.1"
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: budlum-types
+          workspaces: |
+            crates/budlum-types
+      - name: Format
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo fmt --manifest-path crates/budlum-types/Cargo.toml --all -- --check
+      - name: Clippy
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo clippy --manifest-path crates/budlum-types/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Tests
+        if: always() && steps.rust.outcome == 'success'
+        run: cargo test --manifest-path crates/budlum-types/Cargo.toml --locked

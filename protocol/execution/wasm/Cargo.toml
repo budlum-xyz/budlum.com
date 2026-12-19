@@ -1,0 +1,60 @@
+[package]
+name = "budlum-ee-wasm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.97.1"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+description = "Out-of-process CosmWasm execution-environment worker on wasmi (EeId::WASM = 0x02)"
+
+[workspace]
+resolver = "2"
+
+[workspace.package]
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[lints]
+workspace = true
+
+[dependencies]
+budlum-uel-abi = { path = "../../crates/uel-abi" }
+hex = "0.4"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.11"
+# 2.0.2 was yanked from crates.io, and an exact pin on a yanked version
+# cannot resolve at all. 2.0.3 is the patch release that replaced it.
+wasmi = { version = "=2.0.3", default-features = false, features = [
+    "std",
+    "validate",
+    "portable-dispatch",
+    "prefer-btree-collections",
+] }
+# wasmi asks for `^2.0.3` of its own internal crates, so without a lockfile
+# (this worker keeps none) a fresh resolve takes their newest patch release:
+# wasmi_ir 2.0.6 renamed the handlers wasmi 2.0.3 dispatches to, and the
+# worker stopped compiling. They are pinned with wasmi, with no feature of
+# their own: wasmi still decides what they build with.
+wasmi_collections = { version = "=2.0.3", default-features = false }
+wasmi_core = { version = "=2.0.3", default-features = false }
+wasmi_ir = { version = "=2.0.3", default-features = false }
+
+[dev-dependencies]
+wat = "1.228.0"
+
+[profile.release]
+overflow-checks = true
+panic = "unwind"
+lto = true
+codegen-units = 1
+
+[package.metadata.cargo-machete]
+# wasmi's internal crates are pinned to wasmi's own version (see the
+# dependency list above); the worker calls them only through wasmi.
+ignored = ["wasmi_collections", "wasmi_core", "wasmi_ir"]
+
+[package.metadata.cargo-shear]
+ignored = ["wasmi_collections", "wasmi_core", "wasmi_ir"]

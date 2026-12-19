@@ -18,7 +18,7 @@ export function Docs() {
     <main id="main-content" tabIndex={-1} className="page-content docs-content">
       <div className="page-intro">
         <p className="eyebrow">BUDLUM / DEVELOPERS</p>
-        <h1>Build with Budlum.<br /><em>Start here.</em></h1>
+        <h1>Build with Budlum<br /><em>Start here</em></h1>
         <p className="intro-copy">Developer guides and protocol references.<br />Find your next step.</p>
       </div>
       <section id="start" className="resource-grid" aria-label="Developer resources">

@@ -1,0 +1,16 @@
+0
+# Guards without a production caller and without a justified module-level
+# WIRING exemption. The gate measures this count; do not raise it to accept a
+# new unreachable guard.
+#
+# Current exemptions are explicit and feature-scoped:
+#
+# - src/ai/execution/blind_compute.rs: confidential compute proof path waits for private transfer activation and
+#   activation after M7.
+# - src/ai_inference/verify.rs: helper/scaffold proof format is not the
+#   transaction verifier. The module documents serialization, program-hash,
+#   and public-input mismatches; tests lock out production callers.
+# - src/light_client/mod.rs: remote-state verification is not consumed
+#   by a production transition before its post-M7 activation.
+#
+# Any change to these reasons must be backed by the feature matrix and tests.

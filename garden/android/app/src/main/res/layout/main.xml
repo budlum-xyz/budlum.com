@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Figma frames "garden / apk / switch off" and "switch on": the app icon, one switch, its state in a word and a sentence. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/ground"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="32dp">
+
+    <ImageView
+        android:layout_width="64dp"
+        android:layout_height="64dp"
+        android:layout_marginBottom="96dp"
+        android:importantForAccessibility="no"
+        android:src="@drawable/ic_garden" />
+
+    <Switch
+        android:id="@+id/garden_switch"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:contentDescription="@string/switch_label"
+        android:minHeight="88dp"
+        android:showText="false"
+        android:thumb="@drawable/switch_thumb"
+        android:track="@drawable/switch_track" />
+
+    <TextView
+        android:id="@+id/garden_word"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="40dp"
+        android:fontFamily="sans-serif-medium"
+        android:importantForAccessibility="no"
+        android:text="@string/word_off"
+        android:textColor="@color/ink"
+        android:textSize="22sp" />
+
+    <TextView
+        android:id="@+id/garden_state"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:maxWidth="280dp"
+        android:accessibilityLiveRegion="polite"
+        android:gravity="center"
+        android:importantForAccessibility="yes"
+        android:text="@string/state_off"
+        android:textColor="@color/muted"
+        android:textSize="14sp" />
+</LinearLayout>
