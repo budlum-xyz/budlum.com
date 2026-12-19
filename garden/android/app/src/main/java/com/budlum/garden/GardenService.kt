@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import java.util.concurrent.Executors
@@ -65,7 +66,13 @@ class GardenService : Service() {
     /** Why the nodes should pause now, or null to run. */
     private fun pauseReason(wifiOnly: Boolean): String? {
         if (userPaused) return "user"
-        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        // A sticky broadcast read once, with no receiver kept.
+        val battery = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(null, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(null, filter)
+        }
         val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
         val plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
