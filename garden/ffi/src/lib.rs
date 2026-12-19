@@ -363,3 +363,64 @@ impl GardenApp {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECRET: &str = "a-device-secret-held-by-the-keystore-0123";
+
+    #[test]
+    fn garden_wallet_is_created_without_password() {
+        let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
+        // No password is asked: the words are made with an empty one and
+        // sealed under the phone's own secret.
+        let words = wallet_words(&dir, SECRET).ok().map(|w| w.to_string()).unwrap_or_default();
+        assert_eq!(words.split_whitespace().count(), 24);
+        let again = wallet_words(&dir, SECRET).ok().map(|w| w.to_string()).unwrap_or_default();
+        assert_eq!(words, again, "the same wallet on every start");
+        let restored = budlum_wallet_core::WalletV3::from_mnemonic(&words, "").ok().map(|w| w.mnemonic().to_string());
+        assert_eq!(restored.as_deref(), Some(words.as_str()));
+        // The file holds no plain words.
+        let on_disk = std::fs::read_to_string(dir.join("wallet.sealed")).unwrap_or_default();
+        assert!(!on_disk.contains(words.split_whitespace().next().unwrap_or("-")));
+        assert!(wallet_words(&dir, "another-secret-that-is-long-enough-000").is_err());
+    }
+
+    #[test]
+    fn garden_switch_off_serves_nothing() {
+        let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
+        let Ok(app) = GardenApp::new(dir.display().to_string(), SECRET.into(), "1.0.0".into()) else { panic!("app") };
+        // Off: nothing listens.
+        assert!(std::net::TcpStream::connect(("127.0.0.1", listener::PORT)).is_err());
+        assert!(app.pair().is_err(), "no pairing while off");
+        assert!(app.switch_on().is_ok());
+        assert!(app.is_on());
+        assert!(std::net::TcpStream::connect(("127.0.0.1", listener::PORT)).is_ok());
+        let paired = app.pair().unwrap_or_default();
+        assert!(paired.starts_with(PAIRED_URL));
+        app.switch_off();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!app.is_on());
+        assert!(std::net::TcpStream::connect(("127.0.0.1", listener::PORT)).is_err());
+        let inner = app.shared.inner.blocking_lock();
+        assert!(inner.garden.is_none() && inner.testnet.is_none() && inner.listener.is_none());
+        drop(inner);
+        assert!(!app.start_on_boot(), "a phone switched off stays off after a reboot");
+    }
+
+    #[test]
+    fn garden_names_no_fixed_server() {
+        // The build carries no testnet endpoint and no faucet until the
+        // public testnet opens; gardens find peers from invites and mDNS.
+        assert!(testnet::ENDPOINTS.bootnodes.is_empty());
+        assert!(testnet::ENDPOINTS.faucet.is_none());
+        for source in [include_str!("lib.rs"), include_str!("methods.rs"), include_str!("nodes.rs"), include_str!("rpc.rs"), include_str!("testnet.rs"), include_str!("device.rs")] {
+            for (at, _) in source.match_indices("://") {
+                let tail = &source[at + 3..];
+                let host: String = tail.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-').collect();
+                assert!(host == "budlum.com" || host == "127.0.0.1" || host.is_empty(), "a fixed server: {host}");
+            }
+        }
+    }
+}
