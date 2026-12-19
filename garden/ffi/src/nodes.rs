@@ -215,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn every_listener_is_loopback_and_keyed() {
+    fn garden_node_rpc_is_loopback_and_keyed() {
         let s = spec(Network::Testnet, TESTNET_PORTS);
         let config = s.config();
         assert!(config.contains("auth_required = true"));
