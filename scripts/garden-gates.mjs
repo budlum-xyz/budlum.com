@@ -4,11 +4,24 @@
  *
  *   tree_is_english        Every tracked text file is written in English.
  *   no_unicode_dashes      No Unicode dash or minus sign in tracked text.
- *   garden_test_names      Every Garden test is named garden_*.
- *   garden_acceptance      Every acceptance test of the Garden directive exists.
- *   garden_no_service      Garden code reaches no service run by Budlum: the
- *                          only hosts it names are the site itself and the
- *                          public rendezvous a user can replace.
+ *   garden_test_names      Every Garden test, on the page, in the native half
+ *                          and in the app, is named garden_*.
+ *   garden_acceptance      Every Garden acceptance test exists in its layer:
+ *                          the page's in tests/garden, the app's in
+ *                          garden/ffi and garden/android, the protocol's in
+ *                          the budlum repository at the pinned commit
+ *                          (BUDLUM_DIR names its checkout).
+ *   garden_no_service      Garden code names no host but the site and the
+ *                          loopback address. XML namespaces are not hosts.
+ *   garden_headings        Garden headings carry no punctuation.
+ *   garden_web_storage     The Garden page keeps nothing but its theme and
+ *                          language.
+ *   garden_apk_manifest    The app's manifest and build follow the app rules.
+ *   garden_protocol_pin    The native half names the protocol by one full
+ *                          commit, no branch or tag, reachable from budlum
+ *                          main (BUDLUM_DIR names its checkout).
+ *   garden_figma_map       Every screen and state has a frame in the Figma
+ *                          map, and every frame has its exported image.
  *   actions_pinned         Every action a workflow uses is pinned to a commit.
  *   workflow_permissions   Every workflow sets its token permissions, and no
  *                          workflow grants write to everything.
@@ -25,7 +38,7 @@
  * `node scripts/garden-gates.mjs` runs them all; a gate name runs one.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const TURKISH_CHARS = /[\u015f\u011f\u0131\u00e7\u00f6\u00fc\u015e\u011e\u0130\u00c7\u00d6\u00dc]/;
 const PROPER_NOUNS = ['Gr\u00f6bner', 'Schr\u00f6dinger', 'Poincar\u00e9', '\u00c5ngstr\u00f6m', 'Erd\u0151s'];
@@ -48,20 +61,51 @@ const TURKISH_WORDS = [
 const ENGLISH_COLLISIONS = ['satire', 'satires', 'satirical', 'satirically', 'satirist', 'satirists', 'satirize', 'satirized', 'icing', 'hanging', 'hangings'];
 const DASHES = /[\u2010-\u2015\u2212\u2e3a\u2e3b\ufe58\ufe63\uff0d]/;
 const BINARY = /\.(png|jpe?g|webp|gif|ico|woff2?|ttf|otf|pdf|zip|gz|apk)$/i;
-const ACCEPTANCE = [
-  'garden_invite_same_record', 'garden_invite_any_validator', 'garden_invite_rejected', 'garden_invite_size', 'garden_invite_host_moves',
-  'garden_invite_while_frozen', 'garden_every_validator_works', 'garden_storage_all_parts', 'garden_storage_shrink', 'garden_first_run',
-  // The audit of docs/garden/AUDIT.md: one test proves each finding fixed.
-  'garden_audit_presence_echo', 'garden_audit_stale_block', 'garden_audit_deposit_recipe', 'garden_audit_deposit_eviction',
-  'garden_audit_request_budget', 'garden_audit_serverless_invite', 'garden_audit_serverless_join',
-  // Decentralized end to end: content lives on the validators, and no server is needed.
-  'garden_readback_video_and_text', 'garden_no_server_storage', 'garden_pairing_serverless',
-];
+/** The Garden acceptance tests, each in the layer that proves it. */
+const ACCEPTANCE = {
+  web: [
+    'garden_web_stores_nothing', 'garden_web_connects_only_to_loopback', 'garden_download_is_one_click', 'garden_download_matches_published_digest',
+    'garden_headings_have_no_punctuation', 'garden_fonts_follow_the_rule', 'garden_font_matches_the_archive', 'garden_every_screen_has_a_frame',
+    'garden_screens_match_figma', 'garden_ui_has_only_functions_with_a_node_source',
+  ],
+  ffi: [
+    'garden_wallet_is_created_without_password', 'garden_switch_off_serves_nothing', 'garden_first_switch_joins_testnet_as_mobile',
+    'garden_faucet_limit_becomes_a_wait', 'garden_testnet_exit_releases_and_unbonds', 'garden_status_never_claims_unproven_state',
+    'garden_and_testnet_run_together', 'garden_search_runs_on_the_device', 'garden_leaving_wipes_the_device', 'garden_block_is_local',
+    'garden_names_no_fixed_server', 'garden_node_refuses_unpaired_origin',
+  ],
+  android: [
+    'garden_apk_has_one_control', 'garden_apk_manifest_rules', 'garden_service_returns_after_reboot', 'garden_testnet_duty_stays_in_budget',
+  ],
+  protocol: [
+    'garden_one_device_produces_blocks', 'garden_block_is_valid_with_one_signature', 'garden_runs_after_founder_leaves', 'garden_founder_has_no_extra_power',
+    'garden_join_needs_only_invite_and_wallet', 'garden_any_member_invites', 'garden_invalid_invite_says_why', 'garden_silent_member_does_not_stall',
+    'garden_signature_is_bound_to_chain_id', 'garden_traffic_is_separate_from_testnet', 'garden_works_on_one_wifi_without_internet',
+    'garden_two_phones_behind_nat_connect', 'garden_message_stays_with_its_parties', 'garden_offline_party_gets_messages_on_return',
+    'garden_post_is_an_nft_over_a_bud_object', 'garden_folder_holds_posts_not_copies', 'garden_file_round_trips_through_bud',
+    'garden_small_garden_places_objects', 'garden_unreachable_is_not_shown_as_lost', 'garden_last_member_leaves_nothing',
+  ],
+};
+/** Where Turkish is allowed. */
+const TURKISH_DIRS = ['src/garden/l10n/tr-TR/', 'garden/android/app/src/main/res/values-tr/'];
+const FFI_TOML = 'garden/ffi/Cargo.toml';
+const MANIFEST = 'garden/android/app/src/main/AndroidManifest.xml';
+const APP_BUILD = 'garden/android/app/build.gradle.kts';
+const FIGMA_MAP = 'docs/garden/figma-map.json';
+const SCREENS = ['entry', 'connection', 'wallet', 'testnet', 'gardens', 'node', 'settings', 'feed', 'share', 'chats', 'members', 'search', 'lists', 'pinned', 'profile', 'data'];
+const STATES = ['ready', 'empty', 'loading', 'error', 'offline'];
+const SIZES = ['desktop', 'phone'];
+/** The only storage keys the page may write: its theme and its language. */
+const STORAGE_KEYS = new Set(['garden.theme', 'garden.language']);
+/** Hosts Garden code may name: the site and the loopback address. */
+const HOSTS = new Set(['budlum.com', '127.0.0.1', 'localhost']);
+/** Namespace names of XML vocabularies: identifiers, never fetched. */
+const NAMESPACES = ['http://schemas.android.com/apk/res/android', 'http://schemas.android.com/tools', 'http://apache.org/xml/features/', 'http://www.w3.org/'];
 const WORKFLOWS = '.github/workflows/';
 /** Packages whose install scripts are known; npm ci runs with --ignore-scripts all the same. */
 const INSTALL_SCRIPTS = new Set(['node_modules/esbuild', 'node_modules/fsevents']);
 
-const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter((file) => file && !BINARY.test(file) && file !== 'package-lock.json');
+const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter((file) => file && !BINARY.test(file) && !/\.jar$/.test(file) && file !== 'package-lock.json');
 const text = new Map(files.map((file) => { try { return [file, readFileSync(file, 'utf8')]; } catch { return [file, '']; } }));
 const lines = (file) => text.get(file).split('\n');
 
@@ -77,11 +121,29 @@ function turkishWord(line) {
   }
   return null;
 }
+/** The budlum commit garden/ffi names, and what is wrong with how it names it. */
+function protocolPin() {
+  const toml = text.get(FFI_TOML);
+  if (!toml) return { rev: null, problems: [`${FFI_TOML}: missing`] };
+  const problems = [];
+  const deps = [...toml.matchAll(/^([\w-]+)\s*=\s*\{([^}]*git\s*=\s*"https:\/\/github\.com\/budlum-xyz\/budlum(?:\.git)?"[^}]*)\}/gm)];
+  if (!deps.length) problems.push(`${FFI_TOML}: names no budlum dependency`);
+  const revs = new Set();
+  for (const [, name, body] of deps) {
+    if (/\b(branch|tag)\s*=/.test(body)) problems.push(`${FFI_TOML}: ${name} follows a branch or tag`);
+    const rev = /\brev\s*=\s*"([^"]*)"/.exec(body)?.[1];
+    if (!rev || !/^[0-9a-f]{40}$/.test(rev)) problems.push(`${FFI_TOML}: ${name} is not pinned to a full commit`);
+    else revs.add(rev);
+  }
+  if (revs.size > 1) problems.push(`${FFI_TOML}: budlum is pinned at ${revs.size} commits`);
+  return { rev: revs.size === 1 && !problems.length ? [...revs][0] : null, problems };
+}
+
 const gates = {
   tree_is_english() {
     const found = [];
     // This file carries the vocabulary itself.
-    for (const file of files.filter((name) => name !== 'scripts/garden-gates.mjs')) lines(file).forEach((line, index) => {
+    for (const file of files.filter((name) => name !== 'scripts/garden-gates.mjs' && !TURKISH_DIRS.some((dir) => name.startsWith(dir)))) lines(file).forEach((line, index) => {
       let scrubbed = line;
       for (const name of PROPER_NOUNS) scrubbed = scrubbed.replaceAll(name, '');
       const char = TURKISH_CHARS.exec(scrubbed)?.[0];
@@ -103,21 +165,142 @@ const gates = {
     for (const file of files.filter((name) => name.startsWith('tests/garden/') && /\.(test\.mjs|spec\.ts)$/.test(name))) {
       for (const match of text.get(file).matchAll(/^test\(\s*'([^']*)'/gm)) if (!match[1].startsWith('garden_')) found.push(`${file}: test "${match[1]}" is not named garden_*`);
     }
+    // Rust tests in the native half, Kotlin tests in the app.
+    for (const file of files.filter((name) => name.startsWith('garden/ffi/src/') && name.endsWith('.rs'))) {
+      for (const match of text.get(file).matchAll(/#\[(?:tokio::)?test\]\s*(?:async\s+)?fn\s+(\w+)/g)) if (!match[1].startsWith('garden_')) found.push(`${file}: test ${match[1]} is not named garden_*`);
+    }
+    for (const file of files.filter((name) => name.startsWith('garden/android/') && name.endsWith('.kt'))) {
+      for (const match of text.get(file).matchAll(/@Test\s+fun\s+(\w+)/g)) if (!match[1].startsWith('garden_')) found.push(`${file}: test ${match[1]} is not named garden_*`);
+    }
     return found;
   },
   garden_acceptance() {
-    const names = files.filter((name) => name.startsWith('tests/garden/')).map((file) => text.get(file)).join('\n');
-    return ACCEPTANCE.filter((name) => !new RegExp(`test\\(\\s*'[^']*\\b${name}\\b`).test(names)).map((name) => `missing acceptance test ${name}`);
+    const found = [];
+    const corpus = (prefix, pattern) => files.filter((name) => name.startsWith(prefix) && pattern.test(name)).map((file) => text.get(file)).join('\n');
+    const web = corpus('tests/garden/', /\.(mjs|ts)$/);
+    for (const name of ACCEPTANCE.web) if (!new RegExp(`test\\(\\s*'${name}'`).test(web)) found.push(`tests/garden: missing ${name}`);
+    const ffi = corpus('garden/ffi/src/', /\.rs$/);
+    for (const name of ACCEPTANCE.ffi) if (!new RegExp(`#\\[(?:tokio::)?test\\]\\s*(?:async\\s+)?fn\\s+${name}\\b`).test(ffi)) found.push(`garden/ffi: missing ${name}`);
+    const app = corpus('garden/android/', /\.kt$/);
+    for (const name of ACCEPTANCE.android) if (!new RegExp(`@Test\\s+fun\\s+${name}\\b`).test(app)) found.push(`garden/android: missing ${name}`);
+    const pin = protocolPin();
+    const dir = process.env.BUDLUM_DIR;
+    if (!dir) { found.push('BUDLUM_DIR is not set: the protocol tests cannot be read at the pinned commit'); return found; }
+    if (!pin.rev) { found.push(`${FFI_TOML}: no pinned commit to read the protocol tests at`); return found; }
+    let source = '';
+    try { source = execFileSync('git', ['-C', dir, 'grep', '-h', '-E', '^\\s*(async\\s+)?fn garden_', pin.rev, '--', 'src'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); }
+    catch (error) { found.push(`budlum at ${pin.rev}: ${String(error.message).split('\n')[0]}`); return found; }
+    for (const name of ACCEPTANCE.protocol) if (!new RegExp(`fn ${name}\\b`).test(source)) found.push(`budlum at ${pin.rev}: missing ${name}`);
+    return found;
   },
   garden_no_service() {
     const found = [];
-    const allowed = /^https?:\/\/(budlum\.com|rpc\.example|www\.w3\.org)\b|^peerjs:\/\/0\.peerjs\.com\//;
-    for (const file of files.filter((name) => name.startsWith('src/garden/') || name === 'public/garden/sw.js')) {
+    const scanned = files.filter((name) => name.startsWith('src/garden/') || name.startsWith('garden/ffi/src/') || name.startsWith('garden/android/app/src/'));
+    for (const file of scanned) {
       lines(file).forEach((line, index) => {
-        // Placeholders in comments and templates, such as `peerjs://host[:port]/path`, name no host.
-        for (const match of line.matchAll(/(?:https?|wss?|peerjs):\/\/[^\s'"`)<>]+/g)) if (!allowed.test(match[0]) && !/[[$]/.test(match[0])) found.push(`${file}:${index + 1}: names ${match[0]}`);
+        // An XML namespace or schema location names a vocabulary, not a host.
+        let scrubbed = line.replace(/xmlns(?::\w+)?="[^"]*"/g, '').replace(/xsi:schemaLocation="[^"]*"/g, '');
+        for (const name of NAMESPACES) scrubbed = scrubbed.replaceAll(name, '');
+        for (const match of scrubbed.matchAll(/\b(?:https?|wss?):\/\/([^\s'"`)<>/:\\]*)/g)) {
+          const host = match[1];
+          // An empty or templated host names nothing.
+          if (!host || /[[${]/.test(host)) continue;
+          // Reserved names (RFC 2606) never resolve: tests use them as the attacker.
+          if (/\.(example|invalid|test)$/.test(host)) continue;
+          if (!HOSTS.has(host)) found.push(`${file}:${index + 1}: names ${match[0]}`);
+        }
       });
     }
+    return found;
+  },
+  garden_headings() {
+    const found = [];
+    const punctuation = /[.,;:!?'"()\-\u2019]/;
+    for (const file of files.filter((name) => /^src\/garden\/l10n\/[^/]+\/strings\.json$/.test(name))) {
+      let strings = {};
+      try { strings = JSON.parse(text.get(file)); } catch { found.push(`${file}: not JSON`); continue; }
+      for (const [key, value] of Object.entries(strings)) if (key.startsWith('heading.') && punctuation.test(value)) found.push(`${file}: ${key} "${value}" has punctuation`);
+    }
+    for (const file of files.filter((name) => /^src\/.*\.tsx$/.test(name))) {
+      for (const match of text.get(file).matchAll(/<h([1-6])\b[^>]*>([^<{]*)</g)) {
+        const words = match[2].trim();
+        if (words && punctuation.test(words)) found.push(`${file}: <h${match[1]}> "${words}" has punctuation`);
+      }
+    }
+    return found;
+  },
+  garden_web_storage() {
+    const found = [];
+    for (const file of files.filter((name) => name.startsWith('src/garden/') && /\.(ts|tsx)$/.test(name))) {
+      lines(file).forEach((line, index) => {
+        for (const api of ['indexedDB', 'sessionStorage', 'document.cookie', 'caches.open', 'serviceWorker', 'navigator.storage']) if (line.includes(api)) found.push(`${file}:${index + 1}: uses ${api}`);
+        if (line.includes('localStorage') && file !== 'src/garden/preferences.ts') found.push(`${file}:${index + 1}: uses localStorage outside preferences.ts`);
+      });
+    }
+    const preferences = text.get('src/garden/preferences.ts') ?? '';
+    for (const match of preferences.matchAll(/['"`](garden\.[\w.]+)['"`]/g)) if (!STORAGE_KEYS.has(match[1])) found.push(`src/garden/preferences.ts: stores ${match[1]}`);
+    // One setItem, inside write(); every write names one of the two keys.
+    if ((preferences.match(/setItem\(/g) ?? []).length > 1) found.push('src/garden/preferences.ts: writes storage in more than one place');
+    for (const match of preferences.matchAll(/(?<!function )\bwrite\(\s*([^,]+),/g)) if (!/^STORAGE_KEYS\.(theme|language)$/.test(match[1].trim())) found.push(`src/garden/preferences.ts: writes under ${match[1].trim()}`);
+    return found;
+  },
+  garden_apk_manifest() {
+    const manifest = text.get(MANIFEST);
+    const build = text.get(APP_BUILD);
+    if (!manifest || !build) return [`${!manifest ? MANIFEST : APP_BUILD}: missing`];
+    const found = [];
+    const need = (ok, what) => { if (!ok) found.push(what); };
+    need(/android:allowBackup="false"/.test(manifest), `${MANIFEST}: allowBackup is not false`);
+    need(!/REQUEST_IGNORE_BATTERY_OPTIMIZATIONS/.test(manifest + build), `${MANIFEST}: asks to ignore battery optimizations`);
+    need(/android:foregroundServiceType="specialUse"/.test(manifest), `${MANIFEST}: the service is not specialUse`);
+    need(/android:usesCleartextTraffic="false"/.test(manifest), `${MANIFEST}: cleartext is not off`);
+    const exported = [...manifest.matchAll(/<(activity|service|receiver|provider)\b([^>]*)>/g)].filter((m) => /android:exported="true"/.test(m[2])).map((m) => /android:name="([^"]+)"/.exec(m[2])?.[1]);
+    need(exported.length === 2 && exported.includes('.MainActivity') && exported.includes('.PairActivity'), `${MANIFEST}: exported ${exported.join(', ') || 'nothing'}, not the launcher and the pairing activity alone`);
+    const network = text.get('garden/android/app/src/main/res/xml/network_security_config.xml') ?? '';
+    need(/<base-config cleartextTrafficPermitted="false"/.test(network), 'network_security_config.xml: cleartext is not off by default');
+    const domains = [...network.matchAll(/<domain[^>]*>([^<]*)<\/domain>/g)].map((m) => m[1].trim());
+    need(domains.every((d) => d === '127.0.0.1'), `network_security_config.xml: cleartext to ${domains.join(', ')}`);
+    for (const [rule, pattern] of [
+      ['application id com.budlum.garden', /applicationId = "com\.budlum\.garden"/], ['minSdk 29', /minSdk = 29\b/], ['targetSdk 36', /targetSdk = 36\b/],
+      ['NDK 27.2.12479018', /ndkVersion = "27\.2\.12479018"/], ['ABIs arm64-v8a and x86_64', /abiFilters \+= listOf\("arm64-v8a", "x86_64"\)/],
+      ['native libraries stored uncompressed', /useLegacyPackaging = false/], ['JDK 17', /JavaVersion\.VERSION_17/],
+    ]) need(pattern.test(build), `${APP_BUILD}: not ${rule}`);
+    for (const kit of ['firebase', 'crashlytics', 'sentry', 'bugsnag', 'admob', 'play-services-ads', 'appsflyer', 'mixpanel', 'amplitude']) need(!build.toLowerCase().includes(kit), `${APP_BUILD}: brings ${kit}`);
+    return found;
+  },
+  garden_protocol_pin() {
+    const pin = protocolPin();
+    const found = [...pin.problems];
+    if (!pin.rev) return found;
+    const dir = process.env.BUDLUM_DIR;
+    if (!dir) { found.push('BUDLUM_DIR is not set: cannot check the pin is on budlum main'); return found; }
+    const main = process.env.BUDLUM_MAIN ?? 'origin/main';
+    try { execFileSync('git', ['-C', dir, 'merge-base', '--is-ancestor', pin.rev, main], { stdio: 'ignore' }); }
+    catch { found.push(`${FFI_TOML}: ${pin.rev} is not reachable from budlum ${main}`); }
+    return found;
+  },
+  garden_figma_map() {
+    const raw = text.get(FIGMA_MAP);
+    if (!raw) return [`${FIGMA_MAP}: missing`];
+    let map;
+    try { map = JSON.parse(raw); } catch { return [`${FIGMA_MAP}: not JSON`]; }
+    const found = [];
+    if (!/^[A-Za-z0-9]{10,}$/.test(map.fileKey ?? '')) found.push(`${FIGMA_MAP}: no file key`);
+    const frames = map.frames ?? {};
+    const expected = [];
+    for (const screen of SCREENS) for (const size of SIZES) {
+      for (const state of STATES) expected.push(`${screen}/${state}/${size}/dark`);
+      for (const theme of ['colored', 'light']) expected.push(`${screen}/ready/${size}/${theme}`);
+    }
+    for (const key of expected) {
+      const frame = frames[key];
+      if (!frame) { found.push(`${FIGMA_MAP}: no frame for ${key}`); continue; }
+      if (!/^\d+:\d+$/.test(frame.id ?? '')) found.push(`${FIGMA_MAP}: ${key} has no node id`);
+      const [screen, state] = key.split('/');
+      if (!(frame.name ?? '').startsWith(`garden / ${screen} / ${state}`)) found.push(`${FIGMA_MAP}: ${key} is named "${frame.name}"`);
+      if (!frame.png || !existsSync(frame.png)) found.push(`${FIGMA_MAP}: ${key} has no exported image`);
+    }
+    for (const key of Object.keys(frames)) if (!expected.includes(key)) found.push(`${FIGMA_MAP}: ${key} is not a screen state`);
     return found;
   },
   actions_pinned() {
@@ -168,6 +351,10 @@ const gates = {
     if (!/http-equiv="Content-Security-Policy"/.test(source)) found.push('scripts/prerender.mjs: pages are built without a content security policy');
     if (!/"script-src 'self'"/.test(source)) found.push("scripts/prerender.mjs: script-src is not 'self' alone");
     if (/unsafe-eval/.test(source)) found.push('scripts/prerender.mjs: the policy allows eval');
+    // The page connects only to the site and the app's loopback listener.
+    const connect = /connect-src ([^;"`]*)/.exec(source)?.[1]?.trim().split(/\s+/) ?? [];
+    if (!connect.length) found.push('scripts/prerender.mjs: no connect-src');
+    for (const target of connect) if (!/^('self'|https?:\/\/127\.0\.0\.1:\d+|wss?:\/\/127\.0\.0\.1:\d+)$/.test(target)) found.push(`scripts/prerender.mjs: connect-src allows ${target}`);
     return found;
   },
   new_dependencies() {
