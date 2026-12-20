@@ -641,72 +641,72 @@
       "png": "docs/garden/figma/share-offline-phone-dark.png"
     },
     "chats/ready/desktop/dark": {
-      "id": "2471:19470",
+      "id": "2476:24507",
       "name": "garden / chats / ready desktop dark",
       "png": "docs/garden/figma/chats-ready-desktop-dark.png"
     },
     "chats/ready/desktop/colored": {
-      "id": "2471:20407",
+      "id": "2476:25444",
       "name": "garden / chats / ready desktop colored",
       "png": "docs/garden/figma/chats-ready-desktop-colored.png"
     },
     "chats/ready/desktop/light": {
-      "id": "2471:20633",
+      "id": "2476:25660",
       "name": "garden / chats / ready desktop light",
       "png": "docs/garden/figma/chats-ready-desktop-light.png"
     },
     "chats/empty/desktop/dark": {
-      "id": "2471:19661",
+      "id": "2476:24698",
       "name": "garden / chats / empty desktop dark",
       "png": "docs/garden/figma/chats-empty-desktop-dark.png"
     },
     "chats/loading/desktop/dark": {
-      "id": "2471:19853",
+      "id": "2476:24890",
       "name": "garden / chats / loading desktop dark",
       "png": "docs/garden/figma/chats-loading-desktop-dark.png"
     },
     "chats/error/desktop/dark": {
-      "id": "2471:20044",
+      "id": "2476:25081",
       "name": "garden / chats / error desktop dark",
       "png": "docs/garden/figma/chats-error-desktop-dark.png"
     },
     "chats/offline/desktop/dark": {
-      "id": "2471:20237",
+      "id": "2476:25274",
       "name": "garden / chats / offline desktop dark",
       "png": "docs/garden/figma/chats-offline-desktop-dark.png"
     },
     "chats/ready/phone/dark": {
-      "id": "2471:20914",
+      "id": "2476:25921",
       "name": "garden / chats / ready phone dark",
       "png": "docs/garden/figma/chats-ready-phone-dark.png"
     },
     "chats/ready/phone/colored": {
-      "id": "2471:21590",
+      "id": "2476:26597",
       "name": "garden / chats / ready phone colored",
       "png": "docs/garden/figma/chats-ready-phone-colored.png"
     },
     "chats/ready/phone/light": {
-      "id": "2471:21763",
+      "id": "2476:26760",
       "name": "garden / chats / ready phone light",
       "png": "docs/garden/figma/chats-ready-phone-light.png"
     },
     "chats/empty/phone/dark": {
-      "id": "2471:21052",
+      "id": "2476:26059",
       "name": "garden / chats / empty phone dark",
       "png": "docs/garden/figma/chats-empty-phone-dark.png"
     },
     "chats/loading/phone/dark": {
-      "id": "2471:21192",
+      "id": "2476:26199",
       "name": "garden / chats / loading phone dark",
       "png": "docs/garden/figma/chats-loading-phone-dark.png"
     },
     "chats/error/phone/dark": {
-      "id": "2471:21331",
+      "id": "2476:26338",
       "name": "garden / chats / error phone dark",
       "png": "docs/garden/figma/chats-error-phone-dark.png"
     },
     "chats/offline/phone/dark": {
-      "id": "2471:21472",
+      "id": "2476:26479",
       "name": "garden / chats / offline phone dark",
       "png": "docs/garden/figma/chats-offline-phone-dark.png"
     },
