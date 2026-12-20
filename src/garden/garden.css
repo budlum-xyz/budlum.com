@@ -373,6 +373,10 @@
 .garden-media { position: relative; display: grid; place-items: center; height: 240px; border: 1px solid var(--g-line); border-radius: 16px; background: radial-gradient(60% 70% at 50% 45%, var(--g-glow), transparent 70%), var(--g-ground-2); overflow: hidden; }
 .garden-media::after { content: ''; position: absolute; inset: 0; background: linear-gradient(var(--g-grid) 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(90deg, var(--g-grid) 1px, transparent 1px) 0 0 / 24px 24px; pointer-events: none; }
 .garden-media img { position: relative; z-index: 1; width: 46%; max-width: 160px; height: auto; filter: drop-shadow(0 24px 30px rgba(0, 0, 0, .5)); }
+.garden-media-wrap { position: relative; margin: -6px -6px 4px; }
+.garden-media-wrap .garden-media { height: 260px; }
+.garden-media-author { position: absolute; z-index: 2; left: 14px; bottom: 12px; padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--g-ground) 72%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: var(--g-ink); font-size: 13px; font-weight: 600; }
+.garden-seam { position: absolute; z-index: 2; left: 50%; bottom: -13px; width: 26px; height: 26px; transform: translateX(-50%); background: var(--g-ink); clip-path: polygon(50% 0, 58% 42%, 100% 50%, 58% 58%, 50% 100%, 42% 58%, 0 50%, 42% 42%); }
 .garden-post-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid var(--g-line); }
 
 /* ---------------------------------------------------- the download corner */
@@ -446,7 +450,7 @@
   .garden[data-paired='yes'] .garden-download { bottom: 92px; width: 44px; padding: 0; justify-content: center; }
   .garden[data-paired='yes'] .garden-download-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .garden[data-paired='yes'] .garden-download img { width: 30px; height: 30px; }
-  .garden-media { height: 180px; }
+  .garden-media, .garden-media-wrap .garden-media { height: 190px; }
   .garden-amount { font-size: 38px; }
   .garden-slots { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .garden-folders { grid-template-columns: repeat(2, minmax(0, 1fr)); }

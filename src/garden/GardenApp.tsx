@@ -491,8 +491,13 @@ const KINDS = (t: T): [string, string][] => [['all', t('feed.all')], ['text', t(
 function PostCard({ t, post, selected, onSelect }: { t: T; post: Post; selected?: boolean; onSelect?: () => void }) {
   const k = kind(post);
   return <article className={`garden-post${selected ? ' garden-post--selected' : ''}`} data-available={post.available === false ? 'no' : 'yes'}>
-    <header className="garden-post-head"><Avatar of={post.author_name ?? post.author} /><span className="garden-strong">{post.author_name ?? short(post.author)}</span></header>
-    {k !== 'text' && post.available !== false && <div className={`garden-media garden-media--${k}`} aria-hidden="true"><img src={ISLAND} alt="" /></div>}
+    {k === 'text' || post.available === false
+      ? <header className="garden-post-head"><Avatar of={post.author_name ?? post.author} /><span className="garden-strong">{post.author_name ?? short(post.author)}</span></header>
+      // As the cards of the page "bud": the author sits on the picture and a sparkle marks its seam.
+      : <div className="garden-media-wrap">
+        <div className={`garden-media garden-media--${k}`}><img src={ISLAND} alt="" /><span className="garden-media-author">{post.author_name ?? short(post.author)}</span></div>
+        <i className="garden-seam" aria-hidden="true" />
+      </div>}
     {post.title && <p className="garden-strong">{post.title}</p>}
     {post.available === false ? <p className="garden-muted">{t('feed.unreachable')}</p> : post.text && <p>{post.text}</p>}
     <footer className="garden-post-foot">
