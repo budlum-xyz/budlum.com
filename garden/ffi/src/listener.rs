@@ -10,8 +10,13 @@
 //! * for a call, it carries the pairing secret of the one current session.
 //!
 //! Wrong secrets are counted: after [`MAX_BAD_SECRETS`] in a minute every
-//! call is refused until the minute is over. Pairing again replaces the
-//! session, so one page at a time holds a working secret.
+//! further wrong secret is answered 429 until the minute is over. The live
+//! secret always passes, so another app on the phone cannot lock the page
+//! out by guessing. Pairing again replaces the session, so one page at a time
+//! holds a working secret.
+//!
+//! Nothing a request carries past its head is read before the door has let it
+//! through, and at most [`MAX_CONNECTIONS`] connections are served at once.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,6 +34,8 @@ pub const PORT: u16 = 47613;
 pub const SITE_ORIGIN: &str = "https://budlum.com";
 /// Wrong secrets tolerated in a minute.
 pub const MAX_BAD_SECRETS: u32 = 5;
+/// Connections served at the same time; more wait in the kernel's queue.
+pub const MAX_CONNECTIONS: usize = 16;
 /// The longest request head and body read.
 const MAX_HEAD: usize = 8 * 1024;
 const MAX_BODY: usize = 24 * 1024 * 1024;
@@ -100,11 +107,11 @@ impl Session {
             self.window = None;
             self.bad = 0;
         }
-        if self.bad >= MAX_BAD_SECRETS {
-            return Verdict::Limited;
-        }
         match (&self.secret, presented) {
+            // The live secret passes even while wrong ones are limited: a
+            // guesser must not be able to shut the page out.
             (Some(live), Some(given)) if same_secret(live, given) => Verdict::Ok,
+            _ if self.bad >= MAX_BAD_SECRETS => Verdict::Limited,
             _ => {
                 self.window.get_or_insert(now);
                 self.bad += 1;
@@ -184,6 +191,7 @@ pub async fn start(
     handler: Arc<dyn Handler>,
 ) -> std::io::Result<Listener> {
     let socket = TcpListener::bind(("127.0.0.1", port)).await?;
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     let (stop, mut stopped) = tokio::sync::oneshot::channel();
     let (events, _) = broadcast::channel(64);
     let events_out = events.clone();
@@ -194,8 +202,10 @@ pub async fn start(
                 accepted = socket.accept() => {
                     let Ok((stream, peer)) = accepted else { continue };
                     if !peer.ip().is_loopback() { continue; }
+                    // A full house closes the newcomer rather than queueing work.
+                    let Ok(slot) = slots.clone().try_acquire_owned() else { continue };
                     let (session, handler, events) = (session.clone(), handler.clone(), events_out.clone());
-                    tokio::spawn(async move { let _ = serve(stream, port, session, handler, events).await; });
+                    tokio::spawn(async move { let _ = serve(stream, port, session, handler, events).await; drop(slot); });
                 }
             }
         }
@@ -291,8 +301,27 @@ async fn serve(
             return respond(stream, 431, "", &origin, "").await;
         }
     };
+    // The door: loopback Host and the site's origin, before a byte of the
+    // body is read.
+    if !host_ok || !origin_allowed(&origin) {
+        return respond(stream, 403, "", "", "").await;
+    }
+    if head.method == "OPTIONS" {
+        return respond(stream, 204, "", &origin, "").await;
+    }
     if head.length > MAX_BODY {
         return respond(stream, 413, "", &origin, "").await;
+    }
+    // A call shows its secret before its body is read.
+    if head.method == "POST" && head.path == "/v1/call" {
+        let secret = head
+            .header("authorization")
+            .and_then(|v| v.strip_prefix("Bearer "));
+        match session.lock().await.check(secret, Instant::now()) {
+            Verdict::Limited => return respond(stream, 429, "", &origin, "").await,
+            Verdict::Refused => return respond(stream, 401, "", &origin, "").await,
+            Verdict::Ok => {}
+        }
     }
     while buffer.len() < body_at + head.length {
         let read = stream.read(&mut chunk).await?;
@@ -301,13 +330,6 @@ async fn serve(
         }
         buffer.extend_from_slice(&chunk[..read]);
     }
-    // The door: loopback Host and the site's origin, before anything else.
-    if !host_ok || !origin_allowed(&origin) {
-        return respond(stream, 403, "", "", "").await;
-    }
-    if head.method == "OPTIONS" {
-        return respond(stream, 204, "", &origin, "").await;
-    }
     match (head.method.as_str(), head.path.as_str()) {
         ("GET", "/v1/hello") => {
             let body = serde_json::json!({ "app": "budlum-garden", "version": handler.version() })
@@ -315,15 +337,6 @@ async fn serve(
             respond(stream, 200, "application/json", &origin, &body).await
         }
         ("POST", "/v1/call") => {
-            let secret = head
-                .header("authorization")
-                .and_then(|v| v.strip_prefix("Bearer "));
-            let verdict = session.lock().await.check(secret, Instant::now());
-            match verdict {
-                Verdict::Limited => return respond(stream, 429, "", &origin, "").await,
-                Verdict::Refused => return respond(stream, 401, "", &origin, "").await,
-                Verdict::Ok => {}
-            }
             let Ok(request) = serde_json::from_slice::<serde_json::Value>(
                 &buffer[body_at..body_at + head.length],
             ) else {
@@ -526,12 +539,22 @@ mod tests {
         // The site without the secret: refused.
         let unpaired = raw(port, call(port, SITE_ORIGIN, &host, None)).await;
         assert!(unpaired.starts_with("HTTP/1.1 401"), "{unpaired}");
-        // Wrong secrets are rate limited; then even the right one waits.
+        // Wrong secrets are rate limited, and the live secret still passes:
+        // a guesser cannot shut the page out.
         for _ in 0..MAX_BAD_SECRETS {
             let _ = raw(port, call(port, SITE_ORIGIN, &host, Some("wrong"))).await;
         }
-        let limited = raw(port, call(port, SITE_ORIGIN, &host, Some(&secret))).await;
+        let limited = raw(port, call(port, SITE_ORIGIN, &host, Some("wrong"))).await;
         assert!(limited.starts_with("HTTP/1.1 429"), "{limited}");
+        let still = raw(port, call(port, SITE_ORIGIN, &host, Some(&secret))).await;
+        assert!(still.starts_with("HTTP/1.1 200"), "{still}");
+        // A foreign origin announcing a huge body is refused before any of it
+        // is read.
+        let huge = raw(port, format!("POST /v1/call HTTP/1.1\r\nHost: {host}\r\nOrigin: https://evil.example\r\nContent-Length: {}\r\n\r\n", MAX_BODY)).await;
+        assert!(huge.starts_with("HTTP/1.1 403"), "{huge}");
+        // So is a call without the secret, however long its body claims to be.
+        let blind = raw(port, format!("POST /v1/call HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\nContent-Length: {}\r\n\r\n", MAX_BODY)).await;
+        assert!(blind.starts_with("HTTP/1.1 429"), "{blind}");
         // A WebSocket from another origin is refused at the handshake.
         let ws = raw(port, format!("GET /v1/events HTTP/1.1\r\nHost: {host}\r\nOrigin: https://evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")).await;
         assert!(ws.starts_with("HTTP/1.1 403"), "{ws}");
