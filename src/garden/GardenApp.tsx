@@ -502,11 +502,18 @@ function Feed({ t, tick, garden, go, onData, onProfile }: { t: T; tick: number; 
   const feed = useCall<{ posts: unknown }>('feed', {}, (r) => readPosts(r.posts).length === 0, tick);
   const lists = useCall<{ folders: Folder[] }>('lists', {}, () => false, tick);
   const [filter, setFilter] = useState('all'); const [chosen, setChosen] = useState<Post | null>(null); const [note, setNote] = useState('');
+  // On a phone the chosen post's panel sits under the feed: bring it into view.
+  const chosenPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!chosen || !window.matchMedia?.('(max-width: 1240px)').matches) return;
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    chosenPanel.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+  }, [chosen]);
   const shown = readPosts(feed.data?.posts).filter((p) => filter === 'all' || kind(p) === filter);
   const act = async (method: string, params: Record<string, unknown>) => { setNote(''); try { await call(method, params); setNote(t('done')); } catch (error) { setNote(failure(t, error)); } };
   const side = <>
     {garden && <GardenCard t={t} name={garden.name} chain={garden.chain_id} go={go} />}
-    {chosen && <Panel title={t('feed.post')} right={`NFT #${chosen.id}`}>
+    {chosen && <div ref={chosenPanel} className="garden-anchor"><Panel title={t('feed.post')} right={`NFT #${chosen.id}`}>
       <Row label={t('feed.object')} value={short(chosen.object ?? '')} />
       <div className="garden-actions">
         {(lists.data?.folders ?? []).map((f) => <button key={f.folder} type="button" className="garden-button" onClick={() => void act('list.add', { folder: f.folder, post: chosen.id })}>+ {f.name ?? `#${f.folder}`}</button>)}
@@ -515,7 +522,7 @@ function Feed({ t, tick, garden, go, onData, onProfile }: { t: T; tick: number; 
         {chosen.object && <button type="button" className="garden-button" onClick={() => onData(chosen.object as string)}>{t('rail.data')}</button>}
       </div>
       <Note text={note} />
-    </Panel>}
+    </Panel></div>}
   </>;
   return <Frame t={t} screen="feed" state={feed.state} message={feed.message} retry={feed.retry} side={side} empty={<button type="button" className="garden-button garden-button--primary" onClick={() => go('share')}>{t('rail.share')}</button>}>
     <Chips label={t('heading.feed')} value={filter} onChange={setFilter} items={KINDS(t)} />

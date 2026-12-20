@@ -179,6 +179,7 @@
 .garden-note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--g-accent) 28%, transparent); border-radius: var(--g-radius-sm); background: var(--g-soft); color: var(--g-accent-ink); font-size: 13px; }
 .garden-note::before { content: ''; flex: none; width: 6px; height: 6px; margin-top: 7px; border-radius: 50%; background: var(--g-accent); }
 .garden-push { margin-left: auto; }
+.garden-anchor { scroll-margin-top: calc(var(--g-top) + 32px); }
 
 /* status chips: what the node has shown */
 .garden-statuses { display: flex; flex-wrap: wrap; gap: 8px; }
