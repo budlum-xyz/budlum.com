@@ -8,15 +8,32 @@
     android:orientation="vertical"
     android:padding="32dp">
 
-    <Switch
-        android:id="@+id/garden_switch"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:contentDescription="@string/switch_label"
-        android:minHeight="88dp"
-        android:showText="false"
-        android:thumb="@drawable/switch_thumb"
-        android:track="@drawable/switch_track" />
+    <FrameLayout
+        android:layout_width="300dp"
+        android:layout_height="300dp"
+        android:layout_marginTop="-108dp"
+        android:layout_marginBottom="-108dp"
+        android:importantForAccessibility="no">
+
+        <View
+            android:id="@+id/garden_halo"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0"
+            android:background="@drawable/halo"
+            android:importantForAccessibility="no" />
+
+        <Switch
+            android:id="@+id/garden_switch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/switch_label"
+            android:layout_gravity="center"
+            android:minHeight="88dp"
+            android:showText="false"
+            android:thumb="@drawable/switch_thumb"
+            android:track="@drawable/switch_track" />
+    </FrameLayout>
 
     <TextView
         android:id="@+id/garden_word"
