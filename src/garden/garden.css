@@ -85,7 +85,7 @@
 .garden-wordmark { justify-self: center; display: block; width: 128px; }
 .garden-wordmark img { display: block; width: 100%; height: auto; }
 .garden[data-theme='light'] .garden-wordmark img, .garden[data-theme='colored'] .garden-wordmark img { filter: invert(1); }
-.garden[data-theme='colored'] .garden-mark img { filter: brightness(.2); }
+.garden[data-theme='colored'] .garden-mark img, .garden[data-theme='light'] .garden-mark img { filter: brightness(.2); }
 .garden-place {
   position: fixed; z-index: 8; top: calc(var(--g-top) - 18px); left: 50%; transform: translateX(-50%);
   display: flex; align-items: center; justify-content: center; gap: 8px; max-width: min(520px, 60vw); height: 32px; padding: 0 16px;
@@ -240,7 +240,7 @@
 .garden-howto-text { display: flex; flex-direction: column; gap: 6px; }
 .garden-howto-text .garden-strong { font-size: 17px; }
 .garden-entry-qr { flex-direction: row; align-items: flex-start; gap: 20px; }
-.garden-entry-qr .garden-heading { font-size: 19px; }
+.garden-entry-qr .garden-heading { font-size: 18px; white-space: nowrap; }
 .garden-entry-qr .garden-qr { flex: none; width: 128px; }
 .garden-entry-qr-text { display: flex; flex-direction: column; gap: 8px; }
 
@@ -425,6 +425,8 @@
   .garden[data-in-garden='yes'] .garden-nav--device { display: none; }
   .garden-nav-group, .garden-nav-item--wide { display: none; }
   .garden-nav-item { flex: 1; flex-direction: column; gap: 5px; min-height: 56px; padding: 8px 2px 6px; border-radius: 14px; font-size: 10.5px; font-weight: 500; text-align: center; justify-content: center; }
+  .garden-nav-item { min-width: 0; }
+  .garden-nav-item span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .garden-nav-item[aria-current='page'] { background: none; color: var(--g-ink); }
   .garden-nav-item[aria-current='page']::before { left: 50%; top: -7px; bottom: auto; width: 22px; height: 3px; border-radius: 0 0 3px 3px; transform: translateX(-50%); }
   .garden-nav-part, .garden-nav-icon { width: 22px; height: 22px; }
