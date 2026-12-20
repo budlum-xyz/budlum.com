@@ -1345,5 +1345,17 @@
     "variables": "VariableCollectionId:2454:3",
     "parts": "garden / kit / parts (2434:2): the Budlum heading glyphs and the rail icons",
     "note": "The floating garden, the grow and cultivate lettering, the sparkle mark and the wordmark as components taken from the page web; the ground with its halo and 60 px grid; the desktop and phone top bars; the place pill; button, chip, status and download corner variants. Every frame binds its colours to the garden variables (dark, colored, light) and sets its theme as the collection mode. Headings are drawn from the Budlum glyph outlines."
+  },
+  "guide": {
+    "id": "2474:24428",
+    "name": "garden / kit / guide",
+    "note": "Colour variables in their three modes, the type ramp, shapes, parts and the motion rules the page follows."
+  },
+  "prototype": {
+    "flows": {
+      "Garden on a computer": "2471:37147",
+      "Garden on a phone": "2471:38590"
+    },
+    "note": "Every sidebar and tab bar item of a ready dark frame navigates to the ready dark frame of its screen in the same size; connect leads to the connection screen, open the app and a garden in the list lead to the feed, the place pill leads back to the gardens."
   }
 }
