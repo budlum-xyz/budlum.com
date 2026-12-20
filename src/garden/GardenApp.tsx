@@ -99,8 +99,8 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 function StateBlock({ t, screen, state, message, retry, action }: { t: T; screen: Screen; state: ScreenState; message?: string; retry?: () => void; action?: ReactNode }) {
   if (state === 'loading') return <div className="garden-state" role="status"><span className="garden-pulse" aria-hidden="true"><i /><i /><i /></span><span className="garden-muted garden-small">{t('state.loading')}</span></div>;
   if (state === 'error') return <div className="garden-state" role="alert"><p className="garden-warning garden-strong">{t('state.error')}</p>{message && <p className="garden-muted garden-small">{message}</p>}{retry && <button type="button" className="garden-button" onClick={retry}>{t('state.retry')}</button>}</div>;
-  if (state === 'offline') return <div className="garden-state" role="alert"><img src={`${PARTS}cube.png`} alt="" className="garden-state-cube" /><p className="garden-strong">{t('state.offline')}</p><p className="garden-muted garden-small">{t('state.offlineNote')}</p>{retry && <button type="button" className="garden-button" onClick={retry}>{t('state.retry')}</button>}</div>;
-  return <div className="garden-state"><img src={`${PARTS}cursor.png`} alt="" className="garden-state-cursor" /><p className="garden-muted">{t(`state.empty.${screen}` as Key)}</p>{action}</div>;
+  if (state === 'offline') return <div className="garden-state" role="alert"><img src={ISLAND} alt="" className="garden-state-island garden-state-island--dim" /><p className="garden-strong">{t('state.offline')}</p><p className="garden-muted garden-small">{t('state.offlineNote')}</p>{retry && <button type="button" className="garden-button" onClick={retry}>{t('state.retry')}</button>}</div>;
+  return <div className="garden-state"><img src={ISLAND} alt="" className="garden-state-island" /><p className="garden-muted">{t(`state.empty.${screen}` as Key)}</p>{action}</div>;
 }
 
 /**
@@ -541,7 +541,7 @@ function Share({ t }: { t: T }) {
       <form className="garden-form" onSubmit={submit}>
         {mode === 'text'
           ? <textarea aria-label={t('share.title')} placeholder={t('share.title')} value={text} onChange={(e) => setText(e.target.value)} rows={6} required />
-          : <label className="garden-drop"><img src={`${PARTS}tile.png`} alt="" /><span className="garden-muted garden-small">{file?.name ?? t('share.choose')}</span>
+          : <label className="garden-drop"><img src={ISLAND} alt="" /><span className="garden-muted garden-small">{file?.name ?? t('share.choose')}</span>
             <input type="file" accept={mode === 'photo' ? 'image/*' : undefined} onChange={(e) => setFile(e.target.files?.[0] ?? null)} required /></label>}
         <Chips label={t('heading.share')} value={mode} onChange={setMode} items={[['text', t('share.text')], ['photo', t('share.photo')], ['file', t('share.file')]]} />
         <input aria-label={t('share.tags')} placeholder={t('share.tags')} value={tags} onChange={(e) => setTags(e.target.value)} />
@@ -756,7 +756,7 @@ function Lists({ t, tick }: { t: T; tick: number }) {
     <Panel>
       {folders.length === 0 && <p className="garden-muted">{t('state.empty.lists')}</p>}
       <div className="garden-folders">{folders.map((f) => <button key={f.folder} type="button" className="garden-folder" aria-pressed={chosen === f.folder} onClick={() => setChosen((c) => (c === f.folder ? null : f.folder))}>
-        <span className="garden-folder-box"><img src={`${PARTS}tile.png`} alt="" /></span>
+        <span className="garden-folder-box"><img src={ISLAND} alt="" /></span>
         <span className="garden-strong">{f.name ?? `#${f.folder}`}</span><span className="garden-muted garden-small">{t('lists.posts', { count: f.members?.length ?? 0 })}</span>
       </button>)}</div>
       <form className="garden-form garden-form--inline" onSubmit={create}>
@@ -810,7 +810,7 @@ function Data({ t, tick, object }: { t: T; tick: number; object: string | null }
   const side = <Panel title={t('data.object')} right={short(object ?? '')}>
     {held.state === 'ready' ? <>
       <Row label={t('data.holders')} value={String(holders?.length ?? 0)} />
-      <div className="garden-holders" aria-hidden="true">{(holders ?? []).slice(0, 12).map((_, i) => <img key={i} src={`${PARTS}cube-selected.png`} alt="" />)}</div>
+      <div className="garden-holders" aria-hidden="true">{(holders ?? []).slice(0, 12).map((holder, i) => <Avatar key={i} of={typeof holder === 'string' ? holder : String(i)} />)}</div>
       <Row label={t('data.readable')} value={t(readable ? 'data.yes' : 'data.no')} />
       <hr />
       <div className="garden-actions"><button type="button" className="garden-button" onClick={() => void asText()}>{t('data.asText')}</button></div>

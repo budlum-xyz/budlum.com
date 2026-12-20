@@ -179,7 +179,7 @@
   "members.pin": "pin",
   "search.query": "Search this garden",
   "search.found": "{count} on this phone",
-  "lists.posts": "{count} posts",
+  "lists.posts": "posts: {count}",
   "lists.name": "New list",
   "lists.create": "create",
   "lists.remove": "remove",
