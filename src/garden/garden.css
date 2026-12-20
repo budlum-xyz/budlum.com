@@ -346,6 +346,16 @@
 .garden-messages li { align-self: flex-start; max-width: 82%; padding: 10px 14px; border: 1px solid var(--g-line); border-radius: 18px 18px 18px 6px; background: var(--g-surface-2); }
 .garden-messages li.garden-mine { align-self: flex-end; border-color: transparent; border-radius: 18px 18px 6px 18px; background: var(--g-accent); color: var(--g-on-accent); }
 .garden-messages audio { max-width: 240px; height: 36px; }
+.garden-chat-tools { display: inline-flex; align-items: center; gap: 6px; }
+.garden-chat-tools .garden-chip { min-height: 32px; padding: 0 14px; }
+.garden-chat-tools .garden-chip[aria-pressed='true'] { border-color: var(--g-danger); color: var(--g-danger); }
+.garden-composer { display: flex; align-items: center; gap: 6px; padding: 6px; border: 1px solid var(--g-line-strong); border-radius: 999px; background: var(--g-ground-2); transition: border-color .15s ease, box-shadow .15s ease; }
+.garden-composer:focus-within { border-color: var(--g-accent); box-shadow: 0 0 0 4px var(--g-soft); }
+.garden-composer input:not([type='checkbox']) { flex: 1; min-width: 0; min-height: 40px !important; padding: 0 8px !important; border: 0 !important; background: none !important; box-shadow: none !important; }
+.garden-composer .garden-button { min-height: 40px; padding: 0 18px; }
+.garden-composer-voice { flex: none; min-height: 40px; padding: 0 14px; border: 1px solid var(--g-line); border-radius: 999px; background: var(--g-surface-2); color: var(--g-muted); font-size: 13px; font-weight: 500; cursor: pointer; }
+.garden-composer-voice:hover { color: var(--g-ink); }
+.garden-composer-voice[aria-pressed='true'] { border-color: var(--g-danger); color: var(--g-danger); }
 
 /* ------------------------------------------------------------- the posts
  * As the cards of the page "bud": the media fills the card, the author sits

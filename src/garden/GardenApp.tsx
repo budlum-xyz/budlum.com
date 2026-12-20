@@ -636,8 +636,11 @@ function Chats({ t, tick, me, startWith }: { t: T; tick: number; me: string; sta
   const mute = (until: number) => void act('chat.prefs', { session: open, muted_until: until });
   const now = () => Math.floor(Date.now() / 1000);
   const side = current ? <Panel>
-    <div className="garden-post-head">{others.slice(0, 3).map((o) => <Avatar key={o} of={o} />)}<span className="garden-strong garden-big">{others.map(nameOf).join(', ')}</span>
-      <button type="button" className="garden-link garden-push" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>{t('chats.more')}</button></div>
+    <div className="garden-post-head garden-chat-head">{others.slice(0, 3).map((o) => <Avatar key={o} of={o} />)}<span className="garden-strong garden-big">{others.map(nameOf).join(', ')}</span>
+      <span className="garden-chat-tools garden-push">
+        <button type="button" className="garden-chip" aria-pressed={!!inCall} onClick={() => void toggleCall()}>{inCall ? t('chats.hangUp') : t('chats.call')}</button>
+        <button type="button" className="garden-link" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>{t('chats.more')}</button>
+      </span></div>
     {menu && <div className="garden-chips" aria-label={t('heading.chats')}>
       <button type="button" className="garden-chip" onClick={() => void act('chat.prefs', { session: current.session, unread: true })}>{t('chats.markUnread')}</button>
       <button type="button" className="garden-chip" onClick={() => mute(now() + 3600)}>{t('chats.muteHour')}</button>
@@ -654,13 +657,10 @@ function Chats({ t, tick, me, startWith }: { t: T; tick: number; me: string; sta
         {l.voice ? <audio controls src={URL.createObjectURL(new Blob([fromHex(l.voice)]))} aria-label={t('chats.voiceMessage')} /> : <p>{l.text}</p>}
       </li>)}
     </ol>
-    <form className="garden-form" onSubmit={send}>
+    <form className="garden-composer" onSubmit={send}>
+      <button type="button" className="garden-composer-voice" aria-pressed={!!recording} onClick={() => void voice()}>{recording ? t('chats.stop') : t('chats.voice')}</button>
       <input aria-label={t('chats.message')} placeholder={t('chats.message')} value={draft} onChange={(e) => setDraft(e.target.value)} />
-      <div className="garden-actions">
-        <button type="submit" className="garden-button garden-button--primary">{t('chats.send')}</button>
-        <button type="button" className="garden-button" aria-pressed={!!recording} onClick={() => void voice()}>{recording ? t('chats.stop') : t('chats.voice')}</button>
-        <button type="button" className="garden-button" aria-pressed={!!inCall} onClick={() => void toggleCall()}>{inCall ? t('chats.hangUp') : t('chats.call')}</button>
-      </div>
+      <button type="submit" className="garden-button garden-button--primary">{t('chats.send')}</button>
     </form>
     <Note text={note} />
   </Panel> : undefined;
