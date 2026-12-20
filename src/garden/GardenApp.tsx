@@ -63,6 +63,20 @@ async function confirmed<R>(method: string, params: Record<string, unknown>, onW
   }
 }
 
+/**
+ * On a narrow screen a side panel sits under the main column: when `key`
+ * names something newly chosen, bring the panel into view.
+ */
+function useReveal(key: unknown) {
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (key == null || !window.matchMedia?.('(max-width: 1240px)').matches) return;
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    panel.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+  }, [key]);
+  return panel;
+}
+
 function useT(language: Language): T {
   return useCallback((key: Key, values?: Record<string, string | number>) => translate(language, key, values), [language]);
 }
@@ -502,13 +516,7 @@ function Feed({ t, tick, garden, go, onData, onProfile }: { t: T; tick: number; 
   const feed = useCall<{ posts: unknown }>('feed', {}, (r) => readPosts(r.posts).length === 0, tick);
   const lists = useCall<{ folders: Folder[] }>('lists', {}, () => false, tick);
   const [filter, setFilter] = useState('all'); const [chosen, setChosen] = useState<Post | null>(null); const [note, setNote] = useState('');
-  // On a phone the chosen post's panel sits under the feed: bring it into view.
-  const chosenPanel = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!chosen || !window.matchMedia?.('(max-width: 1240px)').matches) return;
-    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    chosenPanel.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
-  }, [chosen]);
+  const chosenPanel = useReveal(chosen?.id);
   const shown = readPosts(feed.data?.posts).filter((p) => filter === 'all' || kind(p) === filter);
   const act = async (method: string, params: Record<string, unknown>) => { setNote(''); try { await call(method, params); setNote(t('done')); } catch (error) { setNote(failure(t, error)); } };
   const side = <>
@@ -570,6 +578,7 @@ function Chats({ t, tick, me, startWith }: { t: T; tick: number; me: string; sta
   const [starting, setStarting] = useState(!!startWith); const [menu, setMenu] = useState(false);
   const [recording, setRecording] = useState<MediaRecorder | null>(null); const [inCall, setInCall] = useState<string | null>(null);
   const sessions = chats.data?.chats?.sessions ?? [];
+  const chatPanel = useReveal(open);
   const current = sessions.find((s) => s.session === open);
   const same = (a: string, b: string) => a.replace(/^0x/, '') === b.replace(/^0x/, '');
   const others = (current?.parties ?? []).filter((p) => !same(p, me));
@@ -642,7 +651,7 @@ function Chats({ t, tick, me, startWith }: { t: T; tick: number; me: string; sta
   useEffect(() => () => callRef.current?.stop(), []);
   const mute = (until: number) => void act('chat.prefs', { session: open, muted_until: until });
   const now = () => Math.floor(Date.now() / 1000);
-  const side = current ? <Panel>
+  const side = current ? <div ref={chatPanel} className="garden-anchor"><Panel>
     <div className="garden-post-head garden-chat-head">{others.slice(0, 3).map((o) => <Avatar key={o} of={o} />)}<span className="garden-strong garden-big">{others.map(nameOf).join(', ')}</span>
       <span className="garden-chat-tools garden-push">
         <button type="button" className="garden-chip" aria-pressed={!!inCall} onClick={() => void toggleCall()}>{inCall ? t('chats.hangUp') : t('chats.call')}</button>
@@ -670,7 +679,7 @@ function Chats({ t, tick, me, startWith }: { t: T; tick: number; me: string; sta
       <button type="submit" className="garden-button garden-button--primary">{t('chats.send')}</button>
     </form>
     <Note text={note} />
-  </Panel> : undefined;
+  </Panel></div> : undefined;
   const newChat = <>
     {!starting && <button type="button" className="garden-button" onClick={() => setStarting(true)}>{t('chats.new')}</button>}
     {starting && <form className="garden-form" onSubmit={start}>
@@ -756,9 +765,10 @@ function Lists({ t, tick }: { t: T; tick: number }) {
   const create = async (e: FormEvent) => { e.preventDefault(); setNote(''); try { await call('list.create', { name: name.trim() }); setName(''); lists.retry(); } catch (error) { setNote(failure(t, error)); } };
   const folders = lists.data?.folders ?? [];
   const open = folders.find((f) => f.folder === chosen);
-  const side = open ? <Panel plain title={open.name ?? `#${open.folder}`} right={t('lists.posts', { count: open.members?.length ?? 0 })}>
+  const folderPanel = useReveal(chosen);
+  const side = open ? <div ref={folderPanel} className="garden-anchor"><Panel plain title={open.name ?? `#${open.folder}`} right={t('lists.posts', { count: open.members?.length ?? 0 })}>
     {(open.members ?? []).map((post) => <Row key={post} label={`NFT #${post}`} value={<button type="button" className="garden-link" onClick={() => void call('list.remove', { folder: open.folder, post }).then(lists.retry)}>{t('lists.remove')}</button>} />)}
-  </Panel> : undefined;
+  </Panel></div> : undefined;
   return <Frame t={t} screen="lists" state={lists.state === 'empty' ? 'ready' : lists.state} message={lists.message} retry={lists.retry} side={side}>
     <Panel>
       {folders.length === 0 && <p className="garden-muted">{t('state.empty.lists')}</p>}
