@@ -36,15 +36,10 @@ export const SIDE_SCREENS: readonly Screen[] = ['members', 'profile', 'data'];
 export const RAIL: readonly Screen[] = [...RAIL_ICONS.map((r) => r.screen), ...SIDE_SCREENS];
 /**
  * The screens of the phone itself, in the sidebar on a wide screen and the
- * tab bar on a phone. Each icon is a part of the Figma kit: the garden tile, the Bud flower,
- * the Lum sparkle, the selected cube and the plain cube.
+ * tab bar on a phone. They are named in words, each marked with a small seed.
  */
-export const DEVICE: readonly { screen: Screen; part: string }[] = [
-  { screen: 'gardens', part: 'tile' },
-  { screen: 'wallet', part: 'flower' },
-  { screen: 'testnet', part: 'lum' },
-  { screen: 'node', part: 'cube-selected' },
-  { screen: 'settings', part: 'cube' },
+export const DEVICE: readonly { screen: Screen }[] = [
+  { screen: 'gardens' }, { screen: 'wallet' }, { screen: 'testnet' }, { screen: 'node' }, { screen: 'settings' },
 ];
 
 /**

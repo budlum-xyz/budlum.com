@@ -942,7 +942,7 @@ export function GardenApp() {
   const deviceNav = isPaired && <nav className="garden-nav garden-nav--device" aria-label={t('nav.device')}>
     <p className="garden-nav-group" aria-hidden="true">{t('nav.device')}</p>
     {DEVICE.map((d) => <button key={d.screen} type="button" className="garden-nav-item" aria-current={shown === d.screen ? 'page' : undefined} onClick={() => go(d.screen)}>
-      <img src={`${PARTS}${d.part}.png`} alt="" className="garden-nav-part" /><span>{t(`nav.${d.screen}` as Key)}</span>
+      <span>{t(`nav.${d.screen}` as Key)}</span>
     </button>)}
   </nav>;
   const gardenNav = inGarden && current && <nav className="garden-nav garden-nav--garden" aria-label={t('nav.garden')}>
