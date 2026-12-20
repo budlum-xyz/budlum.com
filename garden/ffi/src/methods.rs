@@ -620,6 +620,9 @@ pub async fn call(
             let node = ctx.garden()?;
             let body = text("text").unwrap_or_default();
             let file = text("file_hex").unwrap_or_default();
+            if !(file.len() % 2 == 0 && file.chars().all(|c| c.is_ascii_hexdigit())) {
+                return Err(refuse("bad_request", "file_hex"));
+            }
             if body.is_empty() && file.is_empty() {
                 return Err(refuse("bad_request", "nothing to share"));
             }
@@ -629,6 +632,16 @@ pub async fn call(
                 file
             };
             let media = text("media_type").unwrap_or_else(|| "text/plain".into());
+            // A media type is a short token pair such as image/jpeg; anything
+            // else is not passed to the node.
+            if media.len() > 127
+                || !media.contains('/')
+                || !media
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "/+-.;= ".contains(c))
+            {
+                return Err(refuse("bad_request", "media_type"));
+            }
             let tags: Vec<String> = params
                 .get("tags")
                 .and_then(Value::as_array)
