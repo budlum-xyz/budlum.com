@@ -100,7 +100,7 @@
 .garden-crumb { min-height: 28px; padding: 0 4px; border: 0; background: none; color: var(--g-muted); font-size: 12px; cursor: pointer; }
 .garden-crumb:hover { color: var(--g-ink); }
 .garden-crumb--here { color: var(--g-ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.garden-crumb-sep { color: var(--g-faint); }
+.garden-crumb-sep { color: var(--g-muted); }
 .garden-switch { justify-self: end; display: flex; gap: 4px; padding: 4px; border: 1px solid var(--g-line); border-radius: 10px; }
 .garden-switch-cell { width: 16px; height: 16px; padding: 0; border: 1px solid var(--g-line-strong); border-radius: 4px; cursor: pointer; transition: transform .15s ease; }
 .garden-switch-cell:hover { transform: translateY(-1px); }
@@ -121,7 +121,7 @@
 }
 .garden-nav { display: flex; flex-direction: column; gap: 2px; }
 .garden-nav--garden { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--g-line); }
-.garden-nav-group { padding: 8px 12px 6px; color: var(--g-faint); font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
+.garden-nav-group { padding: 8px 12px 6px; color: var(--g-muted); font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
 .garden-nav-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--g-accent-ink); letter-spacing: .04em; text-transform: none; font-size: 13px; }
 .garden-nav-item {
   position: relative; display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 8px 12px;
@@ -272,7 +272,7 @@
   width: 100%; min-height: 48px; padding: 12px 16px; border: 1px solid var(--g-line); border-radius: var(--g-radius-sm);
   background: var(--g-ground-2); color: var(--g-ink); font-size: 15px; transition: border-color .15s ease, box-shadow .15s ease;
 }
-.garden input::placeholder, .garden textarea::placeholder { color: var(--g-faint); }
+.garden input::placeholder, .garden textarea::placeholder { color: var(--g-muted); opacity: .8; }
 .garden input:not([type='checkbox']):focus, .garden textarea:focus { outline: none; border-color: var(--g-accent); box-shadow: 0 0 0 4px var(--g-soft); }
 .garden textarea { resize: vertical; line-height: 1.55; }
 .garden-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -325,9 +325,9 @@
 .garden-slots { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; counter-reset: slot; }
 .garden-slots li { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 1px solid var(--g-line); border-radius: 12px; background: var(--g-ground-2); font-size: 14px; font-weight: 500; }
 .garden-slots li input { min-height: 36px !important; padding: 4px 6px !important; border: 0 !important; background: none !important; box-shadow: none !important; }
-.garden-slot-n { flex: none; min-width: 18px; color: var(--g-faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.garden-slot-n { flex: none; min-width: 18px; color: var(--g-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .garden-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
-.garden-table th { padding: 0 0 12px; color: var(--g-faint); font-size: 11px; font-weight: 600; letter-spacing: .1em; text-align: left; text-transform: uppercase; }
+.garden-table th { padding: 0 0 12px; color: var(--g-muted); font-size: 11px; font-weight: 600; letter-spacing: .1em; text-align: left; text-transform: uppercase; }
 .garden-table td { padding: 14px 0; border-top: 1px solid var(--g-line); }
 .garden-table td:first-child { font-weight: 600; }
 .garden-table tbody tr:hover td { color: var(--g-ink); }
@@ -441,7 +441,36 @@
   .garden-form--inline { flex-direction: column; align-items: stretch; }
 }
 
+
+/* ---------------------------------------------------------------- motion
+ * Things grow in: a screen's parts rise one after another, the garden floats
+ * on its halo, a live status breathes. Nothing moves for a reader who asked
+ * for less motion.
+ */
+@keyframes garden-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes garden-bloom { from { opacity: 0; transform: scale(.92); filter: blur(8px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes garden-breathe { 50% { opacity: .72; transform: scale(1.04); } }
+@keyframes garden-ping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--g-accent) 55%, transparent); } 100% { box-shadow: 0 0 0 7px transparent; } }
+@keyframes garden-ring { 0%, 100% { box-shadow: 0 18px 40px -16px rgba(0, 0, 0, .7), 0 0 0 6px color-mix(in srgb, var(--g-accent) 14%, transparent); } 50% { box-shadow: 0 18px 40px -16px rgba(0, 0, 0, .7), 0 0 0 11px color-mix(in srgb, var(--g-accent) 6%, transparent); } }
+.garden-main > *, .garden-side > *, .garden-howto-step, .garden-hero-copy > * { animation: garden-rise .55s cubic-bezier(.2, .7, .2, 1) backwards; }
+.garden-main > :nth-child(2), .garden-howto-step:nth-child(2), .garden-hero-copy > :nth-child(2) { animation-delay: .06s; }
+.garden-main > :nth-child(3), .garden-howto-step:nth-child(3), .garden-hero-copy > :nth-child(3) { animation-delay: .12s; }
+.garden-main > :nth-child(4), .garden-hero-copy > :nth-child(4) { animation-delay: .18s; }
+.garden-main > :nth-child(n+5) { animation-delay: .22s; }
+.garden-side > * { animation-delay: .14s; }
+.garden-side > :nth-child(2) { animation-delay: .2s; }
+.garden-hero-art { animation: garden-bloom .9s cubic-bezier(.2, .7, .2, 1) backwards; }
+.garden-halo { animation: garden-breathe 6s ease-in-out infinite; }
+.garden-island { transition: translate .6s cubic-bezier(.2, .7, .2, 1); translate: var(--garden-tilt-x, 0) var(--garden-tilt-y, 0); }
+.garden-status--good i { animation: garden-ping 2.4s ease-out infinite; }
+.garden-download[data-download='download'] { animation: garden-ring 3.2s ease-in-out infinite; }
+.garden-post, .garden-howto-step, .garden-folder { transition: border-color .2s ease, transform .25s cubic-bezier(.2, .7, .2, 1), box-shadow .25s ease; }
+.garden-post:hover, .garden-howto-step:hover { transform: translateY(-2px); }
+.garden-nav-item[aria-current='page']::before { animation: garden-rise .35s cubic-bezier(.2, .7, .2, 1) backwards; }
+
 @media (prefers-reduced-motion: reduce) {
-  .garden-pulse i, .garden-island { animation: none; }
+  .garden-pulse i, .garden-island, .garden-halo, .garden-hero-art, .garden-status--good i, .garden-download,
+  .garden-main > *, .garden-side > *, .garden-howto-step, .garden-hero-copy > *, .garden-nav-item::before { animation: none !important; }
+  .garden-island { translate: none; }
   .garden *, .garden *::before, .garden *::after { transition: none !important; }
 }

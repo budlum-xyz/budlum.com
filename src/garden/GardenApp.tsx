@@ -158,8 +158,28 @@ function Entry({ t, onConnect, android, download }: { t: T; onConnect: () => voi
   const connect = android
     ? <a href={pairingIntent()} className="garden-button garden-button--primary" onClick={(e) => { e.preventDefault(); onConnect(); }}>{t('entry.connect')}</a>
     : undefined;
+  // The garden leans a little toward the pointer, unless the reader asked for less motion.
+  const hero = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = hero.current;
+    if (!element || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    let frame = 0;
+    const move = (event: PointerEvent) => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const box = element.getBoundingClientRect();
+        const x = (event.clientX - box.left) / box.width - 0.5;
+        const y = (event.clientY - box.top) / box.height - 0.5;
+        element.style.setProperty('--garden-tilt-x', `${(x * 18).toFixed(1)}px`);
+        element.style.setProperty('--garden-tilt-y', `${(y * 14).toFixed(1)}px`);
+      });
+    };
+    const leave = () => { element.style.removeProperty('--garden-tilt-x'); element.style.removeProperty('--garden-tilt-y'); };
+    element.addEventListener('pointermove', move); element.addEventListener('pointerleave', leave);
+    return () => { cancelAnimationFrame(frame); element.removeEventListener('pointermove', move); element.removeEventListener('pointerleave', leave); };
+  }, []);
   return <section className="garden-screen garden-screen--entry" data-screen="entry" data-state="ready" aria-labelledby="garden-entry-heading">
-    <div className="garden-hero">
+    <div className="garden-hero" ref={hero}>
       <div className="garden-hero-art" aria-hidden="true">
         <span className="garden-halo" />
         <img src={ISLAND} alt="" width={600} height={668} className="garden-island" />
