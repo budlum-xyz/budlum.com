@@ -113,8 +113,8 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 function StateBlock({ t, screen, state, message, retry, action }: { t: T; screen: Screen; state: ScreenState; message?: string; retry?: () => void; action?: ReactNode }) {
   if (state === 'loading') return <div className="garden-state" role="status"><span className="garden-pulse" aria-hidden="true"><i /><i /><i /></span><span className="garden-muted garden-small">{t('state.loading')}</span></div>;
   if (state === 'error') return <div className="garden-state" role="alert"><p className="garden-warning garden-strong">{t('state.error')}</p>{message && <p className="garden-muted garden-small">{message}</p>}{retry && <button type="button" className="garden-button" onClick={retry}>{t('state.retry')}</button>}</div>;
-  if (state === 'offline') return <div className="garden-state" role="alert"><img src={ISLAND} alt="" className="garden-state-island garden-state-island--dim" /><p className="garden-strong">{t('state.offline')}</p><p className="garden-muted garden-small">{t('state.offlineNote')}</p>{retry && <button type="button" className="garden-button" onClick={retry}>{t('state.retry')}</button>}</div>;
-  return <div className="garden-state"><img src={ISLAND} alt="" className="garden-state-island" /><p className="garden-muted">{t(`state.empty.${screen}` as Key)}</p>{action}</div>;
+  if (state === 'offline') return <div className="garden-state" role="alert"><img src={ISLAND} alt="" loading="lazy" decoding="async" className="garden-state-island garden-state-island--dim" /><p className="garden-strong">{t('state.offline')}</p><p className="garden-muted garden-small">{t('state.offlineNote')}</p>{retry && <button type="button" className="garden-button" onClick={retry}>{t('state.retry')}</button>}</div>;
+  return <div className="garden-state"><img src={ISLAND} alt="" loading="lazy" decoding="async" className="garden-state-island" /><p className="garden-muted">{t(`state.empty.${screen}` as Key)}</p>{action}</div>;
 }
 
 /**
@@ -196,7 +196,7 @@ function Entry({ t, onConnect, android, download, language }: { t: T; onConnect:
     <div className="garden-hero" ref={hero}>
       <div className="garden-hero-art" aria-hidden="true">
         <span className="garden-halo" />
-        <img src={ISLAND} alt="" width={600} height={668} className="garden-island" />
+        <img src={ISLAND} alt="" width={600} height={668} className="garden-island" fetchPriority="high" decoding="async" />
       </div>
       <div className="garden-hero-copy">
         {/* The lettering of the page "web" is English; Turkish gets the same words set in the Budlum face. */}
@@ -394,7 +394,7 @@ function Gardens({ t, tick, current, invite, status, onOpen }: { t: T; tick: num
   return <Frame t={t} screen="gardens" state={gardens.state} message={gardens.message} retry={gardens.retry} title={t('heading.yourGardens')} right={list.length ? String(list.length) : undefined}
     before={<PhoneCard t={t} status={status} />} empty={actions} side={side}>
     {list.map((g) => <button key={g.chain_id} type="button" className="garden-item" aria-current={g.chain_id === current ? 'true' : undefined} onClick={() => onOpen(g.chain_id)}>
-      <img src={ISLAND} alt="" className="garden-item-tile" />
+      <img src={ISLAND} alt="" loading="lazy" decoding="async" className="garden-item-tile" />
       <span className="garden-item-text"><span className="garden-strong">{g.name}</span><span className="garden-muted garden-small">{g.chain_id === current ? t('gardens.current') : short(g.chain_id)}</span></span>
       {g.chain_id === current ? <StatusChip tone="good">{t('gardens.open')}</StatusChip> : <span className="garden-accent garden-small garden-strong">{t('gardens.open')}</span>}
     </button>)}
@@ -498,7 +498,7 @@ function PostCard({ t, post, selected, onSelect }: { t: T; post: Post; selected?
       ? <header className="garden-post-head"><Avatar of={post.author_name ?? post.author} /><span className="garden-strong">{post.author_name ?? short(post.author)}</span></header>
       // As the cards of the page "bud": the author sits on the picture and a sparkle marks its seam.
       : <div className="garden-media-wrap">
-        <div className={`garden-media garden-media--${k}`}><img src={ISLAND} alt="" /><span className="garden-media-author">{post.author_name ?? short(post.author)}</span></div>
+        <div className={`garden-media garden-media--${k}`}><img src={ISLAND} alt="" loading="lazy" decoding="async" /><span className="garden-media-author">{post.author_name ?? short(post.author)}</span></div>
         <i className="garden-seam" aria-hidden="true" />
       </div>}
     {post.title && <p className="garden-strong">{post.title}</p>}
@@ -564,7 +564,7 @@ function Share({ t }: { t: T }) {
       <form className="garden-form" onSubmit={submit}>
         {mode === 'text'
           ? <textarea aria-label={t('share.title')} placeholder={t('share.title')} value={text} onChange={(e) => setText(e.target.value)} rows={6} required />
-          : <label className="garden-drop"><img src={ISLAND} alt="" /><span className="garden-muted garden-small">{file?.name ?? t('share.choose')}</span>
+          : <label className="garden-drop"><img src={ISLAND} alt="" loading="lazy" decoding="async" /><span className="garden-muted garden-small">{file?.name ?? t('share.choose')}</span>
             <input type="file" accept={mode === 'photo' ? 'image/*' : undefined} onChange={(e) => setFile(e.target.files?.[0] ?? null)} required /></label>}
         <Chips label={t('heading.share')} value={mode} onChange={setMode} items={[['text', t('share.text')], ['photo', t('share.photo')], ['file', t('share.file')]]} />
         <input aria-label={t('share.tags')} placeholder={t('share.tags')} value={tags} onChange={(e) => setTags(e.target.value)} />
@@ -781,7 +781,7 @@ function Lists({ t, tick }: { t: T; tick: number }) {
     <Panel>
       {folders.length === 0 && <p className="garden-muted">{t('state.empty.lists')}</p>}
       <div className="garden-folders">{folders.map((f) => <button key={f.folder} type="button" className="garden-folder" aria-pressed={chosen === f.folder} onClick={() => setChosen((c) => (c === f.folder ? null : f.folder))}>
-        <span className="garden-folder-box"><img src={ISLAND} alt="" /></span>
+        <span className="garden-folder-box"><img src={ISLAND} alt="" loading="lazy" decoding="async" /></span>
         <span className="garden-strong">{f.name ?? `#${f.folder}`}</span><span className="garden-muted garden-small">{t('lists.posts', { count: f.members?.length ?? 0 })}</span>
       </button>)}</div>
       <form className="garden-form garden-form--inline" onSubmit={create}>
@@ -976,7 +976,7 @@ export function GardenApp() {
       <img src={`${PARTS}${shown === r.screen && r.open ? r.open : r.icon}.png`} alt="" className="garden-nav-icon" /><span aria-hidden="true">{t(`rail.${r.screen}` as Key)}</span>
     </button>)}
     <button type="button" className="garden-nav-item garden-nav-item--wide" aria-current={shown === 'members' ? 'page' : undefined} onClick={() => go('members')}>
-      <img src={ISLAND} alt="" className="garden-nav-part garden-nav-island" /><span>{t('rail.members')}</span>
+      <img src={ISLAND} alt="" loading="lazy" decoding="async" className="garden-nav-part garden-nav-island" /><span>{t('rail.members')}</span>
     </button>
   </nav>;
 
