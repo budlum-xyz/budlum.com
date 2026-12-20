@@ -99,7 +99,7 @@
 .garden-crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .garden-crumb { min-height: 28px; padding: 0 4px; border: 0; background: none; color: var(--g-muted); font-size: 12px; cursor: pointer; }
 .garden-crumb:hover { color: var(--g-ink); }
-.garden-crumb:not(.garden-crumb--here)::before { content: '\2039'; margin-right: 5px; font-size: 15px; line-height: 0; }
+.garden-crumb:not(.garden-crumb--here)::before { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 7px 1px 2px; border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
 .garden-crumb--here { color: var(--g-ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .garden-crumb-sep { color: var(--g-muted); }
 .garden-switch { justify-self: end; display: flex; gap: 4px; padding: 4px; border: 1px solid var(--g-line); border-radius: 10px; }
