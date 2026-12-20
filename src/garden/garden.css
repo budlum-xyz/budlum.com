@@ -226,6 +226,7 @@
 .garden-hero-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 22px; }
 .garden-tagline { width: min(340px, 80%); height: auto; }
 .garden[data-theme='light'] .garden-tagline, .garden[data-theme='colored'] .garden-tagline { filter: brightness(.45) saturate(1.4); }
+.garden-tagline--text { width: auto; margin: 0; font-family: 'Budlum', 'Bricolage Grotesque', sans-serif; font-size: 34px; line-height: 1; color: var(--g-accent-ink); text-transform: lowercase; }
 .garden-lead--hero { font-size: 19px; max-width: 44ch; color: var(--g-muted); }
 .garden-hero-actions { gap: 12px; }
 .garden-hero-actions .garden-button { min-height: 52px; padding: 0 26px; font-size: 16px; white-space: nowrap; }
@@ -422,6 +423,7 @@
   .garden-heading--hero { font-size: min(84px, 20vw); }
   .garden-lead { font-size: 15px; }
   .garden-lead--hero { font-size: 17px; }
+  .garden-tagline--text { font-size: 24px; }
   .garden-screen, .garden-main, .garden-side { gap: 14px; }
   .garden-screen--entry { gap: 36px; }
   .garden-hero-art { max-width: 300px; margin-top: -12px; }

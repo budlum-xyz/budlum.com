@@ -163,7 +163,7 @@ function saveFile(name: string, bytes: string, type: string) {
 
 /* ---------------------------------------------------------- the screens */
 
-function Entry({ t, onConnect, android, download }: { t: T; onConnect: () => void; android: boolean; download: ReactNode }) {
+function Entry({ t, onConnect, android, download, language }: { t: T; onConnect: () => void; android: boolean; download: ReactNode; language: Language }) {
   const step = (n: number, title: string, sub: string, action?: ReactNode) => <li className="garden-howto-step" data-step={n}>
     <span className="garden-howto-n" aria-hidden="true">{String(n).padStart(2, '0')}</span>
     <span className="garden-howto-text"><span className="garden-strong">{title}</span><span className="garden-muted garden-small">{sub}</span></span>
@@ -199,7 +199,10 @@ function Entry({ t, onConnect, android, download }: { t: T; onConnect: () => voi
         <img src={ISLAND} alt="" width={600} height={668} className="garden-island" />
       </div>
       <div className="garden-hero-copy">
-        <img src="/assets/grow-cultivate.webp" alt={t('entry.tagline')} width={803} height={90} className="garden-tagline" />
+        {/* The lettering of the page "web" is English; Turkish gets the same words set in the Budlum face. */}
+        {language === 'en'
+          ? <img src="/assets/grow-cultivate.webp" alt={t('entry.tagline')} width={803} height={90} className="garden-tagline" />
+          : <p className="garden-tagline garden-tagline--text">{t('entry.tagline')}</p>}
         <h1 id="garden-entry-heading" className="garden-heading garden-heading--hero">{t('heading.entry')}</h1>
         <p className="garden-lead garden-lead--hero">{t('lead.entry')}</p>
         <div className="garden-actions garden-hero-actions">{download}{connect}</div>
@@ -938,7 +941,7 @@ export function GardenApp() {
   const inline = release.published && downloadState !== 'unpublished'
     ? <a className="garden-button garden-button--primary" href="/garden/budlum-garden.apk" download="budlum-garden.apk" type="application/vnd.android.package-archive">{t('download.short')}</a>
     : <span className="garden-button garden-button--waiting">{t('download.unpublished')}</span>;
-  if (!isPaired) body = screen === 'connection' ? <Connection t={t} link={link} onOpen={() => void connect()} onForget={disconnect} /> : <Entry t={t} android={android} download={inline} onConnect={() => void connect()} />;
+  if (!isPaired) body = screen === 'connection' ? <Connection t={t} link={link} onOpen={() => void connect()} onForget={disconnect} /> : <Entry t={t} language={language} android={android} download={inline} onConnect={() => void connect()} />;
   else if (status.state !== 'ready') body = <Frame t={t} screen={shown} state={status.state} message={status.message} retry={status.retry} />;
   else switch (shown) {
     case 'wallet': body = <WalletScreen t={t} tick={tick} />; break;
