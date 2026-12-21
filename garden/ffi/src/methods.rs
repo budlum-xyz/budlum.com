@@ -42,6 +42,23 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+fn media_token(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+}
+
+fn valid_media_type(value: &str) -> bool {
+    if value.len() > 127 {
+        return false;
+    }
+    let Some((major, minor)) = value.split_once('/') else {
+        return false;
+    };
+    !minor.contains('/') && media_token(major) && media_token(minor)
+}
+
 /// A share invite as the page passes it on: the signed invite and the
 /// genesis it names, so the joiner can start the garden's node.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -386,7 +403,15 @@ pub async fn call(
         "testnet.exit" => {
             // The duty releases the shares and unbonds once the phone no
             // longer serves; the gardens keep running.
+            let joined = ctx.device.testnet_joined
+                || ctx.testnet.is_some()
+                || matches!(
+                    ctx.testnet_step,
+                    "registering" | "validator" | "suspended" | "exiting"
+                );
             ctx.device.testnet = false;
+            ctx.device.testnet_joined = joined;
+            ctx.device.testnet_exit_pending = joined;
             ctx.device
                 .save(ctx.data_dir)
                 .map_err(|e| refuse("storage", e))?;
@@ -407,10 +432,14 @@ pub async fn call(
             ))
         }
         "testnet.set" => {
-            ctx.device.testnet = params
+            let serve = params
                 .get("serve")
                 .and_then(Value::as_bool)
                 .ok_or_else(|| refuse("bad_request", "serve"))?;
+            if serve && ctx.device.testnet_exit_pending {
+                return Err(refuse("exiting", "wait for the testnet exit to finish"));
+            }
+            ctx.device.testnet = serve;
             ctx.device
                 .save(ctx.data_dir)
                 .map_err(|e| refuse("storage", e))?;
@@ -620,6 +649,9 @@ pub async fn call(
             let node = ctx.garden()?;
             let body = text("text").unwrap_or_default();
             let file = text("file_hex").unwrap_or_default();
+            if !(file.len() % 2 == 0 && file.chars().all(|c| c.is_ascii_hexdigit())) {
+                return Err(refuse("bad_request", "file_hex"));
+            }
             if body.is_empty() && file.is_empty() {
                 return Err(refuse("bad_request", "nothing to share"));
             }
@@ -629,6 +661,11 @@ pub async fn call(
                 file
             };
             let media = text("media_type").unwrap_or_else(|| "text/plain".into());
+            // A media type is exactly two nonempty MIME tokens such as
+            // image/jpeg; parameters and malformed slash pairs never reach the node.
+            if !valid_media_type(&media) {
+                return Err(refuse("bad_request", "media_type"));
+            }
             let tags: Vec<String> = params
                 .get("tags")
                 .and_then(Value::as_array)
@@ -1133,6 +1170,18 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
+    #[test]
+    fn garden_media_types_are_two_nonempty_tokens() {
+        assert!(valid_media_type("text/plain"));
+        assert!(valid_media_type("image/vnd.example+json"));
+        assert!(!valid_media_type(""));
+        assert!(!valid_media_type("/jpeg"));
+        assert!(!valid_media_type("image/"));
+        assert!(!valid_media_type("///"));
+        assert!(!valid_media_type("image/jpeg/extra"));
+        assert!(!valid_media_type("image/jpeg; charset=utf-8"));
+    }
+
     fn words() -> String {
         "abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid acoustic acquire across act action actor actress actual".into()
     }
@@ -1170,7 +1219,12 @@ mod tests {
             .nth(1)
             .and_then(|s| s.split("\"feed\" =>").next())
             .unwrap_or_default();
-        assert!(block_arm.contains("device.save"));
+        let executable = block_arm
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<String>();
+        let compact = executable.split_whitespace().collect::<String>();
+        assert!(compact.contains("ctx.device.save(ctx.data_dir).map_err"));
         assert!(!block_arm.contains("send("));
         // The node of this phone, and no other, refuses the member's sessions.
         assert!(block_arm.contains("Effect::Restart"));
@@ -1186,6 +1240,68 @@ mod tests {
         assert!(spec
             .config()
             .contains(&format!("[party]\ndeny = [\"{}\"]", "bb".repeat(32))));
+    }
+
+    #[tokio::test]
+    async fn garden_testnet_exit_keeps_the_node_until_holdings_are_proven_empty() {
+        let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
+        let Ok(keys) = budlum_core::garden::identity::phone_keys(&words()) else {
+            panic!("keys")
+        };
+        let mut device = Device::fresh();
+        let mut ctx = Ctx {
+            data_dir: &dir,
+            device: &mut device,
+            key: &keys.sig_key,
+            garden: None,
+            testnet: None,
+            testnet_step: "validator",
+            testnet_retry_at: None,
+            version: "1",
+            testnet_chain: 45261,
+        };
+        call(&mut ctx, "testnet.exit", &json!({}))
+            .await
+            .unwrap_or_default();
+        assert!(!ctx.device.testnet);
+        assert!(ctx.device.testnet_exit_pending);
+        let on_disk = Device::load(&dir);
+        assert!(on_disk.testnet_exit_pending);
+
+        let refused = call(&mut ctx, "testnet.set", &json!({ "serve": true })).await;
+        assert_eq!(refused.err().map(|error| error.0), Some("exiting".into()));
+        assert!(ctx.device.testnet_exit_pending);
+    }
+
+    #[tokio::test]
+    async fn garden_never_opened_testnet_can_be_reenabled_after_exit() {
+        let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
+        let Ok(keys) = budlum_core::garden::identity::phone_keys(&words()) else {
+            panic!("keys")
+        };
+        let mut device = Device::fresh();
+        let mut ctx = Ctx {
+            data_dir: &dir,
+            device: &mut device,
+            key: &keys.sig_key,
+            garden: None,
+            testnet: None,
+            testnet_step: "not_open",
+            testnet_retry_at: None,
+            version: "1",
+            testnet_chain: 45261,
+        };
+        call(&mut ctx, "testnet.exit", &json!({}))
+            .await
+            .unwrap_or_default();
+        assert!(!ctx.device.testnet_joined);
+        assert!(!ctx.device.testnet_exit_pending);
+        assert!(!ctx.device.testnet);
+
+        call(&mut ctx, "testnet.set", &json!({ "serve": true }))
+            .await
+            .unwrap_or_default();
+        assert!(ctx.device.testnet);
     }
 
     #[tokio::test]

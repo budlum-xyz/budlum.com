@@ -12,6 +12,8 @@ import {
 
 type T = (key: Key, values?: Record<string, string | number>) => string;
 const PARTS = '/garden/parts/';
+/** The floating garden of the Figma page "web": the picture of a garden on every screen that names one. */
+const ISLAND = '/garden/island.webp';
 const SITE = 'https://budlum.com/garden/';
 const MAX_PARTIES = 8;
 
@@ -61,6 +63,20 @@ async function confirmed<R>(method: string, params: Record<string, unknown>, onW
   }
 }
 
+/**
+ * On a narrow screen a side panel sits under the main column: when `key`
+ * names something newly chosen, scroll the panel onto the screen.
+ */
+function useReveal(key: unknown) {
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (key == null || !window.matchMedia?.('(max-width: 1240px)').matches) return;
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    panel.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+  }, [key]);
+  return panel;
+}
+
 function useT(language: Language): T {
   return useCallback((key: Key, values?: Record<string, string | number>) => translate(language, key, values), [language]);
 }
@@ -97,8 +113,8 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 function StateBlock({ t, screen, state, message, retry, action }: { t: T; screen: Screen; state: ScreenState; message?: string; retry?: () => void; action?: ReactNode }) {
   if (state === 'loading') return <div className="garden-state" role="status"><span className="garden-pulse" aria-hidden="true"><i /><i /><i /></span><span className="garden-muted garden-small">{t('state.loading')}</span></div>;
   if (state === 'error') return <div className="garden-state" role="alert"><p className="garden-warning garden-strong">{t('state.error')}</p>{message && <p className="garden-muted garden-small">{message}</p>}{retry && <button type="button" className="garden-button" onClick={retry}>{t('state.retry')}</button>}</div>;
-  if (state === 'offline') return <div className="garden-state" role="alert"><img src={`${PARTS}cube.png`} alt="" className="garden-state-cube" /><p className="garden-strong">{t('state.offline')}</p><p className="garden-muted garden-small">{t('state.offlineNote')}</p>{retry && <button type="button" className="garden-button" onClick={retry}>{t('state.retry')}</button>}</div>;
-  return <div className="garden-state"><img src={`${PARTS}cursor.png`} alt="" className="garden-state-cursor" /><p className="garden-muted">{t(`state.empty.${screen}` as Key)}</p>{action}</div>;
+  if (state === 'offline') return <div className="garden-state" role="alert"><img src={ISLAND} alt="" loading="lazy" decoding="async" className="garden-state-island garden-state-island--dim" /><p className="garden-strong">{t('state.offline')}</p><p className="garden-muted garden-small">{t('state.offlineNote')}</p>{retry && <button type="button" className="garden-button" onClick={retry}>{t('state.retry')}</button>}</div>;
+  return <div className="garden-state"><img src={ISLAND} alt="" loading="lazy" decoding="async" className="garden-state-island" /><p className="garden-muted">{t(`state.empty.${screen}` as Key)}</p>{action}</div>;
 }
 
 /**
@@ -147,25 +163,70 @@ function saveFile(name: string, bytes: string, type: string) {
 
 /* ---------------------------------------------------------- the screens */
 
-function Entry({ t, onConnect, android, download }: { t: T; onConnect: () => void; android: boolean; download: ReactNode }) {
-  const step = (n: number, title: string, sub: string, action?: ReactNode) => <li className="garden-howto-step">
-    <span className="garden-howto-n" aria-hidden="true">{n}</span><span className="garden-howto-text"><span className="garden-strong">{title}</span><span className="garden-muted garden-small">{sub}</span></span>{action}
+function Entry({ t, onConnect, android, download, language }: { t: T; onConnect: () => void; android: boolean; download: ReactNode; language: Language }) {
+  const step = (n: number, title: string, sub: string, action?: ReactNode) => <li className="garden-howto-step" data-step={n}>
+    <span className="garden-howto-n" aria-hidden="true">{String(n).padStart(2, '0')}</span>
+    <span className="garden-howto-text"><span className="garden-strong">{title}</span><span className="garden-muted garden-small">{sub}</span></span>
+    {action && <span className="garden-howto-action">{action}</span>}
   </li>;
-  const side = !android ? <Panel title={t('heading.computer')}>
-    <Qr text={SITE} label={t('entry.openOnPhone')} />
-    <p className="garden-strong">{t('entry.openOnPhone')}</p>
-    <p className="garden-muted garden-small">{t('connection.desktop')}</p>
-  </Panel> : undefined;
-  return <Frame t={t} screen="entry" state="ready" side={side}>
-    <h2 className="garden-heading">{t('heading.steps')}</h2>
-    <ol className="garden-howto">
-      {step(1, t('entry.step1'), t('entry.step1Note'), download)}
-      {step(2, t('entry.step2'), t('entry.step2Note'))}
-      {step(3, t('entry.step3'), t('entry.step3Note'), android
-        ? <a href={pairingIntent()} className="garden-button garden-button--primary" onClick={(e) => { e.preventDefault(); onConnect(); }}>{t('entry.connect')}</a>
-        : undefined)}
-    </ol>
-  </Frame>;
+  const connect = android
+    ? <a href={pairingIntent()} className="garden-button garden-button--primary" onClick={(e) => { e.preventDefault(); onConnect(); }}>{t('entry.connect')}</a>
+    : undefined;
+  // The garden leans a little toward the pointer, unless the reader asked for less motion.
+  const hero = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = hero.current;
+    if (!element || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    let frame = 0;
+    const move = (event: PointerEvent) => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const box = element.getBoundingClientRect();
+        const x = (event.clientX - box.left) / box.width - 0.5;
+        const y = (event.clientY - box.top) / box.height - 0.5;
+        element.style.setProperty('--garden-tilt-x', `${(x * 18).toFixed(1)}px`);
+        element.style.setProperty('--garden-tilt-y', `${(y * 14).toFixed(1)}px`);
+      });
+    };
+    const leave = () => { element.style.removeProperty('--garden-tilt-x'); element.style.removeProperty('--garden-tilt-y'); };
+    element.addEventListener('pointermove', move); element.addEventListener('pointerleave', leave);
+    return () => { cancelAnimationFrame(frame); element.removeEventListener('pointermove', move); element.removeEventListener('pointerleave', leave); };
+  }, []);
+  return <section className="garden-screen garden-screen--entry" data-screen="entry" data-state="ready" aria-labelledby="garden-entry-heading">
+    <div className="garden-hero" ref={hero}>
+      <div className="garden-hero-art" aria-hidden="true">
+        <span className="garden-halo" />
+        <img src={ISLAND} alt="" width={600} height={668} className="garden-island" fetchPriority="high" decoding="async" />
+      </div>
+      <div className="garden-hero-copy">
+        {/* The lettering of the page "web" is English; Turkish gets the same words set in the Budlum face. */}
+        {language === 'en'
+          ? <img src="/assets/grow-cultivate.webp" alt={t('entry.tagline')} width={803} height={90} className="garden-tagline" />
+          : <p className="garden-tagline garden-tagline--text">{t('entry.tagline')}</p>}
+        <h1 id="garden-entry-heading" className="garden-heading garden-heading--hero">{t('heading.entry')}</h1>
+        <p className="garden-lead garden-lead--hero">{t('lead.entry')}</p>
+        <div className="garden-actions garden-hero-actions">{download}{connect}</div>
+      </div>
+    </div>
+    <div className="garden-entry-grid">
+      <div className="garden-entry-steps">
+        <h2 className="garden-heading garden-eyebrow-heading">{t('heading.steps')}</h2>
+        <ol className="garden-howto">
+          {step(1, t('entry.step1'), t('entry.step1Note'))}
+          {step(2, t('entry.step2'), t('entry.step2Note'))}
+          {step(3, t('entry.step3'), t('entry.step3Note'))}
+        </ol>
+      </div>
+      {!android && <aside className="garden-panel garden-entry-qr">
+        <Qr text={SITE} label={t('entry.openOnPhone')} />
+        <div className="garden-entry-qr-text">
+          <h2 className="garden-heading">{t('heading.computer')}</h2>
+          <p className="garden-strong">{t('entry.openOnPhone')}</p>
+          <p className="garden-muted garden-small">{t('connection.desktop')}</p>
+        </div>
+      </aside>}
+    </div>
+  </section>;
 }
 
 type Link = 'unknown' | 'running' | 'absent' | 'refused';
@@ -333,7 +394,7 @@ function Gardens({ t, tick, current, invite, status, onOpen }: { t: T; tick: num
   return <Frame t={t} screen="gardens" state={gardens.state} message={gardens.message} retry={gardens.retry} title={t('heading.yourGardens')} right={list.length ? String(list.length) : undefined}
     before={<PhoneCard t={t} status={status} />} empty={actions} side={side}>
     {list.map((g) => <button key={g.chain_id} type="button" className="garden-item" aria-current={g.chain_id === current ? 'true' : undefined} onClick={() => onOpen(g.chain_id)}>
-      <img src={`${PARTS}tile.png`} alt="" className="garden-item-tile" />
+      <img src={ISLAND} alt="" loading="lazy" decoding="async" className="garden-item-tile" />
       <span className="garden-item-text"><span className="garden-strong">{g.name}</span><span className="garden-muted garden-small">{g.chain_id === current ? t('gardens.current') : short(g.chain_id)}</span></span>
       {g.chain_id === current ? <StatusChip tone="good">{t('gardens.open')}</StatusChip> : <span className="garden-accent garden-small garden-strong">{t('gardens.open')}</span>}
     </button>)}
@@ -433,8 +494,13 @@ const KINDS = (t: T): [string, string][] => [['all', t('feed.all')], ['text', t(
 function PostCard({ t, post, selected, onSelect }: { t: T; post: Post; selected?: boolean; onSelect?: () => void }) {
   const k = kind(post);
   return <article className={`garden-post${selected ? ' garden-post--selected' : ''}`} data-available={post.available === false ? 'no' : 'yes'}>
-    <header className="garden-post-head"><Avatar of={post.author_name ?? post.author} /><span className="garden-strong">{post.author_name ?? short(post.author)}</span></header>
-    {k !== 'text' && post.available !== false && <div className={`garden-media garden-media--${k}`} aria-hidden="true"><img src={`${PARTS}flower.png`} alt="" /></div>}
+    {k === 'text' || post.available === false
+      ? <header className="garden-post-head"><Avatar of={post.author_name ?? post.author} /><span className="garden-strong">{post.author_name ?? short(post.author)}</span></header>
+      // As the cards of the page "bud": the author sits on the picture and a sparkle marks its seam.
+      : <div className="garden-media-wrap">
+        <div className={`garden-media garden-media--${k}`}><img src={ISLAND} alt="" loading="lazy" decoding="async" /><span className="garden-media-author">{post.author_name ?? short(post.author)}</span></div>
+        <i className="garden-seam" aria-hidden="true" />
+      </div>}
     {post.title && <p className="garden-strong">{post.title}</p>}
     {post.available === false ? <p className="garden-muted">{t('feed.unreachable')}</p> : post.text && <p>{post.text}</p>}
     <footer className="garden-post-foot">
@@ -458,11 +524,12 @@ function Feed({ t, tick, garden, go, onData, onProfile }: { t: T; tick: number; 
   const feed = useCall<{ posts: unknown }>('feed', {}, (r) => readPosts(r.posts).length === 0, tick);
   const lists = useCall<{ folders: Folder[] }>('lists', {}, () => false, tick);
   const [filter, setFilter] = useState('all'); const [chosen, setChosen] = useState<Post | null>(null); const [note, setNote] = useState('');
+  const chosenPanel = useReveal(chosen?.id);
   const shown = readPosts(feed.data?.posts).filter((p) => filter === 'all' || kind(p) === filter);
   const act = async (method: string, params: Record<string, unknown>) => { setNote(''); try { await call(method, params); setNote(t('done')); } catch (error) { setNote(failure(t, error)); } };
   const side = <>
     {garden && <GardenCard t={t} name={garden.name} chain={garden.chain_id} go={go} />}
-    {chosen && <Panel title={t('feed.post')} right={`NFT #${chosen.id}`}>
+    {chosen && <div ref={chosenPanel} className="garden-anchor"><Panel title={t('feed.post')} right={`NFT #${chosen.id}`}>
       <Row label={t('feed.object')} value={short(chosen.object ?? '')} />
       <div className="garden-actions">
         {(lists.data?.folders ?? []).map((f) => <button key={f.folder} type="button" className="garden-button" onClick={() => void act('list.add', { folder: f.folder, post: chosen.id })}>+ {f.name ?? `#${f.folder}`}</button>)}
@@ -471,7 +538,7 @@ function Feed({ t, tick, garden, go, onData, onProfile }: { t: T; tick: number; 
         {chosen.object && <button type="button" className="garden-button" onClick={() => onData(chosen.object as string)}>{t('rail.data')}</button>}
       </div>
       <Note text={note} />
-    </Panel>}
+    </Panel></div>}
   </>;
   return <Frame t={t} screen="feed" state={feed.state} message={feed.message} retry={feed.retry} side={side} empty={<button type="button" className="garden-button garden-button--primary" onClick={() => go('share')}>{t('rail.share')}</button>}>
     <Chips label={t('heading.feed')} value={filter} onChange={setFilter} items={KINDS(t)} />
@@ -497,7 +564,7 @@ function Share({ t }: { t: T }) {
       <form className="garden-form" onSubmit={submit}>
         {mode === 'text'
           ? <textarea aria-label={t('share.title')} placeholder={t('share.title')} value={text} onChange={(e) => setText(e.target.value)} rows={6} required />
-          : <label className="garden-drop"><img src={`${PARTS}tile.png`} alt="" /><span className="garden-muted garden-small">{file?.name ?? t('share.choose')}</span>
+          : <label className="garden-drop"><img src={ISLAND} alt="" loading="lazy" decoding="async" /><span className="garden-muted garden-small">{file?.name ?? t('share.choose')}</span>
             <input type="file" accept={mode === 'photo' ? 'image/*' : undefined} onChange={(e) => setFile(e.target.files?.[0] ?? null)} required /></label>}
         <Chips label={t('heading.share')} value={mode} onChange={setMode} items={[['text', t('share.text')], ['photo', t('share.photo')], ['file', t('share.file')]]} />
         <input aria-label={t('share.tags')} placeholder={t('share.tags')} value={tags} onChange={(e) => setTags(e.target.value)} />
@@ -520,6 +587,7 @@ function Chats({ t, tick, me, startWith }: { t: T; tick: number; me: string; sta
   const [recording, setRecording] = useState<MediaRecorder | null>(null); const [inCall, setInCall] = useState<string | null>(null);
   const sessions = chats.data?.chats?.sessions ?? [];
   const current = sessions.find((s) => s.session === open);
+  const chatPanel = useReveal(current?.session);
   const same = (a: string, b: string) => a.replace(/^0x/, '') === b.replace(/^0x/, '');
   const others = (current?.parties ?? []).filter((p) => !same(p, me));
   const nameOf = (a: string) => members.data?.members.find((m) => same(m.address, a))?.name ?? short(a);
@@ -591,9 +659,12 @@ function Chats({ t, tick, me, startWith }: { t: T; tick: number; me: string; sta
   useEffect(() => () => callRef.current?.stop(), []);
   const mute = (until: number) => void act('chat.prefs', { session: open, muted_until: until });
   const now = () => Math.floor(Date.now() / 1000);
-  const side = current ? <Panel>
-    <div className="garden-post-head">{others.slice(0, 3).map((o) => <Avatar key={o} of={o} />)}<span className="garden-strong garden-big">{others.map(nameOf).join(', ')}</span>
-      <button type="button" className="garden-link garden-push" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>{t('chats.more')}</button></div>
+  const side = current ? <div ref={chatPanel} className="garden-anchor"><Panel>
+    <div className="garden-post-head garden-chat-head">{others.slice(0, 3).map((o) => <Avatar key={o} of={o} />)}<span className="garden-strong garden-big">{others.map(nameOf).join(', ')}</span>
+      <span className="garden-chat-tools garden-push">
+        <button type="button" className="garden-chip" aria-pressed={!!inCall} onClick={() => void toggleCall()}>{inCall ? t('chats.hangUp') : t('chats.call')}</button>
+        <button type="button" className="garden-link" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>{t('chats.more')}</button>
+      </span></div>
     {menu && <div className="garden-chips" aria-label={t('heading.chats')}>
       <button type="button" className="garden-chip" onClick={() => void act('chat.prefs', { session: current.session, unread: true })}>{t('chats.markUnread')}</button>
       <button type="button" className="garden-chip" onClick={() => mute(now() + 3600)}>{t('chats.muteHour')}</button>
@@ -610,16 +681,13 @@ function Chats({ t, tick, me, startWith }: { t: T; tick: number; me: string; sta
         {l.voice ? <audio controls src={URL.createObjectURL(new Blob([fromHex(l.voice)]))} aria-label={t('chats.voiceMessage')} /> : <p>{l.text}</p>}
       </li>)}
     </ol>
-    <form className="garden-form" onSubmit={send}>
+    <form className="garden-composer" onSubmit={send}>
+      <button type="button" className="garden-composer-voice" aria-pressed={!!recording} onClick={() => void voice()}>{recording ? t('chats.stop') : t('chats.voice')}</button>
       <input aria-label={t('chats.message')} placeholder={t('chats.message')} value={draft} onChange={(e) => setDraft(e.target.value)} />
-      <div className="garden-actions">
-        <button type="submit" className="garden-button garden-button--primary">{t('chats.send')}</button>
-        <button type="button" className="garden-button" aria-pressed={!!recording} onClick={() => void voice()}>{recording ? t('chats.stop') : t('chats.voice')}</button>
-        <button type="button" className="garden-button" aria-pressed={!!inCall} onClick={() => void toggleCall()}>{inCall ? t('chats.hangUp') : t('chats.call')}</button>
-      </div>
+      <button type="submit" className="garden-button garden-button--primary">{t('chats.send')}</button>
     </form>
     <Note text={note} />
-  </Panel> : undefined;
+  </Panel></div> : undefined;
   const newChat = <>
     {!starting && <button type="button" className="garden-button" onClick={() => setStarting(true)}>{t('chats.new')}</button>}
     {starting && <form className="garden-form" onSubmit={start}>
@@ -705,14 +773,15 @@ function Lists({ t, tick }: { t: T; tick: number }) {
   const create = async (e: FormEvent) => { e.preventDefault(); setNote(''); try { await call('list.create', { name: name.trim() }); setName(''); lists.retry(); } catch (error) { setNote(failure(t, error)); } };
   const folders = lists.data?.folders ?? [];
   const open = folders.find((f) => f.folder === chosen);
-  const side = open ? <Panel plain title={open.name ?? `#${open.folder}`} right={t('lists.posts', { count: open.members?.length ?? 0 })}>
+  const folderPanel = useReveal(chosen);
+  const side = open ? <div ref={folderPanel} className="garden-anchor"><Panel plain title={open.name ?? `#${open.folder}`} right={t('lists.posts', { count: open.members?.length ?? 0 })}>
     {(open.members ?? []).map((post) => <Row key={post} label={`NFT #${post}`} value={<button type="button" className="garden-link" onClick={() => void call('list.remove', { folder: open.folder, post }).then(lists.retry)}>{t('lists.remove')}</button>} />)}
-  </Panel> : undefined;
+  </Panel></div> : undefined;
   return <Frame t={t} screen="lists" state={lists.state === 'empty' ? 'ready' : lists.state} message={lists.message} retry={lists.retry} side={side}>
     <Panel>
       {folders.length === 0 && <p className="garden-muted">{t('state.empty.lists')}</p>}
       <div className="garden-folders">{folders.map((f) => <button key={f.folder} type="button" className="garden-folder" aria-pressed={chosen === f.folder} onClick={() => setChosen((c) => (c === f.folder ? null : f.folder))}>
-        <span className="garden-folder-box"><img src={`${PARTS}tile.png`} alt="" /></span>
+        <span className="garden-folder-box"><img src={ISLAND} alt="" loading="lazy" decoding="async" /></span>
         <span className="garden-strong">{f.name ?? `#${f.folder}`}</span><span className="garden-muted garden-small">{t('lists.posts', { count: f.members?.length ?? 0 })}</span>
       </button>)}</div>
       <form className="garden-form garden-form--inline" onSubmit={create}>
@@ -766,7 +835,7 @@ function Data({ t, tick, object }: { t: T; tick: number; object: string | null }
   const side = <Panel title={t('data.object')} right={short(object ?? '')}>
     {held.state === 'ready' ? <>
       <Row label={t('data.holders')} value={String(holders?.length ?? 0)} />
-      <div className="garden-holders" aria-hidden="true">{(holders ?? []).slice(0, 12).map((_, i) => <img key={i} src={`${PARTS}cube-selected.png`} alt="" />)}</div>
+      <div className="garden-holders" aria-hidden="true">{(holders ?? []).slice(0, 12).map((holder, i) => <Avatar key={i} of={typeof holder === 'string' ? holder : String(i)} />)}</div>
       <Row label={t('data.readable')} value={t(readable ? 'data.yes' : 'data.no')} />
       <hr />
       <div className="garden-actions"><button type="button" className="garden-button" onClick={() => void asText()}>{t('data.asText')}</button></div>
@@ -774,8 +843,7 @@ function Data({ t, tick, object }: { t: T; tick: number; object: string | null }
     </> : <StateBlock t={t} screen="data" state={object ? held.state : 'empty'} message={held.message} retry={held.retry} />}
   </Panel>;
   return <section className="garden-screen" data-screen="data" data-state={object ? held.state : 'empty'} aria-labelledby="garden-data-heading">
-    <div className="garden-main"><Title t={t} screen="data" id="garden-data-heading" /></div>
-    <aside className="garden-side">{side}</aside>
+    <div className="garden-main"><Title t={t} screen="data" id="garden-data-heading" />{side}</div>
   </section>;
 }
 
@@ -800,13 +868,11 @@ function ThemeSwitch({ t, theme, setTheme }: { t: T; theme: Theme; setTheme: (t:
  */
 function Place({ t, title, garden, onGardens, onGarden }: { t: T; title: string; garden: string | null; onGardens: () => void; onGarden: () => void }) {
   return <div className="garden-place">
-    <img src={`${PARTS}cap-left.png`} alt="" className="garden-cap" />
     {garden ? <nav className="garden-crumbs" aria-label={t('nav.place')}>
       <button type="button" className="garden-crumb" onClick={onGardens}>{t('nav.gardens')}</button>
       <span aria-hidden="true" className="garden-crumb-sep">/</span>
       <button type="button" className="garden-crumb garden-crumb--here" onClick={onGarden}>{garden}</button>
     </nav> : <span>{title}</span>}
-    <img src={`${PARTS}cap-right.png`} alt="" className="garden-cap garden-cap--right" />
   </div>;
 }
 
@@ -874,8 +940,8 @@ export function GardenApp() {
   let body: ReactNode;
   const inline = release.published && downloadState !== 'unpublished'
     ? <a className="garden-button garden-button--primary" href="/garden/budlum-garden.apk" download="budlum-garden.apk" type="application/vnd.android.package-archive">{t('download.short')}</a>
-    : <span className="garden-muted garden-small">{t('download.unpublished')}</span>;
-  if (!isPaired) body = screen === 'connection' ? <Connection t={t} link={link} onOpen={() => void connect()} onForget={disconnect} /> : <Entry t={t} android={android} download={inline} onConnect={() => void connect()} />;
+    : <span className="garden-button garden-button--waiting">{t('download.unpublished')}</span>;
+  if (!isPaired) body = screen === 'connection' ? <Connection t={t} link={link} onOpen={() => void connect()} onForget={disconnect} /> : <Entry t={t} language={language} android={android} download={inline} onConnect={() => void connect()} />;
   else if (status.state !== 'ready') body = <Frame t={t} screen={shown} state={status.state} message={status.message} retry={status.retry} />;
   else switch (shown) {
     case 'wallet': body = <WalletScreen t={t} tick={tick} />; break;
@@ -901,7 +967,7 @@ export function GardenApp() {
   const deviceNav = isPaired && <nav className="garden-nav garden-nav--device" aria-label={t('nav.device')}>
     <p className="garden-nav-group" aria-hidden="true">{t('nav.device')}</p>
     {DEVICE.map((d) => <button key={d.screen} type="button" className="garden-nav-item" aria-current={shown === d.screen ? 'page' : undefined} onClick={() => go(d.screen)}>
-      <img src={`${PARTS}${d.part}.png`} alt="" className="garden-nav-part" /><span>{t(`nav.${d.screen}` as Key)}</span>
+      <span>{t(`nav.${d.screen}` as Key)}</span>
     </button>)}
   </nav>;
   const gardenNav = inGarden && current && <nav className="garden-nav garden-nav--garden" aria-label={t('nav.garden')}>
@@ -910,12 +976,13 @@ export function GardenApp() {
       <img src={`${PARTS}${shown === r.screen && r.open ? r.open : r.icon}.png`} alt="" className="garden-nav-icon" /><span aria-hidden="true">{t(`rail.${r.screen}` as Key)}</span>
     </button>)}
     <button type="button" className="garden-nav-item garden-nav-item--wide" aria-current={shown === 'members' ? 'page' : undefined} onClick={() => go('members')}>
-      <img src={`${PARTS}tile.png`} alt="" className="garden-nav-part" /><span>{t('rail.members')}</span>
+      <img src={ISLAND} alt="" loading="lazy" decoding="async" className="garden-nav-part garden-nav-island" /><span>{t('rail.members')}</span>
     </button>
   </nav>;
 
   return <div className="garden" data-theme={theme} data-paired={isPaired ? 'yes' : 'no'} data-in-garden={inGarden ? 'yes' : 'no'} lang={language === 'tr-TR' ? 'tr' : 'en'}>
     <header className="garden-top">
+      <span className="garden-mark" aria-hidden="true"><img src={`${PARTS}sparkle.png`} alt="" /></span>
       <a href="/" className="garden-wordmark" aria-label="Budlum"><img src="/assets/wordmark.svg" alt="" /></a>
       <Place t={t} title={title} garden={inGarden && current ? current.name : null} onGardens={() => go('gardens')} onGarden={() => go('members')} />
       <ThemeSwitch t={t} theme={theme} setTheme={setTheme} />

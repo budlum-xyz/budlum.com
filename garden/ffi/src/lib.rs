@@ -61,6 +61,10 @@ fn storage(e: impl std::fmt::Display) -> GardenError {
     }
 }
 
+fn testnet_wanted(device: &Device, network_open: bool) -> bool {
+    (device.testnet || device.testnet_exit_pending) && network_open
+}
+
 struct Inner {
     data_dir: PathBuf,
     secret: Zeroizing<String>,
@@ -211,7 +215,7 @@ impl Inner {
         let key_file = key_files(&data_dir, &secret, &keys)?;
         // The testnet node runs only while the testnet is open to this build
         // and the phone serves it.
-        let want_testnet = self.device.testnet && self.network.open();
+        let want_testnet = testnet_wanted(&self.device, self.network.open());
         if want_testnet && self.testnet.as_ref().is_none_or(|n| !n.is_running()) {
             let spec = Spec {
                 network: Network::Testnet,
@@ -568,6 +572,7 @@ impl GardenApp {
     /// the notification shows.
     pub fn tick(&self) -> String {
         let shared = self.shared.clone();
+        let shared_after = shared.clone();
         // A node that stopped on its own is started again.
         {
             let mut inner = shared.inner.blocking_lock();
@@ -575,17 +580,18 @@ impl GardenApp {
                 let _ = inner.reconcile();
             }
         }
-        self.runtime.block_on(async move {
+        let (status, stop_testnet) = self.runtime.block_on(async move {
             let mut guard = shared.inner.lock().await;
             let inner = &mut *guard;
             if !inner.device.switch_on {
-                return "off".to_string();
+                return ("off".to_string(), false);
             }
             let serve = inner.device.testnet;
+            let pending_exit = inner.device.testnet_exit_pending;
             let endpoints = inner.network.open();
             let keys = match inner.keys() {
                 Ok(k) => k.clone_keys(),
-                Err(_) => return "error".to_string(),
+                Err(_) => return ("error".to_string(), false),
             };
             let host = inner.host.clone();
             let mut io = testnet::NodeIo {
@@ -595,7 +601,40 @@ impl GardenApp {
                 faucet: inner.network.faucet.as_deref(),
                 host: host.as_deref(),
             };
-            inner.step = testnet::advance(&mut io, &mut inner.duty, endpoints, serve, now()).await;
+            if !serve && !pending_exit {
+                // Exiting was completed previously, or this phone never joined.
+                // Keep the proved terminal state instead of polling a stopped node.
+                inner.step = TestnetStep::Exited;
+            } else {
+                inner.step =
+                    testnet::advance(&mut io, &mut inner.duty, endpoints, serve, now()).await;
+            }
+            if serve
+                && !inner.device.testnet_joined
+                && matches!(
+                    inner.step,
+                    TestnetStep::Registering
+                        | TestnetStep::Validator
+                        | TestnetStep::Suspended
+                        | TestnetStep::Exiting
+                )
+            {
+                let mut joined = inner.device.clone();
+                joined.testnet_joined = true;
+                if joined.save(&inner.data_dir).is_ok() {
+                    inner.device = joined;
+                }
+            }
+            let mut stop_testnet = false;
+            if pending_exit && inner.step == TestnetStep::Exited {
+                let mut stopped = inner.device.clone();
+                stopped.testnet_joined = false;
+                stopped.testnet_exit_pending = false;
+                if stopped.save(&inner.data_dir).is_ok() {
+                    inner.device = stopped;
+                    stop_testnet = true;
+                }
+            }
             if let (Some(garden), Some(id)) = (inner.garden.as_ref(), inner.device.current.clone())
             {
                 if let Ok(chain_id) = u64::from_str_radix(id.trim_start_matches("0x"), 16) {
@@ -611,8 +650,15 @@ impl GardenApp {
                     }
                 }
             }
-            inner.step.code().to_string()
-        })
+            (inner.step.code().to_string(), stop_testnet)
+        });
+        if stop_testnet {
+            // Stopping a node calls its own runtime's block_on. Do this only
+            // after the app runtime's block_on has returned.
+            let mut inner = shared_after.inner.blocking_lock();
+            let _ = inner.reconcile();
+        }
+        status
     }
 }
 
@@ -639,6 +685,31 @@ mod tests {
                 body: String::new(),
             }
         }
+    }
+
+    #[test]
+    fn garden_exit_pending_survives_reload_and_keeps_the_read_node() {
+        let mut device = Device::fresh();
+        device.testnet = false;
+        device.testnet_joined = true;
+        device.testnet_exit_pending = true;
+        let encoded = serde_json::to_vec(&device).unwrap();
+        let reloaded: Device = serde_json::from_slice(&encoded).unwrap();
+        assert!(reloaded.testnet_joined);
+        assert!(reloaded.testnet_exit_pending);
+        assert!(testnet_wanted(&reloaded, true));
+        assert!(!testnet_wanted(&reloaded, false));
+
+        // Older device files acquire the new exit flag as false.
+        let mut legacy = serde_json::to_value(Device::fresh()).unwrap();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("testnet_exit_pending");
+        legacy.as_object_mut().unwrap().remove("testnet_joined");
+        let legacy: Device = serde_json::from_value(legacy).unwrap();
+        assert!(!legacy.testnet_joined);
+        assert!(!legacy.testnet_exit_pending);
     }
 
     #[test]

@@ -10,8 +10,13 @@
 //! * for a call, it carries the pairing secret of the one current session.
 //!
 //! Wrong secrets are counted: after [`MAX_BAD_SECRETS`] in a minute every
-//! call is refused until the minute is over. Pairing again replaces the
-//! session, so one page at a time holds a working secret.
+//! further wrong secret is answered 429 until the minute is over. The live
+//! secret always passes, so another app on the phone cannot lock the page
+//! out by guessing. Pairing again replaces the session, so one page at a time
+//! holds a working secret.
+//!
+//! Nothing a request carries past its head is read before the door has let it
+//! through, and at most [`MAX_CONNECTIONS`] connections are served at once.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,7 +24,7 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, Mutex};
+use tokio::sync::{broadcast, watch, Mutex};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -29,9 +34,12 @@ pub const PORT: u16 = 47613;
 pub const SITE_ORIGIN: &str = "https://budlum.com";
 /// Wrong secrets tolerated in a minute.
 pub const MAX_BAD_SECRETS: u32 = 5;
+/// Connections served at the same time; more wait in the kernel's queue.
+pub const MAX_CONNECTIONS: usize = 16;
 /// The longest request head and body read.
 const MAX_HEAD: usize = 8 * 1024;
 const MAX_BODY: usize = 24 * 1024 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Whether `origin` may talk to the listener.
 #[must_use]
@@ -66,11 +74,25 @@ pub fn same_secret(a: &str, b: &str) -> bool {
 }
 
 /// The pairing state: the one live secret and the wrong-secret counter.
-#[derive(Default)]
 pub struct Session {
     secret: Option<zeroize::Zeroizing<String>>,
+    generation: u64,
+    changes: watch::Sender<u64>,
     bad: u32,
     window: Option<Instant>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        let (changes, _) = watch::channel(0);
+        Self {
+            secret: None,
+            generation: 0,
+            changes,
+            bad: 0,
+            window: None,
+        }
+    }
 }
 
 impl Session {
@@ -82,6 +104,8 @@ impl Session {
         let secret = base64url(&bytes);
         bytes.iter_mut().for_each(|b| *b = 0);
         self.secret = Some(zeroize::Zeroizing::new(secret.clone()));
+        self.generation = self.generation.wrapping_add(1);
+        self.changes.send_replace(self.generation);
         self.bad = 0;
         Ok(secret)
     }
@@ -89,6 +113,8 @@ impl Session {
     /// End the session.
     pub fn forget(&mut self) {
         self.secret = None;
+        self.generation = self.generation.wrapping_add(1);
+        self.changes.send_replace(self.generation);
     }
 
     /// Whether `presented` is the live secret; counts a wrong one.
@@ -100,11 +126,11 @@ impl Session {
             self.window = None;
             self.bad = 0;
         }
-        if self.bad >= MAX_BAD_SECRETS {
-            return Verdict::Limited;
-        }
         match (&self.secret, presented) {
+            // The live secret passes even while wrong ones are limited: a
+            // guesser must not be able to shut the page out.
             (Some(live), Some(given)) if same_secret(live, given) => Verdict::Ok,
+            _ if self.bad >= MAX_BAD_SECRETS => Verdict::Limited,
             _ => {
                 self.window.get_or_insert(now);
                 self.bad += 1;
@@ -183,7 +209,18 @@ pub async fn start(
     session: Arc<Mutex<Session>>,
     handler: Arc<dyn Handler>,
 ) -> std::io::Result<Listener> {
+    start_with_limits(port, session, handler, REQUEST_TIMEOUT, MAX_CONNECTIONS).await
+}
+
+async fn start_with_limits(
+    port: u16,
+    session: Arc<Mutex<Session>>,
+    handler: Arc<dyn Handler>,
+    request_timeout: Duration,
+    max_connections: usize,
+) -> std::io::Result<Listener> {
     let socket = TcpListener::bind(("127.0.0.1", port)).await?;
+    let slots = Arc::new(tokio::sync::Semaphore::new(max_connections));
     let (stop, mut stopped) = tokio::sync::oneshot::channel();
     let (events, _) = broadcast::channel(64);
     let events_out = events.clone();
@@ -194,8 +231,13 @@ pub async fn start(
                 accepted = socket.accept() => {
                     let Ok((stream, peer)) = accepted else { continue };
                     if !peer.ip().is_loopback() { continue; }
+                    // A full house closes the newcomer rather than queueing work.
+                    let Ok(slot) = slots.clone().try_acquire_owned() else { continue };
                     let (session, handler, events) = (session.clone(), handler.clone(), events_out.clone());
-                    tokio::spawn(async move { let _ = serve(stream, port, session, handler, events).await; });
+                    tokio::spawn(async move {
+                        let _ = serve(stream, port, session, handler, events, request_timeout).await;
+                        drop(slot);
+                    });
                 }
             }
         }
@@ -251,115 +293,155 @@ fn parse_head(raw: &[u8]) -> Option<(Head, usize)> {
 }
 
 async fn serve(
-    stream: TcpStream,
+    mut stream: TcpStream,
     port: u16,
     session: Arc<Mutex<Session>>,
     handler: Arc<dyn Handler>,
     events: broadcast::Sender<String>,
+    request_timeout: Duration,
 ) -> std::io::Result<()> {
+    let deadline = tokio::time::Instant::now() + request_timeout;
     let mut peek = vec![0u8; MAX_HEAD];
-    let n = tokio::time::timeout(Duration::from_secs(5), stream.peek(&mut peek))
-        .await
-        .unwrap_or(Ok(0))?;
-    let Some((head, _)) = parse_head(&peek[..n]) else {
-        return Ok(());
+    let (head, body_at) = loop {
+        // Tokio's timeout polls a ready inner future before the timer. A peer
+        // that has already sent one byte can therefore keep peek ready past
+        // the deadline; check the absolute deadline on every iteration too.
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(());
+        }
+        let n = match tokio::time::timeout_at(deadline, stream.peek(&mut peek)).await {
+            Ok(Ok(n)) => n,
+            Ok(Err(error)) => return Err(error),
+            Err(_) => return Ok(()),
+        };
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(());
+        }
+        if n == 0 {
+            return Ok(());
+        }
+        if let Some(parsed) = parse_head(&peek[..n]) {
+            break parsed;
+        }
+        if n >= MAX_HEAD {
+            return respond(stream, 431, "", "", "").await;
+        }
+        // A partial head remains in the socket. Wait briefly before peeking
+        // again so a client cannot spin this task while holding a slot.
+        tokio::time::sleep(Duration::from_millis(5)).await;
     };
     let host_ok = head.header("host").is_some_and(|h| host_allowed(h, port));
     let origin = head.header("origin").unwrap_or("").to_string();
+    if !host_ok || !origin_allowed(&origin) {
+        return respond(stream, 403, "", "", "").await;
+    }
     if head
         .header("upgrade")
         .is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
     {
-        if !host_ok || !origin_allowed(&origin) || head.path != "/v1/events" {
+        if head.path != "/v1/events" {
             return respond(stream, 403, "", &origin, "").await;
         }
-        return websocket(stream, port, session, events).await;
-    }
-    let mut stream = stream;
-    let mut buffer = Vec::with_capacity(n);
-    let mut chunk = [0u8; 8192];
-    let (head, body_at) = loop {
-        let read = stream.read(&mut chunk).await?;
-        if read == 0 {
-            return Ok(());
-        }
-        buffer.extend_from_slice(&chunk[..read]);
-        if let Some(found) = parse_head(&buffer) {
-            break found;
-        }
-        if buffer.len() > MAX_HEAD {
-            return respond(stream, 431, "", &origin, "").await;
-        }
-    };
-    if head.length > MAX_BODY {
-        return respond(stream, 413, "", &origin, "").await;
-    }
-    while buffer.len() < body_at + head.length {
-        let read = stream.read(&mut chunk).await?;
-        if read == 0 {
-            return Ok(());
-        }
-        buffer.extend_from_slice(&chunk[..read]);
-    }
-    // The door: loopback Host and the site's origin, before anything else.
-    if !host_ok || !origin_allowed(&origin) {
-        return respond(stream, 403, "", "", "").await;
+        return websocket(stream, port, session, events, deadline).await;
     }
     if head.method == "OPTIONS" {
         return respond(stream, 204, "", &origin, "").await;
     }
-    match (head.method.as_str(), head.path.as_str()) {
-        ("GET", "/v1/hello") => {
-            let body = serde_json::json!({ "app": "budlum-garden", "version": handler.version() })
-                .to_string();
-            respond(stream, 200, "application/json", &origin, &body).await
-        }
-        ("POST", "/v1/call") => {
-            let secret = head
-                .header("authorization")
-                .and_then(|v| v.strip_prefix("Bearer "));
-            let verdict = session.lock().await.check(secret, Instant::now());
-            match verdict {
-                Verdict::Limited => return respond(stream, 429, "", &origin, "").await,
-                Verdict::Refused => return respond(stream, 401, "", &origin, "").await,
-                Verdict::Ok => {}
-            }
-            let Ok(request) = serde_json::from_slice::<serde_json::Value>(
-                &buffer[body_at..body_at + head.length],
-            ) else {
-                return respond(stream, 400, "", &origin, "").await;
-            };
-            let method = request
-                .get("method")
-                .and_then(|m| m.as_str())
-                .unwrap_or("")
-                .to_string();
-            let params = request
-                .get("params")
-                .cloned()
-                .unwrap_or(serde_json::Value::Null);
-            let body = match handler.call(&method, params).await {
-                Ok(result) => serde_json::json!({ "result": result }),
-                Err((code, message)) => {
-                    serde_json::json!({ "error": { "code": code, "message": message } })
-                }
-            };
-            let status = if body.get("error").is_some() {
-                422
-            } else {
-                200
-            };
-            respond(
-                stream,
-                status,
-                "application/json",
-                &origin,
-                &body.to_string(),
-            )
-            .await
-        }
-        _ => respond(stream, 404, "", &origin, "").await,
+    if head.method == "GET" && head.path == "/v1/hello" {
+        let body =
+            serde_json::json!({ "app": "budlum-garden", "version": handler.version() }).to_string();
+        return respond(stream, 200, "application/json", &origin, &body).await;
     }
+    // No other route consumes a request body, so unknown paths cannot occupy
+    // all listener slots by advertising bytes they never send.
+    if head.method != "POST" || head.path != "/v1/call" {
+        return respond(stream, 404, "", &origin, "").await;
+    }
+    if head.length > MAX_BODY {
+        return respond(stream, 413, "", &origin, "").await;
+    }
+    let secret = head
+        .header("authorization")
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let generation = {
+        let mut paired = session.lock().await;
+        match paired.check(secret, Instant::now()) {
+            Verdict::Limited => return respond(stream, 429, "", &origin, "").await,
+            Verdict::Refused => return respond(stream, 401, "", &origin, "").await,
+            Verdict::Ok => paired.generation,
+        }
+    };
+    // Consume exactly the validated head; body bytes remain unread until the
+    // host, origin and current pairing have passed.
+    let mut buffer = vec![0u8; body_at];
+    if tokio::time::Instant::now() >= deadline {
+        return Ok(());
+    }
+    match tokio::time::timeout_at(deadline, stream.read_exact(&mut buffer)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => return Err(error),
+        Err(_) => return Ok(()),
+    }
+    if tokio::time::Instant::now() >= deadline {
+        return Ok(());
+    }
+    let mut chunk = [0u8; 8192];
+    while buffer.len() < body_at + head.length {
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(());
+        }
+        let read = match tokio::time::timeout_at(deadline, stream.read(&mut chunk)).await {
+            Ok(Ok(read)) => read,
+            Ok(Err(error)) => return Err(error),
+            Err(_) => return Ok(()),
+        };
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(());
+        }
+        if read == 0 {
+            return Ok(());
+        }
+        let remaining = body_at + head.length - buffer.len();
+        buffer.extend_from_slice(&chunk[..read.min(remaining)]);
+    }
+    // Pairing may have been replaced while the sender was delivering its
+    // body. Never dispatch a call authorized by a retired session.
+    if session.lock().await.generation != generation {
+        return respond(stream, 401, "", &origin, "").await;
+    }
+    let Ok(request) =
+        serde_json::from_slice::<serde_json::Value>(&buffer[body_at..body_at + head.length])
+    else {
+        return respond(stream, 400, "", &origin, "").await;
+    };
+    let method = request
+        .get("method")
+        .and_then(|m| m.as_str())
+        .unwrap_or("")
+        .to_string();
+    let params = request
+        .get("params")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let body = match handler.call(&method, params).await {
+        Ok(result) => serde_json::json!({ "result": result }),
+        Err((code, message)) => {
+            serde_json::json!({ "error": { "code": code, "message": message } })
+        }
+    };
+    let status = if body.get("error").is_some() {
+        422
+    } else {
+        200
+    };
+    respond(
+        stream,
+        status,
+        "application/json",
+        &origin,
+        &body.to_string(),
+    )
+    .await
 }
 
 async fn respond(
@@ -401,6 +483,7 @@ async fn websocket(
     port: u16,
     session: Arc<Mutex<Session>>,
     events: broadcast::Sender<String>,
+    deadline: tokio::time::Instant,
 ) -> std::io::Result<()> {
     // The handshake checks the origin and the host again, on the request the
     // WebSocket library itself parsed.
@@ -420,37 +503,65 @@ async fn websocket(
             Err(refused)
         }
     };
-    let Ok(mut socket) = tokio_tungstenite::accept_hdr_async(stream, check).await else {
+    if tokio::time::Instant::now() >= deadline {
+        return Ok(());
+    }
+    let Ok(Ok(mut socket)) =
+        tokio::time::timeout_at(deadline, tokio_tungstenite::accept_hdr_async(stream, check)).await
+    else {
         return Ok(());
     };
+    if tokio::time::Instant::now() >= deadline {
+        return Ok(());
+    }
     // The first frame carries the secret; nothing is sent before it passes.
-    let first = tokio::time::timeout(Duration::from_secs(5), socket.next()).await;
+    let first = tokio::time::timeout_at(deadline, socket.next()).await;
+    if tokio::time::Instant::now() >= deadline {
+        return Ok(());
+    }
     let secret = match first {
         Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str::<serde_json::Value>(&text)
             .ok()
             .and_then(|v| v.get("secret").and_then(|s| s.as_str()).map(str::to_string)),
         _ => None,
     };
-    if session
-        .lock()
-        .await
-        .check(secret.as_deref(), Instant::now())
-        != Verdict::Ok
-    {
-        let _ = socket.close(None).await;
-        return Ok(());
-    }
+    let (generation, mut session_changes) = {
+        let mut paired = session.lock().await;
+        if paired.check(secret.as_deref(), Instant::now()) != Verdict::Ok {
+            let _ = socket.close(None).await;
+            return Ok(());
+        }
+        (paired.generation, paired.changes.subscribe())
+    };
     let mut feed = events.subscribe();
     loop {
         tokio::select! {
-            event = feed.recv() => match event {
-                Ok(text) => if socket.send(Message::text(text)).await.is_err() { break },
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(_) => break,
+            changed = session_changes.changed() => {
+                if changed.is_err() || *session_changes.borrow_and_update() != generation {
+                    let _ = socket.close(None).await;
+                    break;
+                }
             },
-            incoming = socket.next() => match incoming {
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                _ => {}
+            event = feed.recv() => {
+                if session.lock().await.generation != generation {
+                    let _ = socket.close(None).await;
+                    break;
+                }
+                match event {
+                    Ok(text) => if socket.send(Message::text(text)).await.is_err() { break },
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            },
+            incoming = socket.next() => {
+                if session.lock().await.generation != generation {
+                    let _ = socket.close(None).await;
+                    break;
+                }
+                match incoming {
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    _ => {}
+                }
             }
         }
     }
@@ -460,6 +571,7 @@ async fn websocket(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
     struct Echo;
     impl Handler for Echo {
@@ -486,6 +598,134 @@ mod tests {
             .map(|s| format!("Authorization: Bearer {s}\r\n"))
             .unwrap_or_default();
         format!("POST /v1/call HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+    }
+
+    #[tokio::test]
+    async fn garden_body_timeout_releases_the_slot_and_read_routes_skip_bodies() {
+        let port = 47_714;
+        let session = Arc::new(Mutex::new(Session::default()));
+        let secret = session.lock().await.pair().unwrap();
+        let _listener =
+            start_with_limits(port, session, Arc::new(Echo), Duration::from_millis(150), 1)
+                .await
+                .unwrap();
+        let host = format!("127.0.0.1:{port}");
+        let body = r#"{"method":"status","params":{}}"#;
+        let mut slow = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let head = format!(
+            "POST /v1/call HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\nAuthorization: Bearer {secret}\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        slow.write_all(head.as_bytes()).await.unwrap();
+        let mut closed = Vec::new();
+        tokio::time::timeout(Duration::from_secs(1), slow.read_to_end(&mut closed))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(closed.is_empty(), "a partial call gets no response");
+
+        // A GET does not wait for the claimed body, and proves the timed-out
+        // call returned the sole connection slot.
+        let hello = raw(
+            port,
+            format!("GET /v1/hello HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\nContent-Length: 1\r\n\r\n"),
+        )
+        .await;
+        assert!(hello.starts_with("HTTP/1.1 200"), "{hello}");
+        let unknown = raw(
+            port,
+            format!("GET /unknown HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\nContent-Length: 1\r\n\r\n"),
+        )
+        .await;
+        assert!(unknown.starts_with("HTTP/1.1 404"), "{unknown}");
+    }
+
+    #[tokio::test]
+    async fn garden_partial_ready_head_cannot_hold_a_connection_slot_past_its_deadline() {
+        let port = 47_716;
+        let session = Arc::new(Mutex::new(Session::default()));
+        let _listener =
+            start_with_limits(port, session, Arc::new(Echo), Duration::from_millis(100), 1)
+                .await
+                .unwrap();
+        let mut partial = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        partial.write_all(b"G").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        let host = format!("127.0.0.1:{port}");
+        let hello = raw(
+            port,
+            format!("GET /v1/hello HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\n\r\n"),
+        )
+        .await;
+        assert!(hello.starts_with("HTTP/1.1 200"), "{hello}");
+    }
+
+    #[tokio::test]
+    async fn garden_repair_revokes_a_call_waiting_for_its_body() {
+        let port = 47_715;
+        let session = Arc::new(Mutex::new(Session::default()));
+        let old_secret = session.lock().await.pair().unwrap();
+        let _listener = start(port, session.clone(), Arc::new(Echo)).await.unwrap();
+        let host = format!("127.0.0.1:{port}");
+        let body = r#"{"method":"status","params":{}}"#;
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let head = format!(
+            "POST /v1/call HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\nAuthorization: Bearer {old_secret}\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        session.lock().await.pair().unwrap();
+        stream.write_all(body.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        tokio::time::timeout(Duration::from_secs(2), stream.read_to_string(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+    }
+
+    #[tokio::test]
+    async fn garden_repair_closes_a_quiet_websocket_and_releases_its_slot() {
+        let port = 47_717;
+        let session = Arc::new(Mutex::new(Session::default()));
+        let secret = session.lock().await.pair().unwrap();
+        let _listener =
+            start_with_limits(port, session.clone(), Arc::new(Echo), REQUEST_TIMEOUT, 1)
+                .await
+                .unwrap();
+
+        let mut request = format!("ws://127.0.0.1:{port}/v1/events")
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("origin", SITE_ORIGIN.parse().unwrap());
+        let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let (mut socket, _) = tokio_tungstenite::client_async(request, stream)
+            .await
+            .unwrap();
+        socket
+            .send(Message::Text(
+                serde_json::json!({ "secret": secret }).to_string().into(),
+            ))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        session.lock().await.pair().unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .unwrap();
+        assert!(matches!(closed, Some(Ok(Message::Close(_))) | None));
+
+        let host = format!("127.0.0.1:{port}");
+        let hello = raw(
+            port,
+            format!("GET /v1/hello HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\n\r\n"),
+        )
+        .await;
+        assert!(hello.starts_with("HTTP/1.1 200"), "{hello}");
     }
 
     #[tokio::test]
@@ -526,12 +766,22 @@ mod tests {
         // The site without the secret: refused.
         let unpaired = raw(port, call(port, SITE_ORIGIN, &host, None)).await;
         assert!(unpaired.starts_with("HTTP/1.1 401"), "{unpaired}");
-        // Wrong secrets are rate limited; then even the right one waits.
+        // Wrong secrets are rate limited, and the live secret still passes:
+        // a guesser cannot shut the page out.
         for _ in 0..MAX_BAD_SECRETS {
             let _ = raw(port, call(port, SITE_ORIGIN, &host, Some("wrong"))).await;
         }
-        let limited = raw(port, call(port, SITE_ORIGIN, &host, Some(&secret))).await;
+        let limited = raw(port, call(port, SITE_ORIGIN, &host, Some("wrong"))).await;
         assert!(limited.starts_with("HTTP/1.1 429"), "{limited}");
+        let still = raw(port, call(port, SITE_ORIGIN, &host, Some(&secret))).await;
+        assert!(still.starts_with("HTTP/1.1 200"), "{still}");
+        // A foreign origin announcing a huge body is refused before any of it
+        // is read.
+        let huge = raw(port, format!("POST /v1/call HTTP/1.1\r\nHost: {host}\r\nOrigin: https://evil.example\r\nContent-Length: {}\r\n\r\n", MAX_BODY)).await;
+        assert!(huge.starts_with("HTTP/1.1 403"), "{huge}");
+        // So is a call without the secret, however long its body claims to be.
+        let blind = raw(port, format!("POST /v1/call HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\nContent-Length: {}\r\n\r\n", MAX_BODY)).await;
+        assert!(blind.starts_with("HTTP/1.1 429"), "{blind}");
         // A WebSocket from another origin is refused at the handshake.
         let ws = raw(port, format!("GET /v1/events HTTP/1.1\r\nHost: {host}\r\nOrigin: https://evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")).await;
         assert!(ws.starts_with("HTTP/1.1 403"), "{ws}");

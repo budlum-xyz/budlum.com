@@ -171,8 +171,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: '1.97.1'
-      - name: Install cargo-audit 0.21.2
-        run: cargo install cargo-audit --locked --version 0.21.2
+      - name: Install cargo-audit 0.22.2 (CVSS 4.0 advisories)
+        run: cargo install cargo-audit --locked --version 0.22.2
       - name: Advisories against garden/ffi/Cargo.lock
         run: cargo audit --file garden/ffi/Cargo.lock
 

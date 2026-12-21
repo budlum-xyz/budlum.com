@@ -33,6 +33,14 @@ pub struct Device {
     pub start_on_boot: bool,
     /// Serve the testnet.
     pub testnet: bool,
+    /// A finalized registration or pending registration was seen on this phone.
+    /// It distinguishes a never-opened testnet from a real exit to reconcile.
+    #[serde(default)]
+    pub testnet_joined: bool,
+    /// Keep the testnet node available until the guarded exit has proved all
+    /// shares and bond are released; survives service/process restarts.
+    #[serde(default)]
+    pub testnet_exit_pending: bool,
     /// The space given to storage, in bytes.
     pub quota_bytes: u64,
     /// Gardens, by chain id.

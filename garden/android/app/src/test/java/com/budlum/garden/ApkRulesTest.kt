@@ -62,9 +62,15 @@ class ApkRulesTest {
         assertEquals(setOf(".MainActivity", ".PairActivity"), exported.toSet())
         val service = manifest.all("service").single()
         assertEquals("specialUse", service.android("foregroundServiceType"))
-        // The pairing link names this package's own scheme only.
-        val data = manifest.all("data").single()
+        // The pairing link names this package's own scheme only. The app's
+        // browser-visibility query also contains HTTPS data, so inspect the
+        // PairActivity filter rather than every data element in the manifest.
+        val pair = manifest.all("activity").single { it.android("name") == ".PairActivity" }
+        val data = pair.all("data").single()
         assertEquals("budlum-garden", data.android("scheme"))
+        val pairSource = File("src/main/java/com/budlum/garden/PairActivity.kt").readText()
+        assertTrue(pairSource.contains("Intent.createChooser(pairingLink, null)"))
+        assertFalse(pairSource.contains(".setPackage("))
         // Cleartext only to loopback.
         val network = xml("src/main/res/xml/network_security_config.xml")
         assertEquals("false", network.all("base-config").single().getAttribute("cleartextTrafficPermitted"))
