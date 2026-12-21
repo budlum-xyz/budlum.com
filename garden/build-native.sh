@@ -19,9 +19,12 @@ cd "$ffi"
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/home --remap-path-prefix=$here=/garden"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 
-cargo build --locked --release --lib
+# UniFFI stores binding metadata in a custom section of the cdylib. Keep that
+# section intact for the host build used to generate Kotlin; the app ABIs below
+# still use the normal release profile and remain stripped.
+CARGO_PROFILE_RELEASE_STRIP=none cargo build --locked --release --lib
 mkdir -p "$app/build/generated/source/uniffi/kotlin"
-cargo run --locked --release --features cli --bin uniffi-bindgen -- \
+CARGO_PROFILE_RELEASE_STRIP=none cargo run --locked --release --features cli --bin uniffi-bindgen -- \
   generate --library "$ffi/target/release/libbudlum_garden_ffi.so" \
   --language kotlin --no-format --out-dir "$app/build/generated/source/uniffi/kotlin"
 

@@ -61,7 +61,7 @@ pub async fn advance<I: TestnetIo>(
 ) -> TestnetStep {
     if !serve {
         let (held, quota, bonded) = io.holdings().await;
-        let holds = !held.is_empty() || bonded > 0;
+        let mut holds = !held.is_empty() || bonded > 0;
         if holds && !duty.exit_sent {
             for (tx, amount) in duty::exit_plan(&held, quota, bonded) {
                 if io.send(tx, amount).await.is_err() {
@@ -73,6 +73,10 @@ pub async fn advance<I: TestnetIo>(
                 }
             }
             duty.exit_sent = true;
+            // A successful submission is not necessarily finalized yet. Ask
+            // the node again; remain Exiting while any share or bond remains.
+            let (remaining, _, remaining_bonded) = io.holdings().await;
+            holds = !remaining.is_empty() || remaining_bonded > 0;
         }
         return duty::step(&Observation {
             opted_out: true,

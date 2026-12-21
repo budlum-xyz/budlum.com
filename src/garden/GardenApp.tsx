@@ -65,7 +65,7 @@ async function confirmed<R>(method: string, params: Record<string, unknown>, onW
 
 /**
  * On a narrow screen a side panel sits under the main column: when `key`
- * names something newly chosen, bring the panel into view.
+ * names something newly chosen, scroll the panel onto the screen.
  */
 function useReveal(key: unknown) {
   const panel = useRef<HTMLDivElement>(null);

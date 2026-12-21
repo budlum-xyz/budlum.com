@@ -1183,7 +1183,8 @@ mod tests {
             .nth(1)
             .and_then(|s| s.split("\"feed\" =>").next())
             .unwrap_or_default();
-        assert!(block_arm.contains("device.save"));
+        let compact = block_arm.split_whitespace().collect::<String>();
+        assert!(compact.contains("device.save"));
         assert!(!block_arm.contains("send("));
         // The node of this phone, and no other, refuses the member's sessions.
         assert!(block_arm.contains("Effect::Restart"));
