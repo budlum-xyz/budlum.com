@@ -19,8 +19,20 @@ export function Home() {
       </picture>
       <a className="cultivate-link" href={pageHref('garden/')} aria-label="Grow and cultivate. Open Garden.">
         <img src={asset('grow-cultivate.webp')} alt="grow & cultivate" width="803" height="90" />
+        <span>EXPLORE GARDEN <span aria-hidden="true">↗</span></span>
       </a>
     </main>
+    <section className="garden-spotlight" aria-labelledby="garden-spotlight-title">
+      <div className="garden-spotlight-art" aria-hidden="true">
+        <img src={pageHref('garden/island.webp')} alt="" width="600" height="668" loading="lazy" />
+      </div>
+      <div className="garden-spotlight-copy">
+        <p className="eyebrow">A PLACE TO GROW TOGETHER</p>
+        <h2 id="garden-spotlight-title">Garden</h2>
+        <p>Run a small Budlum network across your phones, where every member is a validator. Invite your people and share messages, posts and photos.</p>
+        <a className="garden-spotlight-link" href={pageHref('garden/')}>Explore Garden <span aria-hidden="true">↗</span></a>
+      </div>
+    </section>
     <LandingFooter />
   </div>;
 }
