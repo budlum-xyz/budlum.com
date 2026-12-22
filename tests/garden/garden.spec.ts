@@ -102,6 +102,11 @@ test('garden_download_is_one_click', async ({ page }) => {
 
 test('garden_download_button_has_four_states', async ({ page }) => {
   await mode('ready');
+  // On load, an installed-app probe is safe only after loopback permission is granted.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'permissions', {
+    configurable: true,
+    value: { query: async () => ({ state: 'granted' }) },
+  }));
   await page.goto('garden/');
   await expect(page.locator('.garden-download')).toHaveAttribute('data-download', 'installed');
   await page.route('**/garden/release.json', (route) => route.fulfill({ json: { published: true, version: '9.9.9', sha256: 'a'.repeat(64), file: 'garden-9.9.9.apk', url: 'https://github.com/budlum-xyz/budlum/releases/download/garden-apk-v9.9.9/garden-9.9.9.apk', releaseUrl: 'https://github.com/budlum-xyz/budlum/releases/tag/garden-apk-v9.9.9' } }));

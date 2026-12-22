@@ -60,7 +60,7 @@
   "connection.open": "uygulamayı aç",
   "connection.forget": "bağlantıyı kes",
   "connection.helpApp": "Uygulama yanıt vermedi. Köşeden indir.",
-  "connection.helpPermission": "Site ayarlarında budlum.com için yerel ağ erişimine izin ver.",
+  "connection.helpPermission": "Tarayıcı site ayarlarında budlum.com için geri döngü ağı erişimine izin verin ve yeniden deneyin.",
   "connection.desktop": "Düğüm telefonda çalışır. Bilgisayar bu sayfayı gösterebilir ama bağlanacak bir şeyi yoktur.",
   "wallet.onPhone": "24 kelime, bu telefonda",
   "wallet.address": "Adres",

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { translate, type Key, type Language } from './l10n';
-import { call, events, forget, hello, isOffline, LocalError, paired, pairingIntent, takePairing } from './local';
+import { call, events, forget, hello, isOffline, LocalError, loopbackPermissionState, paired, pairingIntent, takePairing } from './local';
 import { loadLanguage, loadTheme, saveLanguage, saveTheme } from './preferences';
 import { detect, loadRelease, type DownloadState, type Release } from './release';
 import { DEVICE, RAIL, RAIL_ICONS, THEMES, type Screen, type ScreenState, type Theme } from './screens';
@@ -926,8 +926,14 @@ export function GardenApp() {
   // browser's local network permission is asked when the user acts.
   const connect = async () => {
     setScreen('connection'); setLink('unknown');
+    // Start the loopback fetch synchronously from this click handler. Chrome's
+    // permission prompt requires fresh user activation; don't await a
+    // permissions query before making this request.
     const answer = await hello(AbortSignal.timeout(2500));
-    if (!answer) { setLink('absent'); return; }
+    if (!answer) {
+      setLink(await loopbackPermissionState() === 'denied' ? 'refused' : 'absent');
+      return;
+    }
     setLink('running');
     window.location.href = pairingIntent();
   };

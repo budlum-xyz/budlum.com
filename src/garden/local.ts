@@ -12,6 +12,20 @@ export const LOCAL_PORT = 47613;
 export const LOCAL_ORIGIN = `http://127.0.0.1:${LOCAL_PORT}`;
 export const LOCAL_EVENTS = `ws://127.0.0.1:${LOCAL_PORT}/v1/events`;
 export const APP_PACKAGE = 'com.budlum.garden';
+export type LoopbackPermission = PermissionState | 'unsupported';
+
+/** Query Chrome's loopback permission without triggering a request or prompt. */
+export async function loopbackPermissionState(permissions: Pick<Permissions, 'query'> | null | undefined = typeof navigator === 'undefined' ? undefined : navigator.permissions): Promise<LoopbackPermission> {
+  if (!permissions?.query) return 'unsupported';
+  try {
+    const descriptor = { name: 'loopback-network' } as unknown as PermissionDescriptor;
+    return (await permissions.query(descriptor)).state;
+  } catch {
+    // Older browsers do not know the granular Local Network Access permission.
+    return 'unsupported';
+  }
+}
+
 /** A pairing secret is 32 random bytes in base64url: exactly 43 characters. */
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 
@@ -42,7 +56,15 @@ export function forget() { secret = null; }
 export function pairWith(value: string) { if (SECRET.test(value)) secret = value; }
 
 export class LocalError extends Error {
-  constructor(readonly code: string, message: string) { super(message); }
+  readonly code: string;
+  constructor(code: string, message: string) { super(message); this.code = code; }
+}
+
+type LoopbackRequestInit = RequestInit & { targetAddressSpace: 'loopback' };
+function fetchLoopback(url: string, init: RequestInit): Promise<Response> {
+  // Chrome's Local Network Access model requires declaring the destination
+  // space so an HTTPS page can request permission for this HTTP loopback API.
+  return fetch(url, { ...init, targetAddressSpace: 'loopback' } as LoopbackRequestInit);
 }
 
 /** Whether an error means the app did not answer at all. */
@@ -51,7 +73,7 @@ export const isOffline = (error: unknown) => error instanceof LocalError && erro
 /** What the app says before pairing: that it runs, and its version. */
 export async function hello(signal?: AbortSignal): Promise<{ app: string; version: string } | null> {
   try {
-    const response = await fetch(`${LOCAL_ORIGIN}/v1/hello`, { method: 'GET', mode: 'cors', credentials: 'omit', cache: 'no-store', signal });
+    const response = await fetchLoopback(`${LOCAL_ORIGIN}/v1/hello`, { method: 'GET', mode: 'cors', credentials: 'omit', cache: 'no-store', signal });
     if (!response.ok) return null;
     const body = await response.json() as { app?: unknown; version?: unknown };
     return body.app === 'budlum-garden' && typeof body.version === 'string' ? { app: body.app, version: body.version } : null;
@@ -63,7 +85,7 @@ export async function call<T>(method: string, params: Record<string, unknown> = 
   if (!secret) throw new LocalError('unpaired', 'This page is not connected to your phone.');
   let response: Response;
   try {
-    response = await fetch(`${LOCAL_ORIGIN}/v1/call`, {
+    response = await fetchLoopback(`${LOCAL_ORIGIN}/v1/call`, {
       method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` },
       body: JSON.stringify({ method, params }),

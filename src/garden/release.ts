@@ -1,4 +1,4 @@
-import { hello } from './local';
+import { hello, loopbackPermissionState, type LoopbackPermission } from './local';
 
 /** Metadata for the canonical Garden APK GitHub release linked by the page. */
 export type Release = { published: boolean; version?: string; sha256?: string; file?: string; url?: string; releaseUrl?: string; fingerprint?: string };
@@ -43,7 +43,14 @@ export function downloadState(release: Release, installed: string | null): Downl
   return release.published ? 'download' : 'unpublished';
 }
 
-export async function detect(release: Release): Promise<DownloadState> {
-  const answer = await hello(AbortSignal.timeout(1500));
+export async function detect(
+  release: Release,
+  permission: () => Promise<LoopbackPermission> = loopbackPermissionState,
+  check: typeof hello = hello,
+): Promise<DownloadState> {
+  // Never make a loopback request on page load while Chrome still needs to
+  // ask for permission. The first request belongs to the user's connect click.
+  if (await permission() !== 'granted') return downloadState(release, null);
+  const answer = await check(AbortSignal.timeout(1500));
   return downloadState(release, answer?.version ?? null);
 }

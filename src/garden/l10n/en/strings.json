@@ -60,7 +60,7 @@
   "connection.open": "open the app",
   "connection.forget": "disconnect",
   "connection.helpApp": "No app answered. Get it from the corner.",
-  "connection.helpPermission": "Allow local network access for budlum.com in site settings.",
+  "connection.helpPermission": "Allow loopback network access for budlum.com in browser site settings, then try again.",
   "connection.desktop": "The node runs on the phone. A computer can show this page but has nothing to connect to.",
   "wallet.onPhone": "24 words, on this phone",
   "wallet.address": "Address",
