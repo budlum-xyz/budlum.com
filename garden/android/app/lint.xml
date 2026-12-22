@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- The bindings UniFFI writes name java.lang.ref.Cleaner (API 33) only
+         after asking whether the class exists, and use JNA's otherwise. -->
+    <issue id="NewApi">
+        <ignore path="build/generated/source/uniffi" />
+        <ignore regexp="source/uniffi/" />
+    </issue>
+</lint>

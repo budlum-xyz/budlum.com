@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
@@ -27,6 +28,12 @@ import java.util.concurrent.TimeUnit
 class GardenService : Service() {
     private var ticker: ScheduledExecutorService? = null
 
+    /**
+     * Without it Android drops the multicast packets the phones of a garden
+     * find each other by on one Wi-Fi.
+     */
+    private var multicast: WifiManager.MulticastLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -36,6 +43,11 @@ class GardenService : Service() {
             ACTION_RESUME -> userPaused = false
         }
         startForeground(NOTIFICATION_ID, notification(getString(R.string.testnet_not_open), null), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        if (multicast == null) {
+            multicast = applicationContext.getSystemService(WifiManager::class.java)
+                ?.createMulticastLock("garden")
+                ?.apply { setReferenceCounted(false) }
+        }
         val worker = ticker ?: Executors.newSingleThreadScheduledExecutor().also { ticker = it }
         if (intent?.action == null) {
             worker.execute { runCatching { app.switchOn() }.onFailure { stopSelf() } }
@@ -54,6 +66,8 @@ class GardenService : Service() {
         val app = Garden.app(this)
         val reason = pauseReason(app.wifiOnly())
         runCatching { app.setPaused(reason) }
+        // Only while the nodes run: it costs battery.
+        runCatching { if (reason == null) multicast?.acquire() else multicast?.release() }
         val code = runCatching { app.tick() }.getOrDefault("error")
         if (code == "off") {
             stopSelf()
@@ -89,6 +103,8 @@ class GardenService : Service() {
         scheduled = false
         ticker?.shutdownNow()
         ticker = null
+        runCatching { multicast?.release() }
+        multicast = null
         super.onDestroy()
     }
 
