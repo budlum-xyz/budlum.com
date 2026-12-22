@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Three phones on one Wi-Fi: a garden from its founding to its founder's absence.
+
+    sudo python3 garden/tests/phones.py <garden-dev> [scenario ...]
+
+Each phone is the app's native half in a network namespace of its own, on one
+bridge. The ports are the phone's own (127.0.0.1:47613 for the page), the nodes
+are real, and everything is asked the way the page asks it: over the same door,
+with the same origin and secret. Nothing here is a stand-in but the phone.
+"""
+import base64
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+
+NEW_NET = 0x40000000
+ORIGIN = "http://127.0.0.1:8787"
+
+
+def sh(*args, check=True):
+    return subprocess.run(args, check=check, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
+
+
+def wifi(phones):
+    """A bridge with one namespace for each phone, and no way out of it."""
+    for n in range(1, phones + 1):
+        sh("ip", "netns", "del", f"g{n}", check=False)
+    sh("ip", "link", "del", "gwifi", check=False)
+    sh("ip", "link", "add", "gwifi", "type", "bridge", "mcast_snooping", "0")
+    sh("ip", "link", "set", "gwifi", "up")
+    for n in range(1, phones + 1):
+        sh("ip", "netns", "add", f"g{n}")
+        sh("ip", "link", "add", f"gv{n}", "type", "veth", "peer", "name", "wlan0", "netns", f"g{n}")
+        sh("ip", "link", "set", f"gv{n}", "master", "gwifi", "up")
+        inside = ("ip", "-n", f"g{n}")
+        sh(*inside, "addr", "add", f"10.47.0.{10 + n}/24", "dev", "wlan0")
+        sh(*inside, "link", "set", "lo", "up")
+        sh(*inside, "link", "set", "wlan0", "up")
+        sh(*inside, "route", "add", "default", "dev", "wlan0")
+    # A bridge port forwards once the link has settled.
+    time.sleep(1)
+
+
+class Phone:
+    """One phone: its app, and a page that is paired with it."""
+
+    def __init__(self, n, name, program, home):
+        self.n, self.name, self.program = n, name, program
+        self.dir = os.path.join(home, name.lower())
+        self.jobs = queue.Queue()
+        threading.Thread(target=self._stand_in_the_namespace, daemon=True).start()
+        self.switch_on()
+
+    def _stand_in_the_namespace(self):
+        os.setns(os.open(f"/var/run/netns/g{self.n}", os.O_RDONLY), NEW_NET)
+        while True:
+            job, answer = self.jobs.get()
+            try:
+                answer.put((True, job()))
+            except BaseException as error:  # handed to the caller below
+                answer.put((False, error))
+
+    def _there(self, job):
+        answer = queue.Queue()
+        self.jobs.put((job, answer))
+        ok, value = answer.get()
+        if not ok:
+            raise value
+        return value
+
+    def switch_on(self):
+        os.makedirs(self.dir, exist_ok=True)
+        self.log = open(self.dir + ".log", "ab")
+        self.app = subprocess.Popen(
+            ["ip", "netns", "exec", f"g{self.n}", self.program, "--dir", self.dir],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
+            env=dict(os.environ, RUST_LOG="info"))
+        for line in self.app.stdout:
+            if line.startswith(b'{"paired"'):
+                self.secret = json.loads(line)["paired"].split("=")[-1]
+                break
+            self.log.write(line)
+        else:
+            raise SystemExit(f"{self.name}: the app did not start\n{self.tail()}")
+        threading.Thread(target=lambda: [self.log.write(line) for line in self.app.stdout], daemon=True).start()
+
+    def switch_off(self):
+        self.app.stdin.close()
+        try:
+            self.app.wait(40)
+        except subprocess.TimeoutExpired:
+            self.app.kill()
+
+    def tail(self):
+        with open(self.dir + ".log", errors="replace") as log:
+            return "".join(log.readlines()[-60:])
+
+    def http(self, method, path, body=None):
+        def go():
+            request = urllib.request.Request("http://127.0.0.1:47613" + path, data=body, method=method, headers={
+                "Origin": ORIGIN, "Authorization": "Bearer " + self.secret, "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(request, timeout=90) as answer:
+                    return answer.status, answer.read()
+            except urllib.error.HTTPError as error:
+                return error.code, error.read()
+        return self._there(go)
+
+    def ask(self, method, **params):
+        status, body = self.http("POST", "/v1/call", json.dumps({"method": method, "params": params}).encode())
+        answer = json.loads(body or b"{}")
+        if "result" not in answer:
+            raise SystemExit(f"{self.name}: {method} answered {status} {answer}\n{self.tail()}")
+        return answer["result"]
+
+    def open(self):
+        return (self.ask("status")["garden"] or {}).get("state") == "open"
+
+    def feed(self):
+        return [post["text"] for post in self.ask("feed")["posts"]]
+
+    def names(self):
+        return sorted(str(member["name"]) for member in self.ask("members")["members"])
+
+
+PHONES = []
+
+
+def until(what, true, seconds):
+    began = time.time()
+    while time.time() - began < seconds:
+        value = true()
+        if value:
+            print(f"  {time.time() - began:5.1f} s  {what}", flush=True)
+            return value
+        time.sleep(0.4)
+    for phone in PHONES:
+        print(f"--- {phone.name}\n{phone.tail()}")
+    raise SystemExit(f"not within {seconds} s: {what}")
+
+
+def main():
+    program = os.path.abspath(sys.argv[1])
+    home = tempfile.mkdtemp(prefix="garden-phones-")
+    wifi(3)
+    try:
+        rosa = Phone(1, "Rosa", program, home)
+        PHONES.append(rosa)
+        rosa.ask("garden.found", name="The garden")
+        until("Rosa founds a garden", rosa.open, 60)
+        rosa.ask("profile.set", name="Rosa", about="Tomatoes")
+        rosa.ask("post", text="The first tomatoes are ripe")
+        until("her first post is in it", lambda: rosa.feed() == ["The first tomatoes are ripe"], 120)
+
+        picture = os.urandom(400_000)
+        status, body = rosa.http("POST", "/v1/upload", picture)
+        assert status == 200, body
+        upload = json.loads(body)["result"]
+        rosa.ask("post", text="A picture of them", media=[{
+            "upload": upload["upload"], "type": "image/webp", "width": 100, "height": 80, "bytes": upload["bytes"]}])
+        until("and one with a picture", lambda: len(rosa.feed()) == 2, 120)
+        media = rosa.ask("feed")["posts"][0]["media"][0]
+
+        rosa.switch_off()
+        rosa.switch_on()
+        until("the garden is there after a restart", lambda: rosa.open() and len(rosa.feed()) == 2, 60)
+
+        milo = Phone(2, "Milo", program, home)
+        PHONES.append(milo)
+        milo.ask("garden.join", invite=rosa.ask("garden.invite")["invite"])
+        until("Milo joins by her invite", milo.open, 150)
+        until("and reads what was there before him", lambda: len(milo.feed()) == 2, 90)
+        until("the picture arrives whole", lambda: milo.http("GET", "/v1/object/" + media["object"]) == (200, picture), 90)
+
+        ines = Phone(3, "Ines", program, home)
+        PHONES.append(ines)
+        ines.ask("garden.join", invite=milo.ask("garden.invite")["invite"])
+        until("Ines joins by his: any member invites", ines.open, 200)
+        milo.ask("profile.set", name="Milo")
+        ines.ask("profile.set", name="Ines")
+        everyone = ["Ines", "Milo", "Rosa"]
+        until("everyone knows everyone", lambda: all(p.names() == everyone for p in PHONES), 240)
+
+        address = milo.ask("status")["address"]
+        chat = rosa.ask("chat.open", **{"with": [address]})["session"]
+        rosa.ask("chat.send", session=chat, text="Hello Milo")
+        until("Milo reads a message", lambda: any((c["last"] or {}).get("text") == "Hello Milo" for c in milo.ask("chats")["chats"]), 60)
+        milo.ask("chat.send", session=chat, text="Hello Rosa")
+        until("Rosa reads his answer", lambda: any((c["last"] or {}).get("text") == "Hello Rosa" for c in rosa.ask("chats")["chats"]), 60)
+        assert not ines.ask("chats")["chats"], "a chat of two is on the third phone"
+        call = rosa.ask("call.start", **{"with": [address], "video": False})["session"]
+        until("Milo's phone knows of a call", lambda: milo.http("POST", "/v1/call", json.dumps(
+            {"method": "call.say", "params": {"session": call, "word": "here"}}).encode())[0] == 200, 30)
+        until("he answers it", lambda: any(f.get("word") == "here" for f in rosa.ask("call.next", session=call)["frames"]), 30)
+        sound = base64.urlsafe_b64encode(b"a piece of sound").decode().rstrip("=")
+        rosa.ask("call.push", session=call, media=sound)
+        until("and hears her", lambda: any(f.get("media") == sound for f in milo.ask("call.next", session=call)["frames"]), 30)
+        rosa.ask("call.end", session=call)
+
+        rosa.switch_off()
+        milo.ask("post", text="Rosa is away and the garden goes on")
+        until("a post without the founder", lambda: all("Rosa is away and the garden goes on" in p.feed() for p in (milo, ines)), 300)
+        assert ines.http("GET", "/v1/object/" + media["object"])[0] == 200, "her picture went with her"
+        rosa.switch_on()
+        until("she reads it when she is back", lambda: "Rosa is away and the garden goes on" in rosa.feed(), 200)
+        assert all(p.app.poll() is None for p in PHONES)
+        print("three phones, one garden: done")
+    finally:
+        for phone in PHONES:
+            if phone.app.poll() is None:
+                phone.switch_off()
+        for n in range(1, 4):
+            sh("ip", "netns", "del", f"g{n}", check=False)
+        sh("ip", "link", "del", "gwifi", check=False)
+        shutil.rmtree(home, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

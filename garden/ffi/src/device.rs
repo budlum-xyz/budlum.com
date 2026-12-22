@@ -57,6 +57,9 @@ pub struct Device {
     /// This phone's own marks on chats, by session.
     #[serde(default)]
     pub chats: BTreeMap<String, ChatMarks>,
+    /// The browsers paired with this phone, by the short name of their key.
+    #[serde(default)]
+    pub browsers: BTreeMap<String, Browser>,
 }
 
 fn yes() -> bool {
@@ -70,6 +73,21 @@ pub struct ChatMarks {
     pub muted_until: u64,
     /// Marked unread by the user.
     pub unread: bool,
+    /// How many of the others' messages were read here.
+    #[serde(default)]
+    pub read: u64,
+}
+
+/// A browser this phone knows again: its own key signs a challenge, so the
+/// page opens the garden without pairing a second time.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct Browser {
+    /// Its P-256 public key, uncompressed, as hex.
+    pub key: String,
+    /// What it calls itself.
+    pub name: String,
+    /// When it was paired, in seconds.
+    pub since: u64,
 }
 
 impl Device {
