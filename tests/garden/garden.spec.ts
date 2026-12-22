@@ -81,15 +81,18 @@ test('garden_web_connects_only_to_loopback', async ({ page, baseURL }) => {
 
 test('garden_download_is_one_click', async ({ page }) => {
   const apk = Buffer.from('PK\u0003\u0004 a stand-in for a signed release');
-  await page.route('**/garden/release.json', (route) => route.fulfill({ json: { published: true, version: '9.9.9', sha256: 'a'.repeat(64), file: 'budlum-garden.apk' } }));
-  await page.route('**/garden/budlum-garden.apk', (route) => route.fulfill({ body: apk, contentType: 'application/vnd.android.package-archive' }));
+  const version = '9.9.9';
+  const file = `garden-${version}.apk`;
+  const url = `https://github.com/budlum-xyz/budlum/releases/download/garden-apk-v${version}/${file}`;
+  await page.route('**/garden/release.json', (route) => route.fulfill({ json: { published: true, version, sha256: 'a'.repeat(64), file, url, releaseUrl: `https://github.com/budlum-xyz/budlum/releases/tag/garden-apk-v${version}` } }));
+  await page.route(url, (route) => route.fulfill({ body: apk, contentType: 'application/vnd.android.package-archive', headers: { 'Content-Disposition': `attachment; filename="${file}"` } }));
   await fetch('http://127.0.0.1:47613/control', { method: 'POST', body: '{"mode":"ready"}' });
   fake.kill(); // No app on this device: the button offers the download.
   await page.goto('garden/');
   const button = page.locator('.garden-download');
   await expect(button).toHaveAttribute('data-download', 'download');
   const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
-  expect(download.suggestedFilename()).toBe('budlum-garden.apk');
+  expect(download.suggestedFilename()).toBe('garden-9.9.9.apk');
   const box = await button.boundingBox();
   const viewport = page.viewportSize();
   expect(box && viewport && box.x + box.width > viewport.width / 2 && box.y + box.height > viewport.height / 2).toBe(true);
@@ -101,7 +104,7 @@ test('garden_download_button_has_four_states', async ({ page }) => {
   await mode('ready');
   await page.goto('garden/');
   await expect(page.locator('.garden-download')).toHaveAttribute('data-download', 'installed');
-  await page.route('**/garden/release.json', (route) => route.fulfill({ json: { published: true, version: '9.9.9', sha256: 'a'.repeat(64), file: 'budlum-garden.apk' } }));
+  await page.route('**/garden/release.json', (route) => route.fulfill({ json: { published: true, version: '9.9.9', sha256: 'a'.repeat(64), file: 'garden-9.9.9.apk', url: 'https://github.com/budlum-xyz/budlum/releases/download/garden-apk-v9.9.9/garden-9.9.9.apk', releaseUrl: 'https://github.com/budlum-xyz/budlum/releases/tag/garden-apk-v9.9.9' } }));
   await page.reload();
   await expect(page.locator('.garden-download')).toHaveAttribute('data-download', 'update');
   await page.route('**/garden/release.json', (route) => route.fulfill({ json: { published: false } }));

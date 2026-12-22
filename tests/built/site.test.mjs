@@ -105,16 +105,14 @@ test('every page connects only to the site and the loopback listener', async () 
   }
 });
 
-test('a served app matches its published digest', async () => {
-  // A release exists only when the deploy step fetched a signed one; then the
-  // file, its .sha256 and release.json agree. Without one, no file is served.
+test('the published Garden APK points to the official release asset and digest', async () => {
   const release = JSON.parse(await text('garden/release.json'));
-  if (!release.published) {
-    await assert.rejects(access(dist + 'garden/budlum-garden.apk'));
-    return;
-  }
-  const apk = await readFile(dist + 'garden/budlum-garden.apk');
-  const digest = createHash('sha256').update(apk).digest('hex');
-  assert.equal(digest, release.sha256);
-  assert.equal((await text('garden/budlum-garden.apk.sha256')).split(/\s+/)[0], digest);
+  assert.equal(release.published, true);
+  assert.match(release.version, /^\d+(?:\.\d+){1,2}$/);
+  assert.match(release.sha256, /^[0-9a-f]{64}$/);
+  assert.equal(release.file, `garden-${release.version}.apk`);
+  assert.equal(release.url, `https://github.com/budlum-xyz/budlum/releases/download/garden-apk-v${release.version}/${release.file}`);
+  assert.equal(release.releaseUrl, `https://github.com/budlum-xyz/budlum/releases/tag/garden-apk-v${release.version}`);
+  await assert.rejects(access(dist + 'garden/budlum-garden.apk'));
+  await assert.rejects(access(dist + `garden/${release.file}`));
 });

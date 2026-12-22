@@ -1,3 +1,8 @@
 {
-  "published": false
+  "published": true,
+  "version": "0.17",
+  "sha256": "0e046ba4d6fa6448dcafd7757ab0f2e159f68e04e09aae4fdceb0159456fb656",
+  "file": "garden-0.17.apk",
+  "url": "https://github.com/budlum-xyz/budlum/releases/download/garden-apk-v0.17/garden-0.17.apk",
+  "releaseUrl": "https://github.com/budlum-xyz/budlum/releases/tag/garden-apk-v0.17"
 }

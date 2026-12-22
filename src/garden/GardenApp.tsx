@@ -850,10 +850,11 @@ function Data({ t, tick, object }: { t: T; tick: number; object: string | null }
 /* ------------------------------------------------------------- the shell */
 
 function DownloadCorner({ t, state, release }: { t: T; state: DownloadState; release: Release }) {
-  const label = t(`download.${state}` as Key);
+  const translated = t(`download.${state}` as Key);
+  const label = release.version && (state === 'download' || state === 'update') ? `${translated} · ${release.version}` : translated;
   const inner = <><img src={`${PARTS}lum.png`} alt="" /><span className="garden-download-label">{label}</span></>;
-  if (state === 'unpublished' || !release.published) return <span className="garden-download" data-download={state} aria-disabled="true" role="link" aria-label={label}>{inner}</span>;
-  return <a className="garden-download" data-download={state} href="/garden/budlum-garden.apk" download="budlum-garden.apk" type="application/vnd.android.package-archive" aria-label={t('download.label')}>{inner}</a>;
+  if (state === 'unpublished' || !release.published || !release.url) return <span className="garden-download" data-download={state} aria-disabled="true" role="link" aria-label={label}>{inner}</span>;
+  return <a className="garden-download" data-download={state} href={release.url} type="application/vnd.android.package-archive" aria-label={label}>{inner}</a>;
 }
 
 function ThemeSwitch({ t, theme, setTheme }: { t: T; theme: Theme; setTheme: (t: Theme) => void }) {
@@ -938,8 +939,8 @@ export function GardenApp() {
   const inGarden = isPaired && !!current && RAIL.includes(shown);
   const title = !isPaired ? t(screen === 'connection' ? 'place.unpaired' : 'place.site') : inGarden && current ? current.name : t(shown === 'testnet' ? 'place.testnet' : 'place.phone');
   let body: ReactNode;
-  const inline = release.published && downloadState !== 'unpublished'
-    ? <a className="garden-button garden-button--primary" href="/garden/budlum-garden.apk" download="budlum-garden.apk" type="application/vnd.android.package-archive">{t('download.short')}</a>
+  const inline = release.published && release.url && downloadState !== 'unpublished'
+    ? <a className="garden-button garden-button--primary" href={release.url} type="application/vnd.android.package-archive">{t('download.short')} · {release.version}</a>
     : <span className="garden-button garden-button--waiting">{t('download.unpublished')}</span>;
   if (!isPaired) body = screen === 'connection' ? <Connection t={t} link={link} onOpen={() => void connect()} onForget={disconnect} /> : <Entry t={t} language={language} android={android} download={inline} onConnect={() => void connect()} />;
   else if (status.state !== 'ready') body = <Frame t={t} screen={shown} state={status.state} message={status.message} retry={status.retry} />;

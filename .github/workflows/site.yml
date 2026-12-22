@@ -70,28 +70,10 @@ jobs:
       - run: npm run build
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
-      # The download button serves the newest signed garden-v release, only
-      # when its digest matches the published one and its certificate is the
-      # release key's. Without one the button says the app is not out yet.
-      - name: Put the signed Garden app into the site
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GARDEN_SIGNING_FINGERPRINT: ${{ vars.GARDEN_SIGNING_FINGERPRINT }}
-        run: |
-          set -euo pipefail
-          assets="$RUNNER_TEMP/garden-release"
-          mkdir -p "$assets"
-          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("garden-v")) | select(.draft == false and .prerelease == false)][0].tag_name // ""')"
-          if [ -n "$tag" ]; then
-            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$assets" --pattern 'budlum-garden.apk' --pattern 'budlum-garden.apk.sha256'
-            printf '%s\n' "${tag#garden-v}" > "$assets/version"
-            apksigner="$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -type f -name apksigner -print | sort -V | tail -n 1)"
-            test -n "$apksigner"
-            "$apksigner" verify --print-certs "$assets/budlum-garden.apk" | awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print $2}' > "$assets/fingerprint"
-            node scripts/garden-release.mjs dist "$assets"
-          else
-            node scripts/garden-release.mjs dist
-          fi
+      # Garden Android releases live in the protocol repository, not this
+      # website repository. Link the newest published APK asset directly.
+      - name: Publish the official Garden APK download link
+        run: node scripts/garden-release.mjs dist --github
       - run: npm run test:built
       - run: npx --no-install playwright install --with-deps chromium
       - run: npm run test:e2e
