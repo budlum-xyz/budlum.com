@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 01:36:25 +0300
+Subject: [PATCH] garden: an object is placed in the block that registers it
+ and stands once the members holding it can rebuild it
+
+---
+ src/bud/registry.rs  | 37 +++++++++++++++++++++++++++++++++++--
+ src/chain/genesis.rs |  6 ++++++
+ src/node_entry.rs    |  2 ++
+ 3 files changed, 43 insertions(+), 2 deletions(-)
+
+diff --git a/src/bud/registry.rs b/src/bud/registry.rs
+index d063a38..265c23a 100644
+--- a/src/bud/registry.rs
++++ b/src/bud/registry.rs
+@@ -1933,7 +1933,7 @@ impl BudRegistry {
+             self.base_extension_fee(base, expires_at)?;
+         }
+         let endowment = ObjectEndowment::new(fee_record, split_storage_fee(initial_fee));
+-        let due = epoch.saturating_add(self.params.placement.seed_lag_epochs);
++        let due = epoch.saturating_add(self.placement_lag_epochs());
+         self.tombstones.remove(&key);
+         self.insert_object(
+             key,
+@@ -1956,9 +1956,25 @@ impl BudRegistry {
+         if let Some(entry) = self.objects.get(&key) {
+             index_entry(&mut self.sketch_index, &key, entry);
+         }
++        if self.small_cluster {
++            self.place_due(epoch);
++        }
+         Ok(Registered::New(key))
+     }
+ 
++    /// How many epochs after its registration a record's holders are drawn.
++    /// Elsewhere the seed must still be unknown to the uploader. In a Garden
++    /// the holders are the members themselves, picked by nobody, and epochs
++    /// pass only while there is something to put in a block, so a record is
++    /// placed in the block that registers it.
++    const fn placement_lag_epochs(&self) -> u64 {
++        if self.small_cluster {
++            0
++        } else {
++            self.params.placement.seed_lag_epochs
++        }
++    }
++
+     /// Whether `base` may carry `record` as a derivative: it exists, stands
+     /// alone, accepts dependents and has room for one more, is not retiring
+     /// or being replaced away, and is live (custody confirmed; a rebase may
+@@ -2224,7 +2240,7 @@ impl BudRegistry {
+             registrable: full >= needed,
+             fault_tolerance,
+             symbols_per_holder,
+-            placement_epoch: epoch.saturating_add(self.params.placement.seed_lag_epochs),
++            placement_epoch: epoch.saturating_add(self.placement_lag_epochs()),
+             lifetime_epochs,
+             symbols_per_segment: super::pipeline::committed_symbols(&profile, &self.params)
+                 .map_err(|_| RegistryError::BadRecord("repair space above the ceiling"))?,
+@@ -4995,6 +5011,23 @@ impl BudRegistry {
+         let Some(view) = self.view(obj) else {
+             return false;
+         };
++        // In a Garden a holder is a member's phone and may be away for days.
++        // An object stands there as soon as the members that took their
++        // shares can rebuild every segment alone; the others take theirs
++        // when they are back.
++        if self.small_cluster {
++            return view.segments() > 0
++                && (0..view.segments()).all(|segment| {
++                    let held: u64 = view
++                        .live_shares(segment)
++                        .iter()
++                        .filter(|s| s.acked)
++                        .map(|s| u64::from(s.share.symbols))
++                        .sum();
++                    view.k(segment)
++                        .is_some_and(|k| held >= u64::from(k).saturating_add(2))
++                });
++        }
+         let live = view.holder_symbols();
+         view.first_holders().iter().all(|h| {
+             view.directory
+diff --git a/src/chain/genesis.rs b/src/chain/genesis.rs
+index 3818cbb..0dfd803 100644
+--- a/src/chain/genesis.rs
++++ b/src/chain/genesis.rs
+@@ -1420,6 +1420,12 @@ impl GenesisConfig {
+         // drawn from; every epoch boundary rebuilds it.
+         let directory = state.bud_custody_directory();
+         state.bud.set_directory(directory);
++        // The small-cluster rule belongs to the state a Garden starts from:
++        // a node that restarts replays its blocks under the rule they were
++        // made with.
++        if crate::garden::is_garden_chain_id(self.chain_id) {
++            state.bud.enable_small_cluster();
++        }
+         state
+     }
+ 
+diff --git a/src/node_entry.rs b/src/node_entry.rs
+index 62f8623..c6e43f4 100644
+--- a/src/node_entry.rs
++++ b/src/node_entry.rs
+@@ -1493,6 +1493,8 @@ pub async fn run(args: Vec<String>, shutdown: impl std::future::Future<Output =
+ 
+     // The Garden profile is in force only on a Garden chain id: there the
+     // B.U.D. small-cluster rule lets one to three members hold every object.
++    // Its genesis turned the rule on; a state restored from a snapshot does
++    // not carry it, so it is stated again here.
+     if crate::garden::profile_for(chain_id).is_some() {
+         blockchain.state.bud.enable_small_cluster();
+         tracing::info!("Garden profile in force on chain {chain_id}");

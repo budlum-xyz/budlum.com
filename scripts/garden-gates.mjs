@@ -21,6 +21,9 @@
  *                          budlum-xyz/budlum commit that tree is, and when
  *                          BUDLUM_DIR names a budlum checkout the tree must
  *                          match that commit file for file.
+ *   garden_protocol_patches  What the app needs beyond that commit stands in
+ *                          garden/patches/, one reason a patch, and applies
+ *                          without fuzz.
  *   garden_figma_map       Every screen and state has a frame in the Figma
  *                          map, and every frame has its exported image.
  *   actions_pinned         Every action a workflow uses is pinned to a commit.
@@ -39,7 +42,9 @@
  * `node scripts/garden-gates.mjs` runs them all; a gate name runs one.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const TURKISH_CHARS = /[\u015f\u011f\u0131\u00e7\u00f6\u00fc\u015e\u011e\u0130\u00c7\u00d6\u00dc]/;
 const PROPER_NOUNS = ['Gr\u00f6bner', 'Schr\u00f6dinger', 'Poincar\u00e9', '\u00c5ngstr\u00f6m', 'Erd\u0151s'];
@@ -133,7 +138,7 @@ function protocolPin() {
   if (!toml) return { rev: null, problems: [`${FFI_TOML}: missing`] };
   const problems = [];
   if (/github\.com\/budlum-xyz\/budlum/.test(toml)) problems.push(`${FFI_TOML}: fetches budlum from the network instead of protocol/`);
-  for (const [name, path] of [['budlum-core', '../../protocol'], ['budlum-wallet-core', '../../protocol/crates/wallet-core']]) {
+  for (const [name, path] of [['budlum-core', '../.protocol'], ['budlum-wallet-core', '../.protocol/crates/wallet-core']]) {
     const line = new RegExp(`^${name}\\s*=\\s*\\{[^}]*path\\s*=\\s*"${path.replace(/\./g, '\\.')}"`, 'm');
     if (!line.test(toml)) problems.push(`${FFI_TOML}: ${name} is not built from ${path}`);
   }
@@ -288,6 +293,18 @@ const gates = {
     }
     for (const path of ours.keys()) found.push(`${PROTOCOL}${path}: not in budlum ${pin.rev.slice(0, 12)}`);
     return found.slice(0, 50);
+  },
+  /** What the app adds to that commit is a series of patches, each with its reason, and it applies as it is. */
+  garden_protocol_patches() {
+    const found = [];
+    if (tracked.some((name) => name.startsWith('garden/.protocol/'))) found.push('garden/.protocol: made by garden/protocol.sh, not kept');
+    const patches = files.filter((name) => name.startsWith('garden/patches/'));
+    for (const file of patches) if (!/^Subject: \[PATCH\] (garden|net): \S/m.test(text.get(file))) found.push(`${file}: says no reason`);
+    const out = mkdtempSync(join(tmpdir(), 'garden-protocol-'));
+    try { execFileSync('garden/protocol.sh', { env: { ...process.env, GARDEN_PROTOCOL_DIR: join(out, 'tree') }, stdio: 'pipe' }); }
+    catch (error) { found.push(`garden/patches: ${String(error.stderr ?? '') || String(error.stdout ?? '') || error.message}`.trim()); }
+    finally { rmSync(out, { recursive: true, force: true }); }
+    return found;
   },
   garden_figma_map() {
     const raw = text.get(FIGMA_MAP);

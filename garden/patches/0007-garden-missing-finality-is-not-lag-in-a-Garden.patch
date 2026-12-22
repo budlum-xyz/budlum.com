@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 02:30:05 +0300
+Subject: [PATCH] garden: missing finality is not lag in a Garden
+
+A Garden runs on the proof of authority of its members and has no finality
+lane, so the reconcile tick asked a level peer for headers every four
+seconds and opened a sync round that holds block production each time.
+---
+ src/network/node.rs | 21 +++++++++++++++------
+ 1 file changed, 15 insertions(+), 6 deletions(-)
+
+diff --git a/src/network/node.rs b/src/network/node.rs
+index a271839..84819dd 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -2131,15 +2131,24 @@ impl Node {
+         }
+         if !sync_peers.is_empty() {
+             let peer = sync_peers[self.sync_poll_cursor % sync_peers.len()];
+-            let finality_lagging =
+-                interval > 0 && tip >= finalized.saturating_add(interval.saturating_mul(2));
+-            if self.sync_state.load(Ordering::SeqCst) == 0
+-                && (self.stale_tip_ticks >= 2 || finality_lagging)
+-            {
++            // A Garden has no finality to lag behind and makes no empty block,
++            // so its tip is still for hours. The handshake above says when a
++            // member is ahead; the poll is there for a fork of the same height
++            // and runs every fifth tick.
++            let garden = crate::garden::is_garden_chain_id(chain_id);
++            let finality_lagging = !garden
++                && interval > 0
++                && tip >= finalized.saturating_add(interval.saturating_mul(2));
++            let stale = if garden {
++                self.stale_tip_ticks % 5 == 2
++            } else {
++                self.stale_tip_ticks >= 2
++            };
++            if self.sync_state.load(Ordering::SeqCst) == 0 && (stale || finality_lagging) {
+                 let locator = self.chain.get_locator().await;
+                 let _ = self.request_headers_from_peer(Some(peer), locator, 500);
+             }
+-            if interval > 0 && tip >= finalized.saturating_add(interval) {
++            if !garden && interval > 0 && tip >= finalized.saturating_add(interval) {
+                 let next_cp = (finalized / interval)
+                     .saturating_add(1)
+                     .saturating_mul(interval);

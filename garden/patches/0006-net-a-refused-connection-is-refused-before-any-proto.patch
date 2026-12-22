@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 02:30:04 +0300
+Subject: [PATCH] net: a refused connection is refused before any protocol
+ counts it
+
+libp2p's derive asks the behaviours in field order. The connection limits
+stood last, so a third connection to one peer was already in the tables of
+/sync, the witness, symbol, custody and party protocols when it was refused,
+and none of them hears about the refusal. From then on every third request
+to that peer went to a connection that was not there.
+---
+ src/network/node.rs | 21 ++++++++++++++-------
+ 1 file changed, 14 insertions(+), 7 deletions(-)
+
+diff --git a/src/network/node.rs b/src/network/node.rs
+index 3f0822d..a271839 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -771,6 +771,20 @@ fn is_globally_routable(ip: std::net::IpAddr) -> bool {
+ 
+ #[derive(NetworkBehaviour)]
+ pub struct BudlumBehaviour {
++    /// Connection budget: without it a peer can open unbounded connections
++    /// and exhaust memory (libp2p resource-management `DoS`, RUSTSEC-2022-0084).
++    /// The incoming cap plus the per-peer cap also blunt eclipse attempts: an
++    /// attacker cannot fill the routing table with connections from one
++    /// identity, and inbound connections are capped below the total so a node
++    /// keeps dialing out (hardening research #3, #41).
++    ///
++    /// First in the struct, because the derive asks the fields in order: a
++    /// request/response behaviour counts a connection when it is asked about
++    /// it and is never told that a later field refused it. With this field
++    /// last, a third connection to one peer stayed in those tables for good
++    /// and every third request to that peer went to a connection that was
++    /// not there, without an answer and without a failure.
++    limits: libp2p::connection_limits::Behaviour,
+     /// Swarm-boundary sentry shield gate: runs before `identify`, `ping`,
+     /// `gossipsub`, `kad`, and `/sync` so shielded validators reject
+     /// non-sentry peers prior to opening any protocol substream and sentries
+@@ -805,13 +819,6 @@ pub struct BudlumBehaviour {
+     /// Reachability probe: whether this node's listen addresses can be
+     /// dialed from outside, which decides whether it needs a relay.
+     autonat: autonat::Behaviour,
+-    /// Connection budget: without it a peer can open unbounded connections
+-    /// and exhaust memory (libp2p resource-management `DoS`, RUSTSEC-2022-0084).
+-    /// The incoming cap plus the per-peer cap also blunt eclipse attempts: an
+-    /// attacker cannot fill the routing table with connections from one
+-    /// identity, and inbound connections are capped below the total so a node
+-    /// keeps dialing out (hardening research #3, #41).
+-    limits: libp2p::connection_limits::Behaviour,
+ }
+ use crate::chain::chain_actor::ChainHandle;
+ use crate::chain::finality::{Precommit, Prevote};
