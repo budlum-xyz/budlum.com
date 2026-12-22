@@ -42,6 +42,8 @@ h1, h2, h3, h4, h5, h6 { font-family: 'Budlum', 'Bricolage Grotesque', Arial, sa
 .hero-heading img { width: 100%; height: auto; }
 .cultivate-link { position: absolute; left: 36.067708%; top: 40.208333%; width: 27.864583%; min-height: 44px; display: flex; align-items: flex-start; justify-content: center; z-index: 2; transition: filter 240ms ease, transform 240ms ease; }
 .cultivate-link img { width: 100%; height: auto; }
+.cultivate-link > span { position: absolute; top: calc(100% + 10px); display: inline-flex; align-items: center; gap: 8px; padding: 8px 13px; border: 1px solid #98ae89aa; background: #060705dd; color: #d7e4c4; font-size: clamp(10px, .78vw, 14px); letter-spacing: .12em; white-space: nowrap; }
+.cultivate-link > span span { font-size: 16px; }
 .cultivate-link:hover { filter: brightness(1.2) drop-shadow(0 0 18px #bacb9e55); transform: translateY(-3px); }
 .cultivate-link:active { transform: translateY(1px); }
 .site-header { position: relative; display: flex; justify-content: space-between; align-items: center; min-height: 100px; padding: 24px 40px; z-index: 20; }
@@ -72,6 +74,16 @@ h1, h2, h3, h4, h5, h6 { font-family: 'Budlum', 'Bricolage Grotesque', Arial, sa
 #site-navigation a span { color: var(--sage); font-size: 11px; }
 #site-navigation a:hover, #site-navigation a[aria-current="page"] { color: var(--sage); }
 #site-navigation .external-indicator { font-size: 20px; }
+.garden-spotlight { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .9fr); align-items: center; gap: clamp(32px, 8vw, 120px); width: min(1240px, calc(100% - 96px)); min-height: 520px; margin: 0 auto; padding: 76px 0 88px; border-top: 1px solid #2d3227; }
+.garden-spotlight-art { display: grid; place-items: center; min-height: 340px; background: radial-gradient(ellipse, #9caa7a22 0, transparent 68%); }
+.garden-spotlight-art img { width: min(100%, 500px); max-height: 440px; object-fit: contain; filter: drop-shadow(0 24px 50px #94a77d22); }
+.garden-spotlight-copy { max-width: 530px; }
+.garden-spotlight-copy .eyebrow { margin: 0 0 22px; color: var(--sage); }
+.garden-spotlight-copy h2 { margin: 0 0 20px; font-size: clamp(56px, 7vw, 96px); line-height: .98; }
+.garden-spotlight-copy > p:not(.eyebrow) { max-width: 490px; margin: 0; color: #adb3a6; font-size: clamp(16px, 1.35vw, 19px); line-height: 1.7; }
+.garden-spotlight-link { display: inline-flex; align-items: center; gap: 24px; min-height: 50px; margin-top: 32px; padding: 0 18px; border: 1px solid var(--sage); color: #d7e4c4; font-size: 14px; transition: background 160ms ease, color 160ms ease; }
+.garden-spotlight-link:hover { background: var(--sage); color: #0d1608; }
+.garden-spotlight-link span { font-size: 18px; }
 .landing-footer { display: flex; justify-content: flex-end; align-items: center; gap: 32px; padding: 26px 4%; font-size: 12px; color: var(--muted); border-top: 1px solid #1c2018; }
 .landing-footer span { margin-right: auto; }
 .landing-footer a:hover { color: var(--ink); }
@@ -106,6 +118,7 @@ h1, h2, h3, h4, h5, h6 { font-family: 'Budlum', 'Bricolage Grotesque', Arial, sa
   .docs-link, .site-header--landing .docs-link { min-width: 66px; }
   .garden-launch { min-width: 74px; padding: 11px 13px; }
   .site-header { padding: 20px 26px; }
+  .garden-spotlight { width: calc(100% - 52px); gap: 34px; }
   .page-content { width: calc(100% - 52px); }
 }
 @media (max-width: 600px) {
@@ -123,6 +136,12 @@ h1, h2, h3, h4, h5, h6 { font-family: 'Budlum', 'Bricolage Grotesque', Arial, sa
   .hero-heading { top: 138px; left: 6%; width: 88%; }
   .hero-art { width: 190%; left: -45%; top: 180px; }
   .cultivate-link { top: calc(180px + 69.5vw); left: 16%; width: 68%; min-height: 48px; align-items: center; }
+  .cultivate-link > span { top: calc(100% + 12px); padding: 8px 12px; font-size: 11px; }
+  .garden-spotlight { grid-template-columns: 1fr; gap: 6px; width: calc(100% - 42px); min-height: 0; padding: 50px 0 64px; }
+  .garden-spotlight-art { min-height: 260px; }
+  .garden-spotlight-art img { width: min(78%, 350px); max-height: 300px; }
+  .garden-spotlight-copy { margin: 0 auto; }
+  .garden-spotlight-copy h2 { font-size: 64px; }
   .landing-footer { padding: 20px 22px; gap: 18px; font-size: 10px; }
   .landing-footer a { min-height: 44px; display: flex; align-items: center; }
   .page-content { width: calc(100% - 42px); }

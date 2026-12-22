@@ -10,6 +10,9 @@ test('the landing page loads its original artwork and brand identity', async ({ 
   await expect(page).toHaveTitle('Budlum · Consensus of consensuses');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Consensus of consensuses');
   await expect(page.getByRole('link', { name: 'Docs', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Garden', exact: true })).toBeVisible();
+  await expect(page.getByText('A PLACE TO GROW TOGETHER')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Explore Garden' }).last()).toHaveAttribute('href', '/garden/');
   await expect(page.locator('footer')).toContainText('budlum.com');
   await expect.poll(() => page.locator('img').evaluateAll((images) => images.every((image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0))).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

@@ -18,6 +18,9 @@ test('public documents are rendered as HTML and contain no operational explanati
   const docs = await text('docs/index.html');
   const garden = await text('garden/index.html');
   assert.match(home, /<h1[^>]*>[\s\S]*?Consensus of consensuses/);
+  assert.match(home, /<h2[^>]*id="garden-spotlight-title"[^>]*>Garden<\/h2>/);
+  assert.ok(home.includes('A PLACE TO GROW TOGETHER'));
+  assert.ok(home.includes('href="/garden/"'));
   assert.ok(docs.includes('Build with Budlum'));
   assert.ok(docs.includes('Getting started'));
   assert.match(garden, /<h1[^>]*class="garden-heading[^"]*"[^>]*>garden<\/h1>/i);
