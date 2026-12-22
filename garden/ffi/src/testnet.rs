@@ -2,7 +2,12 @@
 //! machine (`budlum_core::garden::duty`). This file only moves data between
 //! the faucet, the phone's testnet node and that state machine.
 
+use std::time::Duration;
+
 use budlum_core::garden::duty::{self, FinalizedEntry, Observation, TestnetStep};
+
+const HOLDINGS_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_CUSTODY_PAGES: usize = 64;
 
 /// What the faucet answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +36,7 @@ pub trait TestnetIo {
     /// Send `Resume` after a suspension.
     async fn resume(&mut self) -> Result<(), String>;
     /// Objects this phone holds shares of, and its declared quota and bond.
-    async fn holdings(&mut self) -> (Vec<[u8; 32]>, u64, u64);
+    async fn holdings(&mut self) -> Result<(Vec<[u8; 32]>, u64, u64), String>;
     /// Send one transaction of the exit plan.
     async fn send(
         &mut self,
@@ -60,8 +65,19 @@ pub async fn advance<I: TestnetIo>(
     now: u64,
 ) -> TestnetStep {
     if !serve {
-        let (held, quota, bonded) = io.holdings().await;
-        let holds = !held.is_empty() || bonded > 0;
+        let (held, quota, bonded) = match io.holdings().await {
+            Ok(holdings) => holdings,
+            Err(_) => {
+                return duty::step(&Observation {
+                    opted_out: true,
+                    // Unknown is not empty: do not tell the owner that the
+                    // phone has exited while a custody or validator read failed.
+                    holds_anything: true,
+                    ..Observation::default()
+                });
+            }
+        };
+        let mut holds = !held.is_empty() || bonded > 0;
         if holds && !duty.exit_sent {
             for (tx, amount) in duty::exit_plan(&held, quota, bonded) {
                 if io.send(tx, amount).await.is_err() {
@@ -73,6 +89,14 @@ pub async fn advance<I: TestnetIo>(
                 }
             }
             duty.exit_sent = true;
+            // A successful submission is not necessarily finalized yet. Ask
+            // the node again; remain Exiting while any share or bond remains.
+            match io.holdings().await {
+                Ok((remaining, _, remaining_bonded)) => {
+                    holds = !remaining.is_empty() || remaining_bonded > 0;
+                }
+                Err(_) => holds = true,
+            }
         }
         return duty::step(&Observation {
             opted_out: true,
@@ -319,49 +343,58 @@ impl TestnetIo for NodeIo<'_> {
         .await
     }
 
-    async fn holdings(&mut self) -> (Vec<[u8; 32]>, u64, u64) {
-        let Some(node) = self.node else {
-            return (Vec::new(), 0, 0);
-        };
+    async fn holdings(&mut self) -> Result<(Vec<[u8; 32]>, u64, u64), String> {
+        let node = self.node.ok_or("testnet node is unavailable")?;
+        let address = self.address().to_hex();
         let record = node
             .rpc
-            .call(
-                "bud_getValidator",
-                serde_json::json!([self.address().to_hex()]),
-            )
-            .await
-            .unwrap_or_default();
-        let quota = record
-            .get("custodyQuotaBytes")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0);
-        let bonded = record
-            .get("heldStake")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0);
-        let custody = node
-            .rpc
-            .call(
-                "bud_storageGetCustody",
-                serde_json::json!([{ "validator": self.address().to_hex() }]),
-            )
-            .await
-            .unwrap_or_default();
-        let held = custody
-            .get("objects")
-            .and_then(serde_json::Value::as_array)
-            .map(|objects| {
-                objects
-                    .iter()
-                    .filter_map(|o| {
-                        o.as_str()
-                            .or_else(|| o.get("object").and_then(serde_json::Value::as_str))
-                    })
-                    .filter_map(hex32)
-                    .collect()
-            })
-            .unwrap_or_default();
-        (held, quota, bonded)
+            .call("bud_getValidator", serde_json::json!([address]))
+            .await?;
+        let (quota, bonded) = if record.is_null() {
+            (0, 0)
+        } else {
+            let quota = record
+                .get("custodyQuotaBytes")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(|| "validator record has no custody quota".to_string())?;
+            let bonded = record
+                .get("heldStake")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(|| "validator record has no held stake".to_string())?;
+            (quota, bonded)
+        };
+        tokio::time::timeout(HOLDINGS_TIMEOUT, async {
+            let mut held = Vec::new();
+            let mut cursor: Option<[u8; 32]> = None;
+            let mut cursors = std::collections::HashSet::new();
+            for _ in 0..MAX_CUSTODY_PAGES {
+                let mut request = serde_json::json!({ "validator": address, "limit": 128 });
+                if let Some(current) = cursor {
+                    let cursor_hex = current
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>();
+                    request["cursor"] = serde_json::Value::String(format!("0x{cursor_hex}"));
+                }
+                let custody = node
+                    .rpc
+                    .call("bud_storageGetCustody", serde_json::json!([request]))
+                    .await?;
+                let (page, next) = custody_page(&custody)?;
+                held.extend(page);
+                cursor = next;
+                match cursor {
+                    None => return Ok((held, quota, bonded)),
+                    Some(next) if !cursors.insert(next) => {
+                        return Err("custody response cursor repeated".into());
+                    }
+                    Some(_) => {}
+                }
+            }
+            Err("custody response exceeded pagination limit".into())
+        })
+        .await
+        .map_err(|_| "custody holdings read timed out".to_string())?
     }
 
     async fn send(
@@ -395,6 +428,34 @@ fn hex32(s: &str) -> Option<[u8; 32]> {
         *byte = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
     }
     Some(out)
+}
+
+type CustodyPage = (Vec<[u8; 32]>, Option<[u8; 32]>);
+
+fn custody_page(page: &serde_json::Value) -> Result<CustodyPage, String> {
+    let objects = page
+        .get("objects")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "custody response has no object list".to_string())?;
+    let held = objects
+        .iter()
+        .map(|object| {
+            object
+                .as_str()
+                .or_else(|| object.get("commitment").and_then(serde_json::Value::as_str))
+                .or_else(|| object.get("object").and_then(serde_json::Value::as_str))
+                .and_then(hex32)
+                .ok_or_else(|| "custody response has a malformed commitment".to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let next = match page.get("next_cursor") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(value)) => Some(
+            hex32(value).ok_or_else(|| "custody response has a malformed cursor".to_string())?,
+        ),
+        Some(_) => return Err("custody response has a malformed cursor".into()),
+    };
+    Ok((held, next))
 }
 
 /// Send the join a pending invite asks for, once the garden's node runs.
@@ -448,6 +509,22 @@ mod tests {
     use budlum_core::core::transaction::TransactionType;
     use budlum_core::validators::ValidatorClass;
 
+    #[test]
+    fn garden_custody_pages_read_commitments_and_cursors() {
+        let (held, cursor) = custody_page(&serde_json::json!({
+            "objects": [{ "commitment": format!("0x{}", "01".repeat(32)) }],
+            "next_cursor": "02".repeat(32),
+        }))
+        .unwrap();
+        assert_eq!(held, vec![[1; 32]]);
+        assert_eq!(cursor, Some([2; 32]));
+        assert!(custody_page(&serde_json::json!({
+            "objects": [{ "commitment": "not-hex" }],
+            "next_cursor": null,
+        }))
+        .is_err());
+    }
+
     #[derive(Default)]
     struct Chain {
         reachable: bool,
@@ -459,6 +536,8 @@ mod tests {
         finalized: Option<FinalizedEntry>,
         held: Vec<[u8; 32]>,
         bonded: u64,
+        fail_holdings: bool,
+        fail_recheck: bool,
         sent: Vec<(TransactionType, u64)>,
     }
 
@@ -503,8 +582,11 @@ mod tests {
         async fn resume(&mut self) -> Result<(), String> {
             Ok(())
         }
-        async fn holdings(&mut self) -> (Vec<[u8; 32]>, u64, u64) {
-            (self.held.clone(), 512 << 20, self.bonded)
+        async fn holdings(&mut self) -> Result<(Vec<[u8; 32]>, u64, u64), String> {
+            if self.fail_holdings || (self.fail_recheck && !self.sent.is_empty()) {
+                return Err("node read failed".into());
+            }
+            Ok((self.held.clone(), 512 << 20, self.bonded))
         }
         async fn send(&mut self, tx: TransactionType, amount: u64) -> Result<(), String> {
             if tx == TransactionType::Unstake {
@@ -597,6 +679,38 @@ mod tests {
             advance(&mut chain, &mut d, true, false, 5_010).await,
             TestnetStep::Exited
         );
+    }
+
+    #[tokio::test]
+    async fn garden_exit_keeps_holds_when_a_custody_read_fails() {
+        let mut chain = Chain {
+            reachable: true,
+            held: vec![[1; 32]],
+            bonded: 0,
+            fail_recheck: true,
+            ..Chain::default()
+        };
+        let mut d = Duty::default();
+        assert_eq!(
+            advance(&mut chain, &mut d, true, false, 5_000).await,
+            TestnetStep::Exiting
+        );
+        assert_eq!(chain.sent.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn garden_exit_does_not_claim_empty_on_an_initial_read_failure() {
+        let mut chain = Chain {
+            reachable: true,
+            fail_holdings: true,
+            ..Chain::default()
+        };
+        let mut d = Duty::default();
+        assert_eq!(
+            advance(&mut chain, &mut d, true, false, 5_000).await,
+            TestnetStep::Exiting
+        );
+        assert!(chain.sent.is_empty());
     }
 
     #[tokio::test]

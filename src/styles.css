@@ -75,7 +75,7 @@ h1, h2, h3, h4, h5, h6 { font-family: 'Budlum', 'Bricolage Grotesque', Arial, sa
 .landing-footer { display: flex; justify-content: flex-end; align-items: center; gap: 32px; padding: 26px 4%; font-size: 12px; color: var(--muted); border-top: 1px solid #1c2018; }
 .landing-footer span { margin-right: auto; }
 .landing-footer a:hover { color: var(--ink); }
-.inner-page { min-height: 100svh; background: radial-gradient(ellipse at 75% 10%, #28331b30, transparent 46%), var(--ground); }
+.inner-page { min-height: 100svh; background: radial-gradient(1100px 560px at 50% -160px, rgba(251, 252, 250, .12), transparent 70%), linear-gradient(rgba(251, 252, 250, .03) 1px, transparent 1px) 0 0 / 60px 60px, linear-gradient(90deg, rgba(251, 252, 250, .03) 1px, transparent 1px) 0 0 / 60px 60px, var(--ground); }
 .page-content { width: min(1120px, calc(100% - 80px)); margin: 0 auto; }
 .page-intro { padding: 72px 0 54px; }
 .page-intro .eyebrow { color: var(--sage); margin: 0 0 25px; }
@@ -83,8 +83,9 @@ h1, h2, h3, h4, h5, h6 { font-family: 'Budlum', 'Bricolage Grotesque', Arial, sa
 .page-intro em { font-style: normal; color: var(--sage); }
 .intro-copy { color: #adb3a6; font-size: 17px; line-height: 1.65; margin: 0; }
 .resource-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; scroll-margin-top: 24px; }
-.resource-card { display: flex; flex-direction: column; min-width: 0; min-height: 240px; overflow-wrap: anywhere; border: 1px solid var(--line); padding: 30px; background: #10150d; transition: border-color 180ms ease, background 180ms ease; }
-.resource-card:hover { border-color: #71845e; background: #171e12; }
+.resource-card { display: flex; flex-direction: column; min-width: 0; min-height: 240px; overflow-wrap: anywhere; border: 1px solid rgba(251, 252, 250, .09); border-radius: 22px; padding: 30px; background: rgba(251, 252, 250, .028); box-shadow: 0 1px 0 rgba(251, 252, 250, .05) inset; transition: border-color 180ms ease, background 180ms ease, transform 240ms cubic-bezier(.2, .7, .2, 1); }
+.resource-card:hover { border-color: rgba(181, 198, 156, .55); background: rgba(181, 198, 156, .06); transform: translateY(-2px); }
+@media (prefers-reduced-motion: reduce) { .resource-card { transition: none; } .resource-card:hover { transform: none; } }
 .resource-card .eyebrow { color: var(--sage); font-size: 10px; margin-bottom: 24px; }
 .resource-card h2 { margin: 0; font-size: 29px; font-weight: 400; }
 .resource-card p { margin: 14px 0 26px; font-size: 14px; line-height: 1.7; color: #adb3a6; }

@@ -21,6 +21,7 @@
     <string name="testnet_exiting">leaving</string>
     <string name="testnet_exited">left</string>
     <string name="pair_off">Turn the switch on first</string>
+    <string name="pair_no_browser">Open this page in a browser to pair</string>
     <string name="notification_paused">Garden is paused</string>
     <string name="paused_battery">Paused: the battery is low</string>
     <string name="paused_heat">Paused: the phone is hot</string>

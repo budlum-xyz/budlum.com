@@ -21,6 +21,7 @@
     <string name="testnet_exiting">ayrılıyor</string>
     <string name="testnet_exited">ayrıldı</string>
     <string name="pair_off">Önce anahtarı aç</string>
+    <string name="pair_no_browser">Eşleştirmek için sayfayı bir tarayıcıda aç</string>
     <string name="notification_paused">Bahçe duraklatıldı</string>
     <string name="paused_battery">Duraklatıldı: pil zayıf</string>
     <string name="paused_heat">Duraklatıldı: telefon ısındı</string>

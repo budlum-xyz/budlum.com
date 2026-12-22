@@ -37,10 +37,6 @@ jobs:
         with:
           toolchain: '1.97.1'
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: garden/ffi
-          save-if: ${{ github.event_name != 'pull_request' }}
       - name: protoc for the node's build script
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
       - run: cargo fmt --check
@@ -62,10 +58,6 @@ jobs:
         with:
           toolchain: '1.97.1'
           targets: aarch64-linux-android, x86_64-linux-android
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: garden/ffi
-          save-if: ${{ github.event_name != 'pull_request' }}
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -83,14 +75,16 @@ jobs:
       - name: Native libraries are stored uncompressed and 16 KB aligned
         working-directory: garden/android
         run: |
-          apk="$(ls app/build/outputs/apk/release/*.apk | head -1)"
+          apk="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk" | tee /tmp/zipalign.log
           if unzip -v "$apk" 'lib/*' | awk 'NR>3 && $2 != "Stored" && $8 ~ /^lib\// {bad=1} END {exit bad}'; then echo "stored"; else echo "a native library is compressed" >&2; exit 1; fi
       - name: Digest of this build
         id: digest
         working-directory: garden/android
         run: |
-          apk="$(ls app/build/outputs/apk/release/*.apk | head -1)"
+          apk="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$apk"
           digest="$(unzip -p "$apk" 'lib/*' 'classes*.dex' 'resources.arsc' AndroidManifest.xml | sha256sum | cut -d' ' -f1)"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "content digest: $digest"
@@ -131,7 +125,8 @@ jobs:
         env:
           FIRST: ${{ needs.apk.outputs.digest }}
         run: |
-          apk="$(ls app/build/outputs/apk/release/*.apk | head -1)"
+          apk="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$apk"
           second="$(unzip -p "$apk" 'lib/*' 'classes*.dex' 'resources.arsc' AndroidManifest.xml | sha256sum | cut -d' ' -f1)"
           echo "first:  $FIRST"
           echo "second: $second"
@@ -150,10 +145,6 @@ jobs:
         with:
           toolchain: '1.97.1'
           targets: aarch64-linux-android, x86_64-linux-android
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: garden/ffi
-          save-if: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin

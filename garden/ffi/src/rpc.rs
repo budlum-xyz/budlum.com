@@ -1,10 +1,12 @@
 //! A JSON-RPC client for the node this process runs, on the loopback
 //! address only, with the per-start API key the node was given.
 
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 const MAX_ANSWER: usize = 32 * 1024 * 1024;
+const RPC_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// One node's RPC: its loopback port and its key.
 #[derive(Clone)]
@@ -25,6 +27,25 @@ impl Rpc {
 
     /// Call `method` with `params`; the node's `result`, or its error.
     pub async fn call(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.call_with_timeout(method, params, RPC_TIMEOUT).await
+    }
+
+    async fn call_with_timeout(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+        timeout: Duration,
+    ) -> Result<serde_json::Value, String> {
+        tokio::time::timeout(timeout, self.call_inner(method, params))
+            .await
+            .map_err(|_| format!("node call timed out: {method}"))?
+    }
+
+    async fn call_inner(
         &self,
         method: &str,
         params: serde_json::Value,
@@ -109,5 +130,26 @@ fn dechunk(mut raw: &[u8]) -> Result<Vec<u8>, String> {
         }
         out.extend_from_slice(&raw[..size]);
         raw = &raw[size + 2..];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn garden_rpc_times_out_when_the_node_stops_answering() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let result = Rpc::new(port, "test-key".into())
+            .call_with_timeout("status", serde_json::json!([]), Duration::from_millis(50))
+            .await;
+        server.abort();
+        assert_eq!(result.unwrap_err(), "node call timed out: status");
     }
 }

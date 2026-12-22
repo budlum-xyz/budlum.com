@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sage halo behind the switch when it is on, as in the Figma frame "garden / apk / switch on". -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <gradient
+        android:endColor="#00B5C69C"
+        android:gradientRadius="150dp"
+        android:startColor="#59B5C69C"
+        android:type="radial" />
+</shape>

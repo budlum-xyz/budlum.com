@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.view.View
 import android.widget.Switch
 import android.widget.TextView
 
@@ -12,6 +13,7 @@ class MainActivity : Activity() {
     private lateinit var toggle: Switch
     private lateinit var state: TextView
     private lateinit var word: TextView
+    private lateinit var halo: View
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -19,6 +21,7 @@ class MainActivity : Activity() {
         toggle = findViewById(R.id.garden_switch)
         state = findViewById(R.id.garden_state)
         word = findViewById(R.id.garden_word)
+        halo = findViewById(R.id.garden_halo)
         Thread {
             val on = runCatching { Garden.app(this).isOn() }.getOrDefault(false)
             runOnUiThread { show(on) }
@@ -33,6 +36,10 @@ class MainActivity : Activity() {
         toggle.isChecked = on
         toggle.setOnCheckedChangeListener { _, checked -> if (checked) turnOn() else turnOff() }
         word.setText(if (on) R.string.word_on else R.string.word_off)
+        // The halo grows in when the garden is on, unless the phone asks for less motion.
+        val still = android.provider.Settings.Global.getFloat(contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        halo.animate().cancel()
+        if (still) halo.alpha = if (on) 1f else 0f else halo.animate().alpha(if (on) 1f else 0f).setDuration(450).start()
         state.setText(if (on) R.string.state_on else R.string.state_off)
     }
 
