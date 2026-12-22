@@ -9,6 +9,11 @@ on:
       - 'garden/**'
       - '.github/workflows/garden-apk.yml'
   workflow_dispatch:
+    inputs:
+      release:
+        description: Release the version in garden/android/gradle.properties
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,12 +28,9 @@ env:
 
 jobs:
   native:
-    name: Native half (fmt, clippy, tests)
+    name: Native half (fmt, clippy, tests, three phones)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: garden/ffi
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,17 +41,28 @@ jobs:
           components: rustfmt, clippy
       - name: protoc for the node's build script
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked -- --test-threads=1
+      - name: protocol/ with garden/patches/ on top
+        run: garden/protocol.sh
+      - working-directory: garden/ffi
+        run: cargo fmt --check
+      - working-directory: garden/ffi
+        run: cargo clippy --locked --all-targets --features dev-origins -- -D warnings
+      - working-directory: garden/ffi
+        run: cargo test --locked --features dev-origins -- --test-threads=1
+      # The same object the Android app drives, three times, each in a network
+      # namespace of its own on one bridge: three phones on one Wi-Fi.
+      - name: Three phones found, join, share, talk and go on without the founder
+        run: |
+          (cd garden/ffi && cargo build --locked --features dev-origins --bin garden-dev)
+          sudo python3 garden/tests/phones.py garden/ffi/target/debug/garden-dev
 
-  apk:
-    name: Both ABIs, Gradle build, JVM tests, lint
-    needs: native
+  library:
+    name: Library for ${{ matrix.abi }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    outputs:
-      digest: ${{ steps.digest.outputs.digest }}
+    strategy:
+      matrix:
+        abi: [arm64-v8a, x86_64]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,17 +71,49 @@ jobs:
         with:
           toolchain: '1.97.1'
           targets: aarch64-linux-android, x86_64-linux-android
+      - name: protoc and NDK ${{ env.NDK_VERSION }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+      - name: The native half and its Kotlin bindings
+        env:
+          ABI: ${{ matrix.abi }}
+        run: garden/build-native.sh "$ABI"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: garden-native-${{ matrix.abi }}
+          path: |
+            garden/android/app/src/main/jniLibs/
+            garden/android/app/build/generated/source/uniffi/
+          if-no-files-found: error
+          retention-days: 7
+
+  apk:
+    name: Gradle build, JVM tests, lint
+    needs: library
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
-      - name: protoc and NDK ${{ env.NDK_VERSION }}
+      - name: Android platform, build tools and NDK ${{ env.NDK_VERSION }}
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "platforms;android-36" "build-tools;36.0.0" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
-      - name: Build the native half for arm64-v8a and x86_64, and its bindings
-        run: garden/build-native.sh
+      - name: The libraries and bindings built above
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: garden-native-*
+          merge-multiple: true
+          path: garden/android/app
       - name: Gradle build, JVM tests and lint (wrapper and dependencies checked by checksum)
         working-directory: garden/android
         run: ./gradlew --no-daemon --dependency-verification strict assembleRelease testDebugUnitTest lintRelease
@@ -98,7 +143,7 @@ jobs:
     name: A second build has the same digest
     needs: apk
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,9 +159,13 @@ jobs:
       - name: protoc and NDK ${{ env.NDK_VERSION }}
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+      - name: Android platform and build tools
+        run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "platforms;android-36" "build-tools;36.0.0" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
-      - name: Build again, from nothing cached
+      - name: Build again, from nothing kept
         run: garden/build-native.sh
       - working-directory: garden/android
         run: ./gradlew --no-daemon --dependency-verification strict assembleRelease
@@ -133,34 +182,34 @@ jobs:
           test "$FIRST" = "$second"
 
   emulator:
-    name: Instrumentation on an emulator
-    needs: native
+    name: A garden on an Android emulator
+    needs: library
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: '1.97.1'
-          targets: aarch64-linux-android, x86_64-linux-android
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
-      - name: protoc and NDK ${{ env.NDK_VERSION }}
+      - name: Android platform, build tools and NDK ${{ env.NDK_VERSION }}
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "platforms;android-36" "build-tools;36.0.0" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
-      - run: garden/build-native.sh
+      - name: The libraries and bindings built above
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: garden-native-x86_64
+          merge-multiple: true
+          path: garden/android/app
       - name: Enable KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Service, reboot and duty budget on an emulator
+      - name: The app, its service and a garden of its own on an emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 34
@@ -172,15 +221,18 @@ jobs:
         if: always()
         with:
           name: garden-instrumentation
-          path: garden/android/app/build/outputs/androidTest-results/
+          path: |
+            garden/android/app/build/outputs/androidTest-results/
+            garden/android/app/build/outputs/connected_android_test_additional_output/
           retention-days: 14
 
   release:
-    name: Signed release on a garden-v tag
-    if: startsWith(github.ref, 'refs/tags/garden-v')
-    needs: [apk, reproducible, emulator]
+    name: Release
+    # A garden-v tag, or a run started by hand with the version to release.
+    if: startsWith(github.ref, 'refs/tags/garden-v') || (github.event_name == 'workflow_dispatch' && inputs.release)
+    needs: [native, apk, reproducible, emulator]
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 20
     permissions:
       contents: write
       id-token: write
@@ -189,60 +241,60 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The signing key exists, or no release is made
-        env:
-          KEYSTORE: ${{ secrets.GARDEN_KEYSTORE_BASE64 }}
-        run: |
-          if [ -z "$KEYSTORE" ]; then
-            echo "No signing key in the repository secrets: no release is made." >&2
-            exit 1
-          fi
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - name: The APK that was built twice, tested and linted above
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          toolchain: '1.97.1'
-          targets: aarch64-linux-android, x86_64-linux-android
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: protoc and NDK ${{ env.NDK_VERSION }}
+          name: garden-apk-unsigned
+          path: ${{ runner.temp }}/unsigned
+      - name: Its version
+        id: version
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "platforms;android-36" "build-tools;36.0.0" > /dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
-      - run: garden/build-native.sh
-      - name: Build and sign
-        working-directory: garden/android
+          version="$(sed -n 's/^gardenVersion=//p' garden/android/gradle.properties)"
+          test -n "$version"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$GITHUB_REF_NAME" = "garden-v$version"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # The key signs what was tested, not another build. Without a key in the
+      # repository secrets the release stays a draft with the unsigned APK, for
+      # the holder of the key to sign: garden/sign.sh.
+      - name: Sign
+        id: sign
         env:
           KEYSTORE: ${{ secrets.GARDEN_KEYSTORE_BASE64 }}
           GARDEN_KEYSTORE_PASSWORD: ${{ secrets.GARDEN_KEYSTORE_PASSWORD }}
           GARDEN_KEY_ALIAS: ${{ secrets.GARDEN_KEY_ALIAS }}
           GARDEN_KEY_PASSWORD: ${{ secrets.GARDEN_KEY_PASSWORD }}
-          TAG: ${{ github.ref_name }}
         run: |
           umask 077
-          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/garden.jks"
-          export GARDEN_KEYSTORE_FILE="$RUNNER_TEMP/garden.jks"
-          version="${TAG#garden-v}"
-          ./gradlew --no-daemon --dependency-verification strict assembleRelease -PgardenVersion="$version" -PgardenVersionCode="${GITHUB_RUN_NUMBER}"
-          rm -f "$RUNNER_TEMP/garden.jks"
           mkdir -p "$RUNNER_TEMP/out"
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/budlum-garden.apk"
-          cd "$RUNNER_TEMP/out"
-          sha256sum budlum-garden.apk > budlum-garden.apk.sha256
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs budlum-garden.apk | tee signer.txt
-          grep -q 'Signer #1 certificate SHA-256 digest' signer.txt
+          unsigned="$(find "$RUNNER_TEMP/unsigned" -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$unsigned"
+          if [ -z "$KEYSTORE" ]; then
+            cp "$unsigned" "$RUNNER_TEMP/out/budlum-garden-unsigned.apk"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" > /dev/null
+          export PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH"
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/garden.jks"
+          GARDEN_KEYSTORE_FILE="$RUNNER_TEMP/garden.jks" garden/sign.sh "$unsigned" "$RUNNER_TEMP/out"
+          rm -f "$RUNNER_TEMP/garden.jks"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
       - name: Provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/out/budlum-garden.apk
-      - name: Publish the release
+          subject-path: ${{ runner.temp }}/out/*.apk
+      - name: Publish the release, or leave the draft to be signed
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
         run: |
           cd "$RUNNER_TEMP/out"
-          fingerprint="$(grep 'Signer #1 certificate SHA-256 digest' signer.txt | awk -F': ' '{print $2}')"
-          printf '%s\n' "$fingerprint" > budlum-garden.apk.cert-sha256
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "Budlum Garden ${TAG#garden-v}. SHA-256 and signing certificate are attached." \
-            budlum-garden.apk budlum-garden.apk.sha256 budlum-garden.apk.cert-sha256
+          tag="garden-v$VERSION"
+          if [ "$SIGNED" = true ]; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Garden $VERSION" \
+              --notes "Budlum Garden $VERSION for Android 10 and later. The SHA-256 of the APK and of its signing certificate are attached." ./*
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Garden $VERSION" --draft \
+              --notes "Unsigned. Sign it with garden/sign.sh, attach what that writes, remove this file and publish." ./*
+          fi
