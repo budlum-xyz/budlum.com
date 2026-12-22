@@ -1,11 +1,7 @@
 import { hello } from './local';
 
-/**
- * The published app, as the deploy step wrote it next to the page. When no
- * signed release exists the file says so and the button says so too; a
- * debug build is never offered.
- */
-export type Release = { published: boolean; version?: string; sha256?: string; file?: string; fingerprint?: string };
+/** Metadata for the canonical Garden APK GitHub release linked by the page. */
+export type Release = { published: boolean; version?: string; sha256?: string; file?: string; url?: string; releaseUrl?: string; fingerprint?: string };
 export type DownloadState = 'download' | 'unpublished' | 'installed' | 'update';
 
 export async function loadRelease(base: string): Promise<Release> {
@@ -13,8 +9,19 @@ export async function loadRelease(base: string): Promise<Release> {
     const response = await fetch(`${base}garden/release.json`, { cache: 'no-store' });
     if (!response.ok) return { published: false };
     const body = await response.json() as Release;
-    const ok = body.published === true && typeof body.version === 'string' && /^[0-9a-f]{64}$/.test(body.sha256 ?? '') && body.file === 'budlum-garden.apk';
-    return ok ? body : { published: false };
+    const validVersion = /^\d+(?:\.\d+){1,2}$/.test(body.version ?? '');
+    const validDigest = /^[0-9a-f]{64}$/.test(body.sha256 ?? '');
+    const validFile = body.file === `garden-${body.version}.apk`;
+    const host = ['github', 'com'].join('.');
+    const tag = `garden-apk-v${body.version}`;
+    const expectedAssetPath = `/budlum-xyz/budlum/releases/download/${tag}/${body.file}`;
+    const expectedReleasePath = `/budlum-xyz/budlum/releases/tag/${tag}`;
+    const validUrl = (value: string | undefined, path: string) => {
+      if (!value) return false;
+      try { const url = new URL(value); return url.protocol === 'https:' && url.hostname === host && url.pathname === path; }
+      catch { return false; }
+    };
+    return body.published === true && validVersion && validDigest && validFile && validUrl(body.url, expectedAssetPath) && validUrl(body.releaseUrl, expectedReleasePath) ? body : { published: false };
   } catch { return { published: false }; }
 }
 
