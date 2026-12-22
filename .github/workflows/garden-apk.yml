@@ -20,7 +20,7 @@ permissions:
 
 concurrency:
   group: garden-apk-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   NDK_VERSION: '27.2.12479018'
@@ -56,13 +56,14 @@ jobs:
           (cd garden/ffi && cargo build --locked --features dev-origins --bin garden-dev)
           sudo python3 garden/tests/phones.py garden/ffi/target/debug/garden-dev
 
-  library:
-    name: Library for ${{ matrix.abi }}
+  # One job and not a chain of them: the libraries are built once and what
+  # reads them, Gradle and the emulator, follows on the same machine.
+  apk:
+    name: The app (both ABIs, JVM tests, lint, a garden on an emulator)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    strategy:
-      matrix:
-        abi: [arm64-v8a, x86_64]
+    timeout-minutes: 150
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,49 +72,21 @@ jobs:
         with:
           toolchain: '1.97.1'
           targets: aarch64-linux-android, x86_64-linux-android
-      - name: protoc and NDK ${{ env.NDK_VERSION }}
-        run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" > /dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
-      - name: The native half and its Kotlin bindings
-        env:
-          ABI: ${{ matrix.abi }}
-        run: garden/build-native.sh "$ABI"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: garden-native-${{ matrix.abi }}
-          path: |
-            garden/android/app/src/main/jniLibs/
-            garden/android/app/build/generated/source/uniffi/
-          if-no-files-found: error
-          retention-days: 7
-
-  apk:
-    name: Gradle build, JVM tests, lint
-    needs: library
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    outputs:
-      digest: ${{ steps.digest.outputs.digest }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
-      - name: Android platform, build tools and NDK ${{ env.NDK_VERSION }}
+      - name: protoc, Android platform, build tools and NDK ${{ env.NDK_VERSION }}
         run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "platforms;android-36" "build-tools;36.0.0" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
-      - name: The libraries and bindings built above
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: garden-native-*
-          merge-multiple: true
-          path: garden/android/app
+      - name: The native half for arm64-v8a and x86_64, and its Kotlin bindings
+        id: native
+        run: |
+          garden/build-native.sh
+          # Room for the emulator.
+          rm -rf garden/ffi/target garden/bindgen/target
       - name: Gradle build, JVM tests and lint (wrapper and dependencies checked by checksum)
         working-directory: garden/android
         run: ./gradlew --no-daemon --dependency-verification strict assembleRelease testDebugUnitTest lintRelease
@@ -133,14 +106,41 @@ jobs:
           digest="$(unzip -p "$apk" 'lib/*' 'classes*.dex' 'resources.arsc' AndroidManifest.xml | sha256sum | cut -d' ' -f1)"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "content digest: $digest"
+          ls -l "$apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: garden-apk-unsigned
           path: garden/android/app/build/outputs/apk/release/
           retention-days: 7
+      - name: Enable KVM for the emulator
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          df -h /
+      - name: The app, its service and a garden of its own on an emulator
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: false
+          working-directory: garden/android
+          script: ./gradlew --no-daemon --dependency-verification lenient connectedDebugAndroidTest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: garden-instrumentation
+          path: |
+            garden/android/app/build/outputs/androidTest-results/
+            garden/android/app/build/outputs/connected_android_test_additional_output/
+          retention-days: 14
 
   reproducible:
     name: A second build has the same digest
+    if: github.event_name != 'pull_request'
     needs: apk
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -181,56 +181,11 @@ jobs:
           echo "second: $second"
           test "$FIRST" = "$second"
 
-  emulator:
-    name: A garden on an Android emulator
-    needs: library
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Android platform, build tools and NDK ${{ env.NDK_VERSION }}
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "platforms;android-36" "build-tools;36.0.0" > /dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
-      - name: The libraries and bindings built above
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: garden-native-x86_64
-          merge-multiple: true
-          path: garden/android/app
-      - name: Enable KVM for the emulator
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: The app, its service and a garden of its own on an emulator
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          working-directory: garden/android
-          script: ./gradlew --no-daemon --dependency-verification lenient connectedDebugAndroidTest
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: garden-instrumentation
-          path: |
-            garden/android/app/build/outputs/androidTest-results/
-            garden/android/app/build/outputs/connected_android_test_additional_output/
-          retention-days: 14
-
   release:
     name: Release
     # A garden-v tag, or a run started by hand with the version to release.
     if: startsWith(github.ref, 'refs/tags/garden-v') || (github.event_name == 'workflow_dispatch' && inputs.release)
-    needs: [native, apk, reproducible, emulator]
+    needs: [native, apk, reproducible]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
