@@ -47,7 +47,7 @@ garden/protocol.sh                                   # protocol/ with the patche
 (cd garden/ffi && cargo test -- --test-threads=1)    # the native half
 (cd garden/qrv && cargo test --release)              # the QR videos
 sudo python3 garden/tests/phones.py <garden-dev>     # three phones on one Wi-Fi
-sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart|leave|three]
+sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart|leave|three|outage]
 sudo python3 garden/tests/update.py <garden-dev of the version before> <garden-dev>
 sudo python3 garden/tests/far.py <garden-dev> garden/android/app/src/main/assets/meeting.json world
 garden/build-native.sh                               # the libraries and their Kotlin bindings
@@ -55,7 +55,7 @@ garden/build-native.sh                               # the libraries and their K
 npm run test:garden                                  # the page against a stand-in app
 ```
 
-`garden-dev` is the native half on a computer and `garden-public` a peer of the open network: `cargo build --release --features dev-origins --bins` in `garden/ffi`, since without `--release` they are ten times slower than a phone. `far.py` puts two phones into two homes behind a router each, with a small internet of its own between them, or with the real one; with `leave` one of them walks out of the Wi-Fi they share, and comes back. The release APK carries `arm64-v8a` alone; debug builds add `x86_64` for the emulator, where the workflow opens the app, founds a garden and joins the garden of `garden-dev` on the computer beside it (`garden/tests/neighbour.py`). A debug build knows nobody in the open network, so that no test becomes a validator of the testnet people are in.
+`garden-dev` is the native half on a computer and `garden-public` a peer of the open network: `cargo build --release --features dev-origins --bins` in `garden/ffi`, since without `--release` they are ten times slower than a phone. `far.py` puts two phones into two homes behind a router each, with a small internet of its own between them, or with the real one; with `leave` one of them walks out of the Wi-Fi they share and comes back, and with `outage` the internet itself goes and comes back. The release APK carries `arm64-v8a` alone; debug builds add `x86_64` for the emulator, where the workflow opens the app, founds a garden and joins the garden of `garden-dev` on the computer beside it (`garden/tests/neighbour.py`). A debug build knows nobody in the open network, so that no test becomes a validator of the testnet people are in.
 
 ### Releasing it
 

@@ -89,6 +89,8 @@ jobs:
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public relay
       - name: Three homes, and relays between any two of them
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public three
+      - name: The internet goes at one home and then at both, and comes back
+        run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public outage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: garden-dev

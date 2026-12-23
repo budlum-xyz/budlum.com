@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two phones that are not on one Wi-Fi, and nobody's server between them.
 
-    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart|leave|three]
+    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart|leave|three|outage]
     sudo python3 garden/tests/far.py <garden-dev> <meeting.json> world
 
 A small internet of its own stands in network namespaces: a few peers of the
@@ -20,6 +20,9 @@ With `leave` both phones are on one Wi-Fi first. One walks out of it into its
 mobile network in the middle of a talk, and later comes back.
 
 With `three` there is a third home, and nothing but relays between any two.
+
+With `outage` the internet is gone at one home and then at both, and comes back.
+Nobody tells the phones, as in a lift or behind a router that lost its line.
 
 With `world` nothing is made up but the homes: their routers go out through this
 computer into the open network itself, and the phones ask those the app is
@@ -122,9 +125,9 @@ def way(phone, name):
     return next((m["way"] for m in phone.ask("members")["members"] if m["name"] == name), None)
 
 
-def cut(off):
-    """Take both homes out of the open network, or give it back to them."""
-    for n in (1, 2):
+def cut(off, homes=(1, 2)):
+    """Take homes out of the open network, or give it back to them."""
+    for n in homes:
         sh("ip", "-n", "gnet", "link", "set", f"up{n}", "down" if off else "up")
 
 
@@ -261,6 +264,44 @@ def three(program, meeting, home):
     assert all(p.app.poll() is None for p in PHONES)
 
 
+def outage(program, meeting, home):
+    """The internet goes and comes back, and the phones find out by themselves."""
+    for n in (1, 2):
+        home_of(n, True)
+    rosa, milo = (Phone(n, name, program, home, "--meeting", meeting) for n, name in ((1, "Rosa"), (2, "Milo")))
+    PHONES.extend((rosa, milo))
+    rosa.ask("garden.found", name="Far")
+    until("Rosa founds a garden", rosa.open, 60)
+    until("and is in the open network", lambda: (rosa.ask("status")["wide"] or {}).get("relays", 0) > 0, 60)
+    milo.ask("garden.join", invite=rosa.ask("garden.invite")["invite"])
+    until("Milo joins from another home", milo.open, 60)
+    for phone in PHONES:
+        phone.ask("profile.set", name=phone.name)
+    names = ["Milo", "Rosa"]
+    until("they know each other", lambda: rosa.names() == milo.names() == names, 60)
+    chat = rosa.ask("chat.open", **{"with": [milo.ask("status")["address"]]})["session"]
+    rosa.ask("chat.send", session=chat, text="Are you there")
+    until("he reads a message", lambda: milo.chat_ending_in("Are you there"), 60)
+    for homes, where in (((2,), "his home"), ((1, 2), "both homes")):
+        cut(True, homes)
+        gone = time.time()
+        until(f"the internet is gone at {where}, and they see it", lambda: rosa.here() == ["Rosa"] and milo.here() == ["Milo"], 100)
+        rosa.ask("chat.send", session=chat, text=f"No internet at {where}")
+        time.sleep(max(0, 100 - (time.time() - gone)))
+        cut(False, homes)
+        until("it is back, and he reads what she said meanwhile", lambda: milo.chat_ending_in(f"No internet at {where}"), 30)
+        until("and both are here", lambda: rosa.here() == milo.here() == names, 30)
+    assert all(p.app.poll() is None for p in PHONES)
+
+
+def told(phone, last):
+    """What a phone wrote down of its ways."""
+    text = open(phone.dir + ".log", errors="replace").read()
+    words = re.compile(r"Relay|Word|phone|way|router|testnet|circuit|network again|ERROR|panick")
+    lines = [line for line in text.splitlines() if words.search(line) and "Cannot compute" not in line]
+    print(f"--- {phone.name}\n" + "\n".join(lines[-last:]), flush=True)
+
+
 def world(program, meeting, home):
     """Two phones in the open network itself: nobody in it knows of them."""
     through = json.loads(sh("ip", "-j", "route", "show", "default"))[0]["dev"]
@@ -303,6 +344,9 @@ def world(program, meeting, home):
         chat = rosa.ask("chat.open", **{"with": [milo.ask("status")["address"]]})["session"]
         rosa.ask("chat.send", session=chat, text="Can you hear me")
         until("he reads a message", lambda: milo.chat_ending_in("Can you hear me"), 120)
+        # Nobody made this network up: how it went is worth reading every time.
+        for phone in both:
+            told(phone, 40)
         print("two homes in the open network: done")
     finally:
         doors(through, "-D")
@@ -317,8 +361,9 @@ def main():
             world(program, public, home)
             return
         meeting = internet(public, home)
-        if kind in ("apart", "leave", "three"):
-            {"apart": apart, "leave": leave, "three": three}[kind](program, meeting, home)
+        alone = {"apart": apart, "leave": leave, "three": three, "outage": outage}
+        if kind in alone:
+            alone[kind](program, meeting, home)
             print(f"{'three' if kind == 'three' else 'two'} homes, {kind}: done")
             return
         for n in (1, 2):
@@ -394,9 +439,7 @@ def main():
         print(f"two homes, {kind}: done")
     except BaseException:
         for phone in PHONES:
-            text = open(phone.dir + ".log", errors="replace").read()
-            words = re.compile(r"Relay|Word|phone|way|router|testnet|circuit|ERROR|panick")
-            print(f"--- {phone.name}\n" + "\n".join([line for line in text.splitlines() if words.search(line) and "Cannot compute" not in line][-60:]))
+            told(phone, 60)
         raise
     finally:
         for phone in PHONES:
