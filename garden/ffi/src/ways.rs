@@ -150,10 +150,13 @@ pub fn tend(wide: Option<&Wide>, seen: &Seen, node: &Node<'_>) -> Tended {
             json!([format!("/ip4/127.0.0.1/tcp/{port}/p2p/{peer}")]),
         );
     }
+    // What carries a connection may have come while the node was asked.
+    let now = wide.and_then(|w| w.seen().far.remove(&node.chain_id));
+    let now = now.as_ref().unwrap_or(&far);
     let ways = connected
         .iter()
         .map(|member| {
-            let way = match far.iter().find(|f| f.member == *member && f.carries) {
+            let way = match now.iter().find(|f| f.member == *member && f.carries) {
                 Some(f) if f.direct => Way::Direct,
                 Some(_) => Way::Relay,
                 None => Way::Near,

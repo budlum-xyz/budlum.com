@@ -232,6 +232,8 @@ impl Wanted {
 /// Another phone of a network, once it has said who it is.
 struct Linked {
     peer: PeerId,
+    /// The names it had before, until it says since when it has this one.
+    former: Vec<PeerId>,
     door: Option<Door>,
     note: Vec<u8>,
 }
@@ -925,7 +927,7 @@ impl Host {
         let id = opts.connection_id();
         match self.swarm.dial(opts) {
             Ok(()) => {
-                debug!("Dialing the phone {peer}");
+                info!("Dialing the phone {peer}");
                 if let Some(wanted) = self.wanted.get_mut(&peer) {
                     wanted.dialing = Some((id, now));
                     wanted.next = Some(now + DIALING);
@@ -1101,23 +1103,33 @@ impl Host {
             info!("A way to a member of {chain_id:016x} is open");
             Linked {
                 peer,
+                former: Vec::new(),
                 door: None,
                 note: Vec::new(),
             }
         });
-        // It may have started again under another name.
+        // It may have started again under another name. A session of its can
+        // be here before the greeting that says since when it has that one.
         let former = std::mem::replace(&mut linked.peer, peer);
-        let here = said.as_ref().map(|said| said.here);
+        if former != peer {
+            linked.former.push(former);
+        }
+        linked.former.retain(|name| *name != peer);
+        let mut anew = None;
         if let Some(said) = said {
             linked.note = said.note;
+            anew = Some((std::mem::take(&mut linked.former), said.here));
         }
         // One of the two opens the nodes' connection: the lower address.
         if me < member && linked.door.is_none() {
             linked.door = door(chain_id, member, told);
         }
-        let anew = here.filter(|_| former != peer);
-        if let Some(here) = anew {
-            self.renamed(chain_id, member, former, here);
+        let mut renamed = false;
+        if let Some((former, here)) = anew {
+            for former in former {
+                self.renamed(chain_id, member, former, here);
+                renamed = true;
+            }
         }
         let wanted = self.wanted.entry(peer).or_default();
         wanted.networks.insert(chain_id);
@@ -1125,7 +1137,7 @@ impl Host {
         wanted.gone = false;
         self.hold(peer, true);
         self.tell();
-        if first || anew.is_some() {
+        if first || renamed {
             (self.app.bell)();
         }
     }
@@ -1609,7 +1621,7 @@ impl Host {
                     .filter(|w| w.dialing.is_some_and(|(id, _)| id == connection_id));
                 let Some(wanted) = own else { return };
                 wanted.dialing = None;
-                debug!("The phone {peer} does not answer: {error}");
+                info!("The phone {peer} does not answer: {error}");
                 if self.ways.contains_key(&peer) {
                     return;
                 }
@@ -2335,6 +2347,11 @@ mod tests {
         host.link(1, now, her, said());
         assert_eq!(host.sessions.keys().collect::<Vec<_>>(), [&[2; 16]]);
         assert!(host.is_phone(&former));
+        // There a session of its is here before the greeting: what ran to
+        // the former name is over once that says since when it is former.
+        host.link(2, now, her, None);
+        assert_eq!(host.sessions.len(), 1);
+        assert_eq!(anew.lock().map(|anew| anew.len()).ok(), Some(1));
         host.link(2, now, her, said());
         assert!(host.sessions.is_empty() && !host.is_phone(&former));
         // The word it left under the former one is followed no more, whatever

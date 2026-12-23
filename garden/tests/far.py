@@ -332,8 +332,10 @@ def world(program, meeting, home):
         rosa.ask("profile.set", name="Rosa")
         rosa.ask("post", text="From my home")
         until("she writes something", lambda: rosa.feed() == ["From my home"], 60)
+        invite = rosa.ask("garden.invite")["invite"]
+        print(f"         an invite of {len(invite)} letters", flush=True)
         began = time.time()
-        milo.ask("garden.join", invite=rosa.ask("garden.invite")["invite"])
+        milo.ask("garden.join", invite=invite)
         until("Milo joins from another home, by the invite alone", milo.open, 600)
         until("and reads what she wrote", lambda: milo.feed() == ["From my home"], 300)
         print(f"  {time.time() - began:5.1f} s  from the invite to the first post", flush=True)
@@ -352,7 +354,7 @@ def world(program, meeting, home):
         until("he reads a message", lambda: milo.chat_ending_in("Can you hear me"), 120)
         # Nobody made this network up: how it went is worth reading every time.
         for phone in both:
-            told(phone, 40)
+            told(phone, 150)
         print("two homes in the open network: done")
     finally:
         doors(through, "-D")
