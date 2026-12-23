@@ -6,7 +6,6 @@ import android.os.Process
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import java.io.ByteArrayOutputStream
 import java.net.Socket
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,20 +17,17 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/**
- * A garden on this device, asked the way the page asks: over 127.0.0.1, from
- * the site's origin, with the secret of the pairing address.
- */
+/** A garden on this device, asked the way the page asks ([Door]). */
 @RunWith(AndroidJUnit4::class)
 class GardenTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
-    private lateinit var secret: String
+    private lateinit var door: Door
 
     private fun turnOn() {
         Garden.app(context).switchOn()
         GardenService.start(context)
-        secret = Garden.app(context).pair().substringAfter("#paired=")
+        door = Door(Garden.app(context).pair())
     }
 
     private fun turnOff() {
@@ -42,27 +38,9 @@ class GardenTest {
     @After
     fun off() = turnOff()
 
-    private fun http(method: String, path: String, body: ByteArray): Pair<Int, ByteArray> =
-        Socket("127.0.0.1", 47613).use { socket ->
-            socket.soTimeout = 90_000
-            val head = "$method $path HTTP/1.1\r\nHost: 127.0.0.1:47613\r\nOrigin: https://budlum.com\r\n" +
-                "Authorization: Bearer $secret\r\nContent-Type: application/json\r\n" +
-                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
-            socket.getOutputStream().apply {
-                write(head.toByteArray())
-                write(body)
-                flush()
-            }
-            val raw = ByteArrayOutputStream().also { socket.getInputStream().copyTo(it) }.toByteArray()
-            val split = (0..raw.size - 4).first { i -> raw[i] == 13.toByte() && raw[i + 1] == 10.toByte() && raw[i + 2] == 13.toByte() && raw[i + 3] == 10.toByte() }
-            String(raw, 0, split).split(" ")[1].toInt() to raw.copyOfRange(split + 4, raw.size)
-        }
+    private fun http(method: String, path: String, body: ByteArray) = door.http(method, path, body)
 
-    private fun ask(method: String, params: JSONObject = JSONObject()): JSONObject {
-        val (status, body) = http("POST", "/v1/call", JSONObject().put("method", method).put("params", params).toString().toByteArray())
-        assertEquals("$method: ${String(body)}", 200, status)
-        return JSONObject(String(body)).getJSONObject("result")
-    }
+    private fun ask(method: String, params: JSONObject = JSONObject()) = door.ask(method, params)
 
     private fun seconds(what: String, atMost: Long, check: () -> Boolean): Double {
         val start = SystemClock.elapsedRealtime()

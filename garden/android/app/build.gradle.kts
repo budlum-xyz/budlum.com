@@ -63,6 +63,12 @@ android {
             java.srcDir(uniffiDir)
             jniLibs.srcDir("src/main/jniLibs")
         }
+        // A debug build knows nobody in the open network (src/debug/assets), so
+        // that no test becomes a validator of the testnet people are in. The
+        // one test that goes there has the release's own list.
+        getByName("androidTest") {
+            assets.srcDir("src/main/assets")
+        }
     }
 
     lint {
