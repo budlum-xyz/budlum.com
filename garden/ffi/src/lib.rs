@@ -27,8 +27,8 @@ pub mod wide;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use budlum_core::crypto::key_file;
 use budlum_core::crypto::primitives::ValidatorKeys;
@@ -110,6 +110,10 @@ struct Inner {
     /// The networks it is met in, each with the number of that meeting.
     met: BTreeMap<u64, u64>,
     meetings: u64,
+    /// When this phone came into another network, until its ways are looked
+    /// after, and the thread that looks after them.
+    moved: Option<Instant>,
+    tender: Arc<OnceLock<std::thread::Thread>>,
     /// The app around this half: confirmation and HTTPS.
     host: Option<Arc<dyn AppHost>>,
     /// Until when the user's last system confirmation holds, in seconds.
@@ -255,7 +259,7 @@ struct Tending {
     /// The meeting its last note was given to.
     meeting: Option<u64>,
     /// When the testnet's space was last measured.
-    measured: Option<std::time::Instant>,
+    measured: Option<Instant>,
 }
 
 impl Shared {
@@ -267,13 +271,14 @@ impl Shared {
                 Some(shared) => shared.tend(&mut tending),
                 None => return,
             };
-            std::thread::sleep(pause);
+            // Or until it is woken: somebody was met, or this phone moved.
+            std::thread::park_timeout(pause);
         }
     }
 
     fn tend(&self, tending: &mut Tending) -> Duration {
         // What this look needs, and no longer than it takes to copy it.
-        let (wide, garden, testnet, key, leaving, meeting, data_dir, open) = {
+        let (wide, garden, testnet, key, leaving, meeting, data_dir, open, moved) = {
             let mut inner = self.inner.blocking_lock();
             if !inner.device.switch_on || inner.paused.is_some() || inner.beginning {
                 return TEND;
@@ -298,6 +303,7 @@ impl Shared {
                 chain.and_then(|c| inner.met.get(&c).copied()),
                 inner.data_dir.clone(),
                 inner.events.receiver_count() > 0,
+                inner.moved.take(),
             )
         };
         let seen = wide.as_ref().map(|w| w.seen()).unwrap_or_default();
@@ -313,6 +319,7 @@ impl Shared {
                     members: &members,
                     me: key.public_key_bytes(),
                     enough: usize::MAX,
+                    moved,
                 },
             );
             close |= members.len() < 2 || tended.connected.len() + 1 < members.len();
@@ -340,6 +347,7 @@ impl Shared {
                 members: &members,
                 me: key.public_key_bytes(),
                 enough: commons::LINKS,
+                moved,
             },
         );
         let part = match &mut tending.commons {
@@ -368,7 +376,7 @@ impl Shared {
             .measured
             .is_none_or(|at| at.elapsed() > Duration::from_secs(300));
         if measure {
-            tending.measured = Some(std::time::Instant::now());
+            tending.measured = Some(Instant::now());
             if methods::dir_bytes(&season.dir(&data_dir)) > commons::MOST_BYTES {
                 step = commons::Step::Full;
             }
@@ -743,7 +751,14 @@ impl Inner {
         }
         if self.wide.is_none() {
             let dir = self.data_dir.join("wide");
-            match Wide::start(dir, &self.meeting, self.dns.clone()) {
+            // Whoever is met is let in at once, not at the next look.
+            let tender = self.tender.clone();
+            let bell = Box::new(move || {
+                if let Some(thread) = tender.get() {
+                    thread.unpark();
+                }
+            });
+            match Wide::start(dir, &self.meeting, self.dns.clone(), bell) {
                 Ok(wide) => self.wide = Some(Arc::new(wide)),
                 Err(e) => tracing::warn!("Not in the open network: {e}"),
             }
@@ -1036,6 +1051,8 @@ fn empty_inner() -> Inner {
         wide: None,
         met: BTreeMap::new(),
         meetings: 0,
+        moved: None,
+        tender: Arc::default(),
         host: None,
         auth_until: 0,
         no_lock: false,
@@ -1084,6 +1101,7 @@ impl GardenApp {
         inner.network = NetworkDefinition::parse(&network).map_err(storage)?;
         inner.meeting = Meeting::parse(&meeting).map_err(storage)?;
         inner.host = Some(Arc::from(host));
+        let tender = inner.tender.clone();
         let shared = Arc::new_cyclic(|me| Shared {
             inner: Mutex::new(inner),
             session: Arc::new(Mutex::new(Session::default())),
@@ -1092,20 +1110,27 @@ impl GardenApp {
             me: me.clone(),
         });
         let tended = Arc::downgrade(&shared);
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("garden-ways".into())
             .spawn(move || Shared::tend_on(&tended))
             .map_err(storage)?;
+        let _ = tender.set(thread.thread().clone());
         Ok(Arc::new(Self { shared, runtime }))
     }
 
     /// The phone is on another network now, whose name servers are `dns`:
-    /// it goes into the open network anew from there.
+    /// it goes into the open network anew from there, and its nodes let go of
+    /// what they held in the one before.
     pub fn network_changed(&self, dns: Vec<String>) {
+        let moved = Instant::now();
         let mut inner = self.shared.inner.blocking_lock();
         inner.dns = dns.iter().filter_map(|a| a.parse().ok()).collect();
         inner.leave_wide();
         let _ = self.shared.reconcile(&mut inner);
+        inner.moved = Some(moved);
+        if let Some(thread) = inner.tender.get() {
+            thread.unpark();
+        }
     }
 
     /// Turn everything on: the wallet (made on the first switch), the

@@ -7,6 +7,7 @@
 //! connected to, whom it still misses, and which door it should try.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -45,7 +46,15 @@ pub struct Node<'a> {
     pub me: [u8; 32],
     /// How many of the others it wants to be connected to.
     pub enough: usize,
+    /// When this phone came into another network, if it has since the last
+    /// look.
+    pub moved: Option<Instant>,
 }
+
+/// How long the node has to close what it is told to.
+const CLOSING: Duration = Duration::from_millis(150);
+/// A phone hears of its new network a moment after it is in it.
+const LATE: Duration = Duration::from_secs(1);
 
 /// What one look found.
 #[derive(Debug, Clone, Default)]
@@ -65,10 +74,47 @@ fn peers(operator: &Rpc) -> Option<BTreeSet<String>> {
     serde_json::from_value(info.get("peers").cloned().unwrap_or(Value::Null)).ok()
 }
 
+/// Close what stands to phones that are no longer where it leads: what is
+/// from before a phone came where it is now, be it this one or the other. A
+/// phone that walks out of the Wi-Fi says no goodbye. For the node it is here
+/// until its pings go unanswered, and is dialed nowhere else meanwhile.
+fn hang_up(
+    wide: Option<&Wide>,
+    node: &Node<'_>,
+    peers: BTreeSet<String>,
+) -> Option<BTreeSet<String>> {
+    let anew = wide.map(|w| w.anew(node.chain_id)).unwrap_or_default();
+    let mut since: BTreeMap<String, Instant> = anew
+        .into_iter()
+        .filter_map(|(member, since)| Some((crate::peers::peer_id(&member)?, since)))
+        .collect();
+    if let Some(moved) = node.moved {
+        since.extend(peers.iter().map(|peer| (peer.clone(), moved)));
+        // Whoever is not connected is looked for near by again, and at once.
+        if node.enough == usize::MAX {
+            let members = node.members.iter().filter(|m| **m != node.me);
+            since.extend(members.filter_map(|m| Some((crate::peers::peer_id(m)?, moved))));
+        }
+    }
+    let mut closed = 0;
+    for (peer, since) in since {
+        let before = u64::try_from((since.elapsed() + LATE).as_millis()).unwrap_or(u64::MAX);
+        let done = node
+            .operator
+            .call_sync("bud_adminDropPeer", json!([peer, before]));
+        closed += done.map_or(0, |done| done["closed"].as_u64().unwrap_or(0));
+    }
+    if closed == 0 {
+        return Some(peers);
+    }
+    std::thread::sleep(CLOSING);
+    self::peers(node.operator)
+}
+
 /// Look after the ways of one node.
 pub fn tend(wide: Option<&Wide>, seen: &Seen, node: &Node<'_>) -> Tended {
     let far = seen.far.get(&node.chain_id).cloned().unwrap_or_default();
-    let Some(peers) = peers(node.operator) else {
+    let Some(peers) = peers(node.operator).and_then(|peers| hang_up(wide, node, peers)) else {
         return Tended {
             far,
             ..Tended::default()

@@ -81,6 +81,8 @@ jobs:
       # between them: apart at first, then each behind a router of its own.
       - name: Two homes begin the testnet each for itself, and it is one
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public apart
+      - name: One Wi-Fi, and a phone that walks out of it and comes back
+        run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public leave
       - name: Two homes and a direct way between them
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public direct
       - name: Two homes and no direct way between them

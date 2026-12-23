@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use budlum_core::crypto::primitives::KeyPair;
 use tokio::sync::mpsc;
@@ -85,6 +85,9 @@ pub struct Seen {
     pub far: BTreeMap<u64, Vec<Far>>,
 }
 
+/// Rings when there is something to look after.
+pub type Bell = Box<dyn Fn() + Send>;
+
 /// What the rest of the app tells the host.
 enum Command {
     Meet(Box<Meet>),
@@ -126,24 +129,35 @@ impl Meeting {
     }
 }
 
+/// The members, by network, whose phones have greeted under a new name since
+/// somebody last asked, and since when they have been where they are.
+type Anew = Arc<Mutex<BTreeMap<(u64, [u8; 32]), Instant>>>;
+
 /// The phone in the open network, while it is there.
 pub struct Wide {
     commands: mpsc::UnboundedSender<Command>,
     seen: Arc<RwLock<Seen>>,
+    anew: Anew,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl Wide {
     /// Go there. `dir` keeps the addresses of others for the next time, and
     /// `dns` are the name servers of the network the phone is on, for a
-    /// system that keeps them to itself.
+    /// system that keeps them to itself. `bell` rings when a phone was met.
     ///
     /// # Errors
     ///
     /// When no runtime or socket can be had.
-    pub fn start(dir: PathBuf, meeting: &Meeting, dns: Vec<IpAddr>) -> Result<Self, String> {
+    pub fn start(
+        dir: PathBuf,
+        meeting: &Meeting,
+        dns: Vec<IpAddr>,
+        bell: Bell,
+    ) -> Result<Self, String> {
         let (commands, orders) = mpsc::unbounded_channel();
         let seen = Arc::new(RwLock::new(Seen::default()));
+        let anew = Anew::default();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .thread_name("garden-wide")
@@ -152,7 +166,12 @@ impl Wide {
             .map_err(|e| format!("runtime: {e}"))?;
         let host = {
             let _here = runtime.enter();
-            host::Host::new(dir, &meeting.first, dns, orders, seen.clone())?
+            let told = host::Told {
+                seen: seen.clone(),
+                anew: anew.clone(),
+                bell,
+            };
+            host::Host::new(dir, &meeting.first, dns, orders, told)?
         };
         let thread = std::thread::Builder::new()
             .name("garden-wide".into())
@@ -164,6 +183,7 @@ impl Wide {
         Ok(Self {
             commands,
             seen,
+            anew,
             thread: Mutex::new(Some(thread)),
         })
     }
@@ -197,6 +217,23 @@ impl Wide {
     #[must_use]
     pub fn seen(&self) -> Seen {
         self.seen.read().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    /// The members of a network whose phones have greeted under a new name
+    /// since the last time this was asked: they were started again, or are on
+    /// another network now. And since when.
+    #[must_use]
+    pub fn anew(&self, chain_id: u64) -> Vec<([u8; 32], Instant)> {
+        let mut of = Vec::new();
+        if let Ok(mut anew) = self.anew.lock() {
+            anew.retain(|(network, member), since| {
+                if *network == chain_id {
+                    of.push((*member, *since));
+                }
+                *network != chain_id
+            });
+        }
+        of
     }
 
     /// Leave the open network.

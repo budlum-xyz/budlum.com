@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two phones that are not on one Wi-Fi, and nobody's server between them.
 
-    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart]
+    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart|leave]
     sudo python3 garden/tests/far.py <garden-dev> <meeting.json> world
 
 A small internet of its own stands in network namespaces: a few peers of the
@@ -15,6 +15,9 @@ What is handed from phone to phone is the invite and nothing else. The testnet
 of the phones is looked at in the same go: both are in it, and on one chain.
 With `apart` both homes are cut off while each phone begins a testnet of its
 own, and it is one chain once the homes are back in the open network.
+
+With `leave` both phones are on one Wi-Fi first. One walks out of it into its
+mobile network in the middle of a talk, and later comes back.
 
 With `world` nothing is made up but the homes: their routers go out through this
 computer into the open network itself, and the phones ask those the app is
@@ -136,14 +139,81 @@ def apart(program, meeting, home):
     assert [t["members"] for t in alone] == [1, 1] and alone[0]["chain_id"] == alone[1]["chain_id"], alone
     cut(False)
     for phone in both:
-        phone.app.stdin.write(b"network\n")
-        phone.app.stdin.flush()
+        phone.moves()
     until("they meet, and it is one testnet with both of them", lambda: (lambda a, b: a["state"] == b["state"] == "validator"
           and a["members"] == b["members"] == 2 and a["height"] == b["height"])(*(p.ask("testnet") for p in both)), 300)
     until("and each has something to try things with", lambda: all(p.ask("wallet")["balance"] for p in both), 90)
     before = both[1].ask("wallet")["balance"]
     both[0].confirmed("wallet.send", to=both[1].ask("status")["address"], amount=3_000_000)
     until("which one gives the other", lambda: both[1].ask("wallet")["balance"] == before + 3_000_000, 60)
+
+
+def wifi_and_mobile():
+    """Both phones on the Wi-Fi of home 1; the second has a leg in home 2 too,
+    which is its mobile network, and one of the two is up."""
+    for n in (1, 2):
+        home_of(n, True)
+    r, p = ("ip", "-n", "gr1"), ("ip", "-n", "g2")
+    sh(*r, "link", "add", "wifi", "type", "bridge", "mcast_snooping", "0")
+    sh(*r, "addr", "del", "192.168.1.1/24", "dev", "lan")
+    sh(*r, "addr", "add", "192.168.1.1/24", "dev", "wifi")
+    sh(*r, "link", "set", "lan", "master", "wifi")
+    sh(*r, "link", "set", "wifi", "up")
+    sh(*p, "link", "set", "wlan0", "down")
+    sh(*p, "link", "set", "wlan0", "name", "rmnet0")
+    sh(*p, "addr", "flush", "dev", "rmnet0")
+    sh(*p, "addr", "add", "10.9.9.20/24", "dev", "rmnet0")
+    sh("ip", "-n", "gr2", "addr", "flush", "dev", "lan")
+    sh("ip", "-n", "gr2", "addr", "add", "10.9.9.1/24", "dev", "lan")
+    sh(*r, "link", "add", "lan2", "type", "veth", "peer", "name", "wlan0", "netns", "g2")
+    sh(*r, "link", "set", "lan2", "master", "wifi", "up")
+    sh(*p, "addr", "add", "192.168.1.21/24", "dev", "wlan0")
+    on_the_wifi(True)
+
+
+def on_the_wifi(there):
+    ways = (("rmnet0", "10.9.9.1"), ("wlan0", "192.168.1.1"))
+    (off, _), (on, router) = ways if there else reversed(ways)
+    sh("ip", "-n", "g2", "link", "set", off, "down")
+    sh("ip", "-n", "g2", "link", "set", on, "up")
+    sh("ip", "-n", "g2", "route", "replace", "default", "via", router)
+
+
+def leave(program, meeting, home):
+    """Two phones on one Wi-Fi, and one of them walks out of it."""
+    wifi_and_mobile()
+    rosa = Phone(1, "Rosa", program, home, "--meeting", meeting)
+    PHONES.append(rosa)
+    rosa.ask("garden.found", name="At home")
+    until("Rosa founds a garden", rosa.open, 60)
+    until("and is in the open network", lambda: (rosa.ask("status")["wide"] or {}).get("relays", 0) > 0, 60)
+    milo = Phone(2, "Milo", program, home, "--meeting", meeting)
+    PHONES.append(milo)
+    milo.ask("garden.join", invite=rosa.ask("garden.invite")["invite"])
+    until("Milo joins on the same Wi-Fi", milo.open, 120)
+    for phone in PHONES:
+        phone.ask("profile.set", name=phone.name)
+    until("they know each other", lambda: rosa.names() == milo.names() == ["Milo", "Rosa"], 120)
+    until("their way is near", lambda: way(rosa, "Milo") == way(milo, "Rosa") == "near", 60)
+    chat = rosa.ask("chat.open", **{"with": [milo.ask("status")["address"]]})["session"]
+    rosa.ask("chat.send", session=chat, text="Are you at home")
+    until("he reads a message", lambda: milo.chat_ending_in("Are you at home"), 60)
+
+    # Neither of them waits for the other's pings to go unanswered.
+    for speaker, hearer, text in ((rosa, milo, "Bring some bread"), (milo, rosa, "They have none left")):
+        time.sleep(5)
+        on_the_wifi(False)
+        milo.moves()
+        speaker.ask("chat.send", session=chat, text=text)
+        until(f"he walks out of it, and {hearer.name} reads what {speaker.name} says", lambda: hearer.chat_ending_in(text), 45)
+        until("over the internet", lambda: way(rosa, "Milo") in ("direct", "relay") and way(milo, "Rosa") in ("direct", "relay"), 30)
+        time.sleep(5)
+        on_the_wifi(True)
+        milo.moves()
+        speaker.ask("chat.send", session=chat, text=text + ", yes")
+        until(f"he comes back into it, and {hearer.name} reads on", lambda: hearer.chat_ending_in(text + ", yes"), 45)
+        until("near by again", lambda: way(rosa, "Milo") == way(milo, "Rosa") == "near", 60)
+    assert all(p.app.poll() is None for p in PHONES)
 
 
 def world(program, meeting, home):
@@ -162,8 +232,7 @@ def world(program, meeting, home):
             PHONES.append(phone)
             phone.confirmed("testnet.set", serve=False)
             # A phone is told its name servers by the network it is on.
-            phone.app.stdin.write(b"network 1.1.1.1 8.8.8.8\n")
-            phone.app.stdin.flush()
+            phone.moves("1.1.1.1", "8.8.8.8")
         rosa, milo = both
         rosa.ask("garden.found", name="Far")
         until("Rosa founds a garden", rosa.open, 60)
@@ -203,9 +272,9 @@ def main():
             world(program, public, home)
             return
         meeting = internet(public, home)
-        if kind == "apart":
-            apart(program, meeting, home)
-            print("two homes, apart: done")
+        if kind in ("apart", "leave"):
+            (apart if kind == "apart" else leave)(program, meeting, home)
+            print(f"two homes, {kind}: done")
             return
         for n in (1, 2):
             home_of(n, kind == "relay")
@@ -273,8 +342,7 @@ def main():
         sh("ip", "-n", "gr2", "addr", "del", "203.0.113.102/24", "dev", "wan")
         sh("ip", "-n", "gr2", "addr", "add", "203.0.113.202/24", "dev", "wan")
         sh("ip", "netns", "exec", "gr2", "conntrack", "-F", check=False)
-        milo.app.stdin.write(b"network\n")
-        milo.app.stdin.flush()
+        milo.moves()
         rosa.ask("chat.send", session=chat, text="Where are you now")
         until("he changes networks and reads on", lambda: milo.chat_ending_in("Where are you now"), 150)
         assert all(p.app.poll() is None for p in PHONES)
