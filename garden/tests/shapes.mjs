@@ -52,20 +52,38 @@ await ask('list.create', { name });
 const list = await until('a list of its own', async () => (await ask('lists')).lists.find((one) => one.name === name));
 await ask('list.add', { list: list.id, post: post.id });
 await until('a post in the list', async () => (await ask('lists')).lists.find((one) => one.id === list.id).count === 1);
+await ask('word', { post: post.id, text: 'A word under it' });
+const word = await until('a word under it', async () => (await ask('words', { post: post.id })).words.find((one) => one.id && one.text === 'A word under it'));
+await ask('word', { post: post.id, to: word.id, text: 'And an answer to it' });
+await until('an answer to it', async () => (await ask('words', { post: post.id })).words.some((one) => one.id && one.to === word.id));
+await ask('chat.send', { session: chat.session, text: 'Something to answer to' });
+const said = (await ask('chat.messages', { session: chat.session })).messages.at(-1);
+await ask('chat.send', { session: chat.session, text: 'And the answer', to: said.id });
 const other = chat.with[0].address;
-await ask('pin', { address: other }); stand.pinned.add(stand.milo.address);
 
-await both('status'); await both('feed'); await both('search', { q: 'a' }); await both('pinned'); await both('members'); await both('profile');
-await both('profile', { address: other }, { address: stand.milo.address });
+await both('status'); await both('settings'); await both('settings.set', { start_on_boot: true });
+await both('members'); await both('nick', { address: other, name: 'The baker' }, { address: stand.milo.address, name: 'The baker' });
+await both('profile'); await both('profile', { address: other }, { address: stand.milo.address });
+await both('feed'); await both('search', { q: 'a' }); await both('search', { q: '', kind: 'words' });
+await both('mark', { post: post.id, step: 3 }, { post: 3, step: 3 }); await both('words', { post: post.id }, { post: 3 });
 await both('post.holders', { object: post.object });
 await both('lists'); await both('list', { id: list.id }, { id: 6 });
 await both('chats'); await both('chat.messages', { session: chat.session }, { session: stand.chat });
-await both('chat.prefs', { session: chat.session, muted_until: 0 }, { session: stand.chat, muted_until: 0 });
+await both('chat.prefs', { session: chat.session, muted_until: 0, pinned: true }, { session: stand.chat, muted_until: 0, pinned: true });
 await both('garden.invite'); await both('garden.open', { chain_id: status.current });
-await both('settings'); await both('settings.set', { start_on_boot: true });
 await both('data'); await both('data.quota', { bytes: 536_870_912 });
 await both('node'); await both('wallet'); await both('testnet'); await both('testnet.set', { serve: true });
-await ask('unpin', { address: other });
+await ask('chat.prefs', { session: chat.session, pinned: false }); await ask('nick', { address: other, name: '' });
+
+/** The symbols something travels as: a count, and then each with its side before it. */
+async function symbols(path) {
+  const response = await fetch(`http://127.0.0.1:47613/v1/film/${path}`, { headers: { Origin: 'http://127.0.0.1:8787', Authorization: `Bearer ${secret}` } });
+  const bytes = new Uint8Array(await response.arrayBuffer()); let at = 8; let seen = 0;
+  while (at < bytes.length) { const side = bytes[at]; if (side < 21 || (side - 21) % 4) break; at += 1 + Math.ceil((side * side) / 8); seen += 1; }
+  if (!response.ok || !seen || at !== bytes.length) wrong.push(`film ${path}: ${response.status}, ${seen} symbols, ${at} of ${bytes.length} bytes`);
+  asked += 1;
+}
+await symbols(`${post.object}/0`); await symbols(`${chat.session}/${said.id}:0`);
 
 if (wrong.length) { console.error(wrong.join('\n')); process.exit(1); }
 console.log(`the stand-in answers like the app: ${asked} calls`);

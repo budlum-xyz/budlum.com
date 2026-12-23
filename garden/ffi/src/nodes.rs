@@ -55,6 +55,10 @@ pub struct Spec {
     /// Addresses whose party sessions this node refuses: the members this
     /// phone blocked. Nobody else is affected.
     pub deny: Vec<String>,
+    /// This phone's own address, for a chain everybody can enter: its node
+    /// is found by nobody but over the ways this app opens, and keeps no
+    /// session of a stranger's.
+    pub open: Option<String>,
 }
 
 impl Spec {
@@ -126,9 +130,10 @@ impl Spec {
                     chain_id.to_string(),
                     "--genesis-file".into(),
                     genesis_file.display().to_string(),
-                    // Gardens find each other on one Wi-Fi without a server.
+                    // The phones of a garden find each other on one Wi-Fi
+                    // without a server.
                     "--mdns-enabled".into(),
-                    "true".into(),
+                    self.open.is_none().to_string(),
                 ]);
             }
         }
@@ -160,8 +165,11 @@ impl Spec {
         ) + &self.party_section()
     }
 
-    /// The `[party]` section: the node's own deny list.
+    /// The `[party]` section: whose sessions the node takes.
     fn party_section(&self) -> String {
+        if let Some(me) = &self.open {
+            return format!("\n[party]\nallow = [{}]\n", toml_string(me));
+        }
         if self.deny.is_empty() {
             return String::new();
         }
@@ -284,6 +292,7 @@ mod tests {
             key_file: PathBuf::from("/data/key"),
             key_env: "K".into(),
             deny: Vec::new(),
+            open: None,
         }
     }
 
@@ -332,6 +341,28 @@ mod tests {
                 .map(|w| w[1].clone())
         };
         assert_eq!(key(&ta), key(&ga));
+    }
+
+    #[test]
+    fn garden_node_of_an_open_chain_takes_no_strangers_session() {
+        let mut s = spec(
+            Network::Garden {
+                chain_id: 0x4741_0000_0000_0002,
+                genesis_file: PathBuf::from("/data/t.json"),
+            },
+            TESTNET_PORTS,
+        );
+        let mdns = |s: &Spec| {
+            s.args()
+                .windows(2)
+                .find(|w| w[0] == "--mdns-enabled")
+                .map(|w| w[1].clone())
+        };
+        assert_eq!(mdns(&s).as_deref(), Some("true"));
+        assert!(!s.config().contains("[party]"));
+        s.open = Some("0xaa".into());
+        assert_eq!(mdns(&s).as_deref(), Some("false"));
+        assert!(s.config().contains("[party]\nallow = [\"0xaa\"]"));
     }
 
     #[test]

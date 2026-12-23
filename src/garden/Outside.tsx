@@ -4,12 +4,16 @@
  * green while the page is on its way, in flower when it is there.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { PageFooter } from '../components/Footer';
+import { Header } from '../components/Header';
 import { pageHref } from '../metadata';
 import { Drawing, useBlooming } from './Drawing';
+import { Field } from './Field';
+import { LANGUAGES, type Language } from './l10n';
 import { pairingIntent } from './local';
 import { size } from './media';
 import { qrPath } from './qr';
-import { detect, loadRelease, type DownloadState, type Release } from './release';
+import { detect, NEEDS, newer, loadRelease, type DownloadState, type Release } from './release';
 import { enter, leaveApp, useSession } from './session';
 import { useWords } from './words';
 
@@ -34,7 +38,7 @@ export function gardenName(invite: string): string | null {
 export function Code({ text, label }: { text: string; label: string }) {
   const code = useMemo(() => { try { return qrPath(text); } catch { return null; } }, [text]);
   if (!code) return null;
-  return <svg className="qr" viewBox={`0 0 ${code.size} ${code.size}`} role="img" aria-label={label} shapeRendering="crispEdges"><rect width="100%" height="100%" fill="#fff" /><path d={code.d} fill="#060705" /></svg>;
+  return <svg className="qr" viewBox={`0 0 ${code.size} ${code.size}`} role="img" aria-label={label} shapeRendering="crispEdges"><rect width="100%" height="100%" fill="#fbfcfa" /><path d={code.d} fill="#060705" /></svg>;
 }
 
 type Device = 'unknown' | 'android' | 'iphone' | 'computer';
@@ -47,8 +51,8 @@ function useDevice(): Device {
   return device;
 }
 
-export function Outside({ invite }: { invite: string | null }) {
-  const { t, language } = useWords();
+export function Outside({ invite, language, setLanguage }: { invite: string | null; language: Language; setLanguage: (language: Language) => void }) {
+  const { t } = useWords();
   const { phase } = useSession();
   const device = useDevice();
   const [release, setRelease] = useState<Release | null>(null);
@@ -59,41 +63,43 @@ export function Outside({ invite }: { invite: string | null }) {
   const name = invite ? gardenName(invite) : null;
   const growing = phase === 'outside' || phase === 'connecting' || phase === 'asking';
   const flowers = useBlooming(phase === 'outside');
-  const file = release?.published && release.file ? pageHref(`garden/${release.file}`) : null;
-  const facts = release?.published ? t('get.facts', { version: release.version ?? '', size: size(release.bytes ?? 0, language) }) : t('get.none');
-  const open = <a className="button" href={pairingIntent(invite)}>{t(phase === 'closed' ? 'way.openApp' : invite ? 'way.joinWithApp' : 'way.haveApp')}</a>;
+  // An app this page cannot talk to is not offered: what it needs is on its way.
+  const fits = release?.published && release.version ? !newer(NEEDS, release.version) : false;
+  const file = fits && release?.file ? pageHref(`garden/${release.file}`) : null;
+  const facts = fits ? t('get.facts', { version: release?.version ?? '', size: size(release?.bytes ?? 0, language) }) : t(release?.published ? 'way.soon' : 'get.none');
+  const app = <a className="button" href={pairingIntent(invite)}>{t(phase === 'closed' ? 'way.openApp' : invite ? 'way.joinWithApp' : 'way.haveApp')}</a>;
+  const other = LANGUAGES.find((one) => one !== language) ?? 'en';
 
-  return <main id="main-content" tabIndex={-1} className={`outside is-${phase}`}>
-    <section className="hero" aria-labelledby="garden-title">
-      <h1 id="garden-title" className={`garden-heading hero-name${name ? ' is-invite' : ''}`}>{name && phase === 'outside' ? <span className="hero-called">{name}</span> : 'Garden'}</h1>
-      <Drawing className="hero-drawing" soil={growing} grass={growing} flowers={flowers} />
-      <div className="hero-foot" aria-live="polite">
-        {phase === 'outside' && <>
-          <p className="hero-lead">{name ? t('entry.invited') : t('entry.lead')}</p>
-          <div className="way">
-            {device === 'iphone' ? <p className="way-note">{t('get.iphone')}</p>
-              : device === 'computer' ? <div className="way-computer">
-                <Code text={invite ? `${SITE}#invite=${invite}` : SITE} label={t('get.scanLabel')} />
-                <div><p>{t(invite ? 'get.scanInvite' : 'get.scan')}</p>{file && <a className="link" href={file} download>{t('get.file')}</a>}<p className="way-facts">{facts}</p></div>
-              </div>
-                : <>
-                  <div className="way-actions">
-                    {file && download !== 'installed' && <a className="button is-main" href={file} download onClick={() => setFetched(true)}>{t(download === 'update' ? 'get.update' : 'get.download')}</a>}
-                    {open}
-                  </div>
-                  <p className="way-facts">{facts}</p>
-                  {fetched && <p className="way-note">{t('get.after')}</p>}
-                </>}
+  return <div className="entry"><Field look="site" cells />
+    <Header section="garden" />
+    <main id="main-content" tabIndex={-1} className={`outside is-${phase}`}>
+      <section className="hero" aria-labelledby="garden-title">
+        <div className="hero-art-garden"><Drawing className="hero-drawing" soil={growing} grass={growing} flowers={flowers} /></div>
+        <div className="hero-words">
+          <h1 id="garden-title" className={name && phase === 'outside' ? 'is-invite' : 'garden-heading'}>{name && phase === 'outside' ? name : 'Garden'}</h1>
+          <div aria-live="polite">
+            {phase === 'outside' && <>
+              <p className="hero-lead">{name ? t('entry.invited') : t('entry.lead')}</p>
+              {device === 'iphone' ? <p className="way-note">{t('get.iphone')}</p>
+                : device === 'computer' ? <div className="way-computer">
+                  <Code text={invite ? `${SITE}#invite=${invite}` : SITE} label={t('get.scanLabel')} />
+                  <div><p>{t(invite ? 'get.scanInvite' : 'get.scan')}</p>{file && <a className="link" href={file} download>{t('get.file')}</a>}<p className="way-facts">{facts}</p></div>
+                </div>
+                  : <><div className="actions">
+                    {file && download !== 'installed' && <a className="button is-main" href={file} download onClick={() => setFetched(true)}>{t(download === 'update' ? 'get.update' : 'get.download')}</a>}{app}</div>
+                    <p className="way-facts">{facts}</p>{fetched && <p className="way-note">{t('get.after')}</p>}</>}
+            </>}
+            {phase === 'connecting' && <p className="hero-lead">{t('way.connecting')}</p>}
+            {phase === 'asking' && <><p className="hero-lead">{t('way.asking')}</p><div className="actions"><button type="button" className="button is-main" onClick={() => void enter()}>{t('way.continue')}</button></div></>}
+            {phase === 'blocked' && <><p className="hero-lead">{t('way.blocked')}</p><div className="actions"><button type="button" className="button is-main" onClick={() => void enter()}>{t('way.again')}</button></div></>}
+            {phase === 'old' && <><p className="hero-lead">{t('way.old', { needs: NEEDS })}</p>{file ? <div className="actions"><a className="button is-main" href={file} download onClick={() => setFetched(true)}>{t('get.update')}</a></div> : release && <p className="way-note">{t('way.soon')}</p>}{fetched && <p className="way-note">{t('get.after')}</p>}</>}
+            {phase === 'closed' && <><p className="hero-lead">{t('way.closed')}</p><div className="actions">{app}<button type="button" className="button is-quiet" onClick={() => leaveApp()}>{t('way.forget')}</button></div></>}
           </div>
-        </>}
-        {phase === 'connecting' && <p className="hero-lead">{t('way.connecting')}</p>}
-        {phase === 'asking' && <><p className="hero-lead">{t('way.asking')}</p><div className="way-actions"><button type="button" className="button is-main" onClick={() => void enter()}>{t('way.continue')}</button></div></>}
-        {phase === 'blocked' && <><p className="hero-lead">{t('way.blocked')}</p><div className="way-actions"><button type="button" className="button is-main" onClick={() => void enter()}>{t('way.again')}</button></div></>}
-        {phase === 'closed' && <><p className="hero-lead">{t('way.closed')}</p><div className="way-actions">{open}<button type="button" className="button is-quiet" onClick={() => void leaveApp()}>{t('way.forget')}</button></div></>}
-      </div>
-    </section>
-    {phase === 'outside' && <><Layers /><Steps /><Know release={release} /></>}
-  </main>;
+        </div>
+      </section>
+      {phase === 'outside' && <><Layers /><Steps /><Know release={fits ? release : null} /></>}
+      <div className="entry-foot"><button type="button" className="link" lang={other} onClick={() => setLanguage(other)}>{t(`language.${other}`)}</button><PageFooter /></div>
+    </main></div>;
 }
 
 /** What a garden is made of: the drawing, taken apart. */
@@ -109,11 +115,10 @@ function Layers() {
     return () => watcher.disconnect();
   }, []);
   const parts = ['flowers', 'grass', 'soil', 'base'] as const;
-  const four = [0, 1, 2, 3].map(() => ({ open: true }));
   return <section className="layers" aria-labelledby="layers-title">
     <h2 id="layers-title" className="garden-heading">{t('heading.layers')}</h2>
     <div className="layers-stage">
-      <div ref={stage} className={`layers-stack${apart ? ' is-apart' : ''}`} aria-hidden="true">{[...parts].reverse().map((part) => <Drawing key={part} className={`layer is-${part}`} layer={part} flowers={part === 'flowers' ? four : []} />)}</div>
+      <div ref={stage} className={`layers-stack${apart ? ' is-apart' : ''}`} aria-hidden="true">{[...parts].reverse().map((part) => <Drawing key={part} className={`layer is-${part}`} layer={part} flowers={part === 'flowers' ? [0, 1, 2, 3].map(() => ({ open: apart })) : []} />)}</div>
       <dl className="layers-words">{parts.map((part) => <div key={part}><dt>{t(`layer.${part}`)}</dt><dd>{t(`layer.${part}.text`)}</dd></div>)}</dl>
     </div>
   </section>;
@@ -133,7 +138,7 @@ function Steps() {
 
 function Know({ release }: { release: Release | null }) {
   const { t } = useWords();
-  const facts = ['page', 'reach', 'testnet', 'phones'] as const;
+  const facts = ['page', 'film', 'reach', 'testnet', 'back', 'phones'] as const;
   return <section className="know" aria-labelledby="know-title">
     <h2 id="know-title" className="garden-heading">{t('heading.know')}</h2>
     <dl>{facts.map((fact) => <div key={fact}><dt>{t(`know.${fact}`)}</dt><dd>{t(`know.${fact}.text`)}</dd></div>)}</dl>

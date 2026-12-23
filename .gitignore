@@ -17,6 +17,7 @@ uploads/
 
 # Rust and Gradle build output of the Garden app
 garden/ffi/target/
+garden/qrv/target/
 garden/bindgen/target/
 # protocol/ with garden/patches/ on top, made by garden/protocol.sh
 garden/.protocol/

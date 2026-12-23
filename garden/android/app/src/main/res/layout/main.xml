@@ -2,12 +2,22 @@
 <!-- The Figma frames "garden / app": the wordmark, the garden, a word and a
      sentence. The garden is the one control: a switch drawn as the layered
      garden of the web page, bare while it is off. MainActivity gives it the
-     size the screen has room for and puts the light behind its middle. -->
+     size the screen has room for, puts the light behind its middle and lets
+     the flowers of the ground come out while it is open. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/ground"
     android:clipChildren="false">
+
+    <ImageView
+        android:id="@+id/garden_field"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0.4"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        android:src="@drawable/field" />
 
     <View
         android:id="@+id/garden_halo"
@@ -67,7 +77,7 @@
                 android:importantForAccessibility="no"
                 android:text="@string/word_off"
                 android:textColor="@color/white"
-                android:textSize="38sp" />
+                android:textSize="26sp" />
 
             <TextView
                 android:id="@+id/garden_state"
@@ -78,11 +88,11 @@
                 android:fontFamily="@font/bricolage"
                 android:gravity="center_horizontal"
                 android:lineSpacingMultiplier="1.15"
-                android:maxWidth="310dp"
+                android:maxWidth="290dp"
                 android:minLines="3"
                 android:text="@string/state_off"
                 android:textColor="@color/muted"
-                android:textSize="16sp" />
+                android:textSize="14sp" />
 
             <Space
                 android:layout_width="0dp"

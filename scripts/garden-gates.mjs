@@ -74,7 +74,9 @@ const ACCEPTANCE = {
   web: [
     'garden_web_stores_nothing', 'garden_web_connects_only_to_loopback', 'garden_download_is_one_click', 'garden_download_matches_published_digest',
     'garden_headings_have_no_punctuation', 'garden_fonts_follow_the_rule', 'garden_font_matches_the_archive', 'garden_every_screen_has_a_frame',
-    'garden_screens_match_figma', 'garden_ui_has_only_functions_with_a_node_source',
+    'garden_screens_match_figma', 'garden_ui_has_only_functions_with_a_node_source', 'garden_everything_is_seen_as_qr_codes', 'garden_call_carries_sound_and_picture_as_qr_codes',
+    'garden_has_five_buttons_where_the_design_has_them', 'garden_arrows_fold_and_open_columns', 'garden_text_is_small_and_in_the_file_s_face', 'garden_is_a_validator_of_the_testnet',
+    'garden_chats_are_pinned_muted_named_and_blocked', 'garden_share_goes_into_the_garden_and_back_out',
   ],
   ffi: [
     'garden_wallet_is_created_without_password', 'garden_switch_off_serves_nothing', 'garden_first_switch_joins_testnet_as_mobile',
@@ -100,11 +102,11 @@ const FFI_TOML = 'garden/ffi/Cargo.toml';
 const MANIFEST = 'garden/android/app/src/main/AndroidManifest.xml';
 const APP_BUILD = 'garden/android/app/build.gradle.kts';
 const FIGMA_MAP = 'docs/garden/figma-map.json';
-const SCREENS = ['entry', 'found', 'join', 'feed', 'search', 'pinned', 'lists', 'share', 'chats', 'call', 'members', 'invite', 'profile', 'gardens', 'settings', 'data', 'node', 'wallet', 'testnet'];
-const IN_EVERY_MODE = ['entry', 'feed', 'chats', 'members', 'settings'];
+/** The columns of the garden, and what stands before and over them: each is drawn for a wide screen and for a phone. */
+const SCREENS = ['entry', 'found', 'wallet', 'node', 'member', 'words', 'chat', 'draft', 'feed', 'search', 'lists', 'list', 'chats', 'me', 'people', 'invite', 'gardens', 'settings', 'write', 'call'];
 const APP = ['closed', 'opening', 'open', 'notification'];
-/** The only storage keys the page may write: its theme and its language. */
-const STORAGE_KEYS = new Set(['garden.theme', 'garden.language']);
+/** Every way a page can keep something in a browser. The site uses none of them. */
+const STORAGE = ['localStorage', 'sessionStorage', 'indexedDB', 'document.cookie', 'cookieStore', 'caches.', 'serviceWorker', 'navigator.storage', 'showSaveFilePicker', 'webkitRequestFileSystem'];
 /** Hosts Garden code may name: the site and the loopback address. */
 const HOSTS = new Set(['budlum.com', '127.0.0.1', 'localhost']);
 /** Namespace names of XML vocabularies: identifiers, never fetched. */
@@ -234,24 +236,12 @@ const gates = {
     }
     return found;
   },
+  /** The site keeps nothing in the browser: neither its pages, nor the garden, nor what is written into them when they are built. */
   garden_web_storage() {
     const found = [];
-    for (const file of files.filter((name) => name.startsWith('src/garden/') && /\.(ts|tsx)$/.test(name))) {
-      lines(file).forEach((line, index) => {
-        // The key a browser signs with once the app let it in. It is made so
-        // that no script, the page's own included, can read it.
-        if (file === 'src/garden/browser.ts' && line.includes('indexedDB')) return;
-        for (const api of ['indexedDB', 'sessionStorage', 'document.cookie', 'caches.open', 'serviceWorker', 'navigator.storage']) if (line.includes(api)) found.push(`${file}:${index + 1}: uses ${api}`);
-        if (line.includes('localStorage') && file !== 'src/garden/preferences.ts') found.push(`${file}:${index + 1}: uses localStorage outside preferences.ts`);
-      });
+    for (const file of files.filter((name) => (name.startsWith('src/') && /\.(ts|tsx|mjs|js)$/.test(name)) || name === 'index.html' || name === 'scripts/prerender.mjs')) {
+      lines(file).forEach((line, index) => { for (const api of STORAGE) if (line.includes(api)) found.push(`${file}:${index + 1}: uses ${api}`); });
     }
-    const browser = text.get('src/garden/browser.ts');
-    if (browser !== undefined && !/generateKey\(\{ name: 'ECDSA', namedCurve: 'P-256' \}, false,/.test(browser)) found.push('src/garden/browser.ts: the key can be read out');
-    const preferences = text.get('src/garden/preferences.ts') ?? '';
-    for (const match of preferences.matchAll(/['"`](garden\.[\w.]+)['"`]/g)) if (!STORAGE_KEYS.has(match[1])) found.push(`src/garden/preferences.ts: stores ${match[1]}`);
-    // One setItem, inside write(); every write names one of the two keys.
-    if ((preferences.match(/setItem\(/g) ?? []).length > 1) found.push('src/garden/preferences.ts: writes storage in more than one place');
-    for (const match of preferences.matchAll(/(?<!function )\bwrite\(\s*([^,]+),/g)) if (!/^STORAGE_KEYS\.(theme|language)$/.test(match[1].trim())) found.push(`src/garden/preferences.ts: writes under ${match[1].trim()}`);
     return found;
   },
   garden_apk_manifest() {
@@ -320,16 +310,21 @@ const gates = {
     try { map = JSON.parse(raw); } catch { return [`${FIGMA_MAP}: not JSON`]; }
     const found = [];
     if (!/^[A-Za-z0-9]{10,}$/.test(map.fileKey ?? '')) found.push(`${FIGMA_MAP}: no file key`);
-    const expected = [];
-    for (const screen of SCREENS) for (const size of ['desktop', 'phone']) for (const mode of ['dark', 'colored', 'light']) if (mode === 'dark' || IN_EVERY_MODE.includes(screen)) expected.push(`${screen}/${size}/${mode}`);
     const hold = (frame, key, name) => {
       if (!frame) { found.push(`${FIGMA_MAP}: no frame for ${key}`); return; }
       if (!/^\d+:\d+$/.test(frame.id ?? '')) found.push(`${FIGMA_MAP}: ${key} has no node id`);
       if (frame.name !== name) found.push(`${FIGMA_MAP}: ${key} is named "${frame.name}"`);
       if (!frame.png || !existsSync(frame.png)) found.push(`${FIGMA_MAP}: ${key} has no exported image`);
     };
-    for (const key of expected) hold(map.frames?.[key], key, `garden / ${key.split('/').join(' / ')}`);
-    for (const key of Object.keys(map.frames ?? {})) if (!expected.includes(key)) found.push(`${FIGMA_MAP}: ${key} is not a screen`);
+    // A frame may hold several columns beside each other, as the page does.
+    const frames = Object.entries(map.frames ?? {}); const shown = new Set();
+    for (const [key, frame] of frames) {
+      const [, size, mode] = key.split('/');
+      if (!['desktop', 'phone'].includes(size) || !['dark', 'colored', 'light'].includes(mode)) found.push(`${FIGMA_MAP}: ${key} is no size or mode`);
+      hold(frame, key, `garden / ${key.split('/').join(' / ')}`);
+      for (const screen of frame.shows ?? []) { if (SCREENS.includes(screen)) shown.add(`${screen} ${size}`); else found.push(`${FIGMA_MAP}: ${key} shows ${screen}, which is not a screen`); }
+    }
+    for (const screen of SCREENS) for (const size of ['desktop', 'phone']) if (!shown.has(`${screen} ${size}`)) found.push(`${FIGMA_MAP}: no ${size} frame shows ${screen}`);
     for (const moment of APP) hold(map.app?.[moment], `the app, ${moment}`, `garden / app / ${moment}`);
     return found;
   },

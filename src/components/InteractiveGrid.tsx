@@ -48,7 +48,8 @@ export function InteractiveGrid() {
     const invalidate = () => { dirty = true; activeCell = ''; schedule(); };
     const reset = () => { pointer = null; hide(); };
     const onMove = (event: PointerEvent) => {
-      if (event.pointerType === 'touch') { reset(); return; }
+      // What stands on the grid covers its cells; only the grid itself lights up.
+      if (event.pointerType === 'touch' || (event.target instanceof Element && event.target.closest('.cell-box, .cell-panel'))) { reset(); return; }
       pointer = { x: event.clientX, y: event.clientY };
       schedule();
     };

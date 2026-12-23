@@ -1,6 +1,12 @@
+/**
+ * The flower beside the header's boxes: the four petals of one cell of the
+ * grid, traced from the tile itself. It rests as a plus, the way the design
+ * has it, and stands as the X of the cells while the menu is open.
+ */
+export const PETAL = 'M3 3A24.8 24.8 0 0 1 26.8 26.8A24.8 24.8 0 0 1 3 3Z';
+
 export function Flower() {
-  return <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
-    <path d="M32 32C21 21 24 8 32 2c8 6 11 19 0 30Zm0 0C43 21 56 24 62 32c-6 8-19 11-30 0Zm0 0c11 11 8 24 0 30-8-6-11-19 0-30Zm0 0C21 43 8 40 2 32c6-8 19-11 30 0Z" stroke="currentColor" strokeWidth="1.5" />
-    <circle cx="32" cy="32" r="3" fill="currentColor" />
+  return <svg className="flower" viewBox="0 0 60 60" fill="none" aria-hidden="true">
+    <g>{[0, 90, 180, 270].map((turn) => <path key={turn} d={PETAL} transform={`rotate(${turn} 30 30)`} />)}<path className="flower-heart" d="M26.6 26.6H33.4V33.4H26.6Z" /></g>
   </svg>;
 }

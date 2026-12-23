@@ -18,11 +18,8 @@
 //! Nothing a request carries past its head is read before the door has let it
 //! through, and at most [`MAX_CONNECTIONS`] connections are served at once.
 //!
-//! A browser paired once is known again without the app: it keeps a key whose
-//! private half no script can read, the phone keeps the public half, and
-//! [`resume`](Session::resume) answers a signed challenge with the session's
-//! secret. The challenge is made here, holds once and for a minute, and what
-//! is signed names the site.
+//! The page keeps nothing. Its secret is in its memory alone, and a page that
+//! was closed comes in again the way it came in first: the app opens it.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,7 +28,6 @@ use std::time::{Duration, Instant};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
-use p256::ecdsa::signature::Verifier;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, watch, Mutex};
@@ -55,10 +51,6 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a whole upload may take; each part of it is still held to
 /// [`REQUEST_TIMEOUT`].
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-/// How long a challenge may be answered.
-const CHALLENGE_SECS: Duration = Duration::from_secs(60);
-/// What a known browser signs, before the site and the challenge.
-const RESUME_TAG: &str = "BUDLUM_GARDEN_RESUME_V1";
 
 /// Whether `origin` may talk to the listener.
 #[must_use]
@@ -99,7 +91,6 @@ pub struct Session {
     changes: watch::Sender<u64>,
     bad: u32,
     window: Option<Instant>,
-    challenge: Option<(String, Instant)>,
 }
 
 impl Default for Session {
@@ -111,7 +102,6 @@ impl Default for Session {
             changes,
             bad: 0,
             window: None,
-            challenge: None,
         }
     }
 }
@@ -133,44 +123,6 @@ impl Session {
         self.changes.send_replace(self.generation);
         self.bad = 0;
         Ok(secret)
-    }
-
-    /// A challenge for a browser that says it is known.
-    ///
-    /// # Errors
-    ///
-    /// When the system has no randomness to give.
-    pub fn challenge(&mut self, now: Instant) -> Result<String, String> {
-        let challenge = random_text()?;
-        self.challenge = Some((challenge.clone(), now));
-        Ok(challenge)
-    }
-
-    /// Answer a signed challenge of the browser whose public key is `key`
-    /// (uncompressed P-256, hex): the session's secret, the same one another
-    /// tab of it holds, or a new session when none is live. A challenge is
-    /// spent whatever the answer.
-    pub fn resume(
-        &mut self,
-        key: &str,
-        challenge: &str,
-        signature: &str,
-        origin: &str,
-        now: Instant,
-    ) -> Option<String> {
-        let (issued, at) = self.challenge.take()?;
-        if now.duration_since(at) > CHALLENGE_SECS || !same_secret(&issued, challenge) {
-            return None;
-        }
-        let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(&hex::decode(key).ok()?).ok()?;
-        let signature =
-            p256::ecdsa::Signature::from_slice(&URL_SAFE_NO_PAD.decode(signature).ok()?).ok()?;
-        let signed = format!("{RESUME_TAG}|{origin}|{challenge}");
-        key.verify(signed.as_bytes(), &signature).ok()?;
-        match &self.secret {
-            Some(live) => Some(live.to_string()),
-            None => self.pair().ok(),
-        }
     }
 
     /// End the session.
@@ -239,12 +191,11 @@ pub trait Handler: Send + Sync + 'static {
     /// Answer `method` with `params`.
     fn call(&self, method: &str, params: serde_json::Value) -> CallFuture<'_>;
     /// The bytes at `path`, a path under `/v1/` that [`call`](Self::call)
-    /// named: `object/<commitment>` or `chat/<session>/<message>`.
+    /// named: `object/<commitment>`, `chat/<session>/<message>`, or the QR
+    /// symbols of one of them under `film/`.
     fn content(&self, path: &str) -> ContentFuture<'_>;
     /// A new file of the open garden for an upload: its name and its path.
     fn upload(&self) -> Option<(String, PathBuf)>;
-    /// The public key of the known browser `id`.
-    fn browser(&self, id: &str) -> Option<String>;
 }
 
 /// A running listener; dropping the handle's stop sender ends it.
@@ -429,18 +380,14 @@ async fn serve(
             serde_json::json!({ "app": "budlum-garden", "version": handler.version() }).to_string();
         return respond(stream, 200, "application/json", &origin, &body).await;
     }
-    if head.method == "POST" && head.path == "/v1/resume" {
-        let Some(body) = read_body(&mut stream, head.length, 4096, deadline).await? else {
-            return respond(stream, 400, "", &origin, "").await;
-        };
-        return resume(stream, &origin, &session, &handler, &body).await;
-    }
     // No other route is open to an unpaired page, and none but these consumes
     // a request body, so unknown paths cannot occupy all listener slots by
     // advertising bytes they never send.
     let known = match head.method.as_str() {
         "POST" => matches!(head.path.as_str(), "/v1/call" | "/v1/upload"),
-        "GET" => head.path.starts_with("/v1/object/") || head.path.starts_with("/v1/chat/"),
+        "GET" => ["/v1/object/", "/v1/chat/", "/v1/film/"]
+            .iter()
+            .any(|route| head.path.starts_with(route)),
         _ => false,
     };
     if !known {
@@ -586,47 +533,6 @@ async fn take_upload(
     }
     file.flush().await?;
     Ok(true)
-}
-
-/// A known browser asks for a challenge, then answers it. Every refusal is
-/// the same: it does not say whether the browser is known.
-async fn resume(
-    stream: TcpStream,
-    origin: &str,
-    session: &Arc<Mutex<Session>>,
-    handler: &Arc<dyn Handler>,
-    body: &[u8],
-) -> std::io::Result<()> {
-    let asked: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
-    let field = |name: &str| asked.get(name).and_then(|v| v.as_str()).unwrap_or("");
-    let mut paired = session.lock().await;
-    if field("signature").is_empty() {
-        let Ok(challenge) = paired.challenge(Instant::now()) else {
-            return respond(stream, 503, "", origin, "").await;
-        };
-        let body = serde_json::json!({ "challenge": challenge }).to_string();
-        return respond(stream, 200, "application/json", origin, &body).await;
-    }
-    let secret = handler.browser(field("browser")).and_then(|key| {
-        paired.resume(
-            &key,
-            field("challenge"),
-            field("signature"),
-            origin,
-            Instant::now(),
-        )
-    });
-    match secret {
-        Some(secret) => {
-            let body = serde_json::json!({ "secret": secret }).to_string();
-            respond(stream, 200, "application/json", origin, &body).await
-        }
-        // Counted with the wrong secrets: guessing here is guessing there.
-        None => match paired.check(None, Instant::now()) {
-            Verdict::Limited => respond(stream, 429, "", origin, "").await,
-            _ => respond(stream, 401, "", origin, "").await,
-        },
-    }
 }
 
 /// The media type of `head`, the first bytes of a file, told from the bytes
@@ -843,9 +749,8 @@ mod tests {
     use super::*;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-    /// Answers with what it was asked: an upload directory and the key of
-    /// the one browser it knows.
-    struct Echo(PathBuf, String);
+    /// Answers with what it was asked, over an upload directory.
+    struct Echo(PathBuf);
     impl Handler for Echo {
         fn version(&self) -> String {
             "1.0.0".into()
@@ -864,14 +769,11 @@ mod tests {
         fn upload(&self) -> Option<(String, PathBuf)> {
             Some(("ab12".into(), self.0.join("ab12")))
         }
-        fn browser(&self, id: &str) -> Option<String> {
-            (id == "known").then(|| self.1.clone())
-        }
     }
 
     fn echo() -> Arc<Echo> {
         let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
-        Arc::new(Echo(dir, String::new()))
+        Arc::new(Echo(dir))
     }
 
     fn quiet() -> broadcast::Sender<String> {
@@ -1159,59 +1061,5 @@ mod tests {
         assert_eq!(sniff(b"<html><script>"), "application/octet-stream");
         assert_eq!(sniff(b"<svg onload=x>"), "application/octet-stream");
         assert_eq!(sniff(b""), "application/octet-stream");
-    }
-
-    #[test]
-    fn garden_known_browser_resumes_and_no_other_does() {
-        use p256::ecdsa::signature::Signer;
-        let mine = p256::ecdsa::SigningKey::from_slice(&[5; 32]).unwrap();
-        let other = p256::ecdsa::SigningKey::from_slice(&[6; 32]).unwrap();
-        let key = hex::encode(mine.verifying_key().to_sec1_point(false).as_bytes());
-        let sign = |key: &p256::ecdsa::SigningKey, origin: &str, challenge: &str| {
-            let signature: p256::ecdsa::Signature =
-                key.sign(format!("{RESUME_TAG}|{origin}|{challenge}").as_bytes());
-            URL_SAFE_NO_PAD.encode(signature.to_bytes())
-        };
-        let mut session = Session::default();
-        let clock = Instant::now();
-        let ask = |s: &mut Session| s.challenge(clock).unwrap();
-
-        let c = ask(&mut session);
-        let first = session.resume(&key, &c, &sign(&mine, SITE_ORIGIN, &c), SITE_ORIGIN, clock);
-        assert!(first.is_some());
-        assert_eq!(session.check(first.as_deref(), clock), Verdict::Ok);
-        // A second tab of the same browser gets the session it is in.
-        let c = ask(&mut session);
-        let again = session.resume(&key, &c, &sign(&mine, SITE_ORIGIN, &c), SITE_ORIGIN, clock);
-        assert_eq!(first, again);
-        // A challenge is spent once.
-        assert!(session
-            .resume(&key, &c, &sign(&mine, SITE_ORIGIN, &c), SITE_ORIGIN, clock)
-            .is_none());
-        // Another key, another site's signature, or a late answer: nothing.
-        let c = ask(&mut session);
-        assert!(session
-            .resume(&key, &c, &sign(&other, SITE_ORIGIN, &c), SITE_ORIGIN, clock)
-            .is_none());
-        let c = ask(&mut session);
-        assert!(session
-            .resume(
-                &key,
-                &c,
-                &sign(&mine, "https://evil.example", &c),
-                SITE_ORIGIN,
-                clock
-            )
-            .is_none());
-        let c = ask(&mut session);
-        assert!(session
-            .resume(
-                &key,
-                &c,
-                &sign(&mine, SITE_ORIGIN, &c),
-                SITE_ORIGIN,
-                clock + CHALLENGE_SECS + Duration::from_secs(1)
-            )
-            .is_none());
     }
 }

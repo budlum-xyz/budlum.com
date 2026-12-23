@@ -46,7 +46,9 @@ const canaries = [
   ['garden_headings', { 'src/garden/l10n/en/strings.json': JSON.stringify({ 'heading.feed': 'Your feed.' }) }],
   ['garden_headings', { 'src/pages/X.tsx': 'export const X = () => <h1>Hello, there</h1>;\n' }],
   ['garden_web_storage', { 'src/garden/x.ts': 'indexedDB.open("posts");\n' }],
-  ['garden_web_storage', { 'src/garden/preferences.ts': "function write(key: string, value: string) { window.localStorage.setItem(key, value); }\nwrite('garden.secret', 'x');\n" }],
+  ['garden_web_storage', { 'src/garden/preferences.ts': "window.localStorage.setItem('garden.theme', 'light');\n" }],
+  ['garden_web_storage', { 'src/components/Header.tsx': "document.cookie = 'seen=1';\n" }],
+  ['garden_web_storage', { 'index.html': '<script>navigator.serviceWorker.register("/x.js")</script>\n' }],
   ['garden_apk_manifest', {
     'garden/android/app/src/main/AndroidManifest.xml': '<manifest><uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" /><application android:allowBackup="true"><service android:name=".S" android:exported="true" /></application></manifest>\n',
     'garden/android/app/build.gradle.kts': 'android { defaultConfig { minSdk = 21 } }\n',

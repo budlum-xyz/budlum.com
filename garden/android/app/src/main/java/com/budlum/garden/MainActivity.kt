@@ -22,6 +22,7 @@ class MainActivity : Activity() {
     private lateinit var state: TextView
     private lateinit var word: TextView
     private lateinit var halo: View
+    private lateinit var field: View
     private val tapped = CompoundButton.OnCheckedChangeListener { _, on -> if (on) ask() else turnOff() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,6 +32,7 @@ class MainActivity : Activity() {
         state = findViewById(R.id.garden_state)
         word = findViewById(R.id.garden_word)
         halo = findViewById(R.id.garden_halo)
+        field = findViewById(R.id.garden_field)
         garden.setOnCheckedChangeListener(tapped)
         fit()
     }
@@ -87,10 +89,13 @@ class MainActivity : Activity() {
         }
     }
 
+    /** The light behind the garden, and the flowers of the ground around it. */
     private fun light(on: Boolean) {
         val still = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-        halo.animate().cancel()
-        if (still) halo.alpha = if (on) 1f else 0f else halo.animate().alpha(if (on) 1f else 0f).setDuration(900).start()
+        for ((view, alpha) in listOf(halo to (if (on) 1f else 0f), field to (if (on) 1f else QUIET))) {
+            view.animate().cancel()
+            if (still) view.alpha = alpha else view.animate().alpha(alpha).setDuration(900).start()
+        }
     }
 
     /** Android asks once whether the app may show what the phone is doing. */
@@ -156,5 +161,8 @@ class MainActivity : Activity() {
         const val DEEP = 450f / 524f
         const val WORDS_DP = 270f
         const val GROWN_MS = 1500L
+
+        /** How much of the ground's flowers shows while the garden is closed. */
+        const val QUIET = 0.4f
     }
 }
