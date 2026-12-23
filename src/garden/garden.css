@@ -15,7 +15,7 @@
 .garden[data-theme='colored'] {
   --ground: #98ae89; --card: #a9bb9c; --well: #b9c8ae; --ink: #060705; --soft: #2f3b28; --sage: #060705; --sage-ink: #1d2817;
   --line: rgba(6, 7, 5, .22); --glow: 0 0 0 1px rgba(6, 7, 5, .16); --lift: 0 0 0 1px rgba(6, 7, 5, .22), 0 18px 60px rgba(6, 7, 5, .25);
-  --main: #060705; --on-main: #fbfcfa; --danger: #7a1f0c; --light: rgba(251, 252, 250, .6); --grid: .35;
+  --main: #060705; --on-main: #fbfcfa; --danger: #641607; --light: rgba(251, 252, 250, .6); --grid: .35;
 }
 .garden[data-theme='light'] {
   --ground: #fbfcfa; --card: #ffffff; --well: #f1f4ee; --ink: #060705; --soft: #5c6653; --sage: #98ae89; --sage-ink: #54664a;

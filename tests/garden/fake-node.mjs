@@ -73,6 +73,7 @@ export function answer(g, method, params, tell = () => {}) {
     case 'post.holders': return { have: people().length, of: people().length };
     case 'post.remove': g.posts = g.posts.filter((post) => post.id !== params.id); tell({ type: 'posts' }); return {};
     case 'lists': return { lists: g.lists.map((list) => ({ id: list.id, name: list.name, count: list.posts.length, posts: list.posts, cover: null })) };
+    case 'list': { const list = g.lists.find((one) => one.id === params.id) ?? refuse('no_list'); return page(g.posts.filter((post) => list.posts.includes(post.id))); }
     case 'list.create': g.lists.push({ id: g.number += 1, name: params.name, posts: [] }); tell({ type: 'lists' }); return {};
     case 'list.add': case 'list.remove': { const list = g.lists.find((one) => one.id === params.list) ?? refuse('no_list'); const post = g.posts.find((one) => one.id === params.post) ?? refuse('no_post'); const add = method === 'list.add'; list.posts = add ? [...list.posts, post.id] : list.posts.filter((id) => id !== post.id); post.lists = add ? [...post.lists, list.id] : post.lists.filter((id) => id !== list.id); tell({ type: 'lists' }); tell({ type: 'posts' }); return {}; }
     case 'pin': g.pinned.add(params.address); return {};

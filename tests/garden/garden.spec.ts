@@ -28,11 +28,16 @@ async function pair(page: Page, more = '') {
   if (await ask.isVisible()) await ask.click();
   await expect(inside).toBeVisible();
 }
+/** The browser has made its key, and the app knows it. */
+async function known(page: Page) {
+  await expect.poll(async () => (await (await fetch(`${APP}/asked`)).json() as string[]).includes('browser.remember')).toBe(true);
+  await page.waitForTimeout(200);
+}
 const open = (page: Page, path: string) => page.evaluate((to) => { location.hash = `/${to}`; }, path);
 const card = (page: Page, text: string) => page.locator('.post').filter({ hasText: text });
 
 const ROUTES: [string, string][] = [
-  ['feed', 'Kiraz Street'], ['search', 'Search the garden'], ['pinned', 'Ines'], ['lists', 'Path'], ['lists/6', 'The first tomatoes'], ['share', 'It is sealed on this phone'],
+  ['feed', 'Kiraz Street'], ['search', 'Everything the garden shared'], ['pinned', 'Ines'], ['lists', 'Path'], ['lists/6', 'The first tomatoes'], ['share', 'It is sealed on this phone'],
   ['chats', 'Found the ladder'], ['members', 'Everyone is here'], ['invite', 'An invite into'], ['profile', 'Tomatoes, mostly'], ['gardens', 'Open now'], ['settings', 'Colours'],
   ['data', 'Space for gardens'], ['node', 'made by'], ['wallet', 'No balance yet'], ['testnet', 'Not open yet'],
 ];
@@ -58,13 +63,14 @@ test('garden_web_stores_nothing', async ({ page }) => {
     const keys = rows.map((row) => (row as { key?: CryptoKey }).key);
     return {
       names, rows: rows.length, fields: rows.flatMap((row) => Object.keys(row as object)).sort(), readable: keys.some((key) => key?.extractable !== false),
-      local: Object.keys(localStorage).sort(), values: JSON.stringify(localStorage), session: sessionStorage.length, cookie: document.cookie, caches: (await caches.keys()).length,
+      local: Object.keys(localStorage).sort(), values: { ...localStorage }, session: sessionStorage.length, cookie: document.cookie, caches: (await caches.keys()).length,
       workers: (await navigator.serviceWorker.getRegistrations()).length,
     };
   });
   // Its theme, its language, and a key of this browser that nobody can read.
-  expect(kept).toEqual({ names: ['garden-browser'], rows: 1, fields: ['browser', 'key'], readable: false, local: ['garden.language', 'garden.theme'], values: JSON.stringify({ 'garden.language': 'en', 'garden.theme': 'light' }), session: 0, cookie: '', caches: 0, workers: 0 });
+  expect(kept).toEqual({ names: ['garden-browser'], rows: 1, fields: ['browser', 'key'], readable: false, local: ['garden.language', 'garden.theme'], values: { 'garden.language': 'en', 'garden.theme': 'light' }, session: 0, cookie: '', caches: 0, workers: 0 });
   // With that key alone the same browser comes back, and once it is forgotten it does not.
+  await known(page);
   await page.reload();
   const ask = page.getByRole('button', { name: 'Continue', exact: true });
   await expect(page.locator('.inside').or(ask).first()).toBeVisible();
@@ -98,6 +104,7 @@ test('garden_waits_for_the_user_before_it_reaches_for_the_app', async ({ page })
   expect(reached).toEqual([]);
   await go.click();
   await expect(page.locator('.inside')).toBeVisible();
+  await known(page);
   // A browser that was told no says how to change that, and asks for nothing.
   await state('denied'); reached.length = 0;
   await page.goto('garden/#/feed'); await page.reload();
@@ -155,7 +162,8 @@ test('garden_share_goes_into_the_garden', async ({ page }) => {
   await mine.locator('.seam').click();
   const sheet = page.getByRole('dialog');
   await expect(sheet).toContainText('3 of 3 phones keep it');
-  await sheet.getByRole('checkbox', { name: 'Path' }).check();
+  const list = sheet.getByRole('checkbox', { name: 'Path' });
+  await list.click(); await expect(list).toBeChecked();
   await sheet.getByRole('button', { name: 'Close' }).click();
   await open(page, 'lists/6');
   await expect(mine).toBeVisible();
