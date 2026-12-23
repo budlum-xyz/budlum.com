@@ -83,8 +83,8 @@ test('garden_waits_for_the_user_before_it_reaches_for_the_app', async ({ page })
   await go.click();
   await expect(page.locator('.garden.is-inside')).toBeVisible();
   // A browser that was told no says how to change that, and asks for nothing.
-  await state('denied'); reached.length = 0;
-  await page.goto('about:blank'); await page.goto(`garden/#paired=${SECRET}`);
+  await state('denied');
+  await page.goto('about:blank'); reached.length = 0; await page.goto(`garden/#paired=${SECRET}`);
   await expect(page.locator('.outside.is-blocked')).toBeVisible();
   expect(reached).toEqual([]);
 });
