@@ -24,7 +24,7 @@ What an attacker can reach in Budlum Garden, what stops them, and the test that 
 | Content, keys or secrets are left in the browser | Only the colours, the language and one key that cannot be exported are kept; no cookie, cache or service worker | `garden_web_stores_nothing` (tests/garden), gate `garden_web_storage` |
 | The page leaks to a third party | The content policy allows scripts from the site and connections to the site and the loopback address | `garden_web_connects_only_to_loopback` (tests/garden), gate `content_policy` |
 | The page reaches for the phone before its owner asked | No loopback request before a tap while the browser's permission is still to be asked | `garden_waits_for_the_user_before_it_reaches_for_the_app` (tests/garden) |
-| A tampered file is served as the app | The site serves the newest release only when its SHA-256 is the published one, its certificate is the one in `garden/certificate.sha256` and Android's verifier finds that certificate on the file | `garden_download_matches_published_digest` (tests/garden) |
+| A tampered file is served as the app | The site serves the file in `garden/release/` only when its SHA-256 is the one beside it and Android's verifier finds the certificate in `garden/certificate.sha256` on it; `garden/sign.sh` refuses any other key | `garden_download_matches_published_digest` (tests/garden) |
 
 ## The app
 

@@ -70,11 +70,9 @@ jobs:
       - run: npm run build
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
-      # The newest garden-v release of this repository, once its digest, its
-      # certificate and its signature agree with garden/certificate.sha256.
-      - name: Put the released Garden APK into the site
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      # garden/release/, once its digest, its signature and the certificate
+      # in garden/certificate.sha256 agree.
+      - name: Put the signed Garden APK into the site
         run: node scripts/garden-release.mjs dist
       - run: npm run test:built
       - run: npx --no-install playwright install --with-deps chromium
