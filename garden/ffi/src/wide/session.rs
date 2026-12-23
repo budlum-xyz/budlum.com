@@ -29,6 +29,8 @@ pub type Id = [u8; 16];
 const WINDOW: usize = 768 * 1024;
 /// The largest piece written at once.
 const CHUNK: usize = 16 * 1024;
+/// The smallest that is worth it at the end of a circuit.
+const LEAST: usize = 1024;
 /// The largest piece read.
 const MAX_FRAME: usize = 64 * 1024;
 /// How much may arrive before it is confirmed.
@@ -42,6 +44,60 @@ const DATA: u8 = 1;
 const SEEN: u8 = 2;
 const END: u8 = 3;
 
+/// What has passed on a connection, and what may.
+///
+/// A relay lends itself for so many bytes and then cuts the circuit. What is
+/// on its way at that moment is lost and goes once more, over a circuit that
+/// is cut in its turn. A session stops short of that: all it sent arrives,
+/// and it goes on where the next circuit begins.
+#[derive(Debug, Clone)]
+pub struct Load {
+    passed: Arc<AtomicU64>,
+    ask: u64,
+    most: u64,
+}
+
+impl Load {
+    /// Of a way nobody cuts.
+    #[must_use]
+    pub fn free() -> Self {
+        Self {
+            passed: Arc::default(),
+            ask: u64::MAX,
+            most: u64::MAX,
+        }
+    }
+
+    /// Of a circuit that is cut after `bytes`, both directions together. The
+    /// next one is wanted from `ask` of them on, and nothing more goes after
+    /// `most`: the rest is for what the two phones say besides.
+    #[must_use]
+    pub fn of(bytes: u64, ask: f64, most: f64) -> Self {
+        let part = |of: f64| (bytes as f64 * of) as u64;
+        Self {
+            passed: Arc::default(),
+            ask: part(ask),
+            most: part(most),
+        }
+    }
+
+    #[must_use]
+    pub fn passed(&self) -> u64 {
+        self.passed.load(Ordering::Relaxed)
+    }
+
+    /// So much more has passed.
+    pub fn add(&self, bytes: usize) {
+        self.passed.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+
+    /// How much of a frame may still go: nothing, before it is hardly any.
+    fn room(&self) -> usize {
+        let left = self.most.saturating_sub(self.passed());
+        usize::try_from(left).map_or(CHUNK, |left| if left < LEAST { 0 } else { left.min(CHUNK) })
+    }
+}
+
 /// A stream a session may go on with.
 pub enum Offer<S> {
     /// This side opened it: `hello` is still to be said, and the answer is
@@ -50,7 +106,7 @@ pub enum Offer<S> {
         stream: S,
         hello: Hello,
         check: Box<dyn Fn(&Hello) -> bool + Send>,
-        load: Arc<AtomicU64>,
+        load: Load,
     },
     /// The other side opened it and has `theirs` bytes of the session;
     /// `answer` is still to be given.
@@ -58,7 +114,7 @@ pub enum Offer<S> {
         stream: S,
         theirs: u64,
         answer: Hello,
-        load: Arc<AtomicU64>,
+        load: Load,
     },
 }
 
@@ -69,6 +125,11 @@ pub enum Need {
     Stream,
     /// The stream it was offered came to nothing.
     Another,
+    /// What carries it is a circuit, and the next one is wanted: soon, or
+    /// now that nothing more goes on this one.
+    Room,
+    /// Nothing: the stream it was offered carries it now.
+    Nothing,
     /// It is over.
     Over,
 }
@@ -83,6 +144,9 @@ enum Frame {
 struct Carrier {
     to: mpsc::Sender<Vec<u8>>,
     from: mpsc::Receiver<Frame>,
+    load: Load,
+    /// How often the next circuit was asked for.
+    asked: u8,
     tasks: [JoinHandle<()>; 2],
 }
 
@@ -95,17 +159,15 @@ impl Drop for Carrier {
 }
 
 impl Carrier {
-    fn start<S>(stream: S, load: Arc<AtomicU64>) -> Self
+    fn start<S>(stream: S, load: Load) -> Self
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let (mut read, mut write) = stream.split();
         let (to, mut out) = mpsc::channel::<Vec<u8>>(4);
         let (heard, from) = mpsc::channel(4);
-        let sent = load.clone();
         let writer = tokio::spawn(async move {
             while let Some(frame) = out.recv().await {
-                sent.fetch_add(frame.len() as u64, Ordering::Relaxed);
                 if write.write_all(&frame).await.is_err() {
                     return;
                 }
@@ -115,9 +177,10 @@ impl Carrier {
             }
             let _ = write.close().await;
         });
+        let passed = load.clone();
         let reader = tokio::spawn(async move {
             while let Ok((frame, size)) = next(&mut read).await {
-                load.fetch_add(size, Ordering::Relaxed);
+                passed.add(size);
                 if heard.send(frame).await.is_err() {
                     return;
                 }
@@ -126,12 +189,29 @@ impl Carrier {
         Self {
             to,
             from,
+            load,
+            asked: 0,
             tasks: [writer, reader],
         }
     }
+
+    /// Let a frame out.
+    fn send(&self, permit: mpsc::OwnedPermit<Vec<u8>>, frame: Vec<u8>) {
+        self.load.add(frame.len());
+        permit.send(frame);
+    }
+
+    /// Whether the next circuit is to be asked for: once when it is time to,
+    /// and once more when nothing more goes on this one.
+    fn wants(&mut self) -> bool {
+        let time = u8::from(self.load.passed() >= self.load.ask) + u8::from(self.load.room() == 0);
+        let more = time > self.asked;
+        self.asked = self.asked.max(time);
+        more
+    }
 }
 
-async fn next<R: AsyncRead + Unpin>(read: &mut R) -> io::Result<(Frame, u64)> {
+async fn next<R: AsyncRead + Unpin>(read: &mut R) -> io::Result<(Frame, usize)> {
     let mut head = [0u8; 5];
     read.read_exact(&mut head).await?;
     let size = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
@@ -148,7 +228,7 @@ async fn next<R: AsyncRead + Unpin>(read: &mut R) -> io::Result<(Frame, u64)> {
         END => Frame::End,
         _ => return Err(io::ErrorKind::InvalidData.into()),
     };
-    Ok((frame, 5 + size as u64))
+    Ok((frame, 5 + size))
 }
 
 fn frame(kind: u8, body: &[u8]) -> Vec<u8> {
@@ -161,7 +241,7 @@ fn frame(kind: u8, body: &[u8]) -> Vec<u8> {
 
 /// Take an offer: the stream, and how much of the session the other side has.
 /// Nothing, when the session is over there.
-async fn take<S>(offer: Offer<S>, got: u64) -> io::Result<Option<(S, u64, Arc<AtomicU64>)>>
+async fn take<S>(offer: Offer<S>, got: u64) -> io::Result<Option<(S, u64, Load)>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -235,7 +315,11 @@ pub async fn run<S>(
     loop {
         let unsent = base + kept.len() as u64 - sent;
         let last = closing && kept.is_empty();
-        let speak = carrier.is_some() && (unsent > 0 || confirm || last);
+        if carrier.as_mut().is_some_and(Carrier::wants) {
+            need(Need::Room);
+        }
+        let room_left = carrier.as_ref().map_or(0, |c| c.load.room());
+        let speak = carrier.is_some() && ((unsent > 0 && room_left > 0) || confirm || last);
         let out = carrier.as_ref().map(|c| c.to.clone());
         tokio::select! {
             offer = offers.recv() => {
@@ -264,8 +348,10 @@ pub async fn run<S>(
                         told = got;
                         confirm = false;
                         carrier = Some(Carrier::start(stream, load));
+                        need(Need::Nothing);
                     }
-                    Err(_) if carrier.is_none() => need(Need::Another),
+                    // What carries it now goes on, if there is room on it.
+                    Err(_) if room_left == 0 => need(Need::Another),
                     Err(_) => {}
                 }
             }
@@ -296,24 +382,27 @@ pub async fn run<S>(
                 }
             },
             permit = room(out), if speak => {
-                let Some(permit) = permit else {
+                let (Some(permit), Some(to)) = (permit, &carrier) else {
                     carrier = None;
                     alone = Instant::now();
                     need(Need::Stream);
                     continue;
                 };
                 if confirm {
-                    permit.send(frame(SEEN, &got.to_be_bytes()));
+                    to.send(permit, frame(SEEN, &got.to_be_bytes()));
                     told = got;
                     confirm = false;
                 } else if unsent > 0 {
                     let from = usize::try_from(sent - base).unwrap_or(kept.len());
-                    let size = (kept.len() - from).min(CHUNK);
+                    // Another session may have used the way meanwhile.
+                    let size = (kept.len() - from).min(to.load.room());
                     let piece: Vec<u8> = kept.range(from..from + size).copied().collect();
-                    permit.send(frame(DATA, &piece));
+                    if size > 0 {
+                        to.send(permit, frame(DATA, &piece));
+                    }
                     sent += size as u64;
                 } else {
-                    permit.send(frame(END, &[]));
+                    to.send(permit, frame(END, &[]));
                     // The writer lets it out before the stream is dropped.
                     tokio::time::sleep(LAST).await;
                     break;
@@ -382,7 +471,7 @@ mod tests {
             stream,
             hello: hello().about(Kind::Resume, [5; 16], 0),
             check: Box::new(|_| true),
-            load: Arc::default(),
+            load: Load::free(),
         };
         // A stream that ends without an answer says nothing about it.
         let (near, far) = tokio::io::duplex(8 * 1024);
@@ -403,6 +492,102 @@ mod tests {
         assert_eq!(node.read(&mut [0; 1]).await.ok(), Some(0));
     }
 
+    /// A relay says how much it lends. The sessions stop short of that and
+    /// wait for the next circuit, so none is cut and nothing goes twice.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn garden_session_stops_short_of_where_a_circuit_is_cut() {
+        const LENT: u64 = 60_000;
+        let (mut near, near_end) = pair().await;
+        let (mut far, far_end) = pair().await;
+        let (offer_near, near_offers) = mpsc::channel::<Offer<Wire>>(4);
+        let (offer_far, far_offers) = mpsc::channel::<Offer<Wire>>(4);
+        let (wants, mut wanted) = mpsc::unbounded_channel();
+        let one = tokio::spawn(run(near_end, near_offers, move |need| {
+            if need != Need::Nothing {
+                let _ = wants.send(need);
+            }
+        }));
+        let two = tokio::spawn(run(far_end, far_offers, |_| {}));
+        let there: Vec<u8> = (0..400_000u32).map(|n| (n * 7 % 251) as u8).collect();
+        let mut heard = vec![0; there.len()];
+        let passed = Arc::new(AtomicU64::new(0));
+        let all = passed.clone();
+        let circuits = tokio::spawn(async move {
+            let mut most = 0;
+            loop {
+                let (a, a_relay) = tokio::io::duplex(8 * 1024);
+                let (b, b_relay) = tokio::io::duplex(8 * 1024);
+                let (mut a_in, mut a_out) = tokio::io::split(a_relay);
+                let (mut b_in, mut b_out) = tokio::io::split(b_relay);
+                let through = Arc::new(AtomicU64::new(0));
+                let count = through.clone();
+                tokio::spawn(async move {
+                    let mut piece = [0u8; 1500];
+                    while let Ok(n @ 1..) = a_in.read(&mut piece).await {
+                        count.fetch_add(n as u64, Ordering::Relaxed);
+                        if b_out.write_all(&piece[..n]).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+                let count = through.clone();
+                tokio::spawn(async move {
+                    let mut piece = [0u8; 1500];
+                    while let Ok(n @ 1..) = b_in.read(&mut piece).await {
+                        count.fetch_add(n as u64, Ordering::Relaxed);
+                        if a_out.write_all(&piece[..n]).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+                let offer = Offer::Ours {
+                    stream: a.compat(),
+                    hello: hello(),
+                    check: Box::new(|_| true),
+                    load: Load::of(LENT, 0.33, 0.85),
+                };
+                if offer_near.send(offer).await.is_err() {
+                    return most;
+                }
+                let mut b = b.compat();
+                let Ok(said) = greeting::hear(&mut b).await else {
+                    return most;
+                };
+                let answer = Offer::Theirs {
+                    stream: b,
+                    theirs: said.got,
+                    answer: hello(),
+                    load: Load::of(LENT, 0.33, 0.85),
+                };
+                let _ = offer_far.send(answer).await;
+                // It is time for the next one, and then there is no more room.
+                let asked = [wanted.recv().await, wanted.recv().await];
+                // The next circuit takes a while.
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                let through = through.load(Ordering::Relaxed);
+                most = most.max(through);
+                all.fetch_add(through, Ordering::Relaxed);
+                if asked != [Some(Need::Room); 2] {
+                    return most;
+                }
+            }
+        });
+        let whole = tokio::time::timeout(Duration::from_secs(30), async {
+            tokio::try_join!(near.write_all(&there), async {
+                far.read_exact(&mut heard).await.map(|_| ())
+            })
+        });
+        assert!(matches!(whole.await, Ok(Ok(_))) && heard == there);
+        drop((near, far));
+        let _ = tokio::time::timeout(Duration::from_secs(5), one).await;
+        two.abort();
+        let most = tokio::time::timeout(Duration::from_secs(5), circuits).await;
+        assert!(most.is_ok_and(|most| most.is_ok_and(|most| most < LENT)));
+        // What the phones say besides the data is little.
+        let passed = passed.load(Ordering::Relaxed);
+        assert!(passed < 400_000 + 8_000, "{passed}");
+    }
+
     /// Streams that die after a few kilobytes, one after the other, the way
     /// a relay's circuits do: not a byte is lost, doubled or out of place.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -414,7 +599,9 @@ mod tests {
         let (wants, mut wanted) = mpsc::unbounded_channel();
         let ask = wants.clone();
         let one = tokio::spawn(run(near_end, near_offers, move |need| {
-            let _ = ask.send(need);
+            if need != Need::Nothing {
+                let _ = ask.send(need);
+            }
         }));
         let two = tokio::spawn(run(far_end, far_offers, |_| {}));
         let circuits = tokio::spawn(async move {
@@ -434,7 +621,7 @@ mod tests {
                     }
                 });
                 let mut b = b.compat();
-                let load = Arc::new(AtomicU64::new(0));
+                let load = Load::free();
                 let _ = offer_near
                     .send(Offer::Ours {
                         stream: a.compat(),
@@ -458,7 +645,7 @@ mod tests {
                 let _ = cut.await;
                 match wanted.recv().await {
                     Some(Need::Stream | Need::Another) => {}
-                    Some(Need::Over) | None => return used,
+                    _ => return used,
                 }
             }
         });

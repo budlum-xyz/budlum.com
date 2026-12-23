@@ -72,9 +72,13 @@ async fn serve(
                 kad,
                 relay: relay::Behaviour::new(
                     me,
+                    // As the open network's own programs have it.
                     relay::Config {
                         max_circuit_bytes: 128 * 1024,
                         max_circuit_duration: Duration::from_secs(120),
+                        max_circuits: 128,
+                        max_circuits_per_peer: 16,
+                        circuit_src_rate_limiters: Vec::new(),
                         ..relay::Config::default()
                     },
                 ),
