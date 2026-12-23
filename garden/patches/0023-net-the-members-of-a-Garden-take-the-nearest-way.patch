@@ -11,16 +11,16 @@ on the same table.
 
 A member that is only passed on is now looked for near by too, at the addresses
 local discovery has for it, and with a connection from phone to phone the one
-that was passed on is closed.
+that was passed on is closed, whichever of the two came first.
 ---
- src/network/node.rs | 96 ++++++++++++++++++++++++++++++++++++++-------
- 1 file changed, 82 insertions(+), 14 deletions(-)
+ src/network/node.rs | 135 +++++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 121 insertions(+), 14 deletions(-)
 
 diff --git a/src/network/node.rs b/src/network/node.rs
-index 226a11d..4e3ba68 100644
+index 226a11d..34bc545 100644
 --- a/src/network/node.rs
 +++ b/src/network/node.rs
-@@ -1488,6 +1488,25 @@ fn plan_sync_headers(
+@@ -1488,6 +1488,35 @@ fn plan_sync_headers(
      }
  }
  
@@ -31,6 +31,16 @@ index 226a11d..4e3ba68 100644
 +    /// Its other end is on this computer: the program around the node passes
 +    /// the peer on (`bud_adminDialPeer`).
 +    passed_on: bool,
++}
++
++/// The connections a member of a Garden is not kept on: beside one from phone
++/// to phone all that are passed on, whichever of them came first.
++fn roundabout(ways: &[Way]) -> Vec<ConnectionId> {
++    if ways.iter().all(|way| way.passed_on) {
++        return Vec::new();
++    }
++    let passed_on = ways.iter().filter(|way| way.passed_on);
++    passed_on.map(|way| way.id).collect()
 +}
 +
 +/// Whether an address is this computer itself.
@@ -46,7 +56,7 @@ index 226a11d..4e3ba68 100644
  pub struct Node {
      swarm: Swarm<BudlumBehaviour>,
      command_rx: mpsc::Receiver<NodeCommand>,
-@@ -1519,8 +1538,10 @@ pub struct Node {
+@@ -1519,8 +1548,10 @@ pub struct Node {
      /// The dials an operator asked for (`bud_adminDialPeer`) that are on their
      /// way.
      named_dials: HashMap<ConnectionId, Multiaddr>,
@@ -59,7 +69,7 @@ index 226a11d..4e3ba68 100644
      /// The members of a Garden that are not connected: when each is looked for
      /// next, and how long the pause after that is.
      member_looks: std::collections::HashMap<PeerId, (std::time::Instant, Duration)>,
-@@ -2234,7 +2255,18 @@ impl Node {
+@@ -2234,7 +2265,18 @@ impl Node {
              .collect();
          self.member_looks.retain(|peer, _| members.contains(peer));
          for peer in members {
@@ -79,7 +89,7 @@ index 226a11d..4e3ba68 100644
                  if self.peer_manager_lock().is_handshaked(&peer) {
                      self.member_looks.remove(&peer);
                  }
-@@ -2245,9 +2277,17 @@ impl Node {
+@@ -2245,9 +2287,17 @@ impl Node {
                  continue;
              }
              *look = (now + look.1, (look.1 * 2).min(LAST));
@@ -100,7 +110,7 @@ index 226a11d..4e3ba68 100644
              if let Err(e) = self.swarm.dial(opts) {
                  tracing::debug!("Member {peer} is not dialed: {e}");
              }
-@@ -2306,6 +2346,19 @@ impl Node {
+@@ -2306,6 +2356,19 @@ impl Node {
          }
      }
  
@@ -109,18 +119,18 @@ index 226a11d..4e3ba68 100644
 +    /// program around the node passed on is closed.
 +    fn add_way(&mut self, peer: PeerId, way: Way, garden: bool) {
 +        let ways = self.ways.entry(peer).or_default();
-+        if garden && !way.passed_on {
-+            for old in ways.iter().filter(|old| old.passed_on) {
-+                self.swarm.close_connection(old.id);
++        ways.push(way);
++        if garden {
++            for id in roundabout(ways) {
++                self.swarm.close_connection(id);
 +            }
 +        }
-+        ways.push(way);
 +    }
 +
      /// Close the connections to `peer` that have stood for longer than
      /// `older_than`, and say how many. A member of a Garden is looked for at
      /// the next tick then, not after its pause.
-@@ -2316,8 +2369,8 @@ impl Node {
+@@ -2316,8 +2379,8 @@ impl Node {
              .get(&peer)
              .into_iter()
              .flatten()
@@ -131,7 +141,7 @@ index 226a11d..4e3ba68 100644
              .collect();
          for id in &old {
              self.swarm.close_connection(*id);
-@@ -3792,6 +3845,7 @@ impl Node {
+@@ -3792,6 +3855,7 @@ impl Node {
              last_observed_tip: 0,
              named_dials: HashMap::new(),
              ways: HashMap::new(),
@@ -139,7 +149,7 @@ index 226a11d..4e3ba68 100644
              member_looks: std::collections::HashMap::new(),
              stale_tip_ticks: 0,
              bootstrap_peers: Vec::new(),
-@@ -5637,10 +5691,13 @@ impl Node {
+@@ -5637,10 +5701,13 @@ impl Node {
                          }
                          SwarmEvent::ConnectionEstablished { peer_id, connection_id, endpoint, .. } => {
                              self.named_dials.remove(&connection_id);
@@ -157,7 +167,7 @@ index 226a11d..4e3ba68 100644
                              // A party that comes back is tried at once, not
                              // after its backoff.
                              if let Some(party) = &self.party {
-@@ -5855,7 +5912,7 @@ impl Node {
+@@ -5855,7 +5922,7 @@ impl Node {
                              ..
                          } => {
                              if let Some(ways) = self.ways.get_mut(&peer_id) {
@@ -166,7 +176,7 @@ index 226a11d..4e3ba68 100644
                                  if ways.is_empty() {
                                      self.ways.remove(&peer_id);
                                  }
-@@ -5967,6 +6024,11 @@ impl Node {
+@@ -5967,6 +6034,11 @@ impl Node {
                                  mdns::Event::Discovered(peers) => {
                                      for (peer_id, addr) in peers {
                                          info!("mDNS discovered: {peer_id} at {addr}");
@@ -178,7 +188,7 @@ index 226a11d..4e3ba68 100644
                                          self.swarm.behaviour_mut().gossipsub.add_explicit_peer(&peer_id);
                                          match self.dial_multiaddr(addr, Some(peer_id)) {
                                              Ok(())
-@@ -5980,8 +6042,14 @@ impl Node {
+@@ -5980,8 +6052,14 @@ impl Node {
                                      }
                                  }
                                  mdns::Event::Expired(peers) => {
@@ -194,3 +204,39 @@ index 226a11d..4e3ba68 100644
                                          if !self.sentry_shield.is_protected_peer(&peer_id) {
                                              self.swarm.behaviour_mut().gossipsub.remove_explicit_peer(&peer_id);
                                          }
+@@ -9966,6 +10044,35 @@ mod gossip_author_tests {
+     }
+ }
+ 
++#[cfg(test)]
++mod nearest_way_tests {
++    use super::{roundabout, Way};
++    use libp2p::swarm::ConnectionId;
++
++    #[test]
++    fn garden_member_is_kept_on_the_nearest_way() {
++        let ways = |passed_on: &[bool]| -> Vec<Way> {
++            let ways = passed_on.iter().enumerate();
++            ways.map(|(id, passed_on)| Way {
++                id: ConnectionId::new_unchecked(id),
++                since: std::time::Instant::now(),
++                passed_on: *passed_on,
++            })
++            .collect()
++        };
++        let closed = |passed_on: &[bool]| roundabout(&ways(passed_on));
++        // Passed on, or from phone to phone: whatever there is, is kept.
++        assert!(closed(&[]).is_empty());
++        assert!(closed(&[true, true]).is_empty());
++        assert!(closed(&[false, false]).is_empty());
++        // Both: the order they came in says nothing.
++        let id = ConnectionId::new_unchecked;
++        assert_eq!(closed(&[true, false]), [id(0)]);
++        assert_eq!(closed(&[false, true]), [id(1)]);
++        assert_eq!(closed(&[true, false, true]), [id(0), id(2)]);
++    }
++}
++
+ #[cfg(test)]
+ mod subnet_policy_tests {
+     use super::*;
