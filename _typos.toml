@@ -8,4 +8,10 @@ extend-exclude = [
   "garden/ffi/Cargo.lock",
   # budlum-xyz/budlum at the commit protocol/SOURCE names, spell checked there.
   "protocol/",
+  "garden/patches/",
 ]
+
+[default.extend-words]
+# A member of the gardens the tests tell of.
+Ines = "Ines"
+ines = "ines"

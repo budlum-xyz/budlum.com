@@ -8,9 +8,6 @@ on:
     # Nightly: the Garden scenarios against a fresh checkout, so a change in a
     # browser or a dependency that breaks them is seen within a day.
     - cron: '17 2 * * *'
-  # A published Garden release is served from the site: it is built again.
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -21,21 +18,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  release:
-    name: Build the site again with the Garden that was released
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      # A release event stands on its tag; the site is deployed from main.
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
-
   gates:
-    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
