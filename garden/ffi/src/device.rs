@@ -1,6 +1,6 @@
-//! What this phone keeps for itself: choices, the gardens it belongs to,
-//! the members it blocked and the folders it uses as lists and pins. One
-//! JSON file in the app's private directory; nothing of it goes to a chain.
+//! What this phone keeps for itself: choices, the gardens it belongs to, the
+//! members it blocked, what it calls them and its marks on chats. One JSON
+//! file in the app's private directory; nothing of it goes to a chain.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -16,12 +16,6 @@ pub struct GardenEntry {
     pub name: String,
     /// Its own directory under the data directory.
     pub dir: String,
-    /// The folder NFT id an older build used as this phone's pins.
-    #[serde(default)]
-    pub pinned_folder: Option<u64>,
-    /// Members this phone keeps on top, by address. Local only.
-    #[serde(default)]
-    pub pinned: BTreeSet<String>,
 }
 
 /// The device file.
@@ -51,19 +45,25 @@ pub struct Device {
     pub blocked: BTreeSet<String>,
     /// When to ask the faucet again, if it asked to wait.
     pub faucet_retry_at: Option<u64>,
-    /// Serve storage only on an unmetered network.
-    #[serde(default = "yes")]
+    /// Rest while the phone is on a metered network.
+    #[serde(default)]
     pub wifi_only: bool,
+    /// The garden works on every network since 1.1. Until then a phone rested
+    /// on mobile data without its user having chosen that.
+    #[serde(default)]
+    pub everywhere: bool,
     /// This phone's own marks on chats, by session.
     #[serde(default)]
     pub chats: BTreeMap<String, ChatMarks>,
-    /// The browsers paired with this phone, by the short name of their key.
+    /// What this user calls the others, by address. Local only.
     #[serde(default)]
-    pub browsers: BTreeMap<String, Browser>,
-}
-
-fn yes() -> bool {
-    true
+    pub nicks: BTreeMap<String, String>,
+    /// How the page looks and speaks: it keeps nothing of its own.
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// See `theme`.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 /// What this phone notes about one chat.
@@ -73,21 +73,12 @@ pub struct ChatMarks {
     pub muted_until: u64,
     /// Marked unread by the user.
     pub unread: bool,
+    /// Kept above the others by the user.
+    #[serde(default)]
+    pub pinned: bool,
     /// How many of the others' messages were read here.
     #[serde(default)]
     pub read: u64,
-}
-
-/// A browser this phone knows again: its own key signs a challenge, so the
-/// page opens the garden without pairing a second time.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-pub struct Browser {
-    /// Its P-256 public key, uncompressed, as hex.
-    pub key: String,
-    /// What it calls itself.
-    pub name: String,
-    /// When it was paired, in seconds.
-    pub since: u64,
 }
 
 impl Device {
@@ -98,7 +89,7 @@ impl Device {
             start_on_boot: true,
             testnet: true,
             quota_bytes: 512 << 20,
-            wifi_only: true,
+            everywhere: true,
             ..Self::default()
         }
     }
@@ -112,10 +103,15 @@ impl Device {
     /// Read the file, or a fresh device when there is none.
     #[must_use]
     pub fn load(data_dir: &Path) -> Self {
-        std::fs::read(Self::path(data_dir))
+        let mut device: Self = std::fs::read(Self::path(data_dir))
             .ok()
             .and_then(|raw| serde_json::from_slice(&raw).ok())
-            .unwrap_or_else(Self::fresh)
+            .unwrap_or_else(Self::fresh);
+        if !device.everywhere {
+            device.everywhere = true;
+            device.wifi_only = false;
+        }
+        device
     }
 
     /// Write the file atomically: a temporary file, then a rename.

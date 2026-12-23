@@ -53,8 +53,8 @@ class Phone:
     """One phone: its app, and a page that is paired with it. Phone 0 is this
     computer itself, in no namespace."""
 
-    def __init__(self, n, name, program, home):
-        self.n, self.name, self.program = n, name, program
+    def __init__(self, n, name, program, home, *more):
+        self.n, self.name, self.program, self.more = n, name, program, more
         self.dir = os.path.join(home, name.lower())
         self.jobs = queue.Queue()
         self.notices = []
@@ -83,9 +83,9 @@ class Phone:
         os.makedirs(self.dir, exist_ok=True)
         self.log = open(self.dir + ".log", "ab")
         self.app = subprocess.Popen(
-            [*(["ip", "netns", "exec", f"g{self.n}"] if self.n else []), self.program, "--dir", self.dir],
+            [*(["ip", "netns", "exec", f"g{self.n}"] if self.n else []), self.program, "--dir", self.dir, *self.more],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
-            env=dict(os.environ, RUST_LOG="info"))
+            env={"RUST_LOG": "info", **os.environ})
         for line in self.app.stdout:
             if line.startswith(b'{"paired"'):
                 self.secret = json.loads(line)["paired"].split("=")[-1]
@@ -130,6 +130,18 @@ class Phone:
             raise SystemExit(f"{self.name}: {method} answered {status} {answer}\n{self.tail()}")
         return answer["result"]
 
+    def confirmed(self, method, **params):
+        """A call its user confirms on the phone first, asked again as the page does."""
+        body = json.dumps({"method": method, "params": params}).encode()
+        for _ in range(20):
+            answer = json.loads(self.http("POST", "/v1/call", body)[1])
+            if (answer.get("error") or {}).get("code") != "auth_required":
+                break
+            time.sleep(1)
+        if "result" not in answer:
+            raise SystemExit(f"{self.name}: {method} answered {answer}")
+        return answer["result"]
+
     def open(self):
         return (self.ask("status")["garden"] or {}).get("state") == "open"
 
@@ -142,6 +154,32 @@ class Phone:
         upload = json.loads(body)["result"]
         self.ask("post", text=text, media=[{
             "upload": upload["upload"], "type": "image/webp", "width": 100, "height": 80, "bytes": upload["bytes"]}])
+
+    def post(self, text):
+        """The post that says `text`, if it is here."""
+        return next((post for post in self.ask("feed")["posts"] if post["text"] == text), None)
+
+    def words(self, post):
+        """What is said under a post and is in the garden."""
+        return {word["text"]: word for word in self.ask("words", post=post)["words"] if "id" in word}
+
+    def said(self, session):
+        """The texts of a chat."""
+        return [message["text"] for message in self.ask("chat.messages", session=session)["messages"]]
+
+    def has_in_the_open(self, piece):
+        """The files of this phone that hold `piece` as it was written."""
+        found = []
+        for folder, _, names in os.walk(self.dir):
+            for name in names:
+                path = os.path.join(folder, name)
+                try:
+                    with open(path, "rb") as file:
+                        if piece in file.read():
+                            found.append(os.path.relpath(path, self.dir))
+                except FileNotFoundError:
+                    pass
+        return found
 
     def chat_ending_in(self, text):
         """The chat whose last words are `text`."""
@@ -237,6 +275,35 @@ def main():
         until("with a post of Rosa's in it", lambda: ines.gathered(path) == [first], 60)
         ines.ask("list.remove", list=path, post=first)
         until("and takes it out again", lambda: ines.gathered(path) == [], 60)
+
+        # The sparkle under a post fills in four steps, and words stand under it.
+        milo.ask("mark", post=first, step=4)
+        ines.ask("mark", post=first, step=3)
+        ripe = "The first tomatoes are ripe"
+        until("Rosa sees two sparkles on her post", lambda: rosa.post(ripe)["marks"] == {"sum": 7, "count": 2, "mine": 0}, 120)
+        ines.ask("mark", post=first, step=0)
+        until("and one of them taken back", lambda: rosa.post(ripe)["marks"] == {"sum": 4, "count": 1, "mine": 0}, 120)
+        milo.ask("word", post=first, text="May I have one?")
+        asked = until("Milo says something under it", lambda: rosa.words(first).get("May I have one?"), 120)
+        rosa.ask("word", post=first, to=asked["id"], text="Take two")
+        until("and reads her answer", lambda: milo.words(first).get("Take two", {}).get("to") == asked["id"], 120)
+        assert ines.post(ripe)["words"] == 2
+        ines.ask("nick", address=rosa.ask("status")["address"], name="Neighbour")
+        assert [m["nick"] for m in ines.ask("members")["members"] if m["name"] == "Rosa"] == ["Neighbour"]
+        assert all(m["nick"] is None for m in milo.ask("members")["members"]), "a nickname left its phone"
+
+        # What is taken back is taken back everywhere: no phone keeps a copy.
+        regret = os.urandom(300_000)
+        rosa.share_picture("Not this one", regret)
+        until("the others open a picture", lambda: all(p.post("Not this one") for p in PHONES), 120)
+        gone = rosa.post("Not this one")
+        path = "/v1/object/" + gone["media"][0]["object"]
+        until("and look at it", lambda: all(p.http("GET", path) == (200, regret) for p in (milo, ines)), 90)
+        total = int.from_bytes(milo.http("GET", f"/v1/film/{gone['media'][0]['object'].removeprefix('0x')}/0")[1][:8], "big")
+        assert total > 100, f"a picture of {len(regret)} bytes in {total} symbols"
+        rosa.ask("post.remove", id=gone["id"])
+        until("she takes it back, and it is on no phone", lambda: not any(
+            p.post("Not this one") or p.http("GET", path)[0] == 200 or p.has_in_the_open(regret[1000:1040]) for p in PHONES), 120)
         until("a garden with nothing to do makes no blocks", lambda: quiet(PHONES), 60)
 
         sh("ip", "link", "set", "gv2", "down")
@@ -253,14 +320,42 @@ def main():
         milo.ask("chat.send", session=chat, text="Hello Rosa")
         until("Rosa reads his answer", lambda: rosa.chat_ending_in("Hello Rosa"), 60)
         assert not ines.ask("chats")["chats"], "a chat of two is on the third phone"
+        question = rosa.ask("chat.messages", session=chat)["messages"][0]["id"]
+        milo.ask("chat.send", session=chat, text="And good morning", to=question)
+        until("which can answer one message", lambda: [m["to"] for m in rosa.ask("chat.messages", session=chat)["messages"]] == [None, None, question], 60)
+        milo.ask("chat.prefs", session=chat, pinned=True)
+        assert [c["pinned"] for c in milo.ask("chats")["chats"]] == [True]
+        assert [c["pinned"] for c in rosa.ask("chats")["chats"]] == [False]
+
+        # A message that is taken back goes on the other phone too, and also
+        # when that phone was away while it was.
+        voice = os.urandom(60_000)
+        upload = json.loads(rosa.http("POST", "/v1/upload", voice)[1])["result"]["upload"]
+        rosa.ask("chat.attach", session=chat, kind="voice", upload=upload, type="audio/webm")
+        def heard():
+            return next((m for m in milo.ask("chat.messages", session=chat)["messages"] if m["kind"] == "voice"), None)
+        until("Milo hears a voice message", heard, 60)
+        assert milo.http("GET", f"/v1/chat/{chat}/{heard()['id']}") == (200, voice)
+        rosa.ask("chat.unsay", session=chat, id=heard()["id"])
+        until("she takes it back, and he has it no more", lambda: not heard(), 60)
+        rosa.ask("chat.send", session=chat, text="Not for you")
+        until("he reads something", lambda: "Not for you" in milo.said(chat), 60)
+        sh("ip", "link", "set", "gv2", "down")
+        until("he walks away", lambda: rosa.here() == ["Ines", "Rosa"], 120)
+        mine = next(m["id"] for m in rosa.ask("chat.messages", session=chat)["messages"] if m["text"] == "Not for you")
+        rosa.ask("chat.unsay", session=chat, id=mine)
+        assert "Not for you" not in rosa.said(chat) and "Not for you" in milo.said(chat)
+        sh("ip", "link", "set", "gv2", "up")
+        until("and what she took back meanwhile goes when he is back", lambda: "Not for you" not in milo.said(chat), 120)
         call = rosa.ask("call.start", **{"with": [address], "video": False})["session"]
         until("Milo's phone knows of a call", lambda: milo.http("POST", "/v1/call", json.dumps(
             {"method": "call.say", "params": {"session": call, "word": "here"}}).encode())[0] == 200, 30)
         until("which rings", lambda: any(n["kind"] == "call" for n in milo.notices), 20)
         until("he answers it", lambda: any(f.get("word") == "here" for f in rosa.ask("call.next", session=call)["frames"]), 30)
         sound = base64.urlsafe_b64encode(b"a piece of sound").decode().rstrip("=")
-        rosa.ask("call.push", session=call, media=sound)
-        until("and hears her", lambda: any(f.get("media") == sound for f in milo.ask("call.next", session=call)["frames"]), 30)
+        shown = rosa.ask("call.push", session=call, media=sound)["scene"]
+        frame = until("and hears her", lambda: next((f for f in milo.ask("call.next", session=call)["frames"] if f.get("media") == sound), None), 30)
+        assert shown and frame["scene"] == shown, "he saw another symbol than she showed"
         rosa.ask("call.end", session=call)
         # What the page's own tests take for the app says what the app says.
         if shutil.which("node"):

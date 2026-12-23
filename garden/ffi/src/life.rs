@@ -49,6 +49,12 @@ const LOOK_OPEN: Duration = Duration::from_millis(900);
 const LOOK_IDLE: Duration = Duration::from_secs(6);
 /// How long a phone that asks to be let in hears nothing before it says so.
 const ASKED_LONG: Duration = Duration::from_secs(90);
+/// The longest title of a post, in characters.
+const MAX_TITLE_CHARS: usize = 120;
+/// How often this phone looks for copies of what is no longer in the garden.
+const SWEEP: Duration = Duration::from_secs(20 * 60);
+/// How long after its last frame a call is over, however it ended.
+const CALL_OVER: Duration = Duration::from_secs(100);
 
 /// Seconds since 1970.
 #[must_use]
@@ -96,6 +102,9 @@ pub enum Doc {
     Post {
         /// When, by its author's clock, in milliseconds.
         at: u64,
+        /// What it is called, when it is called something.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        title: String,
         /// The text.
         #[serde(default)]
         text: String,
@@ -135,7 +144,35 @@ pub enum Doc {
         /// The post's object.
         object: String,
     },
+    /// What a member says under a post.
+    Word {
+        /// When.
+        at: u64,
+        /// The post's number.
+        post: u64,
+        /// The word it answers, when it answers one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<u64>,
+        /// The text.
+        text: String,
+    },
+    /// How much a member likes which posts: the sparkle under each, in four
+    /// steps. The newest one stands.
+    Marks {
+        /// When.
+        at: u64,
+        /// The posts and the step of each, one to four.
+        marks: Vec<(u64, u8)>,
+    },
 }
+
+/// The steps of a sparkle, and the most posts one member marks.
+const STEPS: u8 = 4;
+const MAX_MARKS: usize = 4_000;
+/// The longest word under a post, in bytes.
+const MAX_WORD_BYTES: usize = 4 * 1024;
+/// How long a mark waits for the next tap before it is planted.
+const MARK_WAIT_MS: u64 = 2_500;
 
 impl Doc {
     /// Read a document from opened content. Content of another shape is not
@@ -144,12 +181,15 @@ impl Doc {
     pub fn read(content: &[u8]) -> Option<Self> {
         let mut doc: Self = serde_json::from_slice(content).ok()?;
         match &mut doc {
-            Self::Post { text, media, .. } => {
+            Self::Post {
+                title, text, media, ..
+            } => {
                 if text.len() > MAX_TEXT_BYTES || media.len() > MAX_MEDIA {
                     return None;
                 }
+                *title = short(title, MAX_TITLE_CHARS);
                 media.retain(|m| crate::soil::parse32(&m.object).is_some());
-                if text.trim().is_empty() && media.is_empty() {
+                if title.is_empty() && text.trim().is_empty() && media.is_empty() {
                     return None;
                 }
             }
@@ -180,6 +220,15 @@ impl Doc {
             Self::Kept { object, .. } => {
                 crate::soil::parse32(object)?;
             }
+            Self::Word { text, .. } => {
+                if text.trim().is_empty() || text.len() > MAX_WORD_BYTES {
+                    return None;
+                }
+            }
+            Self::Marks { marks, .. } => {
+                marks.truncate(MAX_MARKS);
+                marks.retain(|(_, step)| (1..=STEPS).contains(step));
+            }
         }
         Some(doc)
     }
@@ -189,7 +238,9 @@ impl Doc {
             Self::Post { at, .. }
             | Self::Profile { at, .. }
             | Self::List { at, .. }
-            | Self::Kept { at, .. } => *at,
+            | Self::Kept { at, .. }
+            | Self::Word { at, .. }
+            | Self::Marks { at, .. } => *at,
         }
     }
 }
@@ -244,6 +295,10 @@ pub struct Pending {
     /// The list it goes into, for a note of another's post.
     #[serde(default)]
     pub list: Option<u64>,
+    /// Not to be planted before this, in milliseconds since 1970: it may still
+    /// change.
+    #[serde(default)]
+    pub not_before: u64,
     /// The document's object, sealed and not known to be in the garden yet.
     #[serde(default)]
     pub sealed: Option<String>,
@@ -276,6 +331,8 @@ pub struct Message {
     pub text: String,
     /// Its media type, when it carries bytes.
     pub media_type: String,
+    /// The message it answers, as the page names one.
+    pub to: Option<String>,
     /// The bytes it carries.
     pub body: Vec<u8>,
 }
@@ -289,16 +346,35 @@ struct MessageHead {
     n: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     t: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    r: Option<String>,
 }
 
-/// The wire form of a message.
+/// Whether `id` names a message: its sender, and its place in their chain.
 #[must_use]
-pub fn write_message(kind: &str, name: &str, media_type: &str, body: &[u8]) -> Vec<u8> {
+pub fn is_message_id(id: &str) -> bool {
+    id.split_once('-').is_some_and(|(sender, seq)| {
+        crate::soil::parse32(sender).is_some()
+            && !sender.starts_with("0x")
+            && seq.parse::<u64>().is_ok()
+    })
+}
+
+/// The wire form of a message. `to` is the one it answers.
+#[must_use]
+pub fn write_message(
+    kind: &str,
+    name: &str,
+    media_type: &str,
+    to: Option<String>,
+    body: &[u8],
+) -> Vec<u8> {
     let head = MessageHead {
         k: kind.to_string(),
         at: now_ms(),
         n: name.to_string(),
         t: media_type.to_string(),
+        r: to,
     };
     let mut out = serde_json::to_vec(&head).unwrap_or_default();
     out.push(b'\n');
@@ -329,6 +405,7 @@ pub fn read_message(sender: &str, seq: u64, raw: &[u8]) -> Option<Message> {
         kind: head.k,
         text,
         media_type: head.t,
+        to: head.r.filter(|id| is_message_id(id)),
     })
 }
 
@@ -342,7 +419,13 @@ struct Chat {
     links: u64,
     /// This phone's links the others have not taken yet.
     waiting: u64,
+    /// The links that were taken back, in all its parties' chains.
+    withdrawn: u64,
+    /// The link each party's next message begins with.
+    next: BTreeMap<String, u64>,
     messages: Vec<Message>,
+    /// When this phone last had something to do with it, for a call.
+    touched: Option<Instant>,
 }
 
 /// Something for the user while no page is open to show it.
@@ -364,16 +447,24 @@ pub type Bell = Arc<dyn Fn(Notice) + Send + Sync>;
 #[derive(Default)]
 struct State {
     height: Option<u64>,
+    /// The height the records were last read at.
+    read: Option<u64>,
     /// When the height last moved.
     moved: Option<Instant>,
     /// Since when this phone asks to be let in.
     asking: Option<Instant>,
     /// The members whose phones this one is connected to now.
     here: BTreeSet<String>,
+    /// How each of them is reached.
+    ways: BTreeMap<String, &'static str>,
+    /// What this user calls the others.
+    nicks: BTreeMap<String, String>,
     members: Vec<String>,
     shared: BTreeMap<u64, Shared>,
     /// Every record up to here was seen or asked for once.
     walked: u64,
+    /// The garden's records were all looked through since the start.
+    whole: bool,
     pending: BTreeMap<String, Pending>,
     chats: BTreeMap<String, Chat>,
     lists: BTreeMap<u64, Vec<u64>>,
@@ -395,6 +486,8 @@ pub struct Life {
     stop: AtomicBool,
     work: Condvar,
     asked: Mutex<bool>,
+    /// The symbols of the calls going on, by call and by who shows them.
+    lives: Mutex<BTreeMap<(String, String), crate::film::Live>>,
 }
 
 impl Life {
@@ -428,6 +521,7 @@ impl Life {
             stop: AtomicBool::new(false),
             work: Condvar::new(),
             asked: Mutex::new(false),
+            lives: Mutex::default(),
         });
         for (name, run) in [
             ("garden-look", Self::look_on as fn(&Self)),
@@ -531,9 +625,9 @@ impl Life {
             .ok()
             .and_then(|v| serde_json::from_value(v.get("peers")?.clone()).ok())
             .unwrap_or_default();
-        {
+        let read = {
             let mut st = self.lock();
-            let moved = st.height != Some(height);
+            let read = st.read;
             let here = here(&st.members, &connected);
             if st.here != here || st.height.is_none() {
                 st.here = here;
@@ -544,22 +638,29 @@ impl Life {
                 // Someone came: what they are still owed goes now.
                 self.wake();
             }
-            if !moved {
-                return;
-            }
+            read
+        };
+        if read == Some(height) {
+            return;
         }
-        let members: Vec<String> = self
+        // A node that does not answer has said nothing about the garden: the
+        // same height is read again at the next look.
+        let Some(members) = self
             .rpc
             .call_sync("bud_gardenMembers", json!([]))
             .ok()
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default();
-        let window = self
+            .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok())
+        else {
+            return;
+        };
+        let Some(window) = self
             .rpc
             .call_sync("bud_socialGetFeed", json!([FEED_WINDOW]))
             .ok()
             .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default();
+        else {
+            return;
+        };
         let lists = self.read_lists();
         let mut st = self.lock();
         st.height = Some(height);
@@ -581,21 +682,47 @@ impl Life {
             .collect();
         let newest = ids.iter().copied().max().unwrap_or(0);
         let oldest = ids.iter().copied().min().unwrap_or(0);
-        for nft in &window {
-            insert(&mut st.shared, nft);
-        }
-        // A record that was in the window's range and is not there was burnt
-        // by its author.
-        let before = st.shared.len();
+        // The window holds the newest records there are. One of this range that
+        // is not in it was burnt by its author, the newest of all included.
         let whole = (window.len() as u64) < FEED_WINDOW;
-        st.shared
-            .retain(|id, _| ids.contains(id) || (!whole && *id < oldest) || *id > newest.max(1));
-        if st.shared.len() != before {
+        let burnt: Vec<u64> = st
+            .shared
+            .keys()
+            .filter(|id| !ids.contains(id) && (whole || **id > oldest))
+            .copied()
+            .collect();
+        // What it named goes from this phone with it: the document, and the
+        // pictures and files no other record names.
+        let mut gone = BTreeSet::new();
+        for id in burnt {
+            if let Some(shared) = st.shared.remove(&id) {
+                gone.extend(objects_named(&shared));
+            }
+        }
+        for nft in &window {
+            if let Some(other) = insert(&mut st.shared, nft) {
+                gone.extend(objects_named(&other));
+            }
+        }
+        let gone: Vec<String> = {
+            let named = named(&st);
+            gone.into_iter().filter(|o| !named.contains(o)).collect()
+        };
+        if !gone.is_empty() {
             told.push(json!({ "type": "posts" }));
         }
         let from = if whole { newest } else { st.walked };
         st.walked = st.walked.max(newest);
+        let older: Vec<(u64, String)> = st
+            .shared
+            .range(..oldest)
+            .map(|(id, s)| (*id, s.owner.clone()))
+            .collect();
         drop(st);
+        self.let_go(&gone);
+        if !older.is_empty() {
+            self.look_back(&older, self.burners(read, height).as_ref());
+        }
         // Older than the window: each record once, by its number.
         if !whole {
             for id in from.saturating_add(1)..oldest {
@@ -607,9 +734,124 @@ impl Life {
                 }
             }
         }
+        {
+            let mut st = self.lock();
+            st.whole = true;
+            st.read = Some(height);
+        }
         for event in told {
             self.tell(&event);
         }
+    }
+
+    /// Who took a record back since the height `read`: `None` when that cannot
+    /// be told, and it may have been anybody. The last blocks before it are
+    /// read again, since others may stand in their place now.
+    fn burners(&self, read: Option<u64>, height: u64) -> Option<BTreeSet<String>> {
+        let from = read
+            .filter(|read| *read < height && height - read <= FEED_WINDOW)?
+            .saturating_sub(8);
+        let mut all = BTreeSet::new();
+        for number in from..=height {
+            let block = self
+                .rpc
+                .call_sync("bud_getBlockByNumber", json!([number]))
+                .ok()?;
+            for tx in block.get("transactions")?.as_array()? {
+                if tx.get("type").and_then(Value::as_str) == Some("NftBurn") {
+                    all.insert(with_prefix(&text_of(tx, "from")));
+                }
+            }
+        }
+        Some(all)
+    }
+
+    /// Look whether the records older than the window are still there, those
+    /// of `burners` alone when they are known.
+    fn look_back(&self, older: &[(u64, String)], burners: Option<&BTreeSet<String>>) {
+        for (id, owner) in older {
+            if self.ended() {
+                return;
+            }
+            if burners.is_some_and(|all| !all.contains(owner)) {
+                continue;
+            }
+            if !matches!(
+                self.rpc.call_sync("bud_socialGetPost", json!([id])),
+                Ok(Value::Null)
+            ) {
+                continue;
+            }
+            let gone: Vec<String> = {
+                let mut st = self.lock();
+                let Some(shared) = st.shared.remove(id) else {
+                    continue;
+                };
+                let named = named(&st);
+                objects_named(&shared)
+                    .filter(|o| !named.contains(o))
+                    .collect()
+            };
+            self.let_go(&gone);
+            self.tell(&json!({ "type": "posts" }));
+        }
+    }
+
+    /// The opened content of `object`, for the page or for this phone. What no
+    /// record of the garden names is not opened, and neither is what was taken
+    /// back while it was being opened: a copy of it would outlive it.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be read now.
+    pub fn open_object(&self, object: &str) -> Result<PathBuf, Unread> {
+        if !is_named(&self.lock(), object) {
+            return Err(Unread::Gone);
+        }
+        let path = self.soil.read(object)?;
+        if is_named(&self.lock(), object) {
+            return Ok(path);
+        }
+        self.let_go(&[object.to_string()]);
+        Err(Unread::Gone)
+    }
+
+    /// Drop this phone's copies of `objects`, and have every page drop what it
+    /// shows of them.
+    fn let_go(&self, objects: &[String]) {
+        for object in objects {
+            self.soil.forget(object);
+            self.tell(&json!({ "type": "gone", "object": object }));
+        }
+    }
+
+    /// Drop the copies of what no record of the garden names any more: it was
+    /// taken back while this phone was off. False while that cannot be told
+    /// yet.
+    fn sweep(&self) -> bool {
+        let left: Vec<String> = {
+            let st = self.lock();
+            if !st.whole
+                || !st.pending.is_empty()
+                || st
+                    .shared
+                    .values()
+                    .any(|s| s.doc.is_none() && s.unread.is_none())
+            {
+                return false;
+            }
+            let named = named(&st);
+            self.soil
+                .copies()
+                .into_iter()
+                .filter(|object| !named.contains(object))
+                .collect()
+        };
+        // What this phone is only now sharing has no record yet.
+        let owed = self.soil.owed();
+        let left: Vec<String> = left.into_iter().filter(|o| !owed.contains(o)).collect();
+        self.let_go(&left);
+        true
     }
 
     fn read_lists(&self) -> BTreeMap<u64, Vec<u64>> {
@@ -650,7 +892,7 @@ impl Life {
             if self.ended() {
                 return;
             }
-            let read = self.soil.read(&object).and_then(|path| {
+            let read = self.open_object(&object).and_then(|path| {
                 read_small(&path, MAX_DOC_BYTES)
                     .and_then(|raw| Doc::read(&raw))
                     .ok_or(Unread::Closed)
@@ -752,18 +994,26 @@ impl Life {
                 parties.iter().filter_map(|p| p.get(field)?.as_u64()).sum()
             };
             let (links, waiting) = (count("objects"), count("pending"));
+            let withdrawn = count("withdrawn");
             let known = self.lock().chats.get(&session).cloned();
             let new = known.is_none();
-            if known
-                .as_ref()
-                .is_some_and(|c| c.links == links && c.waiting == waiting)
-            {
-                continue;
+            if let Some(known) = &known {
+                if known.call && known.touched.is_some_and(|at| at.elapsed() > CALL_OVER) {
+                    // Nobody is in it any more: what was said in it goes.
+                    self.forget_call(&session);
+                    continue;
+                }
+                if known.links == links && known.waiting == waiting && known.withdrawn == withdrawn
+                {
+                    continue;
+                }
             }
             let mut chat = known.unwrap_or_default();
-            let said = chat.links != links || new;
+            let said = chat.links != links || chat.withdrawn != withdrawn || new;
             chat.links = links;
             chat.waiting = waiting;
+            chat.withdrawn = withdrawn;
+            chat.touched.get_or_insert_with(Instant::now);
             chat.call = status.get("kind").and_then(Value::as_str) == Some("call");
             chat.opener = text_of(&status, "opener");
             chat.parties = parties.iter().map(|p| text_of(p, "address")).collect();
@@ -772,10 +1022,9 @@ impl Life {
                     self.ring(&session, &chat);
                 }
             } else if said {
-                let had = chat.messages.len();
-                chat.messages = self.open_messages(&session);
+                let new = self.read_chat(&session, &mut chat);
                 if news {
-                    self.notice(&session, chat.messages.get(had..).unwrap_or_default());
+                    self.notice(&session, &new);
                 }
             }
             let call = chat.call;
@@ -804,25 +1053,68 @@ impl Life {
         }
     }
 
-    fn open_messages(&self, session: &str) -> Vec<Message> {
-        let mut messages: Vec<Message> = self
+    /// Bring `chat` up to what its session holds: play the videos of the
+    /// messages that came since the last look, and let go of those that were
+    /// taken back. Returns the ones that came.
+    fn read_chat(&self, session: &str, chat: &mut Chat) -> Vec<Message> {
+        let mut came = Vec::new();
+        for sender in chat.parties.clone() {
+            let mut next = chat.next.get(&sender).copied().unwrap_or(0);
+            loop {
+                let Ok(answer) = self
+                    .operator
+                    .call_sync("bud_partyRead", json!([session, sender, next]))
+                else {
+                    break;
+                };
+                let gone: BTreeSet<u64> = answer
+                    .get("withdrawn")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                chat.messages
+                    .retain(|m| m.sender != sender || !gone.contains(&m.seq));
+                let Some(message) = answer.get("message").filter(|m| !m.is_null()) else {
+                    break;
+                };
+                let (Some(first), Some(last)) = (
+                    message.get("first_seq").and_then(Value::as_u64),
+                    message.get("last_seq").and_then(Value::as_u64),
+                ) else {
+                    break;
+                };
+                next = last + 1;
+                let read = message
+                    .get("content_hex")
+                    .and_then(Value::as_str)
+                    .and_then(|h| hex::decode(h).ok())
+                    .and_then(|video| crate::film::play(&video).ok())
+                    .and_then(|raw| read_message(&sender, first, &raw));
+                came.extend(read);
+            }
+            chat.next.insert(sender, next);
+        }
+        chat.messages.extend(came.iter().cloned());
+        chat.messages
+            .sort_by(|a, b| (a.at, &a.sender, a.seq).cmp(&(b.at, &b.sender, b.seq)));
+        came
+    }
+
+    /// The video a message came as, as the session keeps it.
+    fn message_film(&self, session: &str, id: &str) -> Option<Vec<u8>> {
+        let (sender, seq) = id.split_once('-')?;
+        let first: u64 = seq.parse().ok()?;
+        let answer = self
             .operator
-            .call_sync("bud_partyExport", json!([session, false]))
-            .ok()
-            .and_then(|v| v.get("messages")?.as_array().cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|m| {
-                let raw = hex::decode(m.get("content_hex")?.as_str()?).ok()?;
-                read_message(
-                    m.get("sender")?.as_str()?,
-                    m.get("first_seq")?.as_u64()?,
-                    &raw,
-                )
-            })
-            .collect();
-        messages.sort_by(|a, b| (a.at, &a.sender, a.seq).cmp(&(b.at, &b.sender, b.seq)));
-        messages
+            .call_sync(
+                "bud_partyRead",
+                json!([session, with_prefix(sender), first]),
+            )
+            .ok()?;
+        let message = answer.get("message")?;
+        if message.get("first_seq")?.as_u64()? != first {
+            return None;
+        }
+        hex::decode(message.get("content_hex")?.as_str()?).ok()
     }
 
     /// Someone opened a call with this phone: its first frame says so and
@@ -868,14 +1160,14 @@ impl Life {
                 .lock()
                 .pending
                 .values()
-                .find(|p| p.failed.is_none() && !p.minted)
+                .find(|p| p.failed.is_none() && !p.minted && p.not_before <= now_ms())
                 .cloned();
             if let Some(pending) = next {
                 self.grow(pending);
                 continue;
             }
-            if let Some(note) = self.spent_note() {
-                let _ = self.remove(note);
+            if let Some(spent) = self.spent() {
+                let _ = self.remove(spent);
             }
             let clock = Instant::now();
             let owed = self.soil.owed();
@@ -1088,7 +1380,7 @@ impl Life {
                     *avatar = Some(first);
                 }
             }
-            Doc::List { .. } | Doc::Kept { .. } => {}
+            Doc::List { .. } | Doc::Kept { .. } | Doc::Word { .. } | Doc::Marks { .. } => {}
         }
         let raw = serde_json::to_vec(&pending.doc).map_err(|e| refuse("storage", e))?;
         let file = self.dir.join("uploads").join(format!("{}.doc", pending.id));
@@ -1155,6 +1447,7 @@ impl Life {
     /// Read what others shared while they are here.
     fn keep_on(&self) {
         let mut later: BTreeMap<String, Instant> = BTreeMap::new();
+        let mut swept: Option<Instant> = None;
         while !self.ended() {
             let clock = Instant::now();
             later.retain(|_, at| *at > clock);
@@ -1174,10 +1467,13 @@ impl Life {
                 missing
             };
             let Some(object) = next else {
+                if swept.is_none_or(|at| at.elapsed() > SWEEP) && self.sweep() {
+                    swept = Some(Instant::now());
+                }
                 self.pause(Duration::from_secs(2));
                 continue;
             };
-            match self.soil.read(&object) {
+            match self.open_object(&object) {
                 Ok(_) => self.tell(&json!({ "type": "object", "object": object })),
                 Err(_) => {
                     later.insert(object, clock + Duration::from_secs(30));
@@ -1211,6 +1507,42 @@ impl Life {
         })
     }
 
+    /// The members' keys, as the chain has them.
+    #[must_use]
+    pub fn member_keys(&self) -> Vec<[u8; 32]> {
+        self.lock()
+            .members
+            .iter()
+            .filter_map(|address| crate::soil::parse32(address))
+            .collect()
+    }
+
+    /// What this user calls the others from now on.
+    pub fn set_nicks(&self, nicks: &BTreeMap<String, String>) {
+        let mut st = self.lock();
+        if st.nicks != *nicks {
+            st.nicks.clone_from(nicks);
+            drop(st);
+            for kind in ["members", "posts", "chats"] {
+                self.tell(&json!({ "type": kind }));
+            }
+        }
+    }
+
+    /// How the phones that are here are reached.
+    pub fn set_ways(&self, ways: &BTreeMap<[u8; 32], crate::ways::Way>) {
+        let ways: BTreeMap<String, &'static str> = ways
+            .iter()
+            .map(|(member, way)| (format!("0x{}", hex::encode(member)), way.code()))
+            .collect();
+        let mut st = self.lock();
+        if st.ways != ways {
+            st.ways = ways;
+            drop(st);
+            self.tell(&json!({ "type": "members" }));
+        }
+    }
+
     /// The members, each with what they are called.
     #[must_use]
     pub fn members(&self) -> Vec<Value> {
@@ -1235,13 +1567,18 @@ impl Life {
                     && pick.only.is_none_or(|only| only.contains(id))
             })
             .filter_map(|(id, s)| match &s.doc {
-                Some(Doc::Post { at, text, .. }) => pick
-                    .query
-                    .is_none_or(|q| {
+                Some(Doc::Post {
+                    at,
+                    title,
+                    text,
+                    media,
+                }) => (pick.kind.is_none_or(|k| k.holds(text, media))
+                    && pick.query.is_none_or(|q| {
                         text.to_lowercase().contains(q)
+                            || title.to_lowercase().contains(q)
                             || name_of(&st, &s.owner).to_lowercase().contains(q)
-                    })
-                    .then_some(((*at).min(now_ms()), *id)),
+                    }))
+                .then_some(((*at).min(now_ms()), *id)),
                 _ => None,
             })
             .collect();
@@ -1254,11 +1591,12 @@ impl Life {
             None => 0,
         };
         let more = found.len() > from + pick.limit;
+        let said = self.said(&st, pick.without);
         let posts: Vec<Value> = found
             .iter()
             .skip(from)
             .take(pick.limit)
-            .filter_map(|(_, id)| self.post_json(&st, *id))
+            .filter_map(|(_, id)| self.post_json(&st, &said, *id))
             .collect();
         // Shared, and not readable on this phone yet: said, not hidden.
         let unread = st
@@ -1269,12 +1607,198 @@ impl Life {
         json!({ "posts": posts, "more": more, "unread": unread })
     }
 
-    fn post_json(&self, st: &State, id: u64) -> Option<Value> {
+    /// What the members say of the posts: their sparkles and their words.
+    fn said(&self, st: &State, without: &[String]) -> Said {
+        let mut said = Said::default();
+        for owner in st.members.iter().filter(|m| !without.contains(m)) {
+            if *owner == self.me {
+                continue;
+            }
+            for (post, step) in marks_of(st, owner).map(|(_, m)| m).unwrap_or_default() {
+                let one = said.marks.entry(*post).or_default();
+                *one = (one.0 + u64::from(*step), one.1 + 1);
+            }
+        }
+        said.mine = self.my_marks(st);
+        for (post, step) in &said.mine {
+            let one = said.marks.entry(*post).or_default();
+            *one = (one.0 + u64::from(*step), one.1 + 1);
+        }
+        for shared in st.shared.values().filter(|s| !without.contains(&s.owner)) {
+            if let Some(Doc::Word { post, .. }) = &shared.doc {
+                *said.words.entry(*post).or_default() += 1;
+            }
+        }
+        said
+    }
+
+    /// This user's own marks, with those that are still on their way.
+    fn my_marks(&self, st: &State) -> BTreeMap<u64, u8> {
+        let coming = st
+            .pending
+            .values()
+            .filter_map(|p| match &p.doc {
+                Doc::Marks { at, marks } => Some((*at, marks.as_slice())),
+                _ => None,
+            })
+            .max_by_key(|(at, _)| *at)
+            .map(|(_, marks)| marks);
+        coming
+            .or_else(|| marks_of(st, &self.me).map(|(_, marks)| marks))
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .collect()
+    }
+
+    /// Mark a post: `step` is how many of the sparkle's four parts are full,
+    /// none taking the mark back.
+    ///
+    /// # Errors
+    ///
+    /// `no_post`, or `storage`.
+    pub fn mark(&self, post: u64, step: u8) -> Result<(), Refusal> {
+        let (mut marks, waiting) = {
+            let st = self.lock();
+            if !st
+                .shared
+                .get(&post)
+                .is_some_and(|s| matches!(s.doc, Some(Doc::Post { .. })))
+            {
+                return Err(refuse("no_post", post));
+            }
+            // One that is not sealed yet still changes: taps come in a row.
+            let waiting = st
+                .pending
+                .values()
+                .find(|p| {
+                    matches!(p.doc, Doc::Marks { .. })
+                        && p.sealed.is_none()
+                        && p.object.is_none()
+                        && p.not_before > now_ms() + 200
+                })
+                .cloned();
+            (self.my_marks(&st), waiting)
+        };
+        if step == 0 {
+            marks.remove(&post);
+        } else {
+            marks.insert(post, step.min(STEPS));
+        }
+        // The newest are kept when there are too many.
+        let doc = Doc::Marks {
+            at: now_ms(),
+            marks: marks.into_iter().rev().take(MAX_MARKS).rev().collect(),
+        };
+        let mut pending = match waiting {
+            Some(pending) => pending,
+            None => self.new_pending(doc.clone(), Vec::new(), None)?,
+        };
+        pending.doc = doc;
+        pending.not_before = now_ms() + MARK_WAIT_MS;
+        self.write_pending(&pending);
+        self.tell(&json!({ "type": "marks", "post": post }));
+        Ok(())
+    }
+
+    /// Say something under a post, or in answer to a word there.
+    ///
+    /// # Errors
+    ///
+    /// `no_post`, `bad_request` or `storage`.
+    pub fn word(&self, post: u64, to: Option<u64>, text: &str) -> Result<(), Refusal> {
+        let text = text.trim();
+        if text.is_empty() || text.len() > MAX_WORD_BYTES {
+            return Err(refuse("bad_request", "text"));
+        }
+        if !self
+            .lock()
+            .shared
+            .get(&post)
+            .is_some_and(|s| matches!(s.doc, Some(Doc::Post { .. })))
+        {
+            return Err(refuse("no_post", post));
+        }
+        let doc = Doc::Word {
+            at: now_ms(),
+            post,
+            to,
+            text: text.to_string(),
+        };
+        self.share(doc, Vec::new())?;
+        self.tell(&json!({ "type": "words", "post": post }));
+        Ok(())
+    }
+
+    /// What was said under a post, oldest first, and what this user is only
+    /// now saying there.
+    #[must_use]
+    pub fn words(&self, post: u64, without: &[String]) -> Vec<Value> {
+        let st = self.lock();
+        let mut all: Vec<(u64, Value)> = st
+            .shared
+            .iter()
+            .filter(|(_, s)| !without.contains(&s.owner))
+            .filter_map(|(id, s)| match &s.doc {
+                Some(Doc::Word {
+                    at,
+                    post: of,
+                    to,
+                    text,
+                }) if *of == post => Some((
+                    *at,
+                    json!({
+                        "id": id,
+                        "author": profile_of(&st, &s.owner),
+                        "mine": s.owner == self.me,
+                        "at": (*at).min(now_ms()),
+                        "to": to,
+                        "text": text,
+                    }),
+                )),
+                _ => None,
+            })
+            .collect();
+        all.extend(st.pending.values().filter_map(|p| match &p.doc {
+            Doc::Word {
+                at,
+                post: of,
+                to,
+                text,
+            } if *of == post => Some((
+                *at,
+                json!({
+                    "pending": p.id,
+                    "author": profile_of(&st, &self.me),
+                    "mine": true,
+                    "at": at,
+                    "to": to,
+                    "text": text,
+                    "failed": p.failed,
+                }),
+            )),
+            _ => None,
+        }));
+        all.sort_by_key(|(at, _)| *at);
+        all.into_iter().map(|(_, word)| word).collect()
+    }
+
+    fn post_json(&self, st: &State, said: &Said, id: u64) -> Option<Value> {
         let shared = st.shared.get(&id)?;
-        let Some(Doc::Post { at, text, media }) = &shared.doc else {
+        let Some(Doc::Post {
+            at,
+            title,
+            text,
+            media,
+        }) = &shared.doc
+        else {
             return None;
         };
+        let (sum, count) = said.marks.get(&id).copied().unwrap_or_default();
         Some(json!({
+            "title": title,
+            "marks": { "sum": sum, "count": count, "mine": said.mine.get(&id).copied().unwrap_or(0) },
+            "words": said.words.get(&id).copied().unwrap_or(0),
             "id": id,
             "object": shared.object,
             "author": profile_of(st, &shared.owner),
@@ -1298,9 +1822,9 @@ impl Life {
         all.sort_by_key(|p| std::cmp::Reverse(p.doc.at()));
         all.into_iter()
             .map(|p| {
-                let text = match &p.doc {
-                    Doc::Post { text, .. } => text.clone(),
-                    _ => String::new(),
+                let (title, text) = match &p.doc {
+                    Doc::Post { title, text, .. } => (title.clone(), text.clone()),
+                    _ => Default::default(),
                 };
                 let done = p
                     .seeds
@@ -1314,6 +1838,7 @@ impl Life {
                     "author": profile_of(&st, &self.me),
                     "mine": true,
                     "at": p.doc.at(),
+                    "title": title,
                     "text": text,
                     "media": p.seeds,
                     "step": done,
@@ -1354,25 +1879,36 @@ impl Life {
         seeds: Vec<Seed>,
         list: Option<u64>,
     ) -> Result<String, Refusal> {
+        let pending = self.new_pending(doc, seeds, list)?;
+        self.write_pending(&pending);
+        self.wake();
+        self.tell(&json!({ "type": "posts" }));
+        Ok(pending.id)
+    }
+
+    fn new_pending(
+        &self,
+        doc: Doc,
+        seeds: Vec<Seed>,
+        list: Option<u64>,
+    ) -> Result<Pending, Refusal> {
         let id = crate::nodes::fresh_key()
             .map_err(|e| refuse("storage", e))?
             .chars()
             .take(16)
             .collect::<String>();
-        self.write_pending(&Pending {
-            id: id.clone(),
+        Ok(Pending {
+            id,
             doc,
             seeds,
             list,
+            not_before: 0,
             sealed: None,
             object: None,
             minted: false,
             failed: None,
             detail: None,
-        });
-        self.wake();
-        self.tell(&json!({ "type": "posts" }));
-        Ok(id)
+        })
     }
 
     /// Try a stopped share again, or drop it, with whatever of it is in the
@@ -1435,10 +1971,22 @@ impl Life {
                 .get(&id)
                 .filter(|s| s.owner == self.me)
                 .ok_or_else(|| refuse("not_yours", id))?;
-            let mut objects = vec![shared.object.clone()];
-            if let Some(doc) = &shared.doc {
-                objects.extend(objects_of(doc).map(|m| m.object.clone()));
-            }
+            // A picture another record of this user's names too stays: a new
+            // profile keeps the face of the one before it.
+            let others: BTreeSet<String> = st
+                .shared
+                .iter()
+                .filter(|(other, _)| **other != id)
+                .flat_map(|(_, s)| objects_named(s))
+                .chain(st.pending.values().flat_map(|p| {
+                    let doc = objects_of(&p.doc).map(|m| m.object.clone());
+                    doc.chain(p.seeds.iter().map(|s| s.media.object.clone()))
+                        .collect::<Vec<_>>()
+                }))
+                .collect();
+            let objects: Vec<String> = objects_named(shared)
+                .filter(|o| !others.contains(o))
+                .collect();
             let folders: Vec<u64> = st
                 .lists
                 .iter()
@@ -1455,8 +2003,11 @@ impl Life {
         }
         let data = bincode::serialize(&id).map_err(|e| refuse("coding", e))?;
         self.soil.send(&TransactionType::NftBurn, &data)?;
-        for object in objects {
-            self.give_back(&object);
+        for object in &objects {
+            self.give_back(object);
+        }
+        for object in &objects {
+            self.tell(&json!({ "type": "gone", "object": object }));
         }
         self.lock().shared.remove(&id);
         self.tell(&json!({ "type": "posts" }));
@@ -1612,18 +2163,39 @@ impl Life {
             .collect()
     }
 
-    /// A note of this user's that no list holds and no share is bringing.
-    fn spent_note(&self) -> Option<u64> {
+    /// A record of this user's that says nothing any more: a note no list
+    /// holds, a profile or marks a newer one stands for, a word under a post
+    /// that was taken back. Its phone takes it back, so that nothing old stays
+    /// on anybody's.
+    fn spent(&self) -> Option<u64> {
         let st = self.lock();
-        if st.height.is_none() || st.lists.is_empty() || alone(&st) {
+        if st.height.is_none() || !st.whole || alone(&st) {
             return None;
         }
+        let newest = |of: &dyn Fn(&Doc) -> bool| {
+            st.shared
+                .iter()
+                .filter(|(_, s)| s.owner == self.me)
+                .filter_map(|(id, s)| s.doc.as_ref().filter(|d| of(d)).map(|d| (d.at(), *id)))
+                .max()
+                .map(|(_, id)| id)
+        };
+        let profile = newest(&|d| matches!(d, Doc::Profile { .. }));
+        let marks = newest(&|d| matches!(d, Doc::Marks { .. }));
         st.shared
             .iter()
             .find(|(id, s)| {
-                s.owner == self.me
-                    && note_of(s).is_some()
-                    && !st.lists.values().any(|l| l.contains(id))
+                let spent = match &s.doc {
+                    Some(Doc::Kept { .. }) => {
+                        !st.lists.is_empty() && !st.lists.values().any(|l| l.contains(id))
+                    }
+                    Some(Doc::Profile { .. }) => profile != Some(**id),
+                    Some(Doc::Marks { .. }) => marks != Some(**id),
+                    Some(Doc::Word { post, .. }) => !st.shared.contains_key(post),
+                    _ => false,
+                };
+                spent
+                    && s.owner == self.me
                     && !st
                         .pending
                         .values()
@@ -1633,14 +2205,15 @@ impl Life {
     }
 
     /// The chats, the one spoken in last first. `read` answers how many of
-    /// the others' messages this user has read in a session.
+    /// the others' messages this user has read in a session, and `opened`
+    /// whether one with nothing in it is wanted all the same.
     #[must_use]
-    pub fn chats(&self, read: &dyn Fn(&str) -> u64) -> Vec<Value> {
+    pub fn chats(&self, read: &dyn Fn(&str) -> u64, opened: &dyn Fn(&str) -> bool) -> Vec<Value> {
         let st = self.lock();
         let mut all: Vec<(u64, Value)> = st
             .chats
             .iter()
-            .filter(|(_, c)| !c.call)
+            .filter(|(id, c)| !c.call && (!c.messages.is_empty() || opened(id)))
             .map(|(id, c)| {
                 let theirs = c.messages.iter().filter(|m| m.sender != self.me).count() as u64;
                 let last = c.messages.last();
@@ -1690,6 +2263,7 @@ impl Life {
                     "text": m.text,
                     "type": m.media_type,
                     "bytes": m.body.len(),
+                    "to": m.to,
                     // The newest of this phone's messages wait while a party
                     // is away.
                     "waiting": mine_now && mine.saturating_sub(own) < chat.waiting,
@@ -1701,6 +2275,17 @@ impl Life {
             json!({ "session": session, "with": with, "messages": messages }),
             theirs,
         ))
+    }
+
+    /// The symbols a message came as, from the `from`th on.
+    #[must_use]
+    pub fn message_symbols(
+        &self,
+        session: &str,
+        id: &str,
+        from: u64,
+    ) -> Option<(u64, Vec<bud_qrv::qr::Symbol>)> {
+        crate::film::symbols_of(&self.message_film(session, id)?, from).ok()
     }
 
     /// The bytes a message carries, with their media type.
@@ -1775,36 +2360,64 @@ impl Life {
         );
     }
 
-    /// Say something in a chat.
+    /// Say something in a chat: its QR video goes to the others.
     ///
     /// # Errors
     ///
     /// The node's refusal.
     pub fn say(&self, session: &str, message: &[u8]) -> Result<(), Refusal> {
+        let video = crate::film::film(message).map_err(|e| refuse("coding", e))?;
         self.operator
-            .call_sync(
-                "bud_partySend",
-                json!([session, hex::encode(message), false]),
-            )
+            .call_sync("bud_partySend", json!([session, hex::encode(video), false]))
             .map_err(|e| refuse("node", e))?;
-        let messages = self.open_messages(session);
-        if let Some(chat) = self.lock().chats.get_mut(session) {
-            chat.messages = messages;
-        }
-        self.tell(&json!({ "type": "chat", "session": session }));
+        self.look_at(session);
         Ok(())
     }
 
-    /// Drop this phone's copy of a chat. The others keep theirs.
+    /// Read a chat now, and not at the next look.
+    fn look_at(&self, session: &str) {
+        let Some(mut chat) = self.lock().chats.get(session).cloned() else {
+            return;
+        };
+        self.read_chat(session, &mut chat);
+        if let Some(known) = self.lock().chats.get_mut(session) {
+            known.messages = chat.messages;
+            known.next = chat.next;
+        }
+        self.tell(&json!({ "type": "chat", "session": session }));
+    }
+
+    /// Take a message of this phone's own back. Its bytes go here at once and
+    /// on every other phone of the chat as soon as it is reached.
+    ///
+    /// # Errors
+    ///
+    /// `not_yours`, or the node's refusal.
+    pub fn unsay(&self, session: &str, id: &str) -> Result<(), Refusal> {
+        let first = id
+            .split_once('-')
+            .filter(|(sender, _)| with_prefix(sender) == self.me)
+            .and_then(|(_, seq)| seq.parse::<u64>().ok())
+            .ok_or_else(|| refuse("not_yours", id))?;
+        self.operator
+            .call_sync("bud_partyWithdraw", json!([session, first]))
+            .map_err(|e| refuse("node", e))?;
+        self.look_at(session);
+        Ok(())
+    }
+
+    /// Empty a chat: what this phone said in it goes on every phone, and what
+    /// the others said goes here. The chat stands again when somebody says
+    /// something new in it.
     ///
     /// # Errors
     ///
     /// The node's refusal.
     pub fn drop_chat(&self, session: &str) -> Result<(), Refusal> {
         self.operator
-            .call_sync("bud_partyDelete", json!([session]))
+            .call_sync("bud_partyClear", json!([session]))
             .map_err(|e| refuse("node", e))?;
-        self.lock().chats.remove(session);
+        self.look_at(session);
         self.tell(&json!({ "type": "chats" }));
         Ok(())
     }
@@ -1829,7 +2442,30 @@ impl Life {
         Ok(session)
     }
 
-    /// Put one frame in a call: `kind` 0 is a control word, 1 is media.
+    /// Say a piece of sound or picture in a call: it goes as the content of
+    /// QR symbols, as many as it takes. Returns the last of them, for the
+    /// page to show.
+    ///
+    /// # Errors
+    ///
+    /// `too_large`, or the node's refusal.
+    pub fn show(&self, session: &str, media: &[u8]) -> Result<Vec<u8>, Refusal> {
+        let (said, symbol) = {
+            let mut lives = self.lives.lock().unwrap_or_else(PoisonError::into_inner);
+            lives
+                .entry((session.to_string(), self.me.clone()))
+                .or_default()
+                .show(media)
+                .map_err(|e| refuse("too_large", e))?
+        };
+        for payload in said {
+            self.push_frame(session, 1, &payload)?;
+        }
+        Ok(crate::film::packed(&symbol))
+    }
+
+    /// Put one frame in a call: `kind` 0 is a control word, 1 is a symbol of
+    /// sound or picture.
     ///
     /// # Errors
     ///
@@ -1843,6 +2479,7 @@ impl Life {
                 .to_be_bytes(),
         );
         framed.extend_from_slice(body);
+        self.touch(session);
         self.operator
             .call_sync("bud_partyCallPush", json!([session, hex::encode(framed)]))
             .map(|_| ())
@@ -1855,11 +2492,12 @@ impl Life {
     ///
     /// The node's refusal.
     pub fn call_frames(&self, session: &str, max: u32) -> Result<Vec<Frame>, Refusal> {
+        self.touch(session);
         let answer = self
             .operator
             .call_sync("bud_partyCallNext", json!([session, max]))
             .map_err(|e| refuse("node", e))?;
-        Ok(answer
+        let mut frames: Vec<Frame> = answer
             .get("segments")
             .and_then(Value::as_array)
             .cloned()
@@ -1874,7 +2512,43 @@ impl Life {
                     .unwrap_or_default();
                 read_frames(&from, &raw)
             })
-            .collect())
+            .collect();
+        // Every symbol is seen before what it says is heard.
+        let mut lives = self.lives.lock().unwrap_or_else(PoisonError::into_inner);
+        frames.retain_mut(|frame| {
+            if !crate::film::is_live(&frame.media) {
+                return true;
+            }
+            let live = lives
+                .entry((session.to_string(), frame.from.clone()))
+                .or_default();
+            match live.see(&frame.media) {
+                Ok((piece, symbol)) => {
+                    frame.media = piece.unwrap_or_default();
+                    frame.scene = crate::film::packed(&symbol);
+                    true
+                }
+                Err(_) => false,
+            }
+        });
+        Ok(frames)
+    }
+
+    /// This phone is in this call now.
+    fn touch(&self, session: &str) {
+        if let Some(chat) = self.lock().chats.get_mut(session) {
+            chat.touched = Some(Instant::now());
+        }
+    }
+
+    /// Nothing of a call stays on this phone.
+    fn forget_call(&self, session: &str) {
+        let _ = self.operator.call_sync("bud_partyDelete", json!([session]));
+        self.lock().chats.remove(session);
+        self.lives
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(of, _), _| of != session);
     }
 
     /// End a call: say so and forget it.
@@ -1882,8 +2556,7 @@ impl Life {
         let _ = self.push_frame(session, 0, json!({ "k": "bye" }).to_string().as_bytes());
         // The word goes out with the push; this phone's copy goes after it.
         std::thread::sleep(Duration::from_millis(400));
-        let _ = self.operator.call_sync("bud_partyDelete", json!([session]));
-        self.lock().chats.remove(session);
+        self.forget_call(session);
     }
 
     // The node, for whoever wants to see it.
@@ -1939,12 +2612,56 @@ pub struct Pick<'a> {
     pub without: &'a [String],
     /// Holding this, in lower case.
     pub query: Option<&'a str>,
+    /// Of one kind.
+    pub kind: Option<Kind>,
     /// Among these.
     pub only: Option<&'a [u64]>,
     /// Older than this one.
     pub after: Option<u64>,
     /// At most this many.
     pub limit: usize,
+}
+
+/// What a post mainly is: the three kinds the search is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// It carries a video.
+    Video,
+    /// It carries a picture.
+    Picture,
+    /// It has words.
+    Words,
+}
+
+impl Kind {
+    /// The kind the page names.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "video" => Some(Self::Video),
+            "picture" => Some(Self::Picture),
+            "words" => Some(Self::Words),
+            _ => None,
+        }
+    }
+
+    fn holds(self, text: &str, media: &[Media]) -> bool {
+        let carries = |kind: &str| media.iter().any(|m| m.media_type.starts_with(kind));
+        match self {
+            Self::Video => carries("video/"),
+            Self::Picture => carries("image/"),
+            Self::Words => !text.trim().is_empty(),
+        }
+    }
+}
+
+/// What the members say of the posts.
+#[derive(Default)]
+struct Said {
+    /// The sum of the steps, and of how many members, by post.
+    marks: BTreeMap<u64, (u64, u64)>,
+    mine: BTreeMap<u64, u8>,
+    words: BTreeMap<u64, u64>,
 }
 
 /// One frame of a call.
@@ -1954,8 +2671,11 @@ pub struct Frame {
     pub from: String,
     /// The control word, or null for media.
     pub control: Value,
-    /// The media bytes.
+    /// The media bytes: a whole piece, or nothing while its symbols are still
+    /// coming.
     pub media: Vec<u8>,
+    /// The symbol it came as, for the page to show ([`crate::film::packed`]).
+    pub scene: Vec<u8>,
 }
 
 /// Cut a segment into its frames: several may have been joined on the way.
@@ -1970,11 +2690,13 @@ pub fn read_frames(from: &str, mut raw: &[u8]) -> Vec<Frame> {
                 from: from.to_string(),
                 control: serde_json::from_slice(body).unwrap_or(Value::Null),
                 media: Vec::new(),
+                scene: Vec::new(),
             },
             _ => Frame {
                 from: from.to_string(),
                 control: Value::Null,
                 media: body.to_vec(),
+                scene: Vec::new(),
             },
         });
         raw = rest.get(len..).unwrap_or_default();
@@ -1982,22 +2704,25 @@ pub fn read_frames(from: &str, mut raw: &[u8]) -> Vec<Frame> {
     frames
 }
 
-fn insert(shared: &mut BTreeMap<u64, Shared>, nft: &Value) {
-    let Some(id) = nft.get("id").and_then(Value::as_u64) else {
-        return;
-    };
+/// Know the record `nft`. Returns the one its number stood for before, when
+/// that was another: the garden can change its mind about its last blocks.
+fn insert(shared: &mut BTreeMap<u64, Shared>, nft: &Value) -> Option<Shared> {
+    let id = nft.get("id").and_then(Value::as_u64)?;
     let object = text_of(nft, "object").trim_start_matches("0x").to_string();
-    if object.len() != 64 {
-        return;
+    if object.len() != 64 || shared.get(&id).is_some_and(|known| known.object == object) {
+        return None;
     }
-    shared.entry(id).or_insert_with(|| Shared {
-        owner: with_prefix(&text_of(nft, "owner")),
-        object,
-        doc: None,
-        unread: None,
-        tries: 0,
-        next: None,
-    });
+    shared.insert(
+        id,
+        Shared {
+            owner: with_prefix(&text_of(nft, "owner")),
+            object,
+            doc: None,
+            unread: None,
+            tries: 0,
+            next: None,
+        },
+    )
 }
 
 fn with_prefix(address: &str) -> String {
@@ -2012,11 +2737,65 @@ fn text_of(value: &Value, field: &str) -> String {
         .to_string()
 }
 
+/// Every object a record names: its document and what that carries.
+fn objects_named(shared: &Shared) -> impl Iterator<Item = String> + '_ {
+    std::iter::once(shared.object.clone()).chain(
+        shared
+            .doc
+            .iter()
+            .flat_map(objects_of)
+            .map(|m| m.object.clone()),
+    )
+}
+
+/// Every object that is still wanted here: what the garden's records name, and
+/// what this phone is bringing into it.
+fn named(st: &State) -> BTreeSet<String> {
+    let mut all: BTreeSet<String> = st.shared.values().flat_map(objects_named).collect();
+    for pending in st.pending.values() {
+        all.extend(pending.object.clone());
+        all.extend(pending.sealed.clone());
+        for seed in &pending.seeds {
+            all.insert(seed.media.object.clone());
+            all.extend(seed.sealed.clone());
+        }
+    }
+    all
+}
+
+/// Whether a record of the garden names `object`, or something this phone is
+/// only now sharing.
+fn is_named(st: &State, object: &str) -> bool {
+    st.shared
+        .values()
+        .any(|s| objects_named(s).any(|o| o == object))
+        || st.pending.values().any(|p| {
+            p.object.as_deref() == Some(object)
+                || p.sealed.as_deref() == Some(object)
+                || p.seeds.iter().any(|seed| {
+                    seed.media.object == object || seed.sealed.as_deref() == Some(object)
+                })
+        })
+}
+
+/// The marks a member stands by: their newest record of them.
+fn marks_of<'a>(st: &'a State, owner: &str) -> Option<(u64, &'a [(u64, u8)])> {
+    st.shared
+        .iter()
+        .filter(|(_, s)| s.owner == owner)
+        .filter_map(|(id, s)| match &s.doc {
+            Some(Doc::Marks { at, marks }) => Some((*at, *id, marks.as_slice())),
+            _ => None,
+        })
+        .max_by_key(|(at, id, _)| (*at, *id))
+        .map(|(_, id, marks)| (id, marks))
+}
+
 fn objects_of(doc: &Doc) -> impl Iterator<Item = &Media> {
     let (many, one): (&[Media], Option<&Media>) = match doc {
         Doc::Post { media, .. } => (media, None),
         Doc::Profile { avatar, .. } => (&[], avatar.as_ref()),
-        Doc::List { .. } | Doc::Kept { .. } => (&[], None),
+        Doc::List { .. } | Doc::Kept { .. } | Doc::Word { .. } | Doc::Marks { .. } => (&[], None),
     };
     many.iter().chain(one)
 }
@@ -2098,13 +2877,16 @@ fn person_of(st: &State, address: &str, me: &str) -> Value {
             "here".into(),
             json!(address == me || st.here.contains(address)),
         );
+        map.insert("way".into(), json!(st.ways.get(address)));
     }
     one
 }
 
 /// What a member is called: the name they gave, or the start of the address.
 fn called(st: &State, address: &str) -> String {
-    match profile_of(st, address).get("name").and_then(Value::as_str) {
+    let one = profile_of(st, address);
+    let name = one.get("nick").filter(|n| n.is_string());
+    match name.or_else(|| one.get("name")).and_then(Value::as_str) {
         Some(name) => name.to_string(),
         None => address.chars().take(8).collect(),
     }
@@ -2126,11 +2908,14 @@ fn profile_of(st: &State, address: &str) -> Value {
             _ => None,
         })
         .max_by_key(|(at, ..)| *at);
+    let nick = st.nicks.get(address);
     match newest {
         Some((_, name, about, avatar)) => {
-            json!({ "address": address, "name": name, "about": about, "avatar": avatar })
+            json!({ "address": address, "name": name, "nick": nick, "about": about, "avatar": avatar })
         }
-        None => json!({ "address": address, "name": null, "about": "", "avatar": null }),
+        None => {
+            json!({ "address": address, "name": null, "nick": nick, "about": "", "avatar": null })
+        }
     }
 }
 
@@ -2215,11 +3000,11 @@ mod tests {
 
     #[test]
     fn garden_messages_come_back_as_they_were_said() {
-        let raw = write_message("text", "", "", "merhaba".as_bytes());
+        let raw = write_message("text", "", "", None, "merhaba".as_bytes());
         let m = read_message("0xaa", 3, &raw);
         assert_eq!(m.as_ref().map(|m| m.text.as_str()), Some("merhaba"));
         assert_eq!(m.as_ref().map(|m| m.seq), Some(3));
-        let voice = write_message("voice", "", "audio/webm", &[0, 10, 255]);
+        let voice = write_message("voice", "", "audio/webm", None, &[0, 10, 255]);
         let m = read_message("0xaa", 0, &voice);
         assert_eq!(
             m.map(|m| (m.kind, m.body)),

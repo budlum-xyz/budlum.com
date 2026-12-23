@@ -2,13 +2,14 @@
 //! end-to-end tests: the same object the Android app drives, with a stand-in
 //! for the phone around it. Built only with the `dev-origins` feature.
 //!
-//!   garden-dev --dir <dir>
+//!   garden-dev --dir <dir> [--meeting <file>]
 //!
-//! It turns the switch on, prints one JSON line with the pairing address and
-//! steps the duty every two seconds until its input closes. The ports are the
+//! The file names whom to ask first in the open network; without one the
+//! phone stays on its own. It turns the switch on, prints one JSON line with the pairing address and
+//! steps the duty every two seconds until its input closes; a line
+//! `network <name server> ...` there moves it to another network. The ports are the
 //! phone's own, so two of them on one computer each need a network namespace,
 //! as two phones each have an address.
-use std::io::Read;
 use std::sync::{Arc, Mutex, Weak};
 
 use budlum_garden_ffi::host::{AppHost, HttpAnswer};
@@ -53,11 +54,15 @@ fn main() {
     let dir = value("--dir").unwrap_or_else(|| "/tmp/garden-dev".into());
     let slot = Arc::new(Mutex::new(Weak::new()));
     let network = include_str!("../../../android/app/src/main/assets/testnet.json");
+    let meeting = value("--meeting")
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .unwrap_or_else(|| "{}".into());
     let app = match GardenApp::new(
         dir,
         "a-development-device-secret-0123456789".into(),
-        "1.0.0".into(),
+        env!("CARGO_PKG_VERSION").into(),
         network.into(),
+        meeting,
         Box::new(Desk(slot.clone())),
     ) {
         Ok(app) => app,
@@ -82,7 +87,12 @@ fn main() {
         let _ = ticking.tick();
         std::thread::sleep(std::time::Duration::from_secs(2));
     });
-    let mut end = Vec::new();
-    let _ = std::io::stdin().read_to_end(&mut end);
+    // `network <name server> ...`: the phone is on another network now.
+    for line in std::io::stdin().lines().map_while(Result::ok) {
+        let mut words = line.split_whitespace().map(str::to_string);
+        if words.next().as_deref() == Some("network") {
+            app.network_changed(words.collect());
+        }
+    }
     app.switch_off();
 }

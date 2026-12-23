@@ -7,7 +7,7 @@
 //! block or for another phone, and runs on a thread of its own, so one page's
 //! wait never holds up another call.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,7 +21,9 @@ use budlum_core::garden::GardenGenesis;
 use serde_json::{json, Value};
 
 use crate::device::{ChatMarks, Device, GardenEntry};
-use crate::life::{now, Doc, Life, Media, Pick, Seed, MAX_MEDIA, MAX_TEXT_BYTES};
+use crate::life::{
+    is_message_id, now, Doc, Kind, Life, Media, Pick, Seed, MAX_MEDIA, MAX_TEXT_BYTES,
+};
 use crate::link::Bundle;
 use crate::rpc::Rpc;
 use crate::soil::{number, parse32};
@@ -58,9 +60,11 @@ pub struct Ctx<'a> {
     pub testnet_step: &'a str,
     /// When the faucet said to ask again.
     pub testnet_retry_at: Option<u64>,
+    /// What is known of the testnet the phones carry, while it is that one.
+    pub testnet_seen: Option<&'a crate::commons::View>,
     /// The app version.
     pub version: &'a str,
-    /// The testnet chain id, from the APK's network definition.
+    /// The chain id of the testnet this phone serves.
     pub testnet_chain: u64,
 }
 
@@ -87,6 +91,15 @@ fn need(params: &Value, name: &str) -> Result<String, Refusal> {
     text(params, name).ok_or_else(|| refuse("bad_request", name))
 }
 
+/// The message this one answers, when it answers one.
+fn answered(params: &Value) -> Result<Option<String>, Refusal> {
+    let to = text(params, "to");
+    if to.as_deref().is_some_and(|id| !is_message_id(id)) {
+        return Err(refuse("bad_request", "to"));
+    }
+    Ok(to)
+}
+
 /// A member's address as the chain writes it, `0x` and 64 hex digits.
 fn address(params: &Value, name: &str) -> Result<String, Refusal> {
     let raw = need(params, name)?;
@@ -96,6 +109,20 @@ fn address(params: &Value, name: &str) -> Result<String, Refusal> {
 }
 
 impl Ctx<'_> {
+    /// Where this phone stands in the testnet, and what it sees of it.
+    fn testnet(&self) -> Value {
+        json!({
+            "state": self.testnet_step,
+            "retry_at": self.testnet_retry_at,
+            "serve": self.device.testnet,
+            "chain_id": chain_name(self.testnet_chain),
+            "height": self.testnet_seen.and_then(|v| v.height),
+            "members": self.testnet_seen.map(|v| v.members),
+            "here": self.testnet_seen.map(|v| v.here),
+            "month": self.testnet_seen.map(|v| v.month.as_str()),
+        })
+    }
+
     fn save(&self) -> Result<(), Refusal> {
         self.device
             .save(self.data_dir)
@@ -112,18 +139,6 @@ impl Ctx<'_> {
             .values()
             .map(|g| json!({ "chain_id": g.chain_id, "name": g.name }))
             .collect()
-    }
-
-    fn open_entry(&mut self) -> Result<&mut GardenEntry, Refusal> {
-        let id = self
-            .device
-            .current
-            .clone()
-            .ok_or_else(|| refuse("no_garden", "no garden is open"))?;
-        self.device
-            .gardens
-            .get_mut(&id)
-            .ok_or_else(|| refuse("no_garden", id))
     }
 }
 
@@ -144,10 +159,11 @@ pub fn device_call(
             json!({
                 "version": ctx.version,
                 "address": ctx.me(),
-                "testnet": { "state": ctx.testnet_step, "retry_at": ctx.testnet_retry_at },
+                "testnet": ctx.testnet(),
                 "gardens": ctx.gardens(),
                 "current": ctx.device.current,
                 "garden": ctx.life.map(|l| l.status()),
+                "settings": settings(ctx.device),
             }),
             none,
         )),
@@ -166,15 +182,7 @@ pub fn device_call(
             ctx.save()?;
             Ok((json!({ "current": id }), Effect::Reconcile))
         })(),
-        "testnet" => Ok((
-            json!({
-                "state": ctx.testnet_step,
-                "retry_at": ctx.testnet_retry_at,
-                "serve": ctx.device.testnet,
-                "chain_id": ctx.testnet_chain,
-            }),
-            none,
-        )),
+        "testnet" => Ok((ctx.testnet(), none)),
         "testnet.exit" => (|| {
             // The duty releases the shares and unbonds once the phone no
             // longer serves; the gardens keep running.
@@ -224,22 +232,30 @@ pub fn device_call(
                 },
             ))
         })(),
-        "pin" | "unpin" => (|| {
+        "nick" => (|| {
+            // What this user calls somebody: on this phone and nowhere else.
             let who = address(params, "address")?;
-            let entry = ctx.open_entry()?;
-            if method == "pin" {
-                entry.pinned.insert(who.clone());
+            let nick: String = text(params, "name")
+                .unwrap_or_default()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(crate::life::MAX_NAME_CHARS)
+                .collect();
+            if nick.is_empty() {
+                ctx.device.nicks.remove(&who);
             } else {
-                entry.pinned.remove(&who);
+                ctx.device.nicks.insert(who.clone(), nick.clone());
             }
             ctx.save()?;
-            Ok((
-                json!({ "address": who, "pinned": method == "pin" }),
-                Effect::None,
-            ))
+            if let Some(life) = ctx.life {
+                life.set_nicks(&ctx.device.nicks);
+            }
+            Ok((json!({ "address": who, "nick": nick }), Effect::None))
         })(),
         "chat.prefs" => (|| {
-            // Muted and unread are this phone's own choices.
+            // Muted, unread and pinned are this phone's own choices.
             let session = need(params, "session")?;
             let marks = ctx.device.chats.entry(session.clone()).or_default();
             if let Some(until) = params.get("muted_until").and_then(Value::as_u64) {
@@ -248,8 +264,14 @@ pub fn device_call(
             if let Some(unread) = params.get("unread").and_then(Value::as_bool) {
                 marks.unread = unread;
             }
-            let answer = json!({ "session": session, "muted_until": marks.muted_until, "unread": marks.unread });
+            if let Some(pinned) = params.get("pinned").and_then(Value::as_bool) {
+                marks.pinned = pinned;
+            }
+            let answer = json!({ "session": session, "muted_until": marks.muted_until, "unread": marks.unread, "pinned": marks.pinned });
             ctx.save()?;
+            if let Some(life) = ctx.life {
+                life.tell(&json!({ "type": "chats" }));
+            }
             Ok((answer, Effect::None))
         })(),
         "data.quota" => (|| {
@@ -272,14 +294,21 @@ pub fn device_call(
             if let Some(b) = params.get("wifi_only").and_then(Value::as_bool) {
                 ctx.device.wifi_only = b;
             }
+            // A word of the page's own: the app keeps it and does not read it.
+            let word = |name: &str| {
+                text(params, name).filter(|w| {
+                    (1..=16).contains(&w.len())
+                        && w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+            };
+            if let Some(theme) = word("theme") {
+                ctx.device.theme = Some(theme);
+            }
+            if let Some(language) = word("language") {
+                ctx.device.language = Some(language);
+            }
             ctx.save()?;
             Ok((settings(ctx.device), Effect::None))
-        })(),
-        "browser.forget" => (|| {
-            let id = need(params, "id")?;
-            ctx.device.browsers.remove(&id);
-            ctx.save()?;
-            Ok((json!({ "forgotten": id }), Effect::None))
         })(),
         _ => return None,
     })
@@ -291,7 +320,8 @@ fn settings(device: &Device) -> Value {
         "wifi_only": device.wifi_only,
         "testnet": device.testnet,
         "quota_bytes": device.quota_bytes,
-        "browsers": device.browsers.iter().map(|(id, b)| json!({ "id": id, "name": b.name, "since": b.since })).collect::<Vec<_>>(),
+        "theme": device.theme,
+        "language": device.language,
     })
 }
 
@@ -403,8 +433,6 @@ fn add_garden(ctx: &mut Ctx<'_>, genesis: &GardenGenesis, key: &[u8; 32]) -> Res
             chain_id: id.clone(),
             name: genesis.name.clone(),
             dir: rel,
-            pinned_folder: None,
-            pinned: BTreeSet::new(),
         },
     );
     ctx.device.current = Some(id);
@@ -422,8 +450,6 @@ pub fn garden_key(dir: &Path) -> Option<[u8; 32]> {
 pub struct View {
     /// The members it blocked.
     pub blocked: Vec<String>,
-    /// The members it keeps on top.
-    pub pinned: Vec<String>,
     /// Its marks on chats.
     pub chats: BTreeMap<String, ChatMarks>,
     /// The app's private directory.
@@ -435,7 +461,7 @@ pub struct View {
 }
 
 impl View {
-    /// Mark what this phone pinned or blocked on a member's JSON.
+    /// Mark on a member's JSON whether this phone blocked them.
     fn mark(&self, mut member: Value) -> Value {
         if let Some(map) = member.as_object_mut() {
             let who = map
@@ -444,7 +470,6 @@ impl View {
                 .unwrap_or_default()
                 .to_string();
             map.insert("blocked".into(), json!(self.blocked.contains(&who)));
-            map.insert("pinned".into(), json!(self.pinned.contains(&who)));
         }
         member
     }
@@ -470,6 +495,7 @@ pub fn garden_call(
         author: None,
         without: &view.blocked,
         query: None,
+        kind: text(params, "kind").as_deref().and_then(Kind::named),
         only: None,
         after,
         limit: PAGE,
@@ -528,10 +554,31 @@ pub fn garden_call(
             }
             let doc = Doc::Post {
                 at: crate::life::now_ms(),
+                title: text(params, "title").unwrap_or_default().trim().to_string(),
                 text: body,
                 media: Vec::new(),
             };
             Ok((json!({ "pending": life.share(doc, seeds)? }), none))
+        }
+        "mark" => {
+            let step = need_id(params, "step")?;
+            life.mark(
+                need_id(params, "post")?,
+                u8::try_from(step).unwrap_or(u8::MAX),
+            )?;
+            Ok((json!({}), none))
+        }
+        "words" => Ok((
+            json!({ "words": life.words(need_id(params, "post")?, &view.blocked) }),
+            none,
+        )),
+        "word" => {
+            life.word(
+                need_id(params, "post")?,
+                params.get("to").and_then(number),
+                &need(params, "text")?,
+            )?;
+            Ok((json!({}), none))
         }
         "post.again" | "post.drop" => {
             life.settle(&need(params, "pending")?, method == "post.again");
@@ -548,59 +595,31 @@ pub fn garden_call(
         }
         "search" => {
             let q = text(params, "q").unwrap_or_default().trim().to_lowercase();
-            if q.is_empty() {
+            if q.is_empty() && pick.kind.is_none() {
                 return Ok((
                     json!({ "q": q, "posts": [], "members": [], "more": false }),
                     none,
                 ));
             }
             let mut answer = life.posts(&Pick {
-                query: Some(&q),
+                query: (!q.is_empty()).then_some(&q),
                 ..pick
             });
             let members: Vec<Value> = life
                 .members()
                 .into_iter()
                 .filter(|m| {
-                    m.get("name")
-                        .and_then(Value::as_str)
-                        .is_some_and(|n| n.to_lowercase().contains(&q))
+                    ["name", "nick"].iter().any(|field| {
+                        m.get(*field)
+                            .and_then(Value::as_str)
+                            .is_some_and(|n| !q.is_empty() && n.to_lowercase().contains(&q))
+                    })
                 })
                 .map(|m| view.mark(m))
                 .collect();
             if let Some(map) = answer.as_object_mut() {
                 map.insert("q".into(), json!(q));
                 map.insert("members".into(), json!(members));
-            }
-            Ok((answer, none))
-        }
-        "pinned" => {
-            // Pins are this phone's own choice: the members it keeps on top.
-            let mut answer = json!({ "posts": [], "more": false, "unread": 0 });
-            if let Some(map) = answer.as_object_mut() {
-                let members: Vec<Value> = life
-                    .members()
-                    .into_iter()
-                    .map(|m| view.mark(m))
-                    .filter(|m| m.get("pinned") == Some(&json!(true)))
-                    .collect();
-                let mut posts = Vec::new();
-                for who in &view.pinned {
-                    let theirs = life.posts(&Pick {
-                        author: Some(who),
-                        ..pick
-                    });
-                    posts.extend(
-                        theirs
-                            .get("posts")
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default(),
-                    );
-                }
-                posts.sort_by_key(|p| std::cmp::Reverse(p.get("at").and_then(Value::as_u64)));
-                map.insert("members".into(), json!(members));
-                map.insert("posts".into(), json!(posts));
             }
             Ok((answer, none))
         }
@@ -639,7 +658,9 @@ pub fn garden_call(
         }
         "chats" => {
             let chats: Vec<Value> = life
-                .chats(&|id| view.chats.get(id).map_or(0, |m| m.read))
+                .chats(&|id| view.chats.get(id).map_or(0, |m| m.read), &|id| {
+                    view.chats.get(id).is_some_and(|m| m.pinned)
+                })
                 .into_iter()
                 .filter(|c| {
                     // A blocked member's chat is not shown on this phone.
@@ -661,6 +682,7 @@ pub fn garden_call(
                     if let Some(map) = c.as_object_mut() {
                         map.insert("muted_until".into(), json!(marks.muted_until));
                         map.insert("marked".into(), json!(marks.unread));
+                        map.insert("pinned".into(), json!(marks.pinned));
                     }
                     c
                 })
@@ -693,7 +715,7 @@ pub fn garden_call(
             }
             life.say(
                 &session,
-                &crate::life::write_message("text", "", "", body.as_bytes()),
+                &crate::life::write_message("text", "", "", answered(params)?, body.as_bytes()),
             )?;
             Ok((json!({}), none))
         }
@@ -714,10 +736,15 @@ pub fn garden_call(
                     &kind,
                     &text(params, "name").unwrap_or_default(),
                     &media,
+                    answered(params)?,
                     &body,
                 ),
             )?;
             let _ = std::fs::remove_file(file);
+            Ok((json!({}), none))
+        }
+        "chat.unsay" => {
+            life.unsay(&session()?, &need(params, "id")?)?;
             Ok((json!({}), none))
         }
         "chat.delete" => {
@@ -747,8 +774,8 @@ pub fn garden_call(
                     .decode(m)
                     .map_err(|e| refuse("bad_request", e))
             })?;
-            life.push_frame(&session()?, 1, &media)?;
-            Ok((json!({}), none))
+            let scene = life.show(&session()?, &media)?;
+            Ok((json!({ "scene": URL_SAFE_NO_PAD.encode(scene) }), none))
         }
         "call.next" => {
             let frames: Vec<Value> = life
@@ -756,7 +783,11 @@ pub fn garden_call(
                 .into_iter()
                 .map(|f| {
                     if f.control.is_null() {
-                        json!({ "from": f.from, "media": URL_SAFE_NO_PAD.encode(f.media) })
+                        json!({
+                            "from": f.from,
+                            "media": URL_SAFE_NO_PAD.encode(f.media),
+                            "scene": URL_SAFE_NO_PAD.encode(f.scene),
+                        })
                     } else {
                         json!({ "from": f.from, "word": f.control.get("k") })
                     }
@@ -929,7 +960,7 @@ pub async fn wallet_call(
         return if method == "wallet" {
             Ok(json!({ "address": format!("0x{}", me.to_hex()), "balance": null }))
         } else {
-            Err(refuse("testnet_not_open", "the testnet node does not run"))
+            Err(refuse("testnet_off", "the testnet node does not run"))
         };
     };
     if method == "wallet" {
@@ -954,11 +985,17 @@ pub async fn wallet_call(
         .as_ref()
         .and_then(number)
         .ok_or_else(|| refuse("node", "nonce"))?;
+    // The testnet the phones carry is a garden, and a garden takes no fee.
+    let fee = if budlum_core::garden::is_garden_chain_id(chain_id) {
+        0
+    } else {
+        budlum_core::core::account::MIN_TX_FEE
+    };
     let mut tx = Transaction::new_with_chain_id(
         me,
         Address::from(to),
         amount,
-        budlum_core::core::account::MIN_TX_FEE,
+        fee,
         nonce,
         Vec::new(),
         chain_id,
@@ -972,7 +1009,9 @@ pub async fn wallet_call(
     Ok(json!({ "tx": sent }))
 }
 
-fn dir_bytes(dir: &Path) -> u64 {
+/// How much a directory holds.
+#[must_use]
+pub fn dir_bytes(dir: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
@@ -1010,6 +1049,7 @@ mod tests {
             testnet_runs: false,
             testnet_step: step,
             testnet_retry_at: None,
+            testnet_seen: None,
             version: "1",
             testnet_chain: 45261,
         }
@@ -1041,7 +1081,7 @@ mod tests {
         let arm = include_str!("methods.rs")
             .split("\"search\" =>")
             .nth(1)
-            .and_then(|s| s.split("\"pinned\" =>").next())
+            .and_then(|s| s.split("\"lists\" =>").next())
             .unwrap_or_default();
         assert!(!arm.contains("call_sync") && !arm.contains("soil"));
     }
@@ -1051,7 +1091,7 @@ mod tests {
         let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
         let (mut device, key) = (Device::fresh(), key());
         let who = format!("0x{}", "bb".repeat(32));
-        let mut ctx = ctx(&dir, &mut device, &key, "not_open");
+        let mut ctx = ctx(&dir, &mut device, &key, "looking");
         let blocked = ask(&mut ctx, "block", json!({ "address": who }));
         // The node of this phone, and no other, refuses the member's sessions:
         // it starts again with its own deny list, and no transaction is made.
@@ -1065,6 +1105,7 @@ mod tests {
             key_file: "/k".into(),
             key_env: "K".into(),
             deny: vec![who.clone()],
+            open: None,
         };
         assert!(spec
             .config()
@@ -1097,7 +1138,7 @@ mod tests {
     fn garden_never_opened_testnet_can_be_reenabled_after_exit() {
         let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
         let (mut device, key) = (Device::fresh(), key());
-        let mut ctx = ctx(&dir, &mut device, &key, "not_open");
+        let mut ctx = ctx(&dir, &mut device, &key, "looking");
         assert!(ask(&mut ctx, "testnet.exit", json!({})).is_ok());
         assert!(!ctx.device.testnet_joined);
         assert!(!ctx.device.testnet_exit_pending);
@@ -1110,7 +1151,7 @@ mod tests {
     fn garden_leaving_wipes_the_device() {
         let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
         let (mut device, key) = (Device::fresh(), key());
-        let mut ctx = ctx(&dir, &mut device, &key, "not_open");
+        let mut ctx = ctx(&dir, &mut device, &key, "looking");
         let id = ask(&mut ctx, "garden.found", json!({ "name": "Allotment" }))
             .ok()
             .and_then(|(v, _)| text(&v, "chain_id"))
@@ -1131,7 +1172,7 @@ mod tests {
     fn garden_invite_carries_the_garden_and_its_refusals_say_why() {
         let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
         let (mut device, key) = (Device::fresh(), key());
-        let mut founder = ctx(&dir, &mut device, &key, "not_open");
+        let mut founder = ctx(&dir, &mut device, &key, "looking");
         let id = ask(&mut founder, "garden.found", json!({ "name": "Allotment" }))
             .ok()
             .and_then(|(v, _)| text(&v, "chain_id"))
@@ -1158,7 +1199,7 @@ mod tests {
             Err(_) => panic!("key"),
         };
         let mut phone = Device::fresh();
-        let mut joiner = ctx(&there, &mut phone, &other, "not_open");
+        let mut joiner = ctx(&there, &mut phone, &other, "looking");
         let joined = ask(&mut joiner, "garden.join", json!({ "invite": link }));
         assert_eq!(
             joined.ok().and_then(|(v, _)| text(&v, "chain_id")),

@@ -7,7 +7,9 @@
 
 #![deny(unsafe_code)]
 
+pub mod commons;
 pub mod device;
+pub mod film;
 pub mod host;
 pub mod life;
 pub mod link;
@@ -19,9 +21,14 @@ pub mod rpc;
 pub mod soil;
 pub mod testnet;
 pub mod trouble;
+pub mod ways;
+pub mod wide;
 
+use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use budlum_core::crypto::key_file;
 use budlum_core::crypto::primitives::ValidatorKeys;
@@ -35,6 +42,7 @@ use crate::host::{AppHost, NetworkDefinition};
 use crate::life::Life;
 use crate::listener::{Content, Handler, Listener, Session};
 use crate::nodes::{Network, Running, Spec};
+use crate::wide::{Meet, Meeting, Wide};
 
 uniffi::setup_scaffolding!();
 
@@ -67,8 +75,8 @@ fn storage(e: impl std::fmt::Display) -> GardenError {
     }
 }
 
-fn testnet_wanted(device: &Device, network_open: bool) -> bool {
-    (device.testnet || device.testnet_exit_pending) && network_open
+fn testnet_wanted(device: &Device) -> bool {
+    device.testnet || device.testnet_exit_pending
 }
 
 struct Inner {
@@ -86,8 +94,22 @@ struct Inner {
     events: broadcast::Sender<String>,
     duty: testnet::Duty,
     step: TestnetStep,
-    /// The testnet as the APK describes it.
+    /// The testnet as the APK describes it. While it names nobody to ask,
+    /// the phones carry a testnet of their own ([`commons`]).
     network: NetworkDefinition,
+    /// What the page is shown of that one.
+    commons: commons::View,
+    /// It is being begun: another node of it runs until that is done.
+    beginning: bool,
+    /// Whom to ask first in the open network, and the name servers of the
+    /// network this phone is on now.
+    meeting: Meeting,
+    dns: Vec<IpAddr>,
+    /// The phone in the open network, while a node runs.
+    wide: Option<Arc<Wide>>,
+    /// The networks it is met in, each with the number of that meeting.
+    met: BTreeMap<u64, u64>,
+    meetings: u64,
     /// The app around this half: confirmation and HTTPS.
     host: Option<Arc<dyn AppHost>>,
     /// Until when the user's last system confirmation holds, in seconds.
@@ -114,9 +136,7 @@ const GUARDED: &[&str] = &[
 struct Shared {
     inner: Mutex<Inner>,
     session: Arc<Mutex<Session>>,
-    /// The key of each known browser, read by the door without the app's lock.
-    browsers: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
-    /// The version, for the same reason.
+    /// The version, read by the door without the app's lock.
     version: String,
     /// The open garden, for the same reason: a page's pictures do not wait
     /// for a node that is starting.
@@ -128,9 +148,6 @@ struct Shared {
 fn lost(e: impl std::fmt::Display) -> methods::Refusal {
     methods::refuse("node", e)
 }
-
-/// The most browsers one phone knows; pairing another forgets the oldest.
-const MAX_BROWSERS: usize = 8;
 
 impl Shared {
     /// Bring the nodes in line with the device file, then let the door see
@@ -145,16 +162,6 @@ impl Shared {
 
     fn open_life(&self) -> Option<Arc<Life>> {
         self.life.read().ok().and_then(|l| l.clone())
-    }
-
-    fn learn_browsers(&self, device: &Device) {
-        if let Ok(mut known) = self.browsers.write() {
-            *known = device
-                .browsers
-                .iter()
-                .map(|(id, b)| (id.clone(), b.key.clone()))
-                .collect();
-        }
     }
 
     /// Do what an answered call asks of the app. The answer waits for it.
@@ -234,53 +241,199 @@ impl Shared {
         .await
         .map_err(lost)?
     }
+}
 
-    /// Know this browser from now on by its public key.
-    async fn remember(&self, params: &Value) -> Result<Value, methods::Refusal> {
-        let field = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or("");
-        let key = field("key").to_ascii_lowercase();
-        let known = hex::decode(&key)
-            .ok()
-            .filter(|raw| raw.len() == 65)
-            .and_then(|raw| p256::ecdsa::VerifyingKey::from_sec1_bytes(&raw).ok());
-        if known.is_none() {
-            return Err(methods::refuse("bad_request", "key"));
+/// How often the ways are looked after: while a page is open or somebody is
+/// on the way in, and otherwise.
+const TEND: Duration = Duration::from_secs(2);
+const TEND_IDLE: Duration = Duration::from_secs(8);
+
+/// What the thread that looks after the ways keeps from one look to the next.
+#[derive(Default)]
+struct Tending {
+    commons: Option<commons::Commons>,
+    /// The meeting its last note was given to.
+    meeting: Option<u64>,
+    /// When the testnet's space was last measured.
+    measured: Option<std::time::Instant>,
+}
+
+impl Shared {
+    /// Look after the ways of every node for as long as the app is there.
+    fn tend_on(shared: &std::sync::Weak<Self>) {
+        let mut tending = Tending::default();
+        loop {
+            let pause = match shared.upgrade() {
+                Some(shared) => shared.tend(&mut tending),
+                None => return,
+            };
+            std::thread::sleep(pause);
         }
-        let id: String = hex::encode(budlum_core::core::hash::hash_fields_bytes(&[
-            b"BDLM_GARDEN_BROWSER_V1",
-            key.as_bytes(),
-        ]))
-        .chars()
-        .take(16)
-        .collect();
-        let mut inner = self.inner.lock().await;
-        let inner = &mut *inner;
-        inner.device.browsers.insert(
-            id.clone(),
-            device::Browser {
+    }
+
+    fn tend(&self, tending: &mut Tending) -> Duration {
+        // What this look needs, and no longer than it takes to copy it.
+        let (wide, garden, testnet, key, leaving, meeting, data_dir, open) = {
+            let mut inner = self.inner.blocking_lock();
+            if !inner.device.switch_on || inner.paused.is_some() || inner.beginning {
+                return TEND;
+            }
+            let Ok(keys) = inner.keys() else { return TEND };
+            let key = keys.sig_key.clone();
+            let chain = inner.testnet_chain();
+            (
+                inner.wide.clone(),
+                inner
+                    .garden_chain()
+                    .zip(inner.life.clone())
+                    .zip(inner.garden.as_ref().map(|n| n.operator.clone())),
+                chain.zip(
+                    inner
+                        .testnet
+                        .as_ref()
+                        .map(|n| (n.rpc.clone(), n.operator.clone())),
+                ),
                 key,
-                name: field("name").chars().take(40).collect(),
-                since: now(),
+                !inner.device.testnet && inner.device.testnet_exit_pending,
+                chain.and_then(|c| inner.met.get(&c).copied()),
+                inner.data_dir.clone(),
+                inner.events.receiver_count() > 0,
+            )
+        };
+        let seen = wide.as_ref().map(|w| w.seen()).unwrap_or_default();
+        let mut close = open;
+        if let Some(((chain_id, life), operator)) = garden {
+            let members = life.member_keys();
+            let tended = ways::tend(
+                wide.as_deref(),
+                &seen,
+                &ways::Node {
+                    chain_id,
+                    operator: &operator,
+                    members: &members,
+                    me: key.public_key_bytes(),
+                    enough: usize::MAX,
+                },
+            );
+            close |= members.len() < 2 || tended.connected.len() + 1 < members.len();
+            life.set_ways(&tended.ways);
+        }
+        let Some((chain_id, (rpc, operator))) = testnet else {
+            tending.commons = None;
+            return if close { TEND } else { TEND_IDLE };
+        };
+        let Some(season) = commons::Season::at(now()).filter(|s| s.chain_id() == chain_id) else {
+            // The month is over: the next one's node takes this one's place.
+            let mut inner = self.inner.blocking_lock();
+            let _ = self.reconcile(&mut inner);
+            return TEND;
+        };
+        let Some((height, members)) = commons::chain(&rpc) else {
+            return TEND;
+        };
+        let tended = ways::tend(
+            wide.as_deref(),
+            &seen,
+            &ways::Node {
+                chain_id,
+                operator: &operator,
+                members: &members,
+                me: key.public_key_bytes(),
+                enough: commons::LINKS,
             },
         );
-        while inner.device.browsers.len() > MAX_BROWSERS {
-            let oldest = inner
-                .device
-                .browsers
-                .iter()
-                .min_by_key(|(_, b)| b.since)
-                .map(|(id, _)| id.clone());
-            match oldest {
-                Some(oldest) => inner.device.browsers.remove(&oldest),
-                None => break,
-            };
+        let part = match &mut tending.commons {
+            Some(part) if part.season == season => part,
+            other => other.insert(commons::Commons::new(season.clone())),
+        };
+        let look = commons::Look {
+            rpc: &rpc,
+            key: &key,
+            members: &members,
+            connected: &tended.connected,
+            height,
+            far: &tended.far,
+            around: seen.around > 0,
+            now: now(),
+        };
+        if tending.meeting != meeting {
+            tending.meeting = meeting;
+            part.forget_told();
         }
-        inner
-            .device
-            .save(&inner.data_dir)
-            .map_err(|e| methods::refuse("storage", e))?;
-        self.learn_browsers(&inner.device);
-        Ok(json!({ "browser": id }))
+        if let (Some(note), Some(wide)) = (part.news(&look), &wide) {
+            wide.note(chain_id, note);
+        }
+        let (mut step, act) = part.step(&look, leaving, &data_dir.join("testnet-granted"));
+        let measure = tending
+            .measured
+            .is_none_or(|at| at.elapsed() > Duration::from_secs(300));
+        if measure {
+            tending.measured = Some(std::time::Instant::now());
+            if methods::dir_bytes(&season.dir(&data_dir)) > commons::MOST_BYTES {
+                step = commons::Step::Full;
+            }
+        }
+        self.after(step, act, &season, &look, &key);
+        if close || step != commons::Step::Validator {
+            TEND
+        } else {
+            TEND_IDLE
+        }
+    }
+
+    /// What a look at the testnet has the app do.
+    fn after(
+        &self,
+        step: commons::Step,
+        act: commons::Act,
+        season: &commons::Season,
+        look: &commons::Look<'_>,
+        key: &budlum_core::crypto::primitives::KeyPair,
+    ) {
+        let mut inner = self.inner.blocking_lock();
+        let view = commons::View {
+            step,
+            height: Some(look.height),
+            members: commons::phones(look.members),
+            // This phone is one of those that are here.
+            here: look.connected.len()
+                + usize::from(look.members.contains(&key.public_key_bytes())),
+            month: season.name(),
+        };
+        if inner.commons != view {
+            inner.commons = view;
+            let _ = inner.events.send(json!({ "type": "testnet" }).to_string());
+        }
+        if step == commons::Step::Full {
+            inner.close_testnet();
+            return;
+        }
+        if step == commons::Step::Validator && !inner.device.testnet_joined {
+            inner.device.testnet_joined = true;
+            let _ = inner.device.save(&inner.data_dir);
+        }
+        match act {
+            commons::Act::Rest => {}
+            commons::Act::Left => {
+                inner.device.testnet_exit_pending = false;
+                inner.device.testnet_joined = false;
+                let _ = inner.device.save(&inner.data_dir);
+                let _ = self.reconcile(&mut inner);
+            }
+            commons::Act::Begin => {
+                inner.close_testnet();
+                inner.beginning = true;
+                let (data_dir, secret) = (inner.data_dir.clone(), inner.secret.clone());
+                drop(inner);
+                let begun = commons::begin(season, &data_dir, &secret, key, now());
+                if let Err(e) = begun {
+                    tracing::warn!("{e}");
+                }
+                let mut inner = self.inner.blocking_lock();
+                inner.beginning = false;
+                let _ = self.reconcile(&mut inner);
+            }
+        }
     }
 }
 
@@ -379,35 +532,15 @@ impl Inner {
     fn reconcile(&mut self) -> Result<(), GardenError> {
         if !self.device.switch_on || self.paused.is_some() {
             self.close_garden();
-            if let Some(mut n) = self.testnet.take() {
-                n.stop();
-            }
+            self.close_testnet();
+            self.leave_wide();
             return Ok(());
         }
         let secret = self.secret.clone();
         let data_dir = self.data_dir.clone();
         let keys = self.keys()?.clone_keys();
         let key_file = key_files(&data_dir, &secret, &keys)?;
-        // The testnet node runs only while the testnet is open to this build
-        // and the phone serves it.
-        let want_testnet = testnet_wanted(&self.device, self.network.open());
-        if want_testnet && self.testnet.as_ref().is_none_or(|n| !n.is_running()) {
-            let spec = Spec {
-                network: Network::Testnet,
-                dir: data_dir.join("testnet"),
-                first_port: nodes::TESTNET_PORTS,
-                peers: self.network.bootnodes.clone(),
-                key_file: key_file.clone(),
-                key_env: "BUDLUM_GARDEN_TESTNET_RPC_KEY".into(),
-                deny: Vec::new(),
-            };
-            self.testnet =
-                Some(nodes::start(spec).map_err(|detail| GardenError::Start { detail })?);
-        } else if !want_testnet {
-            if let Some(mut n) = self.testnet.take() {
-                n.stop();
-            }
-        }
+        self.serve_testnet(&key_file, &keys.sig_key)?;
         // The open garden's node.
         let want = self
             .device
@@ -437,6 +570,7 @@ impl Inner {
                     key_file,
                     key_env: "BUDLUM_GARDEN_RPC_KEY".into(),
                     deny: self.device.blocked.iter().cloned().collect(),
+                    open: None,
                 };
                 let node = nodes::start(spec).map_err(|detail| GardenError::Start { detail })?;
                 // Without its key a garden's content cannot be opened or
@@ -450,28 +584,188 @@ impl Inner {
                         &garden_key,
                     )
                     .map_err(storage)?;
-                    self.life = Some(Life::begin(
+                    let life = Life::begin(
                         soil,
                         node.rpc.clone(),
                         node.operator.clone(),
                         dir,
                         self.events.clone(),
                         bell(self.host.clone(), data_dir),
-                    ));
+                    );
+                    life.set_nicks(&self.device.nicks);
+                    self.life = Some(life);
                 }
                 self.garden = Some(node);
             }
         }
+        self.go_wide(&keys.sig_key);
         Ok(())
+    }
+
+    /// Start or stop the testnet's node: the public one's once the build names
+    /// somebody to ask, the phones' own until then.
+    fn serve_testnet(
+        &mut self,
+        key_file: &std::path::Path,
+        key: &budlum_core::crypto::primitives::KeyPair,
+    ) -> Result<(), GardenError> {
+        let start = |detail| GardenError::Start { detail };
+        if !testnet_wanted(&self.device) {
+            self.close_testnet();
+            self.commons = commons::View::default();
+            return Ok(());
+        }
+        if self.beginning || self.commons.step == commons::Step::Full {
+            return Ok(());
+        }
+        let runs = self.testnet.as_ref().is_some_and(Running::is_running);
+        if self.network.open() {
+            if !runs {
+                self.close_testnet();
+                let spec = Spec {
+                    network: Network::Testnet,
+                    dir: self.data_dir.join("testnet"),
+                    first_port: nodes::TESTNET_PORTS,
+                    peers: self.network.bootnodes.clone(),
+                    key_file: key_file.to_path_buf(),
+                    key_env: "BUDLUM_GARDEN_TESTNET_RPC_KEY".into(),
+                    deny: Vec::new(),
+                    open: None,
+                };
+                self.testnet = Some(nodes::start(spec).map_err(start)?);
+            }
+            return Ok(());
+        }
+        let season = commons::Season::at(now()).ok_or_else(|| start("season".into()))?;
+        if runs && self.testnet_chain() == Some(season.chain_id()) {
+            return Ok(());
+        }
+        // Another month, or a node that ended.
+        self.close_testnet();
+        let spec = season
+            .spec(
+                &self.data_dir,
+                key_file.to_path_buf(),
+                &key.public_key_bytes(),
+            )
+            .map_err(storage)?;
+        self.testnet = Some(nodes::start(spec).map_err(start)?);
+        self.commons.step = commons::Step::Looking;
+        self.commons.month = season.name();
+        Ok(())
+    }
+
+    /// The chain the testnet's node keeps, when it is the phones' own.
+    fn testnet_chain(&self) -> Option<u64> {
+        match &self.testnet.as_ref()?.spec.network {
+            Network::Garden { chain_id, .. } => Some(*chain_id),
+            Network::Testnet => None,
+        }
+    }
+
+    fn garden_chain(&self) -> Option<u64> {
+        match &self.garden.as_ref()?.spec.network {
+            Network::Garden { chain_id, .. } => Some(*chain_id),
+            Network::Testnet => None,
+        }
+    }
+
+    fn close_testnet(&mut self) {
+        if let Some(chain_id) = self.testnet_chain() {
+            self.unmeet(chain_id);
+        }
+        if let Some(mut node) = self.testnet.take() {
+            node.stop();
+        }
     }
 
     /// Stop living in the open garden, then stop its node.
     fn close_garden(&mut self) {
+        if let Some(chain_id) = self.garden_chain() {
+            self.unmeet(chain_id);
+        }
         if let Some(life) = self.life.take() {
             life.end();
         }
         if let Some(mut node) = self.garden.take() {
             node.stop();
+        }
+    }
+
+    fn unmeet(&mut self, chain_id: u64) {
+        if self.met.remove(&chain_id).is_some() {
+            if let Some(wide) = &self.wide {
+                wide.leave(chain_id);
+            }
+        }
+    }
+
+    fn leave_wide(&mut self) {
+        self.met.clear();
+        if let Some(wide) = self.wide.take() {
+            wide.stop();
+        }
+    }
+
+    /// Be met by the phones of every chain this one keeps.
+    fn go_wide(&mut self, key: &budlum_core::crypto::primitives::KeyPair) {
+        let mut meets = Vec::new();
+        let garden = self.device.current.as_ref().and_then(|id| {
+            let entry = self.device.gardens.get(id)?;
+            methods::garden_key(&self.data_dir.join(&entry.dir))
+        });
+        if let (Some(chain_id), Some(secret)) = (self.garden_chain(), garden) {
+            meets.push(Meet {
+                chain_id,
+                secret,
+                key: key.clone(),
+                port: nodes::GARDEN_PORTS,
+                most: usize::MAX,
+                note: Vec::new(),
+            });
+        }
+        let season = commons::Season::at(now());
+        if let (Some(chain_id), Some(season)) = (self.testnet_chain(), season) {
+            if season.chain_id() == chain_id {
+                meets.push(Meet {
+                    chain_id,
+                    secret: season.place(),
+                    key: key.clone(),
+                    port: nodes::TESTNET_PORTS,
+                    most: commons::LINKS * 2,
+                    note: Vec::new(),
+                });
+            }
+        }
+        if meets.is_empty() || self.meeting.first.is_empty() {
+            self.leave_wide();
+            return;
+        }
+        if self.wide.is_none() {
+            let dir = self.data_dir.join("wide");
+            match Wide::start(dir, &self.meeting, self.dns.clone()) {
+                Ok(wide) => self.wide = Some(Arc::new(wide)),
+                Err(e) => tracing::warn!("Not in the open network: {e}"),
+            }
+        }
+        let Some(wide) = &self.wide else { return };
+        for meet in meets {
+            if let std::collections::btree_map::Entry::Vacant(new) = self.met.entry(meet.chain_id) {
+                self.meetings += 1;
+                new.insert(self.meetings);
+                wide.meet(meet);
+            }
+        }
+    }
+
+    /// Where this phone stands in the testnet it serves.
+    fn testnet_step(&self) -> &'static str {
+        if self.network.open() {
+            self.step.code()
+        } else if self.paused.is_some() {
+            "paused"
+        } else {
+            self.commons.step.code()
         }
     }
 
@@ -484,9 +778,6 @@ impl Inner {
             .and_then(|id| self.device.gardens.get(id));
         methods::View {
             blocked: self.device.blocked.iter().cloned().collect(),
-            pinned: entry
-                .map(|e| e.pinned.iter().cloned().collect())
-                .unwrap_or_default(),
             chats: self.device.chats.clone(),
             data_dir: self.data_dir.clone(),
             garden_dir: entry
@@ -525,6 +816,20 @@ impl CloneKeys for ValidatorKeys {
     }
 }
 
+/// The symbols the page asks for, of an object or of a message.
+fn film_of(life: &Life, of: &str, which: &str) -> Option<Content> {
+    let (total, symbols) = match which.split_once(':') {
+        Some((message, from)) => life.message_symbols(of, message, from.parse().ok()?)?,
+        None => {
+            soil::parse32(of)?;
+            let path = life.open_object(of).ok()?;
+            let mut file = std::fs::File::open(path).ok()?;
+            film::symbols(&mut file, which.parse().ok()?).ok()?
+        }
+    };
+    Some(Content::Bytes(film::strip(total, &symbols)))
+}
+
 impl Handler for Shared {
     fn version(&self) -> String {
         self.version.clone()
@@ -541,8 +846,7 @@ impl Handler for Shared {
                     (Some("object"), Some(object), None, None)
                         if object.len() == 64 && soil::parse32(object).is_some() =>
                     {
-                        life.soil
-                            .read(object)
+                        life.open_object(object)
                             .map(Content::File)
                             .map_err(|e| e.code().to_string())
                     }
@@ -550,6 +854,11 @@ impl Handler for Shared {
                         .message_body(session, message)
                         .map(|(_, body)| Content::Bytes(body))
                         .ok_or_else(|| "gone".to_string()),
+                    // The QR symbols something travels as: `film/<object>/<from>`
+                    // and `film/<session>/<message>:<from>`.
+                    (Some("film"), Some(of), Some(which), None) => {
+                        film_of(&life, of, which).ok_or_else(|| "gone".to_string())
+                    }
                     _ => Err("gone".to_string()),
                 }
             })
@@ -565,16 +874,11 @@ impl Handler for Shared {
         Some((name, path))
     }
 
-    fn browser(&self, id: &str) -> Option<String> {
-        self.browsers.read().ok()?.get(id).cloned()
-    }
-
     fn call(&self, method: &str, params: Value) -> listener::CallFuture<'_> {
         let method = method.to_string();
         Box::pin(async move {
             match method.as_str() {
                 "garden.leave" => return self.leave().await,
-                "browser.remember" => return self.remember(&params).await,
                 _ => {}
             }
             // The app's own state is held only to read it: a call that waits
@@ -623,14 +927,21 @@ impl Handler for Shared {
                     .clone();
                 if method == "wallet" || method == "wallet.send" {
                     let node = inner.testnet.as_ref().map(|n| n.rpc.clone());
-                    let chain_id = inner.network.chain_id;
+                    let chain_id = inner.testnet_chain().unwrap_or(inner.network.chain_id);
                     drop(guard);
                     return methods::wallet_call(node, &key, chain_id, &method, &params).await;
                 }
-                let step = inner.step.code().to_string();
+                let step = inner.testnet_step().to_string();
+                let seen = inner.wide.as_ref().map(|w| w.seen());
                 let retry_at = match inner.step {
                     TestnetStep::WaitingFaucet { retry_at } => Some(retry_at),
                     _ => None,
+                };
+                // The one it serves, also between two starts of its node.
+                let testnet_chain = if inner.network.open() {
+                    inner.network.chain_id
+                } else {
+                    commons::Season::at(now()).map_or(0, |s| s.chain_id())
                 };
                 let mut ctx = methods::Ctx {
                     data_dir: &inner.data_dir,
@@ -640,8 +951,9 @@ impl Handler for Shared {
                     testnet_runs: inner.testnet.is_some(),
                     testnet_step: &step,
                     testnet_retry_at: retry_at,
+                    testnet_seen: (!inner.network.open()).then_some(&inner.commons),
                     version: &inner.version,
-                    testnet_chain: inner.network.chain_id,
+                    testnet_chain,
                 };
                 if let Some(answer) = methods::device_call(&mut ctx, &method, &params) {
                     let (mut answer, effect) = answer?;
@@ -653,10 +965,16 @@ impl Handler for Shared {
                                 "trouble".into(),
                                 json!(ended.then(trouble::last).flatten()),
                             );
+                            // How far this phone sees into the open network.
+                            map.insert(
+                                "wide".into(),
+                                json!(seen.map(|s| json!({
+                                    "around": s.around,
+                                    "relays": s.relays,
+                                    "reachable": s.reachable,
+                                }))),
+                            );
                         }
-                    }
-                    if method == "browser.forget" {
-                        self.learn_browsers(&inner.device);
                     }
                     drop(guard);
                     self.apply(effect).await?;
@@ -688,9 +1006,7 @@ impl Shared {
         tokio::task::spawn_blocking(move || {
             let mut inner = shared.inner.blocking_lock();
             inner.close_garden();
-            if let Some(mut node) = inner.testnet.take() {
-                node.stop();
-            }
+            inner.close_testnet();
             shared.reconcile(&mut inner)
         })
         .await
@@ -714,6 +1030,13 @@ fn empty_inner() -> Inner {
         duty: testnet::Duty::default(),
         step: TestnetStep::NotOpen,
         network: NetworkDefinition::default(),
+        commons: commons::View::default(),
+        beginning: false,
+        meeting: Meeting::default(),
+        dns: Vec::new(),
+        wide: None,
+        met: BTreeMap::new(),
+        meetings: 0,
         host: None,
         auth_until: 0,
         no_lock: false,
@@ -724,7 +1047,8 @@ fn empty_inner() -> Inner {
 #[uniffi::export]
 impl GardenApp {
     /// The app over its private directory, with the secret its Keystore
-    /// wrapper keeps.
+    /// wrapper keeps, and two files that ship beside the code: the public
+    /// testnet's definition, and whom to ask first in the open network.
     ///
     /// # Errors
     ///
@@ -735,6 +1059,7 @@ impl GardenApp {
         device_secret: String,
         version: String,
         network: String,
+        meeting: String,
         host: Box<dyn AppHost>,
     ) -> Result<Arc<Self>, GardenError> {
         if device_secret.len() < 32 {
@@ -758,18 +1083,30 @@ impl GardenApp {
         inner.version.clone_from(&version);
         inner.device = device;
         inner.network = NetworkDefinition::parse(&network).map_err(storage)?;
+        inner.meeting = Meeting::parse(&meeting).map_err(storage)?;
         inner.host = Some(Arc::from(host));
-        let known = inner.device.clone();
         let shared = Arc::new_cyclic(|me| Shared {
             inner: Mutex::new(inner),
             session: Arc::new(Mutex::new(Session::default())),
-            browsers: std::sync::RwLock::default(),
             version,
             life: std::sync::RwLock::new(None),
             me: me.clone(),
         });
-        shared.learn_browsers(&known);
+        let tended = Arc::downgrade(&shared);
+        std::thread::Builder::new()
+            .name("garden-ways".into())
+            .spawn(move || Shared::tend_on(&tended))
+            .map_err(storage)?;
         Ok(Arc::new(Self { shared, runtime }))
+    }
+
+    /// The phone is on another network now, whose name servers are `dns`:
+    /// it goes into the open network anew from there.
+    pub fn network_changed(&self, dns: Vec<String>) {
+        let mut inner = self.shared.inner.blocking_lock();
+        inner.dns = dns.iter().filter_map(|a| a.parse().ok()).collect();
+        inner.leave_wide();
+        let _ = self.shared.reconcile(&mut inner);
     }
 
     /// Turn everything on: the wallet (made on the first switch), the
@@ -894,6 +1231,10 @@ impl GardenApp {
             if !inner.device.switch_on {
                 return ("off".to_string(), false);
             }
+            if !inner.network.open() {
+                // The phones' own testnet has a thread that looks after it.
+                return (inner.testnet_step().to_string(), false);
+            }
             let serve = inner.device.testnet;
             let pending_exit = inner.device.testnet_exit_pending;
             let endpoints = inner.network.open();
@@ -991,8 +1332,7 @@ mod tests {
         let reloaded: Device = serde_json::from_slice(&encoded).unwrap();
         assert!(reloaded.testnet_joined);
         assert!(reloaded.testnet_exit_pending);
-        assert!(testnet_wanted(&reloaded, true));
-        assert!(!testnet_wanted(&reloaded, false));
+        assert!(testnet_wanted(&reloaded));
 
         // Older device files acquire the new exit flag as false.
         let mut legacy = serde_json::to_value(Device::fresh()).unwrap();
@@ -1039,6 +1379,7 @@ mod tests {
             SECRET.into(),
             "1.0.0".into(),
             NO_TESTNET.into(),
+            "{}".into(),
             Box::new(TestHost),
         ) else {
             panic!("app")
@@ -1073,6 +1414,13 @@ mod tests {
         assert!(def.bootnodes.is_empty() && def.faucet.is_none() && def.rpc.is_empty());
         for source in [
             include_str!("lib.rs"),
+            include_str!("commons.rs"),
+            include_str!("ways.rs"),
+            include_str!("wide/mod.rs"),
+            include_str!("wide/host.rs"),
+            include_str!("wide/session.rs"),
+            include_str!("wide/greeting.rs"),
+            include_str!("wide/streams.rs"),
             include_str!("methods.rs"),
             include_str!("nodes.rs"),
             include_str!("life.rs"),

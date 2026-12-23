@@ -7,6 +7,9 @@
 //! and never a byte of the content; whoever is not in the garden has neither
 //! the key nor a share.
 //!
+//! What is sealed is never the content but its QR video ([`crate::film`]), and
+//! a phone that reads an object plays it.
+//!
 //! What this phone has read or shared it keeps opened in its private
 //! directory, so a garden reads the same with every other member away. Calls
 //! here block: they run on the garden's own threads, never on the page's.
@@ -14,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -102,6 +106,8 @@ pub struct Soil {
     /// Held from a transaction's nonce to its block: this phone sends one
     /// transaction at a time.
     turn: Mutex<()>,
+    /// Numbers what is being opened.
+    reads: AtomicU64,
 }
 
 impl Soil {
@@ -117,17 +123,26 @@ impl Soil {
         dir: PathBuf,
         garden_key: &[u8; 32],
     ) -> std::io::Result<Self> {
-        for name in ["content", "owed", "spool"] {
+        for name in ["content", "owed", "spool", "film"] {
             std::fs::create_dir_all(dir.join(name))?;
         }
-        Ok(Self {
+        let soil = Self {
             rpc,
             key,
             chain_id,
             dir,
             content_key: ContentKey(hash_fields_bytes(&[TAG_CONTENT_KEY, garden_key])),
             turn: Mutex::new(()),
-        })
+            reads: AtomicU64::new(0),
+        };
+        // What was being opened when the phone went off is half a copy that
+        // nothing would ever take away.
+        for entry in std::fs::read_dir(soil.dir.join("content"))?.flatten() {
+            if entry.path().extension().is_some() {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(soil)
     }
 
     /// This phone's address.
@@ -144,6 +159,17 @@ impl Soil {
 
     fn owed_path(&self, object: &str) -> PathBuf {
         self.dir.join("owed").join(object)
+    }
+
+    /// The video of an object this phone still owes to somebody. One from
+    /// before the videos was sealed as it was.
+    fn film_path(&self, object: &str) -> PathBuf {
+        let film = self.dir.join("film").join(object);
+        if film.exists() {
+            film
+        } else {
+            self.content_path(object)
+        }
     }
 
     fn storage(&self, method: &str, request: Value) -> Result<Value, String> {
@@ -337,11 +363,25 @@ impl Soil {
     ///
     /// `too_large`, `coding` or `storage`.
     pub fn seal(&self, source: &Path) -> Result<String, Refusal> {
-        let file = FileSource::open(source).map_err(|e| refuse("storage", e))?;
-        let len = file.content_len();
+        let len = std::fs::metadata(source)
+            .map_err(|e| refuse("storage", e))?
+            .len();
         if len > MAX_OBJECT_BYTES {
             return Err(refuse("too_large", MAX_OBJECT_BYTES));
         }
+        let name = crate::nodes::fresh_key().map_err(|e| refuse("storage", e))?;
+        let film = self.dir.join("spool").join(name);
+        let sealed = crate::film::film_file(source, &film)
+            .map_err(|e| refuse("coding", e))
+            .and_then(|()| self.seal_film(source, &film));
+        let _ = std::fs::remove_file(film);
+        sealed
+    }
+
+    /// The same, once `source` is the video at `film`.
+    fn seal_film(&self, source: &Path, film: &Path) -> Result<String, Refusal> {
+        let file = FileSource::open(film).map_err(|e| refuse("storage", e))?;
+        let len = file.content_len();
         let (limits, space) = self.limits_and_space(len)?;
         if len > limits.max_object_bytes {
             return Err(refuse("too_large", limits.max_object_bytes));
@@ -352,8 +392,9 @@ impl Soil {
             .record()
             .map_err(|e| refuse("coding", format!("{e:?}")))?;
         let object = hex::encode(record.commitment);
-        let kept = self.content_path(&object);
-        std::fs::copy(source, &kept).map_err(|e| refuse("storage", e))?;
+        std::fs::copy(source, self.content_path(&object)).map_err(|e| refuse("storage", e))?;
+        std::fs::rename(film, self.dir.join("film").join(&object))
+            .map_err(|e| refuse("storage", e))?;
         self.save_owed(
             &object,
             &Owed {
@@ -448,8 +489,7 @@ impl Soil {
             .ok_or_else(|| refuse("storage", "nothing owed"))?;
         let salt = parse32(&owed.salt).ok_or_else(|| refuse("storage", "salt"))?;
         let key = parse32(object).ok_or_else(|| refuse("bad_request", "object"))?;
-        let file =
-            FileSource::open(&self.content_path(object)).map_err(|e| refuse("storage", e))?;
+        let file = FileSource::open(&self.film_path(object)).map_err(|e| refuse("storage", e))?;
         let (limits, _) = self.limits_and_space(file.content_len())?;
         let stream = self.code(&file, salt, &limits, owed.symbols_per_segment)?;
         let (_, roots) = stream
@@ -501,6 +541,7 @@ impl Soil {
         }
         if whole {
             let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(self.dir.join("film").join(object));
         } else {
             self.save_owed(object, &owed)
                 .map_err(|e| refuse("storage", e))?;
@@ -543,7 +584,10 @@ impl Soil {
             return Err(Unread::Closed);
         }
         let seg = Segmentation::new(record.object_len, &record.profile).ok_or(Unread::Closed)?;
-        let part = path.with_extension("part");
+        // Two may ask for it at once: each opens it for itself, and the last
+        // one's stays.
+        let turn = self.reads.fetch_add(1, Ordering::Relaxed);
+        let part = path.with_extension(format!("{turn}.part"));
         let opened = (|| -> Result<(), Unread> {
             let file = std::fs::File::create(&part).map_err(|_| Unread::Away)?;
             let mut out = std::io::BufWriter::new(file);
@@ -570,11 +614,16 @@ impl Soil {
                 Err(_) => Err(Unread::Closed),
             }
         })();
+        // What was read is the video; the content is what it shows.
+        let played = path.with_extension(format!("{turn}.played"));
+        let opened = opened
+            .and_then(|()| crate::film::play_file(&part, &played).map_err(|_| Unread::Closed));
+        let _ = std::fs::remove_file(&part);
         if let Err(e) = opened {
-            let _ = std::fs::remove_file(&part);
+            let _ = std::fs::remove_file(&played);
             return Err(e);
         }
-        std::fs::rename(&part, &path).map_err(|_| Unread::Away)?;
+        std::fs::rename(&played, &path).map_err(|_| Unread::Away)?;
         Ok(path)
     }
 
@@ -601,10 +650,26 @@ impl Soil {
         (here as u64, all.len() as u64)
     }
 
-    /// Drop this phone's copy of `object` and what it owes of it.
-    pub fn forget(&self, object: &str) {
-        let _ = std::fs::remove_file(self.content_path(object));
+    /// Drop this phone's copy of `object` and what it owes of it. True when
+    /// there was one.
+    pub fn forget(&self, object: &str) -> bool {
         let _ = std::fs::remove_file(self.owed_path(object));
+        let _ = std::fs::remove_file(self.dir.join("film").join(object));
+        std::fs::remove_file(self.content_path(object)).is_ok()
+    }
+
+    /// The objects this phone has a copy of.
+    #[must_use]
+    pub fn copies(&self) -> Vec<String> {
+        std::fs::read_dir(self.dir.join("content"))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .filter(|name| name.len() == 64)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 

@@ -1,0 +1,230 @@
+//! How the phones of a garden meet when they are not on one Wi-Fi.
+//!
+//! A garden's node finds the others on its own network by itself. Two phones
+//! behind two routers see nothing of each other, and no server of anybody's
+//! introduces them: they meet in the open network libp2p programs share, the
+//! way two people who do not know each other's address agree on a place.
+//!
+//! * **The place.** Everyone in a garden can work out one name for the day
+//!   from the garden's own secret. A phone writes under it, in the network's
+//!   distributed table, where it can be reached now; the others look there.
+//!   To everybody else the name is 32 random bytes, and tomorrow it is
+//!   another one.
+//! * **The way.** A phone whose router lets it be reached is dialed
+//!   directly. Otherwise the two begin over a relay, any of the many the
+//!   network has, and use it to open a direct way through both routers at
+//!   once. Where that cannot be done they go on over relays.
+//! * **What travels.** The two nodes' own connection, encrypted from end to
+//!   end with the members' keys. Whoever passes it on sees its size.
+//!
+//! Which computers a phone asks first is a file beside the app
+//! (`meeting.json`) and not a line of this code; after the first day the
+//! phone knows enough others by itself and asks those.
+
+mod greeting;
+mod host;
+mod session;
+mod streams;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use budlum_core::crypto::primitives::KeyPair;
+use tokio::sync::mpsc;
+
+pub use greeting::MAX_NOTE;
+
+/// One network this phone wants to be met in.
+#[derive(Clone)]
+pub struct Meet {
+    /// Its chain id.
+    pub chain_id: u64,
+    /// What everyone in it knows, and nobody else.
+    pub secret: [u8; 32],
+    /// This phone's member key in it.
+    pub key: KeyPair,
+    /// Where this phone's node of it listens.
+    pub port: u16,
+    /// The most phones to hold a way to; a garden wants everybody.
+    pub most: usize,
+    /// What the others are told of this phone when they meet it.
+    pub note: Vec<u8>,
+}
+
+/// Another phone, as this one reaches it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Far {
+    /// The member it is.
+    pub member: [u8; 32],
+    /// The loopback port the node dials to come out at that phone's node,
+    /// when dialing is this phone's part.
+    pub door: Option<u16>,
+    /// Whether the way there is direct and not over a relay.
+    pub direct: bool,
+    /// Whether there is a way there now.
+    pub open: bool,
+    /// Whether the two nodes are connected over it.
+    pub carries: bool,
+    /// What it said of itself.
+    pub note: Vec<u8>,
+}
+
+/// What this module knows at the moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// Peers of the open network it is connected to.
+    pub around: usize,
+    /// Relays that keep a place for this phone.
+    pub relays: usize,
+    /// The router lets this phone be reached from outside.
+    pub reachable: bool,
+    /// The other phones, by network.
+    pub far: BTreeMap<u64, Vec<Far>>,
+}
+
+/// What the rest of the app tells the host.
+enum Command {
+    Meet(Box<Meet>),
+    Leave(u64),
+    Note(u64, Vec<u8>),
+    Here {
+        chain_id: u64,
+        members: BTreeSet<[u8; 32]>,
+        missing: bool,
+    },
+    Stop,
+}
+
+/// Where to begin, as the file beside the app says.
+#[derive(Debug, Clone, Default, serde::Deserialize, PartialEq, Eq)]
+pub struct Meeting {
+    /// Addresses of computers of the open network to ask first.
+    #[serde(default)]
+    pub first: Vec<String>,
+}
+
+impl Meeting {
+    /// Read the file.
+    ///
+    /// # Errors
+    ///
+    /// When it is not one, or an address in it names no peer.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let meeting: Self = serde_json::from_str(text).map_err(|e| format!("meeting: {e}"))?;
+        for address in &meeting.first {
+            let read: libp2p::Multiaddr = address
+                .parse()
+                .map_err(|e| format!("meeting: {address}: {e}"))?;
+            if host::named(&read).is_none() {
+                return Err(format!("meeting: {address} names no peer"));
+            }
+        }
+        Ok(meeting)
+    }
+}
+
+/// The phone in the open network, while it is there.
+pub struct Wide {
+    commands: mpsc::UnboundedSender<Command>,
+    seen: Arc<RwLock<Seen>>,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl Wide {
+    /// Go there. `dir` keeps the addresses of others for the next time, and
+    /// `dns` are the name servers of the network the phone is on, for a
+    /// system that keeps them to itself.
+    ///
+    /// # Errors
+    ///
+    /// When no runtime or socket can be had.
+    pub fn start(dir: PathBuf, meeting: &Meeting, dns: Vec<IpAddr>) -> Result<Self, String> {
+        let (commands, orders) = mpsc::unbounded_channel();
+        let seen = Arc::new(RwLock::new(Seen::default()));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("garden-wide")
+            .enable_all()
+            .build()
+            .map_err(|e| format!("runtime: {e}"))?;
+        let host = {
+            let _here = runtime.enter();
+            host::Host::new(dir, &meeting.first, dns, orders, seen.clone())?
+        };
+        let thread = std::thread::Builder::new()
+            .name("garden-wide".into())
+            .spawn(move || {
+                runtime.block_on(host.run());
+                runtime.shutdown_timeout(Duration::from_secs(2));
+            })
+            .map_err(|e| format!("thread: {e}"))?;
+        Ok(Self {
+            commands,
+            seen,
+            thread: Mutex::new(Some(thread)),
+        })
+    }
+
+    /// Be met in this network from now on.
+    pub fn meet(&self, meet: Meet) {
+        let _ = self.commands.send(Command::Meet(Box::new(meet)));
+    }
+
+    /// Not in this one any more.
+    pub fn leave(&self, chain_id: u64) {
+        let _ = self.commands.send(Command::Leave(chain_id));
+    }
+
+    /// Tell the others of a network something new of this phone.
+    pub fn note(&self, chain_id: u64, note: Vec<u8>) {
+        let _ = self.commands.send(Command::Note(chain_id, note));
+    }
+
+    /// Who this phone's node of a network is connected to by now, by
+    /// whatever way, and whether it still misses somebody.
+    pub fn here(&self, chain_id: u64, members: BTreeSet<[u8; 32]>, missing: bool) {
+        let _ = self.commands.send(Command::Here {
+            chain_id,
+            members,
+            missing,
+        });
+    }
+
+    /// What is known at the moment.
+    #[must_use]
+    pub fn seen(&self) -> Seen {
+        self.seen.read().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    /// Leave the open network.
+    pub fn stop(&self) {
+        let _ = self.commands.send(Command::Stop);
+        let thread = self.thread.lock().ok().and_then(|mut t| t.take());
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Wide {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn garden_meeting_file_names_peers() {
+        let good = r#"{"first":["/ip4/203.0.113.9/tcp/4001/p2p/12D3KooWRwcJjzcbrb6qHqhDYPWjhXsz5yQbaL4sCS6LAgjaQdVp"]}"#;
+        assert_eq!(Meeting::parse(good).map(|m| m.first.len()), Ok(1));
+        assert!(Meeting::parse(r#"{"first":["/ip4/203.0.113.9/tcp/4001"]}"#).is_err());
+        assert!(Meeting::parse(r#"{"first":["https://away.example"]}"#).is_err());
+        assert_eq!(Meeting::parse("{}"), Ok(Meeting::default()));
+    }
+}
