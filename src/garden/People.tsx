@@ -9,7 +9,7 @@ import { Code } from './Outside';
 import { Someone, Stream } from './Feed';
 import { changed, refreshStatus, use, useSession } from './session';
 import type { Invite as Ticket, Member, Posts } from './types';
-import { moment, short, useWords } from './words';
+import { short, useWords } from './words';
 
 export function Members() {
   const { t } = useWords(); const { data, error, again } = use<{ members: Member[] }>('members', {}, (event) => event.type === 'members' || event.type === 'posts');
@@ -18,7 +18,7 @@ export function Members() {
   const here = data.members.filter((member) => member.here).length;
   return <div className="column"><Up /><h1 className="garden-sr">{t('members')}</h1>
     <Drawing className="members-drawing" flowers={data.members.slice(0, 16).map((member) => ({ open: member.here, bud: true, label: called(member) }))} />
-    <p className="lead">{data.members.length > 1 ? t('island.here', { here, count: data.members.length }) : t('island.alone')}</p>
+    <p className="lead">{data.members.length === 1 ? t('island.alone') : here === data.members.length ? t('island.all') : t('island.here', { here, away: data.members.length - here })}</p>
     <ul className="rows">{order.map((member) => <Someone key={member.address} member={member} />)}</ul>
     <p className="actions"><a className="button is-main" href="#/invite">{t('invite')}</a></p>
     <p className="quiet">{t('members.note')}</p>
@@ -33,13 +33,14 @@ export function Invite() {
   const asked = useRef(false);
   useEffect(() => { if (!asked.current) { asked.current = true; make(); } });
   const garden = status?.gardens.find((one) => one.chain_id === status.current)?.name ?? 'Garden';
+  const until = ticket ? new Intl.DateTimeFormat(language, { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(ticket.expires_at * 1000)) : '';
   const link = ticket ? `https://budlum.com/garden/#invite=${ticket.invite}` : '';
   const share = () => void navigator.share({ title: garden, text: t('invite.text', { garden }), url: link }).catch(() => undefined);
   return <div className="column"><Up to="members" /><h1 className="screen-name">{t('invite.title', { garden })}</h1>
     {ticket ? <><Code text={link} label={t('invite.code')} />
       <p className="actions">{typeof navigator.share === 'function' && <button type="button" className="button is-main" onClick={share}>{t('invite.send')}</button>}
         <button type="button" className="button" onClick={() => void navigator.clipboard?.writeText(link).then(() => setCopied(true))}>{t(copied ? 'copied' : 'invite.copy')}</button></p>
-      <p className="quiet">{ticket.uses === 1 ? t('invite.once', { until: moment(ticket.expires_at * 1000, language) }) : t('invite.times', { uses: ticket.uses, until: moment(ticket.expires_at * 1000, language) })}</p>
+      <p className="quiet">{ticket.uses === 1 ? t('invite.once', { until }) : t('invite.times', { uses: ticket.uses, until })}</p>
       <p className="quiet">{t('invite.wifi')}</p><button type="button" className="link" disabled={doing} onClick={make}>{t('invite.another')}</button></>
       : error ? <Trouble code={error} onAgain={make} /> : <Waiting label={t('invite.making')} />}
   </div>;

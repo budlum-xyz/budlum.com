@@ -18,10 +18,16 @@ const SITE = 'https://budlum.com/garden/';
 /** What an invite says by itself, before any app has read it: the garden's name. */
 export function gardenName(invite: string): string | null {
   try {
-    const raw = atob(invite.replace(/-/g, '+').replace(/_/g, '/'));
-    const bundle = JSON.parse(new TextDecoder().decode(Uint8Array.from(raw, (c) => c.charCodeAt(0)))) as { genesis?: { name?: unknown } };
-    const name = bundle.genesis?.name;
-    return typeof name === 'string' && name.trim() ? name.slice(0, 64) : null;
+    // The form is that of garden/ffi/src/link.rs: its version, flags, the
+    // garden's number, when it was founded, and its name.
+    const raw = Uint8Array.from(atob(invite.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    if (raw[0] !== 1) return null;
+    let at = 10;
+    const count = () => { let n = 0; for (let place = 1; ; place *= 128) { const byte = raw[at++]; if (byte === undefined || place > 2 ** 49) throw new Error('cut'); n += (byte & 127) * place; if (byte < 128) return n; } };
+    count();
+    const length = count(); const name = raw.subarray(at, at + length);
+    if (length === 0 || length > 64 || name.length !== length) return null;
+    return new TextDecoder('utf-8', { fatal: true }).decode(name).trim() || null;
   } catch { return null; }
 }
 

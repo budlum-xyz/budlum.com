@@ -59,6 +59,7 @@ function Entering() {
   return <div className="column entering"><Drawing grass={joining} flowers={[]} /><h1 className="screen-name">{name}</h1>
     {garden?.join_refused ? <p role="alert">{reason(garden.join_refused)}</p> : <p role="status">{t(joining ? 'enter.joining' : 'enter.starting')}</p>}
     {joining && !garden.join_refused && <p className="quiet">{t(garden.here ? 'enter.reading' : 'enter.looking')}</p>}
+    {status?.trouble && <p className="trouble" role="alert">{t('enter.trouble')}<code>{status.trouble}</code></p>}
     <p className="actions"><a className="link" href="#/gardens">{t('gardens')}</a></p></div>;
 }
 

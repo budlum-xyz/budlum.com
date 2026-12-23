@@ -18,7 +18,7 @@ export function Island({ small = false }: { small?: boolean }) {
   return <header className={`island${small ? ' is-small' : ''}`}>
     <a href="#/members" aria-label={t('island.members', { count: members.length })}><Drawing flowers={members.slice(0, 16).map((member) => ({ open: member.here && live, bud: true, label: called(member) }))} /></a>
     <h1>{garden?.name ?? 'Garden'}</h1>
-    <p>{status?.paused ? t('island.paused') : !live ? t('island.away') : members.length > 1 ? t('island.here', { here, count: members.length }) : t('island.alone')}</p>
+    <p>{status?.paused ? t('island.paused') : !live ? t('island.away') : members.length < 2 ? t('island.alone') : here === members.length ? t('island.all') : t('island.here', { here, away: members.length - here })}</p>
     {!small && live && <a className="button" href="#/invite">{t('invite')}</a>}
   </header>;
 }
@@ -109,11 +109,13 @@ function Actions({ post, onClose }: { post: Post; onClose: () => void }) {
 
 /** A post on its way into the garden: a flower opens as its steps are done. */
 function Growing({ post }: { post: Pending }) {
-  const { t } = useWords(); const reason = useReason(); const { run, doing } = useDoing();
+  const { t } = useWords(); const reason = useReason(); const { run, doing } = useDoing(); const garden = useSession().status?.garden;
+  // The members keep a post together: with none of them here it waits on this phone.
+  const alone = garden != null && garden.members > 1 && garden.here === 0;
   const part = Math.min(1, (post.step + 0.4) / post.steps);
   return <article className={`post is-growing${post.failed ? ' has-failed' : ''}`} aria-label={t('post.growing')}>
     <div className="card">{post.text && <Text text={post.text} />}{post.media.length > 0 && <p className="quiet">{t('post.files', { count: post.media.length })}</p>}<span className="card-author">{called(post.author)}</span></div>
-    <footer><span role="status">{post.failed ? reason(post.failed) : t('post.growing')}</span>
+    <footer><span role="status">{post.failed ? reason(post.failed) : t(alone ? 'post.waiting' : 'post.growing')}</span>
       {post.failed ? <span className="line"><button type="button" className="link" disabled={doing} onClick={() => void run(() => call('post.again', { pending: post.pending }))}>{t('again')}</button><button type="button" className="link is-danger" disabled={doing} onClick={() => void run(() => call('post.drop', { pending: post.pending }))}>{t('post.drop')}</button></span>
         : <span className="progress"><span style={{ width: `${Math.round(part * 100)}%` }} /></span>}</footer>
   </article>;

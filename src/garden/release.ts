@@ -1,4 +1,4 @@
-import { hello, loopbackPermissionState, type LoopbackPermission } from './local';
+import { hello, loopbackPermissionState, type LoopbackPermission } from './local.ts';
 
 /** The signed APK this site carries, as garden/release.json describes it. */
 export type Release = { published: boolean; version?: string; file?: string; bytes?: number; sha256?: string; certificate?: string };

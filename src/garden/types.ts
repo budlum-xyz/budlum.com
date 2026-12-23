@@ -10,7 +10,7 @@ export type GardenState = {
 export type Testnet = 'not_open' | 'unreachable' | 'waiting_faucet' | 'registering' | 'validator' | 'suspended' | 'exiting' | 'exited' | 'off' | 'error';
 export type Status = {
   version: string; address: string; testnet: { state: Testnet; retry_at: number | null };
-  gardens: { chain_id: string; name: string }[]; current: string | null; garden: GardenState | null; paused: string | null;
+  gardens: { chain_id: string; name: string }[]; current: string | null; garden: GardenState | null; paused: string | null; trouble: string | null;
 };
 
 export type Post = { id: number; object: string; author: Person; mine: boolean; at: number; text: string; media: Media[]; lists: number[] };
