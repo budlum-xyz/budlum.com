@@ -19,7 +19,8 @@ own, and it is one chain once the homes are back in the open network.
 With `leave` both phones are on one Wi-Fi first. One walks out of it into its
 mobile network in the middle of a talk, and later comes back.
 
-With `three` there is a third home, and nothing but relays between any two.
+With `three` there is a third home, and nothing but relays between any two. The
+third phone knows nobody in the open network, and has only its invite.
 
 With `outage` the internet is gone at one home and then at both, and comes back.
 Nobody tells the phones, as in a lift or behind a router that lost its line.
@@ -232,11 +233,15 @@ def three(program, meeting, home):
     until("and is in the open network", lambda: (rosa.ask("status")["wide"] or {}).get("relays", 0) > 0, 60)
     rosa.ask("post", text="From my home")
     until("she writes something", lambda: rosa.feed() == ["From my home"], 60)
+    # An invite says at which relay the phone is that gave it.
+    nobody = os.path.join(home, "nobody.json")
+    with open(nobody, "w") as out:
+        json.dump({"first": ["/ip4/203.0.113.250/tcp/4001/p2p/12D3KooWRwcJjzcbrb6qHqhDYPWjhXsz5yQbaL4sCS6LAgjaQdVp"]}, out)
     for n, name in ((2, "Milo"), (3, "Ines")):
-        phone = Phone(n, name, program, home, "--meeting", meeting)
+        phone = Phone(n, name, program, home, "--meeting", meeting if n == 2 else nobody)
         phone.ask("garden.join", invite=PHONES[-1].ask("garden.invite")["invite"])
         PHONES.append(phone)
-        until(f"{name} joins from another home and reads it", lambda p=phone: p.open() and p.feed() == ["From my home"], 60)
+        until(f"{name} joins from another home{'' if n == 2 else ', knowing nobody out there,'} and reads it", lambda p=phone: p.open() and p.feed() == ["From my home"], 60)
     milo, ines = PHONES[1:]
     for phone in PHONES:
         phone.ask("profile.set", name=phone.name)

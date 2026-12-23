@@ -27,6 +27,7 @@ use tracing::{debug, info};
 use super::greeting::{self, Hello, Kind};
 use super::session::{self, Id, Need, Offer};
 use super::{streams, Anew, Bell, Command, Far, Meet, Seen};
+use crate::link::Place;
 
 /// The table the open network's programs keep together.
 const TABLE: StreamProtocol = StreamProtocol::new("/ipfs/kad/1.0.0");
@@ -539,7 +540,7 @@ impl Host {
         match order {
             Command::Meet(meet) => {
                 let now = Instant::now();
-                let chain_id = meet.chain_id;
+                let (chain_id, known) = (meet.chain_id, meet.known.clone());
                 match self.networks.get_mut(&chain_id) {
                     Some(network) => network.meet = *meet,
                     None => {
@@ -557,6 +558,9 @@ impl Host {
                             },
                         );
                     }
+                }
+                for address in known {
+                    self.invited(chain_id, &address);
                 }
                 self.on_tick();
             }
@@ -949,6 +953,27 @@ impl Host {
         for network in self.networks.values_mut() {
             network.look_every = LOOK;
             network.look_next = now;
+        }
+    }
+
+    /// The phone that invited this one said where it is: it is dialed there
+    /// before any word of it is looked for.
+    fn invited(&mut self, chain_id: u64, address: &str) {
+        let Ok(address) = address.parse::<Multiaddr>() else {
+            return;
+        };
+        let Some(peer) = named(&address).filter(|p| relayed(&address) && *p != self.me) else {
+            return;
+        };
+        info!("The invite says where a phone of {chain_id:016x} is: {peer}");
+        let wanted = self.wanted.entry(peer).or_default();
+        wanted.networks.insert(chain_id);
+        wanted.seen = Some(Instant::now());
+        if !wanted.known.contains(&address) {
+            wanted.known.insert(0, address);
+        }
+        if !self.ways.contains_key(&peer) {
+            self.dial(peer);
         }
     }
 
@@ -1836,6 +1861,18 @@ impl Host {
         }
     }
 
+    /// Where a relay keeps a place for this phone, for an invite to say: at
+    /// an address of the kind every phone can dial, if there is one.
+    fn place(&self) -> Option<String> {
+        let places = self.relays.held.iter().filter_map(|(relay, (_, at))| {
+            let at = at.clone().with(Protocol::P2p(*relay));
+            let at = at.with(Protocol::P2pCircuit).with(Protocol::P2p(self.me));
+            Place::read(&at.to_string())
+        });
+        let first = places.min_by_key(|p| (p.ip.is_ipv6(), p.relay));
+        first.map(|place| place.write())
+    }
+
     /// Let the app see what is known now.
     fn tell(&self) {
         let far = self
@@ -1871,6 +1908,7 @@ impl Host {
             around: self.ways.len(),
             relays: self.relays.held.len(),
             reachable,
+            place: self.place(),
             far,
         };
         if let Ok(mut seen) = self.app.seen.write() {
@@ -1994,6 +2032,43 @@ mod tests {
     use super::*;
     use budlum_core::crypto::primitives::KeyPair;
 
+    fn key(n: u8) -> KeyPair {
+        match KeyPair::from_seed(&[n; 32]) {
+            Ok(key) => key,
+            Err(_) => panic!("key"),
+        }
+    }
+
+    /// A host that goes nowhere.
+    fn host(app: Told) -> Host {
+        let (_orders, taken) = mpsc::unbounded_channel();
+        let nowhere = std::env::temp_dir().join("garden-host-of-a-test");
+        match Host::new(nowhere, &[], Vec::new(), taken, app) {
+            Ok(host) => host,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    fn quiet() -> Told {
+        Told {
+            seen: Arc::default(),
+            anew: Anew::default(),
+            bell: Box::new(|| ()),
+        }
+    }
+
+    fn garden(chain_id: u64, known: Vec<String>) -> Command {
+        Command::Meet(Box::new(Meet {
+            chain_id,
+            secret: [1; 32],
+            key: key(7),
+            port: 1,
+            most: 8,
+            note: Vec::new(),
+            known,
+        }))
+    }
+
     #[test]
     fn garden_place_is_another_one_in_every_watch_and_garden() {
         let now = place(&[1; 32], 150_000);
@@ -2028,11 +2103,6 @@ mod tests {
 
     #[tokio::test]
     async fn garden_phone_under_a_new_name_leaves_nothing_behind() {
-        let key = |n: u8| match KeyPair::from_seed(&[n; 32]) {
-            Ok(key) => key,
-            Err(_) => panic!("key"),
-        };
-        let (_orders, taken) = mpsc::unbounded_channel();
         let (anew, rung) = (Anew::default(), Arc::new(AtomicU64::new(0)));
         let bell = rung.clone();
         let app = Told {
@@ -2042,19 +2112,9 @@ mod tests {
                 bell.fetch_add(1, Ordering::Relaxed);
             }),
         };
-        let nowhere = std::env::temp_dir().join("garden-host-of-a-test");
-        let Ok(mut host) = Host::new(nowhere, &[], Vec::new(), taken, app) else {
-            panic!("host")
-        };
+        let mut host = host(app);
         for chain_id in [1, 2] {
-            host.on_order(Command::Meet(Box::new(Meet {
-                chain_id,
-                secret: [1; 32],
-                key: key(7),
-                port: 1,
-                most: 8,
-                note: Vec::new(),
-            })));
+            host.on_order(garden(chain_id, Vec::new()));
         }
         let her = key(8).public_key_bytes();
         let (former, now) = (PeerId::random(), PeerId::random());
@@ -2113,16 +2173,7 @@ mod tests {
 
     #[tokio::test]
     async fn garden_silence_ends_what_only_seems_to_stand() {
-        let app = Told {
-            seen: Arc::default(),
-            anew: Anew::default(),
-            bell: Box::new(|| ()),
-        };
-        let (_orders, taken) = mpsc::unbounded_channel();
-        let nowhere = std::env::temp_dir().join("garden-host-in-an-outage");
-        let Ok(mut host) = Host::new(nowhere, &[], Vec::new(), taken, app) else {
-            panic!("host")
-        };
+        let mut host = host(quiet());
         let at = |n: u8| -> Multiaddr {
             Multiaddr::from(Ipv4Addr::new(203, 0, 113, n)).with(Protocol::Tcp(4001))
         };
@@ -2180,6 +2231,42 @@ mod tests {
             .wanted
             .get(&phone)
             .is_some_and(|w| w.fails == 0 && w.next.is_some()));
+    }
+
+    #[tokio::test]
+    async fn garden_invite_leads_to_the_phone_that_gave_it() {
+        // One phone has a place at two relays, and names the one that phones
+        // without IPv6 can dial too.
+        let mut hers = host(quiet());
+        assert_eq!(hers.place(), None);
+        for (address, relay) in [
+            ("/ip6/2a02:ff0::1/udp/4001/quic-v1", PeerId::random()),
+            (
+                "/ip4/203.0.113.9/udp/4001/quic-v1",
+                identity::Keypair::generate_ed25519().public().into(),
+            ),
+        ] {
+            let Ok(address) = address.parse() else {
+                panic!("{address}")
+            };
+            let held = &mut hers.relays.held;
+            held.insert(relay, (ListenerId::next(), address));
+        }
+        let place = hers.place().unwrap_or_default();
+        assert!(place.starts_with("/ip4/203.0.113.9/udp/4001/quic-v1/p2p/12D3KooW"));
+        assert!(place.ends_with(&format!("/p2p-circuit/p2p/{}", hers.me)));
+
+        // The other dials it there, and looks for no word of it first. What
+        // names nobody, or itself, is nothing to dial.
+        let mut his = host(quiet());
+        let own = place.replace(&hers.me.to_string(), &his.me.to_string());
+        let near =
+            "/ip4/192.168.1.20/tcp/47630/p2p/12D3KooWRwcJjzcbrb6qHqhDYPWjhXsz5yQbaL4sCS6LAgjaQdVp";
+        let known = [&place, &own, near, "somewhere"].map(String::from);
+        his.on_order(garden(1, known.to_vec()));
+        assert_eq!(his.wanted.keys().collect::<Vec<_>>(), [&hers.me]);
+        assert!(his.wanted.values().all(|w| w.dialing.is_some()));
+        assert!(his.looks.is_empty());
     }
 
     #[test]

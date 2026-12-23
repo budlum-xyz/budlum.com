@@ -563,10 +563,7 @@ impl Inner {
             self.close_garden();
             if let Some(chain_id) = want {
                 let dir = nodes::garden_dir(&data_dir, chain_id);
-                let peers: Vec<String> = std::fs::read(dir.join("peers.json"))
-                    .ok()
-                    .and_then(|raw| serde_json::from_slice(&raw).ok())
-                    .unwrap_or_default();
+                let (peers, _) = peers::invited(&dir);
                 let spec = Spec {
                     network: Network::Garden {
                         chain_id,
@@ -719,10 +716,10 @@ impl Inner {
     fn go_wide(&mut self, key: &budlum_core::crypto::primitives::KeyPair) {
         let mut meets = Vec::new();
         let garden = self.device.current.as_ref().and_then(|id| {
-            let entry = self.device.gardens.get(id)?;
-            methods::garden_key(&self.data_dir.join(&entry.dir))
+            let dir = self.data_dir.join(&self.device.gardens.get(id)?.dir);
+            Some((methods::garden_key(&dir)?, peers::invited(&dir).1))
         });
-        if let (Some(chain_id), Some(secret)) = (self.garden_chain(), garden) {
+        if let (Some(chain_id), Some((secret, known))) = (self.garden_chain(), garden) {
             meets.push(Meet {
                 chain_id,
                 secret,
@@ -730,6 +727,7 @@ impl Inner {
                 port: nodes::GARDEN_PORTS,
                 most: usize::MAX,
                 note: Vec::new(),
+                known,
             });
         }
         let season = commons::Season::at(now());
@@ -742,6 +740,7 @@ impl Inner {
                     port: nodes::TESTNET_PORTS,
                     most: commons::LINKS * 2,
                     note: Vec::new(),
+                    known: Vec::new(),
                 });
             }
         }
@@ -799,6 +798,7 @@ impl Inner {
                 .map(|e| self.data_dir.join(&e.dir))
                 .unwrap_or_default(),
             quota_bytes: self.device.quota_bytes,
+            place: self.wide.as_ref().and_then(|wide| wide.seen().place),
         }
     }
 }

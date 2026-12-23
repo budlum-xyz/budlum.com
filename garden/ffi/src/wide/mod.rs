@@ -52,6 +52,8 @@ pub struct Meet {
     pub most: usize,
     /// What the others are told of this phone when they meet it.
     pub note: Vec<u8>,
+    /// Where one of the others said it is, when it invited this phone.
+    pub known: Vec<String>,
 }
 
 /// Another phone, as this one reaches it.
@@ -81,6 +83,8 @@ pub struct Seen {
     pub relays: usize,
     /// The router lets this phone be reached from outside.
     pub reachable: bool,
+    /// Where one of them keeps it, for whoever is to come here now.
+    pub place: Option<String>,
     /// The other phones, by network.
     pub far: BTreeMap<u64, Vec<Far>>,
 }

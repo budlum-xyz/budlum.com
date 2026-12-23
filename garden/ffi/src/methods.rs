@@ -458,6 +458,8 @@ pub struct View {
     pub garden_dir: PathBuf,
     /// The space given to storage.
     pub quota_bytes: u64,
+    /// The place a relay keeps for this phone now, for an invite to name.
+    pub place: Option<String>,
 }
 
 impl View {
@@ -926,7 +928,11 @@ fn invite(key: &KeyPair, view: &View) -> Result<(Value, Effect), Refusal> {
         now() + INVITE_SECS,
         INVITE_USES,
         nonce,
-        crate::peers::invite_peers(&key.public_key_bytes(), crate::nodes::GARDEN_PORTS),
+        crate::peers::invite_peers(
+            &key.public_key_bytes(),
+            crate::nodes::GARDEN_PORTS,
+            view.place.clone(),
+        ),
     );
     signed
         .check_shape()

@@ -14,6 +14,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use budlum_core::garden::invite::{GardenInvite, MAX_PEERS, MAX_PEER_BYTES};
 use budlum_core::garden::GardenGenesis;
+use libp2p::PeerId;
 
 /// The first byte: the form of the rest.
 const FORM: u8 = 1;
@@ -28,6 +29,12 @@ const MAX_LINK: usize = 16 * 1024;
 const TEXT: u8 = 0;
 const V4: u8 = 4;
 const V6: u8 = 6;
+/// Added to the family: a relay's address, where it keeps a place for them.
+const PLACE: u8 = 16;
+/// Added to that: over QUIC and not over TCP.
+const QUIC: u8 = 1;
+/// What every Ed25519 peer name begins with. The rest of it is the key.
+const PLAIN: [u8; 6] = [0, 36, 8, 1, 18, 32];
 
 /// An invite with what a joiner's phone needs besides.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,10 +131,18 @@ impl Bundle {
     }
 }
 
+const fn family(ip: IpAddr) -> &'static str {
+    if ip.is_ipv4() {
+        "ip4"
+    } else {
+        "ip6"
+    }
+}
+
 /// The two multiaddresses of one address: over TCP and over QUIC.
 #[must_use]
 pub fn both(ip: IpAddr, port: u16, peer: &str) -> [String; 2] {
-    let family = if ip.is_ipv4() { "ip4" } else { "ip6" };
+    let family = family(ip);
     [
         format!("/{family}/{ip}/tcp/{port}/p2p/{peer}"),
         format!("/{family}/{ip}/udp/{port}/quic-v1/p2p/{peer}"),
@@ -143,23 +158,90 @@ fn pair(peers: &[String], peer: &str) -> Option<(IpAddr, u16)> {
     (peers.get(..2)? == both(ip, port, peer)).then_some((ip, port))
 }
 
+/// Where a relay of the open network keeps a place for a phone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub ip: IpAddr,
+    pub port: u16,
+    pub quic: bool,
+    pub relay: PeerId,
+    pub phone: PeerId,
+}
+
+impl Place {
+    /// The multiaddress it stands for.
+    #[must_use]
+    pub fn write(&self) -> String {
+        let Self {
+            ip,
+            port,
+            relay,
+            phone,
+            ..
+        } = self;
+        let door = if self.quic {
+            format!("udp/{port}/quic-v1")
+        } else {
+            format!("tcp/{port}")
+        };
+        let family = family(*ip);
+        format!("/{family}/{ip}/{door}/p2p/{relay}/p2p-circuit/p2p/{phone}")
+    }
+
+    /// The place a multiaddress stands for, when it is one [`Place::write`]
+    /// writes back letter for letter.
+    #[must_use]
+    pub fn read(text: &str) -> Option<Self> {
+        let mut parts = text.split('/').skip(2);
+        let ip = parts.next()?.parse().ok()?;
+        let quic = parts.next()? == "udp";
+        let port = parts.next()?.parse().ok()?;
+        let mut names = text.split("/p2p/").skip(1);
+        let relay = names.next()?.split('/').next()?.parse().ok()?;
+        let phone = names.next()?.parse().ok()?;
+        let place = Self {
+            ip,
+            port,
+            quic,
+            relay,
+            phone,
+        };
+        (place.write() == text).then_some(place)
+    }
+}
+
+fn address(out: &mut Vec<u8>, kind: u8, ip: IpAddr, port: u16) {
+    match ip {
+        IpAddr::V4(v4) => {
+            out.push(kind + V4);
+            out.extend(v4.octets());
+        }
+        IpAddr::V6(v6) => {
+            out.push(kind + V6);
+            out.extend(v6.octets());
+        }
+    }
+    out.extend(port.to_le_bytes());
+}
+
+fn name(out: &mut Vec<u8>, peer: &PeerId) {
+    let raw = peer.to_bytes();
+    run(out, raw.strip_prefix(&PLAIN).unwrap_or(&raw));
+}
+
 fn ways(out: &mut Vec<u8>, inviter: &[u8; 32], peers: &[String]) {
     let peer = crate::peers::peer_id(inviter).unwrap_or_default();
     let mut rest = peers;
     while let Some(first) = rest.first() {
         if let Some((ip, port)) = pair(rest, &peer) {
-            match ip {
-                IpAddr::V4(v4) => {
-                    out.push(V4);
-                    out.extend(v4.octets());
-                }
-                IpAddr::V6(v6) => {
-                    out.push(V6);
-                    out.extend(v6.octets());
-                }
-            }
-            out.extend(port.to_le_bytes());
+            address(out, 0, ip, port);
             rest = &rest[2..];
+        } else if let Some(place) = Place::read(first) {
+            let kind = PLACE + if place.quic { QUIC } else { 0 };
+            address(out, kind, place.ip, place.port);
+            name(out, &place.relay);
+            name(out, &place.phone);
+            rest = &rest[1..];
         } else {
             out.push(TEXT);
             run(out, first.as_bytes());
@@ -218,21 +300,45 @@ impl<'a> From<'a> {
         self.take(n)
     }
 
+    fn name(&mut self) -> Option<PeerId> {
+        let raw = self.run()?;
+        if raw.len() == 32 {
+            PeerId::from_bytes(&[&PLAIN, raw].concat()).ok()
+        } else {
+            PeerId::from_bytes(raw).ok()
+        }
+    }
+
     fn ways(&mut self, inviter: &[u8; 32]) -> Option<Vec<String>> {
         let peer = crate::peers::peer_id(inviter)?;
         let mut peers = Vec::new();
         while !self.0.is_empty() {
-            match self.byte()? {
-                V4 => {
-                    let ip = Ipv4Addr::from(self.exact::<4>()?);
-                    peers.extend(both(ip.into(), u16::from_le_bytes(self.exact()?), &peer));
-                }
-                V6 => {
-                    let ip = Ipv6Addr::from(self.exact::<16>()?);
-                    peers.extend(both(ip.into(), u16::from_le_bytes(self.exact()?), &peer));
-                }
-                TEXT => peers.push(String::from_utf8(self.run()?.to_vec()).ok()?),
+            let kind = self.byte()?;
+            if kind == TEXT {
+                peers.push(String::from_utf8(self.run()?.to_vec()).ok()?);
+                continue;
+            }
+            let quic = kind & QUIC != 0;
+            let ip: IpAddr = match kind & !PLACE & !QUIC {
+                V4 => Ipv4Addr::from(self.exact::<4>()?).into(),
+                V6 => Ipv6Addr::from(self.exact::<16>()?).into(),
                 _ => return None,
+            };
+            let port = u16::from_le_bytes(self.exact()?);
+            if kind & PLACE != 0 {
+                let (relay, phone) = (self.name()?, self.name()?);
+                let place = Place {
+                    ip,
+                    port,
+                    quic,
+                    relay,
+                    phone,
+                };
+                peers.push(place.write());
+            } else if quic {
+                return None;
+            } else {
+                peers.extend(both(ip, port, &peer));
             }
         }
         (peers.len() <= MAX_PEERS && peers.iter().all(|p| p.len() <= MAX_PEER_BYTES))
@@ -300,11 +406,75 @@ mod tests {
         }
     }
 
+    fn peer(text: &str) -> PeerId {
+        match text.parse() {
+            Ok(peer) => peer,
+            Err(_) => panic!("{text}"),
+        }
+    }
+
+    /// Relays of the open network have names of both kinds.
+    fn places() -> Vec<String> {
+        let phone = peer("12D3KooWRwcJjzcbrb6qHqhDYPWjhXsz5yQbaL4sCS6LAgjaQdVp");
+        let v4: IpAddr = Ipv4Addr::new(203, 0, 113, 9).into();
+        let v6: IpAddr = Ipv6Addr::new(0x2a02, 0xff0, 0, 0, 0, 0, 0, 1).into();
+        let relays = [
+            "12D3KooWSrM4iiT1xuvRaWH4e4cUR5MELE8RoiSjLhApX6j1Sb5V",
+            "QmcZf59bWwK5XFi76CZX8cbJ4BhTzzA3gU1ZjYZcYW3dwt",
+        ];
+        let mut places = Vec::new();
+        for relay in relays.map(peer) {
+            for (ip, quic) in [(v4, true), (v4, false), (v6, true), (v6, false)] {
+                places.push(
+                    Place {
+                        ip,
+                        port: 4001,
+                        quic,
+                        relay,
+                        phone,
+                    }
+                    .write(),
+                );
+            }
+        }
+        places
+    }
+
+    #[test]
+    fn garden_link_carries_the_place_a_relay_keeps() {
+        assert_eq!(
+            places()[0],
+            "/ip4/203.0.113.9/udp/4001/quic-v1/p2p/12D3KooWSrM4iiT1xuvRaWH4e4cUR5MELE8RoiSjLhApX6j1Sb5V/p2p-circuit/p2p/12D3KooWRwcJjzcbrb6qHqhDYPWjhXsz5yQbaL4sCS6LAgjaQdVp"
+        );
+        for place in places() {
+            assert!(place.parse::<libp2p::Multiaddr>().is_ok(), "{place}");
+            assert_eq!(
+                Place::read(&place).map(|p| p.write()).as_ref(),
+                Some(&place)
+            );
+            let one = bundle(false, vec![place.clone()]);
+            assert_eq!(Bundle::read(&one.write()), Some(one), "{place}");
+        }
+        for other in [
+            "/ip4/203.0.113.9/udp/4001/quic-v1/webtransport/p2p/12D3KooWSrM4iiT1xuvRaWH4e4cUR5MELE8RoiSjLhApX6j1Sb5V/p2p-circuit/p2p/12D3KooWRwcJjzcbrb6qHqhDYPWjhXsz5yQbaL4sCS6LAgjaQdVp",
+            "/ip4/203.0.113.9/tcp/4001/p2p/12D3KooWRwcJjzcbrb6qHqhDYPWjhXsz5yQbaL4sCS6LAgjaQdVp",
+            "/dns4/example.com/tcp/4001/p2p/12D3KooWSrM4iiT1xuvRaWH4e4cUR5MELE8RoiSjLhApX6j1Sb5V/p2p-circuit/p2p/12D3KooWRwcJjzcbrb6qHqhDYPWjhXsz5yQbaL4sCS6LAgjaQdVp",
+        ] {
+            assert_eq!(Place::read(other), None, "{other}");
+            let one = bundle(false, vec![other.to_string()]);
+            assert_eq!(Bundle::read(&one.write()), Some(one), "{other}");
+        }
+    }
+
     #[test]
     fn garden_link_is_short_enough_for_a_phone_to_read_off_a_screen() {
         let home = both(Ipv4Addr::new(192, 168, 1, 20).into(), 47630, &inviter());
-        let link = bundle(false, home.to_vec()).write();
+        let mut ways = home.to_vec();
+        let link = bundle(false, ways.clone()).write();
         assert!(link.len() < 330, "{}", link.len());
+        ways.push(places().remove(0));
+        let link = bundle(false, ways).write();
+        assert!(link.len() < 430, "{}", link.len());
     }
 
     #[test]
