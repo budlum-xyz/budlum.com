@@ -45,7 +45,7 @@
   "know.testnet": "Budlum testneti",
   "know.testnet.text": "Henüz açık değil. Bahçenin ona ihtiyacı yok, kendi başına bir ağdır. Testnet açıldığında uygulama ona da hizmet edebilir.",
   "know.phones": "Telefondan ne ister",
-  "know.phones.text": "Android 10 ya da sonrası, bir de bahçenin açık kalması. Pil azaldığında ya da telefon ısındığında dinlenir; ne kadar yer kullanacağını sen seçersin.",
+  "know.phones.text": "Android 10 ya da sonrasıyla çalışan 64 bit bir telefon, bir de bahçenin açık kalması. Pil azaldığında ya da telefon ısındığında dinlenir; ne kadar yer kullanacağını sen seçersin.",
   "check.title": "Dosyayı doğrula",
   "check.text": "Uygulama imzalıdır. Bunlar bu sayfadaki dosyanın ve onu imzalayan sertifikanın parmak izleridir.",
   "check.file": "Dosyanın SHA-256 özeti",

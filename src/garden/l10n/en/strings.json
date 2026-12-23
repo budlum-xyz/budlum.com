@@ -45,7 +45,7 @@
   "know.testnet": "The Budlum testnet",
   "know.testnet.text": "It is not open yet. A garden does not need it: it is a network by itself. When the testnet opens, the app can serve it too.",
   "know.phones": "What it asks of a phone",
-  "know.phones.text": "Android 10 or later, and that the garden stays open. It rests when the battery is low or the phone is hot, and you choose how much space it may use.",
+  "know.phones.text": "A 64-bit phone with Android 10 or later, and that the garden stays open. It rests when the battery is low or the phone is hot, and you choose how much space it may use.",
   "check.title": "Check the file",
   "check.text": "The app is signed. These are the fingerprints of the file on this page and of the certificate that signed it.",
   "check.file": "SHA-256 of the file",
