@@ -326,7 +326,7 @@
   "testnet.exiting": "Testnet: ayrılıyor",
   "testnet.exiting.text": "Yeri geri veriliyor.",
   "testnet.full": "Testnet: bu ay dolu",
-  "testnet.full.text": "Doğrulayıcılar arasında boş yer kalmadı.",
+  "testnet.full.text": "Testnet, bu telefonda ona ayrılan yeri doldurdu. Yeni ayda devam eder.",
   "testnet.off": "Testnet: kapalı",
   "testnet.off.text": "Bu telefon testnete hizmet etmiyor.",
   "testnet.paused": "Testnet: dinleniyor",
@@ -382,7 +382,7 @@
   "error.closed": "Açılamıyor.",
   "error.unknown_method": "Uygulama bu sayfadan eski. Güncelle.",
   "way.old": "Bu sayfa uygulamanın {needs} sürümüyle konuşur, bu telefondaki daha eski.",
-  "way.soon": "Yeni sürüm birazdan burada olacak.",
+  "way.soon": "Yeni sürüm yolda.",
   "error.testnet_off": "Bu telefon şu an testnete hizmet etmiyor.",
   "error.no_post": "Artık bahçede değil.",
   "error.no_list": "Bu liste artık yok."

@@ -302,6 +302,16 @@
   .tile:not(:disabled):hover { transform: translateY(-2px); }
 }
 
+/* A finger is wider than a line of text: small words and faces answer around
+ * themselves too, and look no larger for it. */
+@media (pointer: coarse) {
+  .garden :is(.link, .bar .chip, .word-face, button.post-said, .person-name > button, .post-by .press, .sound .press) { position: relative; }
+  .garden :is(.link, .bar .chip, .word-face, .person-name > button, .post-by .press, .sound .press)::after { content: ''; position: absolute; inset: -9px -5px; }
+  .garden button.post-said::after { content: ''; position: absolute; inset: -2px 0 -10px; }
+  .garden .post-by > button { padding: 3px 5px 10px; margin: -3px -5px -10px; }
+  .garden input[type='range'] { height: 32px; margin-block: -6px; }
+}
+
 /* ------------------------------------------------------------- on a phone */
 @media (max-width: 759px) {
   .garden.is-inside { font-size: 14px; }
@@ -311,4 +321,3 @@
   .columns { --col: 100%; padding: 50px 10px 0; } .column-body { padding: 8px 2px 128px; mask-image: linear-gradient(transparent, #000 10px, #000 calc(100% - 76px), transparent 98%); }
   .column.is-paper { padding-bottom: calc(62px + env(safe-area-inset-bottom)); } .column.is-paper::before { inset: 0 0 calc(62px + env(safe-area-inset-bottom)); } .is-paper .column-body { padding: 0 0 6px; mask-image: none; } .add { bottom: calc(70px + env(safe-area-inset-bottom)); } .away { bottom: calc(66px + env(safe-area-inset-bottom)); }
 }
-@media (prefers-reduced-motion: reduce) { .garden *, .garden *::before, .garden *::after { transition-delay: 0s !important; } }

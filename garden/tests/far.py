@@ -301,6 +301,7 @@ def outage(program, meeting, home):
 
 def told(phone, last):
     """What a phone wrote down of its ways."""
+    phone.log.flush()
     text = open(phone.dir + ".log", errors="replace").read()
     words = re.compile(r"Relay|Word|phone|way|router|testnet|circuit|network again|ERROR|panick")
     lines = [line for line in text.splitlines() if words.search(line) and "Cannot compute" not in line]
