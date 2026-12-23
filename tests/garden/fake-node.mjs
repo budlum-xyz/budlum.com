@@ -92,10 +92,10 @@ export function answer(g, method, params, tell = () => {}) {
     case 'garden.open': return { current: g.chain };
     case 'garden.leave': g.open = false; tell({ type: 'status' }); return {};
     case 'garden.invite': return { invite: INVITE, expires_at: Math.floor(at / 1000) + 7 * 86_400, uses: 8 };
+    case 'settings.set': Object.assign(g.settings, params); return answer(g, 'settings', {});
     case 'settings': return { ...g.settings, browsers: [...g.browsers].map(([id, one]) => ({ id, name: one.name, since: Math.floor(at / 1000) })) };
-    case 'settings.set': Object.assign(g.settings, params); return { ...g.settings };
     case 'data': return { quota_bytes: g.settings.quota_bytes, used_bytes: 2_735_625 };
-    case 'data.quota': g.settings.quota_bytes = params.bytes; return { quota_bytes: params.bytes, used_bytes: 2_735_625 };
+    case 'data.quota': g.settings.quota_bytes = params.bytes; return { quota_bytes: params.bytes };
     case 'node': return { height: 34, here: people().length - 1, members: people().length, records: 7, blocks: [34, 33, 32].map((number, i) => ({ number, at: at - (12 + i) * minute, hash: `0x${hex(`block ${number}`)}`, producer: bare(people()[i % people().length]), transactions: 1 })) };
     case 'wallet': return { address: g.rosa.address, balance: null };
     case 'wallet.words': return { words: Array.from({ length: 24 }, (_, i) => `word${i + 1}`), checked: true };

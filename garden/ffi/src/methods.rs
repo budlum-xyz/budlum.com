@@ -576,7 +576,7 @@ pub fn garden_call(
         }
         "pinned" => {
             // Pins are this phone's own choice: the members it keeps on top.
-            let mut answer = json!({ "posts": [], "more": false });
+            let mut answer = json!({ "posts": [], "more": false, "unread": 0 });
             if let Some(map) = answer.as_object_mut() {
                 let members: Vec<Value> = life
                     .members()

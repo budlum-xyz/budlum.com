@@ -244,7 +244,10 @@ def main():
         # What the page's own tests take for the app says what the app says.
         if shutil.which("node"):
             shapes = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shapes.mjs")
-            print(" ", sh("ip", "netns", "exec", "g1", "node", shapes, rosa.secret).strip(), flush=True)
+            said = subprocess.run(["ip", "netns", "exec", "g1", "node", shapes, rosa.secret], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            print(said.stdout.decode().strip(), flush=True)
+            if said.returncode:
+                raise SystemExit("the stand-in of the page's tests is not like the app")
 
         rosa.switch_off()
         until("Milo sees that she left", lambda: milo.here() == ["Ines", "Milo"], 120)

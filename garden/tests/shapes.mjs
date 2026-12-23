@@ -57,7 +57,7 @@ await ask('pin', { address: other }); stand.pinned.add(stand.milo.address);
 
 await both('status'); await both('feed'); await both('search', { q: 'a' }); await both('pinned'); await both('members'); await both('profile');
 await both('profile', { address: other }, { address: stand.milo.address });
-await both('post.holders', { id: post.id }, { id: 1 });
+await both('post.holders', { object: post.object });
 await both('lists'); await both('list', { id: list.id }, { id: 6 });
 await both('chats'); await both('chat.messages', { session: chat.session }, { session: stand.chat });
 await both('chat.prefs', { session: chat.session, muted_until: 0 }, { session: stand.chat, muted_until: 0 });

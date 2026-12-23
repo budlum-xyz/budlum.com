@@ -164,13 +164,16 @@ impl Soil {
     ///
     /// `refused` with the node's reason, or `slow` when no block took it in
     /// time.
-    pub fn send(&self, tx_type: &TransactionType, data: &[u8]) -> Result<String, Refusal> {
+    pub fn send(&self, tx_type: &TransactionType, data: &[u8]) -> Result<(), Refusal> {
         let end = Instant::now() + BLOCK_WAIT;
-        self.carry(tx_type, data, &|| Instant::now() >= end)
+        self.carry(tx_type, data, &|| false, &|| Instant::now() >= end)
     }
 
     /// The same for a share, which waits as long as it takes: a phone that is
     /// alone in a garden of several makes no block until another one comes.
+    /// `done` says whether the garden has what this would bring: a phone that
+    /// was stopped while it waited finds its transaction still in the node's
+    /// pool, and does not send the same again behind it.
     ///
     /// # Errors
     ///
@@ -180,17 +183,19 @@ impl Soil {
         &self,
         tx_type: &TransactionType,
         data: &[u8],
+        done: &dyn Fn() -> bool,
         ended: &dyn Fn() -> bool,
-    ) -> Result<String, Refusal> {
-        self.carry(tx_type, data, ended)
+    ) -> Result<(), Refusal> {
+        self.carry(tx_type, data, done, ended)
     }
 
     fn carry(
         &self,
         tx_type: &TransactionType,
         data: &[u8],
+        done: &dyn Fn() -> bool,
         over: &dyn Fn() -> bool,
-    ) -> Result<String, Refusal> {
+    ) -> Result<(), Refusal> {
         let late = || refuse("slow", "no block took it yet");
         // A share may hold the turn for hours, and a page does not wait that
         // long.
@@ -202,7 +207,7 @@ impl Soil {
                 Err(TryLockError::WouldBlock) => std::thread::sleep(POLL / 3),
             }
         };
-        loop {
+        while !done() {
             let nonce = self.nonce().map_err(|e| refuse("node", e))?;
             let mut tx = Transaction::new_with_chain_id(
                 self.me(),
@@ -220,16 +225,18 @@ impl Soil {
                 // of this account's transactions, and it is made anew.
                 Offer::Taken(hash) => {
                     if self.included(&tx, &hash, over)? {
-                        return Ok(hash);
+                        return Ok(());
                     }
                 }
                 // The node's own custody duty signs with the same account: its
                 // transaction holds this nonce until the next block.
                 Offer::Later if over() => return Err(late()),
                 Offer::Later => rest(POLL, over),
+                Offer::Refused(_) if done() => return Ok(()),
                 Offer::Refused(why) => return Err(refuse("refused", why)),
             }
         }
+        Ok(())
     }
 
     /// Hand `tx` to the node.
@@ -368,7 +375,8 @@ impl Soil {
     /// The node's refusal, after which nothing of the object is left here, or
     /// `slow` once `over`.
     pub fn plant(&self, object: &str, over: &dyn Fn() -> bool) -> Result<(), Refusal> {
-        if !self.lives(object) {
+        let lives = || self.lives(object);
+        if !lives() {
             let owed: Owed = std::fs::read(self.owed_path(object))
                 .ok()
                 .and_then(|raw| serde_json::from_slice(&raw).ok())
@@ -381,6 +389,7 @@ impl Soil {
                     gateway: None,
                 })),
                 &[],
+                &lives,
                 over,
             );
             if let Err((code, why)) = registered {

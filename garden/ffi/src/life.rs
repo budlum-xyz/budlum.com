@@ -1040,33 +1040,41 @@ impl Life {
             },
         })
         .map_err(|e| refuse("coding", e))?;
-        // A share that is taken up again after a stop may have its record.
-        if self.minted_over(&object).is_none() {
-            self.soil
-                .send_patiently(&TransactionType::NftMint, &data, &over)?;
-        }
-        let last = match (&pending.doc, pending.list) {
+        let minted = || self.minted_over(&object).is_some();
+        self.soil
+            .send_patiently(&TransactionType::NftMint, &data, &minted, &over)?;
+        match (&pending.doc, pending.list) {
             (Doc::List { .. }, _) => {
                 let folder = self.record_over(&object)?;
-                (!self.read_lists().contains_key(&folder))
-                    .then_some(VaultTx::RegisterFolder { folder })
+                let made = || self.read_lists().contains_key(&folder);
+                self.last_step(VaultTx::RegisterFolder { folder }, &made, &over)?;
             }
             (Doc::Kept { .. }, Some(folder)) => {
                 let member = self.record_over(&object)?;
-                let lists = self.read_lists();
-                (!lists.get(&folder).is_some_and(|l| l.contains(&member)))
-                    .then_some(VaultTx::AddMember { folder, member })
+                let held = || {
+                    let lists = self.read_lists();
+                    lists.get(&folder).is_some_and(|l| l.contains(&member))
+                };
+                self.last_step(VaultTx::AddMember { folder, member }, &held, &over)?;
             }
-            _ => None,
-        };
-        if let Some(step) = last {
-            self.soil
-                .send_patiently(&TransactionType::Vault(step), &[], &over)?;
-            let lists = self.read_lists();
-            self.lock().lists = lists;
-            self.tell(&json!({ "type": "lists" }));
+            _ => {}
         }
         pending.minted = true;
+        Ok(())
+    }
+
+    /// What a list or a note in one needs after its record.
+    fn last_step(
+        &self,
+        step: VaultTx,
+        done: &dyn Fn() -> bool,
+        over: &dyn Fn() -> bool,
+    ) -> Result<(), Refusal> {
+        self.soil
+            .send_patiently(&TransactionType::Vault(step), &[], done, over)?;
+        let lists = self.read_lists();
+        self.lock().lists = lists;
+        self.tell(&json!({ "type": "lists" }));
         Ok(())
     }
 
