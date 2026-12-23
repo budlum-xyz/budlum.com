@@ -13,12 +13,16 @@ on:
         description: Release the version in garden/android/gradle.properties
         type: boolean
         default: false
+      sign:
+        description: Only sign the APK that waits on the branch garden-unsigned, once the key is among the secrets
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: garden-apk-${{ github.ref }}
+  group: garden-apk-${{ github.ref }}${{ inputs.sign && '-sign' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -28,6 +32,7 @@ env:
 jobs:
   native:
     name: Native half (fmt, clippy, tests, three phones, two homes)
+    if: ${{ !inputs.sign }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -106,6 +111,7 @@ jobs:
   # The emulator is no ARM machine, and the released APK is for nothing else.
   processor:
     name: Three phones on the processor phones have
+    if: ${{ !inputs.sign }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -129,6 +135,7 @@ jobs:
 
   protocol:
     name: The protocol's own tests of a garden, with the patches on top
+    if: ${{ !inputs.sign }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -152,6 +159,7 @@ jobs:
   # reads them, Gradle and the emulator, follows on the same machine.
   apk:
     name: The app (both ABIs, JVM tests, lint, a garden on an emulator)
+    if: ${{ !inputs.sign }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     outputs:
@@ -244,7 +252,7 @@ jobs:
 
   reproducible:
     name: A second build has the same digest
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && !inputs.sign }}
     needs: apk
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -288,7 +296,7 @@ jobs:
   release:
     name: Release
     # Started by hand, for the version in garden/android/gradle.properties.
-    if: github.event_name == 'workflow_dispatch' && inputs.release
+    if: github.event_name == 'workflow_dispatch' && inputs.release && !inputs.sign
     needs: [native, processor, protocol, apk, reproducible]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -310,23 +318,20 @@ jobs:
       - name: Sign
         id: sign
         env:
-          KEYSTORE: ${{ secrets.GARDEN_KEYSTORE_BASE64 }}
+          GARDEN_KEYSTORE_BASE64: ${{ secrets.GARDEN_KEYSTORE_BASE64 }}
           GARDEN_KEYSTORE_PASSWORD: ${{ secrets.GARDEN_KEYSTORE_PASSWORD }}
           GARDEN_KEY_ALIAS: ${{ secrets.GARDEN_KEY_ALIAS }}
           GARDEN_KEY_PASSWORD: ${{ secrets.GARDEN_KEY_PASSWORD }}
         run: |
           unsigned="$(find "$RUNNER_TEMP/unsigned" -maxdepth 1 -type f -name '*.apk' -print -quit)"
           test -n "$unsigned"
-          if [ -z "$KEYSTORE" ]; then
+          if [ -z "$GARDEN_KEYSTORE_BASE64" ]; then
             cp "$unsigned" "$RUNNER_TEMP/budlum-garden-unsigned.apk"
             { echo "signed=false"; echo "apk=$RUNNER_TEMP/budlum-garden-unsigned.apk"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" > /dev/null
-          export PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH"
-          (umask 077; printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/garden.jks")
-          GARDEN_KEYSTORE_FILE="$RUNNER_TEMP/garden.jks" garden/sign.sh "$unsigned"
-          rm -f "$RUNNER_TEMP/garden.jks"
+          PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH" garden/sign.sh "$unsigned"
           { echo "signed=true"; echo "apk=$(find garden/release -name '*.apk' -print -quit)"; } >> "$GITHUB_OUTPUT"
       - name: Provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -356,3 +361,46 @@ jobs:
             git commit -m "Garden, unsigned: garden/sign.sh signs it for garden/release"
             git push --force "$remote" HEAD:refs/heads/garden-unsigned
           fi
+
+  # What a release left unsigned, signed as it is once the key is there. The
+  # file says itself that this workflow built it.
+  sign:
+    name: Sign what waits
+    if: github.event_name == 'workflow_dispatch' && inputs.sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      attestations: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The APK that waits, and where it comes from
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --no-tags --depth=1 origin garden-unsigned
+          git show FETCH_HEAD:budlum-garden-unsigned.apk > "$RUNNER_TEMP/unsigned.apk"
+          gh attestation verify "$RUNNER_TEMP/unsigned.apk" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/garden-apk.yml"
+      - name: Sign
+        env:
+          GARDEN_KEYSTORE_BASE64: ${{ secrets.GARDEN_KEYSTORE_BASE64 }}
+          GARDEN_KEYSTORE_PASSWORD: ${{ secrets.GARDEN_KEYSTORE_PASSWORD }}
+          GARDEN_KEY_ALIAS: ${{ secrets.GARDEN_KEY_ALIAS }}
+          GARDEN_KEY_PASSWORD: ${{ secrets.GARDEN_KEY_PASSWORD }}
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" > /dev/null
+          PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH" garden/sign.sh "$RUNNER_TEMP/unsigned.apk"
+      - name: Commit it where the site takes it from, and build the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add garden/release
+          git commit -m "Garden: $(basename garden/release/*.apk .apk) is on the site"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$GITHUB_REF_NAME"
+          if [ "$GITHUB_REF_NAME" = main ]; then gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main; fi

@@ -5,14 +5,15 @@
 #   garden/sign.sh <unsigned.apk>
 #
 # Needs apksigner, zipalign and aapt2 of the Android build tools, and in the
-# environment GARDEN_KEYSTORE_FILE, GARDEN_KEYSTORE_PASSWORD, GARDEN_KEY_ALIAS
-# and GARDEN_KEY_PASSWORD. A phone takes an update only with the key it knows,
-# so a key other than the one garden/certificate.sha256 names is refused.
+# environment GARDEN_KEYSTORE_FILE, or the file's bytes in base64 as
+# GARDEN_KEYSTORE_BASE64, with GARDEN_KEYSTORE_PASSWORD, GARDEN_KEY_ALIAS and
+# GARDEN_KEY_PASSWORD. A phone takes an update only with the key it knows, so
+# a key other than the one garden/certificate.sha256 names is refused.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 unsigned="${1:?the unsigned APK}"
-: "${GARDEN_KEYSTORE_FILE:?}" "${GARDEN_KEYSTORE_PASSWORD:?}" "${GARDEN_KEY_ALIAS:?}" "${GARDEN_KEY_PASSWORD:?}"
+: "${GARDEN_KEYSTORE_FILE:=}" "${GARDEN_KEYSTORE_BASE64:=}" "${GARDEN_KEYSTORE_PASSWORD:?}" "${GARDEN_KEY_ALIAS:?}" "${GARDEN_KEY_PASSWORD:?}"
 export GARDEN_KEYSTORE_PASSWORD GARDEN_KEY_PASSWORD
 
 version="$(aapt2 dump badging "$unsigned" | sed -n "s/^package: name='com\.budlum\.garden' .*versionName='\([0-9]*\.[0-9]*\.[0-9]*\)'.*/\1/p")"
@@ -20,6 +21,11 @@ if [ -z "$version" ]; then echo "$unsigned is not a version of the Garden app" >
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+if [ -z "$GARDEN_KEYSTORE_FILE" ]; then
+  : "${GARDEN_KEYSTORE_BASE64:?the key, in base64}"
+  GARDEN_KEYSTORE_FILE="$work/key"
+  (umask 077 && printf '%s' "$GARDEN_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$GARDEN_KEYSTORE_FILE")
+fi
 name="budlum-garden-$version.apk"
 # Signature schemes 2 and 3: every Android the app runs on checks them.
 apksigner sign --ks "$GARDEN_KEYSTORE_FILE" --ks-key-alias "$GARDEN_KEY_ALIAS" \

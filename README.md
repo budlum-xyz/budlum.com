@@ -61,7 +61,9 @@ npm run test:garden                                  # the page against a stand-
 
 `garden/release/` holds the signed APK beside its SHA-256, and what lies there on `main` is what the site serves. The build of the site puts it beside the page after checking its digest, its signature and the certificate named in `garden/certificate.sha256`.
 
-For a new version, raise `gardenVersion` in `garden/android/gradle.properties` and start the Garden APK workflow with `release` on. It builds the app twice and compares the two, tests it on an emulator and signs that same file. With the key in the repository secrets (`GARDEN_KEYSTORE_BASE64`, `GARDEN_KEYSTORE_PASSWORD`, `GARDEN_KEY_ALIAS`, `GARDEN_KEY_PASSWORD`) it commits the signed APK and builds the site again. Without them the APK waits unsigned on the branch `garden-unsigned`: `garden/sign.sh` signs it into `garden/release/`, to be committed.
+For a new version, raise `gardenVersion` in `garden/android/gradle.properties` and start the Garden APK workflow with `release` on. It builds the app twice and compares the two, tests it on an emulator and signs that same file. With the key in the repository secrets (`GARDEN_KEYSTORE_BASE64`, `GARDEN_KEYSTORE_PASSWORD`, `GARDEN_KEY_ALIAS`, `GARDEN_KEY_PASSWORD`) it commits the signed APK and builds the site again.
+
+Without them the APK waits unsigned on the branch `garden-unsigned`. Put the four secrets in and start the workflow once more with `sign` on: it checks that this workflow built the file, signs it as it is and puts it on the site, which takes minutes. On a computer with Android's build tools `garden/sign.sh` does the same into `garden/release/`, to be committed. Until then the page says that the new version is on its way and offers no older one.
 
 A phone accepts an update only with the same key, so that key is the one thing here that cannot be made again.
 

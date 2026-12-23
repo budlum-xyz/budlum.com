@@ -287,7 +287,7 @@ def main():
         asked = until("Milo says something under it", lambda: rosa.words(first).get("May I have one?"), 120)
         rosa.ask("word", post=first, to=asked["id"], text="Take two")
         until("and reads her answer", lambda: milo.words(first).get("Take two", {}).get("to") == asked["id"], 120)
-        assert ines.post(ripe)["words"] == 2
+        until("which the third phone counts too", lambda: ines.post(ripe)["words"] == 2, 60)
         ines.ask("nick", address=rosa.ask("status")["address"], name="Neighbour")
         assert [m["nick"] for m in ines.ask("members")["members"] if m["name"] == "Rosa"] == ["Neighbour"]
         assert all(m["nick"] is None for m in milo.ask("members")["members"]), "a nickname left its phone"
