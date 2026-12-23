@@ -1,52 +1,33 @@
-/** What the Garden app's listener answers. Every field is checked where it is read. */
-export type TestnetState = 'not_open' | 'unreachable' | 'waiting_faucet' | 'registering' | 'validator' | 'suspended' | 'exiting' | 'exited';
-export type GardenSummary = { chain_id: string; name: string };
-export type Status = {
-  version: string; address: string; name?: string | null;
-  testnet: { state: TestnetState; retry_at?: number | null };
-  gardens: GardenSummary[]; current?: string | null; garden_running?: boolean; paused?: string | null;
+/** What the app answers. The shapes are those of garden/ffi/src/methods.rs and life.rs. */
+export type Media = { object: string; type: string; width: number; height: number; name?: string; bytes: number };
+export type Person = { address: string; name: string | null; about: string; avatar: Media | null };
+export type Member = Person & { you: boolean; here: boolean; blocked: boolean; pinned: boolean; member?: boolean };
+export type Party = Person & { here: boolean };
+
+export type GardenState = {
+  state: 'starting' | 'joining' | 'open'; height: number | null; here: number; members: number; join_refused: string | null; me: Person;
 };
-export type Wallet = { address: string; balance?: unknown };
-export type Testnet = { state: TestnetState; retry_at?: number | null; serve: boolean; balance?: unknown; chain_id?: number };
-export type Post = { id: number; author: string; author_name?: string; title?: string; text?: string; object?: string; media_type?: string; time?: number; tags?: string[]; available?: boolean };
-export type ChatSession = { session: string; parties: string[]; kind?: string };
-export type Message = { from: string; text?: string; voice?: string; seq: number; mine: boolean };
-export type Member = { address: string; name?: string | null; you: boolean; blocked: boolean };
-export type Folder = { folder: number; name?: string; members?: number[] };
-export type Settings = { start_on_boot: boolean; testnet: boolean; quota_bytes: number; wifi_only: boolean };
-export type Usage = { quota_bytes: number; used_bytes: number };
+export type Testnet = 'not_open' | 'unreachable' | 'waiting_faucet' | 'registering' | 'validator' | 'suspended' | 'exiting' | 'exited' | 'off' | 'error';
+export type Status = {
+  version: string; address: string; testnet: { state: Testnet; retry_at: number | null };
+  gardens: { chain_id: string; name: string }[]; current: string | null; garden: GardenState | null; paused: string | null;
+};
 
-const TESTNET_STATES: readonly TestnetState[] = ['not_open', 'unreachable', 'waiting_faucet', 'registering', 'validator', 'suspended', 'exiting', 'exited'];
+export type Post = { id: number; object: string; author: Person; mine: boolean; at: number; text: string; media: Media[]; lists: number[] };
+export type Pending = {
+  pending: string; author: Person; mine: true; at: number; text: string; media: (Media & { upload: string })[]; step: number; steps: number; failed: string | null; detail: string | null;
+};
+export type Posts = { posts: Post[]; more: boolean; unread: number; pending?: Pending[]; member?: Member; members?: Member[]; q?: string };
+export type List = { id: number; name: string; count: number; posts: number[]; cover: Media | null };
 
-/** A testnet state the app reported, or the honest default when it said something else. */
-export function testnetState(value: unknown): TestnetState {
-  return TESTNET_STATES.includes(value as TestnetState) ? (value as TestnetState) : 'unreachable';
-}
+export type Message = { id: string; sender: string; mine: boolean; at: number; kind: 'text' | 'voice' | 'image' | 'file'; text: string; type: string; bytes: number; waiting: boolean };
+export type Chat = {
+  session: string; with: Party[]; last: { at: number; kind: Message['kind']; text: string; mine: boolean } | null; unread: number; waiting: number; muted_until: number; marked: boolean;
+};
+export type Conversation = { session: string; with: Party[]; messages: Message[] };
 
-/** A number the node wrote as a number or a decimal string, or null. */
-export function amount(value: unknown): string | null {
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  if (typeof value === 'string' && /^\d+$/.test(value)) return value;
-  if (value && typeof value === 'object' && 'balance' in value) return amount((value as { balance: unknown }).balance);
-  return null;
-}
-
-/** Posts from whatever list shape the node answered. */
-export function posts(value: unknown): Post[] {
-  const list = Array.isArray(value) ? value : (value && typeof value === 'object' && Array.isArray((value as { items?: unknown }).items) ? (value as { items: unknown[] }).items : []);
-  return list.filter((p): p is Post => !!p && typeof p === 'object' && typeof (p as Post).author === 'string');
-}
-
-/** Bytes as hex, and back. */
-export function toHex(bytes: Uint8Array): string { return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(''); }
-export function fromHex(hex: string): Uint8Array<ArrayBuffer> {
-  const clean = hex.replace(/^0x/, '');
-  const out = new Uint8Array(new ArrayBuffer(clean.length / 2));
-  for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(clean.slice(2 * i, 2 * i + 2), 16);
-  return out;
-}
-/** `0x7c3a…e91f` */
-export function short(address: string): string {
-  const a = address.startsWith('0x') ? address : `0x${address}`;
-  return a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a;
-}
+export type Block = { number: number; hash: string; producer: Person | null; at: number | null; transactions: number };
+export type Node = { height: number; here: number; members: number; records: number; blocks: Block[] };
+export type Invite = { invite: string; expires_at: number; uses: number };
+export type Settings = { start_on_boot: boolean; wifi_only: boolean; testnet: boolean; quota_bytes: number; browsers: { id: string; name: string; since: number }[] };
+export type Wallet = { address: string; balance: number | string | null };
