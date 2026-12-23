@@ -22,9 +22,14 @@ object Garden {
     fun app(context: Context): GardenApp {
         app?.let { return it }
         val dir = File(context.noBackupFilesDir, "garden")
-        // The testnet as this APK describes it; no endpoint is written in code.
-        val network = context.assets.open("testnet.json").bufferedReader().use { it.readText() }
-        val made = GardenApp(dir.absolutePath, Keys.deviceSecret(context), BuildConfig.VERSION_NAME, network, Host(context.applicationContext))
+        // What this APK knows of the world stands in two files, and no address
+        // is written in code: a public testnet, once there is one to name, and
+        // the first peers of the open network phones find each other in.
+        fun asset(name: String) = context.assets.open(name).bufferedReader().use { it.readText() }
+        val made = GardenApp(
+            dir.absolutePath, Keys.deviceSecret(context), BuildConfig.VERSION_NAME,
+            asset("testnet.json"), asset("meeting.json"), Host(context.applicationContext),
+        )
         app = made
         return made
     }
@@ -32,14 +37,16 @@ object Garden {
     /** The label for a testnet step code from the native half. */
     fun testnetLabel(context: Context, code: String): String = context.getString(
         when (code) {
+            "joining" -> R.string.testnet_joining
+            "full" -> R.string.testnet_full
+            "off", "exited" -> R.string.testnet_off
             "unreachable" -> R.string.testnet_unreachable
             "waiting_faucet" -> R.string.testnet_waiting_faucet
             "registering" -> R.string.testnet_registering
             "validator" -> R.string.testnet_validator
             "suspended" -> R.string.testnet_suspended
             "exiting" -> R.string.testnet_exiting
-            "exited" -> R.string.testnet_exited
-            else -> R.string.testnet_not_open
+            else -> R.string.testnet_looking
         },
     )
 

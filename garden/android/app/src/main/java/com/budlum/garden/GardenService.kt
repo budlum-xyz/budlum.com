@@ -10,6 +10,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
@@ -34,6 +36,12 @@ class GardenService : Service() {
      */
     private var multicast: WifiManager.MulticastLock? = null
 
+    /**
+     * The phone moves between Wi-Fi and mobile data: the ways to the others
+     * are made anew on the network it is on now, which is also asked for names.
+     */
+    private var moves: ConnectivityManager.NetworkCallback? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -42,13 +50,14 @@ class GardenService : Service() {
             ACTION_PAUSE -> userPaused = true
             ACTION_RESUME -> userPaused = false
         }
-        startForeground(NOTIFICATION_ID, notification(getString(R.string.testnet_not_open), null), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        startForeground(NOTIFICATION_ID, notification(getString(R.string.testnet_looking), null), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (multicast == null) {
             multicast = applicationContext.getSystemService(WifiManager::class.java)
                 ?.createMulticastLock("garden")
                 ?.apply { setReferenceCounted(false) }
         }
         val worker = ticker ?: Executors.newSingleThreadScheduledExecutor().also { ticker = it }
+        if (moves == null) moves = follow(worker)
         if (intent?.action == null) {
             worker.execute { runCatching { app.switchOn() }.onFailure { stopSelf() } }
         }
@@ -61,6 +70,34 @@ class GardenService : Service() {
         return START_STICKY
     }
 
+    /** Tell the native half of every network the phone comes to, once. */
+    private fun follow(worker: ScheduledExecutorService): ConnectivityManager.NetworkCallback {
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            /** The network it was told of, and this phone's addresses there. */
+            private var told: Any? = null
+
+            override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
+                // Android repeats itself for every small change of a network.
+                val names = link.dnsServers.mapNotNull { it.hostAddress }
+                val here = Triple(network, link.linkAddresses.map { it.address }.toSet(), names)
+                if (here != told) tell(here, names)
+            }
+
+            override fun onLost(network: Network) = tell(null, emptyList())
+
+            private fun tell(here: Any?, names: List<String>) {
+                told = here
+                if (worker.isShutdown) return
+                worker.execute {
+                    runCatching { Garden.app(this@GardenService).networkChanged(names) }
+                    step()
+                }
+            }
+        }
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(callback)
+        return callback
+    }
+
     /** One minute of work: the pause policy, then the native tick. */
     private fun step() {
         val app = Garden.app(this)
@@ -69,7 +106,9 @@ class GardenService : Service() {
         // Only while the nodes run: it costs battery.
         runCatching { if (reason == null) multicast?.acquire() else multicast?.release() }
         val code = runCatching { app.tick() }.getOrDefault("error")
-        if (code == "off") {
+        // The switch alone ends the service: a testnet the user left is off
+        // while the garden goes on.
+        if (!app.isOn()) {
             stopSelf()
             return
         }
@@ -101,6 +140,8 @@ class GardenService : Service() {
     override fun onDestroy() {
         running = false
         scheduled = false
+        moves?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
+        moves = null
         ticker?.shutdownNow()
         ticker = null
         runCatching { multicast?.release() }
