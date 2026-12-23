@@ -63,8 +63,10 @@ export function Outside({ invite, language, setLanguage }: { invite: string | nu
   const name = invite ? gardenName(invite) : null;
   const growing = phase === 'outside' || phase === 'connecting' || phase === 'asking';
   const flowers = useBlooming(phase === 'outside');
-  const file = release?.published && release.file ? pageHref(`garden/${release.file}`) : null;
-  const facts = release?.published ? t('get.facts', { version: release.version ?? '', size: size(release.bytes ?? 0, language) }) : t('get.none');
+  // An app this page cannot talk to is not offered: what it needs is on its way.
+  const fits = release?.published && release.version ? !newer(NEEDS, release.version) : false;
+  const file = fits && release?.file ? pageHref(`garden/${release.file}`) : null;
+  const facts = fits ? t('get.facts', { version: release?.version ?? '', size: size(release?.bytes ?? 0, language) }) : t(release?.published ? 'way.soon' : 'get.none');
   const app = <a className="button" href={pairingIntent(invite)}>{t(phase === 'closed' ? 'way.openApp' : invite ? 'way.joinWithApp' : 'way.haveApp')}</a>;
   const other = LANGUAGES.find((one) => one !== language) ?? 'en';
 
@@ -90,12 +92,12 @@ export function Outside({ invite, language, setLanguage }: { invite: string | nu
             {phase === 'connecting' && <p className="hero-lead">{t('way.connecting')}</p>}
             {phase === 'asking' && <><p className="hero-lead">{t('way.asking')}</p><div className="actions"><button type="button" className="button is-main" onClick={() => void enter()}>{t('way.continue')}</button></div></>}
             {phase === 'blocked' && <><p className="hero-lead">{t('way.blocked')}</p><div className="actions"><button type="button" className="button is-main" onClick={() => void enter()}>{t('way.again')}</button></div></>}
-            {phase === 'old' && <><p className="hero-lead">{t('way.old', { needs: NEEDS })}</p>{file && release?.version && !newer(NEEDS, release.version) ? <div className="actions"><a className="button is-main" href={file} download onClick={() => setFetched(true)}>{t('get.update')}</a></div> : release && <p className="way-note">{t('way.soon')}</p>}{fetched && <p className="way-note">{t('get.after')}</p>}</>}
+            {phase === 'old' && <><p className="hero-lead">{t('way.old', { needs: NEEDS })}</p>{file ? <div className="actions"><a className="button is-main" href={file} download onClick={() => setFetched(true)}>{t('get.update')}</a></div> : release && <p className="way-note">{t('way.soon')}</p>}{fetched && <p className="way-note">{t('get.after')}</p>}</>}
             {phase === 'closed' && <><p className="hero-lead">{t('way.closed')}</p><div className="actions">{app}<button type="button" className="button is-quiet" onClick={() => leaveApp()}>{t('way.forget')}</button></div></>}
           </div>
         </div>
       </section>
-      {phase === 'outside' && <><Layers /><Steps /><Know release={release} /></>}
+      {phase === 'outside' && <><Layers /><Steps /><Know release={fits ? release : null} /></>}
       <div className="entry-foot"><button type="button" className="link" lang={other} onClick={() => setLanguage(other)}>{t(`language.${other}`)}</button><PageFooter /></div>
     </main></div>;
 }

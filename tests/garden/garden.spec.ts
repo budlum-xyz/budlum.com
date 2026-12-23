@@ -123,6 +123,8 @@ test('garden_asks_for_a_newer_app', async ({ page }) => {
   await expect(old.or(ask).first()).toBeVisible(); if (await ask.isVisible()) await ask.click();
   await expect(old).toBeVisible(); await expect(page.getByText('The new version will be here shortly.')).toBeVisible(); await expect(page.locator('.garden.is-inside')).toHaveCount(0);
   expect(await (await fetch(`${APP}/asked`)).json()).toEqual([]);
+  // Nobody is offered the older one either.
+  await page.goto('about:blank'); await page.goto('garden/'); await expect(page.locator('.way-facts')).toHaveText('The new version will be here shortly.'); await expect(page.locator('a[download]')).toHaveCount(0); await expect(page.locator('.digest')).toHaveCount(0);
   // The site has it: one touch away.
   await page.unroute('**/garden/release.json'); await page.route('**/garden/release.json', (route) => route.fulfill(release('1.1.0')));
   await page.goto('about:blank'); await page.goto(`garden/#paired=${SECRET}`); await expect(old.or(ask).first()).toBeVisible(); if (await ask.isVisible()) await ask.click();
