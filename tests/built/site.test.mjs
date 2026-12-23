@@ -18,10 +18,10 @@ test('public documents are rendered as HTML and contain no operational explanati
   const docs = await text('docs/index.html');
   const garden = await text('garden/index.html');
   assert.match(home, /<h1[^>]*>[\s\S]*?Consensus of consensuses/);
-  assert.match(home, /<h2[^>]*id="garden-spotlight-title"[^>]*>Garden<\/h2>/);
-  assert.ok(home.includes('A PLACE TO GROW TOGETHER'));
-  assert.match(home, /<svg class="drawing/, 'the garden is drawn, not a picture of one');
-  assert.ok(home.includes('href="/garden/"'));
+  // The home page is the design's own scene. Garden is a word in its corner, once, and nothing below.
+  assert.equal((home.match(/href="\/garden\/"/g) || []).length, 1);
+  assert.match(home, /<a class="cell-box garden-launch" href="\/garden\/"[^>]*><span>Garden<\/span><\/a>/);
+  assert.doesNotMatch(home, /Explore Garden|spotlight|class="drawing/i);
   assert.ok(docs.includes('Build with Budlum'));
   assert.ok(docs.includes('Getting started'));
   assert.match(garden, /<h1[^>]*class="garden-heading[^"]*"[^>]*>garden<\/h1>/i);
