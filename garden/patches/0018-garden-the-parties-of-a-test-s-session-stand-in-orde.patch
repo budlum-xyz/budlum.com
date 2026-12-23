@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:43:22 +0300
+Subject: [PATCH] garden: the parties of a test's session stand in order
+
+A session names its parties sorted, and the test handed over two fresh keys as
+they came: every other run failed.
+---
+ src/tests/garden.rs | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/tests/garden.rs b/src/tests/garden.rs
+index d44c132..bfcfc71 100644
+--- a/src/tests/garden.rs
++++ b/src/tests/garden.rs
+@@ -623,8 +623,9 @@ fn garden_message_stays_with_its_parties() {
+     assert_eq!(members.len(), 3);
+     let (a, b, c) = (address(&founder).0, address(&second).0, address(&third).0);
+     let directory = Members(members);
+-    let session =
+-        PartySession::new(vec![a, b], [5; 32], PartyKind::Message, 8, &directory).unwrap();
++    let mut parties = vec![a, b];
++    parties.sort_unstable();
++    let session = PartySession::new(parties, [5; 32], PartyKind::Message, 8, &directory).unwrap();
+     let secret = SessionSecret::from_bytes([7; 32]);
+     let mut sa = PartyStore::new(MemoryKv::default(), a, [10; 32], 1 << 20);
+     let mut sb = PartyStore::new(MemoryKv::default(), b, [11; 32], 1 << 20);
