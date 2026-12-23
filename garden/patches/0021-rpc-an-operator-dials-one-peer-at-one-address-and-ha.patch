@@ -1,0 +1,454 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:05:18 +0300
+Subject: [PATCH] rpc: an operator dials one peer at one address, and hangs up
+
+A Garden's phones that are not on one Wi-Fi are met by the program around the
+node, which then holds a way to each of them that begins at a loopback port.
+The node is told of it with bud_adminDialPeer: it dials the peer the address
+names, there and now, and the rules of every other dial hold.
+
+A phone that walks out of the Wi-Fi leaves connections behind that stand until
+their pings go unanswered. While they do, the peer counts as connected and is
+dialed nowhere else, and two of them take the places a new one needs. The
+program around the node knows sooner that the phone is elsewhere, and since
+when: with bud_adminDropPeer what has stood for longer than that is closed now,
+and what came after it stays.
+---
+ docs/openrpc.json                       |  50 +++++++
+ src/network/node.rs                     | 165 +++++++++++++++++++++++-
+ src/rpc/api.rs                          |  16 +++
+ src/rpc/method_class.rs                 |   2 +
+ src/rpc/server.rs                       |  32 +++++
+ src/tests/rpc_party_and_upload_doors.rs |  32 +++++
+ 6 files changed, 294 insertions(+), 3 deletions(-)
+
+diff --git a/docs/openrpc.json b/docs/openrpc.json
+index 530ddea..c5599e1 100644
+--- a/docs/openrpc.json
++++ b/docs/openrpc.json
+@@ -2187,6 +2187,56 @@
+       "x-effect": "read",
+       "x-listener": "operator"
+     },
++    {
++      "description": "Operator-only: dial one peer at one address now. The address names the\npeer (`/p2p/<PeerId>`), and nobody else can answer there.",
++      "name": "bud_adminDialPeer",
++      "paramStructure": "by-position",
++      "params": [
++        {
++          "name": "address",
++          "required": true,
++          "schema": {
++            "type": "string"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {}
++      },
++      "summary": "Operator-only: dial one peer at one address now.",
++      "x-effect": "local-admin",
++      "x-listener": "operator"
++    },
++    {
++      "description": "Operator-only: close the connections to one peer that have stood for\nlonger than so many milliseconds. The peer is not refused: it may come\nback at once, at this address or another.",
++      "name": "bud_adminDropPeer",
++      "paramStructure": "by-position",
++      "params": [
++        {
++          "name": "peer_id",
++          "required": true,
++          "schema": {
++            "type": "string"
++          }
++        },
++        {
++          "name": "older_than_ms",
++          "required": true,
++          "schema": {
++            "minimum": 0,
++            "type": "integer"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {}
++      },
++      "summary": "Operator-only: close the connections to one peer that have stood for longer than so many milliseconds.",
++      "x-effect": "local-admin",
++      "x-listener": "operator"
++    },
+     {
+       "description": "Operator-only: atomically replace a shielded validator's sentry peer\nlist at runtime without restarting or exporting validator keys.",
+       "name": "bud_adminUpdateSentries",
+diff --git a/src/network/node.rs b/src/network/node.rs
+index 97680dd..226a11d 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -6,7 +6,7 @@ use libp2p::{
+         store::MemoryStore, Behaviour as Kademlia, Config as KademliaConfig, Event as KademliaEvent,
+     },
+     autonat, dcutr, noise, ping, relay, request_response,
+-    swarm::{behaviour::toggle::Toggle as RelayToggle, NetworkBehaviour, SwarmEvent},
++    swarm::{behaviour::toggle::Toggle as RelayToggle, ConnectionId, NetworkBehaviour, SwarmEvent},
+     tcp, tls, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
+ };
+ use std::collections::{HashMap, HashSet, VecDeque};
+@@ -866,6 +866,18 @@ pub enum NodeCommand {
+     AdminListPeers {
+         response: oneshot::Sender<Result<Vec<String>, String>>,
+     },
++    /// Operator RPC (`bud_adminDialPeer`): dial the peer an address names.
++    AdminDialPeer {
++        address: Multiaddr,
++        response: oneshot::Sender<Result<(), String>>,
++    },
++    /// Operator RPC (`bud_adminDropPeer`): close what has stood to one peer for
++    /// longer than `older_than`.
++    AdminDropPeer {
++        peer_id: PeerId,
++        older_than: Duration,
++        response: oneshot::Sender<Result<usize, String>>,
++    },
+     /// Operator RPC (`bud_adminUpdateSentries`): live zero-downtime replacement
+     /// of sentry peers on a shielded validator without restarting or exporting
+     /// validator keys.
+@@ -1038,6 +1050,56 @@ impl NodeClient {
+             .map_err(|e| format!("failed to receive peer list response: {e}"))?
+     }
+ 
++    /// Dials the peer `address` names, at that address (`bud_adminDialPeer`);
++    /// operator listener only.
++    ///
++    /// # Errors
++    ///
++    /// Returns an error when the address names no peer or the dial is refused.
++    pub async fn admin_dial_peer(&self, address: Multiaddr) -> Result<(), String> {
++        const ADMIN_DIAL_TIMEOUT: Duration = Duration::from_secs(5);
++        let (tx, rx) = oneshot::channel();
++        self.sender
++            .send(NodeCommand::AdminDialPeer {
++                address,
++                response: tx,
++            })
++            .await
++            .map_err(|e| format!("failed to send dial request: {e}"))?;
++        tokio::time::timeout(ADMIN_DIAL_TIMEOUT, rx)
++            .await
++            .map_err(|_| "dial request timed out".to_string())?
++            .map_err(|e| format!("failed to receive dial response: {e}"))?
++    }
++
++    /// Closes the connections to `peer_id` that have stood for longer than
++    /// `older_than` (`bud_adminDropPeer`), and says how many; operator listener
++    /// only. The peer is not refused: it may come back at once.
++    ///
++    /// # Errors
++    ///
++    /// Returns an error if the node task is gone or does not answer in time.
++    pub async fn admin_drop_peer(
++        &self,
++        peer_id: PeerId,
++        older_than: Duration,
++    ) -> Result<usize, String> {
++        const ADMIN_DROP_TIMEOUT: Duration = Duration::from_secs(5);
++        let (tx, rx) = oneshot::channel();
++        self.sender
++            .send(NodeCommand::AdminDropPeer {
++                peer_id,
++                older_than,
++                response: tx,
++            })
++            .await
++            .map_err(|e| format!("failed to send drop request: {e}"))?;
++        tokio::time::timeout(ADMIN_DROP_TIMEOUT, rx)
++            .await
++            .map_err(|_| "drop request timed out".to_string())?
++            .map_err(|e| format!("failed to receive drop response: {e}"))?
++    }
++
+     /// Replaces the sentry peer list on a shielded validator without
+     /// restarting (`bud_adminUpdateSentries`); operator listener only.
+     ///
+@@ -1454,6 +1516,11 @@ pub struct Node {
+     cert_fetches: HashMap<request_response::OutboundRequestId, (PeerId, u64)>,
+     sync_poll_cursor: usize,
+     last_observed_tip: u64,
++    /// The dials an operator asked for (`bud_adminDialPeer`) that are on their
++    /// way.
++    named_dials: HashMap<ConnectionId, Multiaddr>,
++    /// The connections that stand, by peer, and since when.
++    ways: HashMap<PeerId, Vec<(ConnectionId, std::time::Instant)>>,
+     /// The members of a Garden that are not connected: when each is looked for
+     /// next, and how long the pause after that is.
+     member_looks: std::collections::HashMap<PeerId, (std::time::Instant, Duration)>,
+@@ -2187,6 +2254,77 @@ impl Node {
+         }
+     }
+ 
++    /// Dial the peer `address` names, unless it is connected.
++    /// The rules of every other dial hold: a banned peer is not dialed, and a
++    /// shielded validator dials nobody but its sentries.
++    fn dial_named_peer(&mut self, address: Multiaddr) -> Result<(), String> {
++        use libp2p::swarm::{
++            dial_opts::{DialOpts, PeerCondition},
++            DialError,
++        };
++        let peer = address
++            .iter()
++            .filter_map(|part| match part {
++                libp2p::multiaddr::Protocol::P2p(id) => Some(id),
++                _ => None,
++            })
++            .last()
++            .ok_or("the address names no peer")?;
++        if peer == self.peer_id {
++            return Err("the address names this node".into());
++        }
++        if self.peer_manager_lock().is_banned(&peer) {
++            return Err("the peer is banned".into());
++        }
++        if !self
++            .sentry_shield
++            .allows_outbound_dial(Some(peer), std::slice::from_ref(&address))
++        {
++            return Err("the sentry shield refuses this address".into());
++        }
++        // An operator asks for as long as the peer is not connected. One dial
++        // at an address is enough: a second connection would take the place
++        // of another that is worth more.
++        if self.named_dials.values().any(|at| *at == address) {
++            return Ok(());
++        }
++        // A dial of the same peer at an address it has left may still be on
++        // its way, for as long as that address does not answer.
++        let opts = DialOpts::peer_id(peer)
++            .condition(PeerCondition::Disconnected)
++            .addresses(vec![address.clone()])
++            .allocate_new_port()
++            .build();
++        let id = opts.connection_id();
++        match self.swarm.dial(opts) {
++            Ok(()) => {
++                self.named_dials.insert(id, address);
++                Ok(())
++            }
++            Err(DialError::DialPeerConditionFalse(_)) => Ok(()),
++            Err(e) => Err(e.to_string()),
++        }
++    }
++
++    /// Close the connections to `peer` that have stood for longer than
++    /// `older_than`, and say how many. A member of a Garden is looked for at
++    /// the next tick then, not after its pause.
++    fn hang_up(&mut self, peer: PeerId, older_than: Duration) -> usize {
++        self.member_looks.remove(&peer);
++        let old: Vec<ConnectionId> = self
++            .ways
++            .get(&peer)
++            .into_iter()
++            .flatten()
++            .filter(|(_, since)| since.elapsed() > older_than)
++            .map(|(id, _)| *id)
++            .collect();
++        for id in &old {
++            self.swarm.close_connection(*id);
++        }
++        old.len()
++    }
++
+     async fn handle_sync_reconcile_tick(&mut self) {
+         self.expire_stuck_sync_round();
+         let tip = self.chain.get_height().await;
+@@ -3652,6 +3790,8 @@ impl Node {
+             cert_fetches: HashMap::new(),
+             sync_poll_cursor: 0,
+             last_observed_tip: 0,
++            named_dials: HashMap::new(),
++            ways: HashMap::new(),
+             member_looks: std::collections::HashMap::new(),
+             stale_tip_ticks: 0,
+             bootstrap_peers: Vec::new(),
+@@ -5288,6 +5428,12 @@ impl Node {
+                                     });
+                                 let _ = response.send(result);
+                             }
++                            NodeCommand::AdminDialPeer { address, response } => {
++                                let _ = response.send(self.dial_named_peer(address));
++                            }
++                            NodeCommand::AdminDropPeer { peer_id, older_than, response } => {
++                                let _ = response.send(Ok(self.hang_up(peer_id, older_than)));
++                            }
+                             NodeCommand::AdminListPeers { response } => {
+                                 let result = self
+                                     .peer_manager
+@@ -5489,7 +5635,12 @@ impl Node {
+                                 "Listener {listener_id:?} on {addresses:?} closed with error: {err}"
+                             );
+                         }
+-                        SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
++                        SwarmEvent::ConnectionEstablished { peer_id, connection_id, endpoint, .. } => {
++                            self.named_dials.remove(&connection_id);
++                            self.ways
++                                .entry(peer_id)
++                                .or_default()
++                                .push((connection_id, std::time::Instant::now()));
+                             // A party that comes back is tried at once, not
+                             // after its backoff.
+                             if let Some(party) = &self.party {
+@@ -5699,9 +5850,16 @@ impl Node {
+                         }
+                         SwarmEvent::ConnectionClosed {
+                             peer_id,
++                            connection_id,
+                             num_established,
+                             ..
+                         } => {
++                            if let Some(ways) = self.ways.get_mut(&peer_id) {
++                                ways.retain(|(id, _)| *id != connection_id);
++                                if ways.is_empty() {
++                                    self.ways.remove(&peer_id);
++                                }
++                            }
+                             if num_established > 0 {
+                                 continue;
+                             }
+@@ -5771,7 +5929,8 @@ impl Node {
+                         // Arm, so a transport that refused every bootstrap
+                         // Address produced no log line at all - the node just
+                         // Looked like a healthy peer-less island. Surface them.
+-                        SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
++                        SwarmEvent::OutgoingConnectionError { peer_id, connection_id, error } => {
++                            self.named_dials.remove(&connection_id);
+                             warn!(
+                                 "Outgoing connection failed (peer: {:?}): {}",
+                                 peer_id, error
+diff --git a/src/rpc/api.rs b/src/rpc/api.rs
+index 9efd789..9a8ac01 100644
+--- a/src/rpc/api.rs
++++ b/src/rpc/api.rs
+@@ -746,6 +746,22 @@ pub trait BudlumApi {
+     #[method(name = "bud_adminListBannedPeers")]
+     async fn admin_list_banned_peers(&self) -> Result<serde_json::Value, ErrorObjectOwned>;
+ 
++    /// Operator-only: dial one peer at one address now. The address names the
++    /// peer (`/p2p/<PeerId>`), and nobody else can answer there.
++    #[method(name = "bud_adminDialPeer")]
++    async fn admin_dial_peer(&self, address: String)
++        -> Result<serde_json::Value, ErrorObjectOwned>;
++
++    /// Operator-only: close the connections to one peer that have stood for
++    /// longer than so many milliseconds. The peer is not refused: it may come
++    /// back at once, at this address or another.
++    #[method(name = "bud_adminDropPeer")]
++    async fn admin_drop_peer(
++        &self,
++        peer_id: String,
++        older_than_ms: u64,
++    ) -> Result<serde_json::Value, ErrorObjectOwned>;
++
+     /// Operator-only: atomically replace a shielded validator's sentry peer
+     /// list at runtime without restarting or exporting validator keys.
+     #[method(name = "bud_adminUpdateSentries")]
+diff --git a/src/rpc/method_class.rs b/src/rpc/method_class.rs
+index 66d934d..6b28a48 100644
+--- a/src/rpc/method_class.rs
++++ b/src/rpc/method_class.rs
+@@ -189,6 +189,8 @@ pub(crate) const METHOD_CLASSES: &[MethodClass] = &[
+     row("bud_adminBanPeer", Operator, LocalAdmin),
+     row("bud_adminUnbanPeer", Operator, LocalAdmin),
+     row("bud_adminListBannedPeers", Operator, Read),
++    row("bud_adminDialPeer", Operator, LocalAdmin),
++    row("bud_adminDropPeer", Operator, LocalAdmin),
+     row("bud_adminUpdateSentries", Operator, LocalAdmin),
+     row("bud_adminSentryStatus", Operator, Read),
+     row("bud_partyOpen", Operator, LocalAdmin),
+diff --git a/src/rpc/server.rs b/src/rpc/server.rs
+index d00f685..6ffcb05 100644
+--- a/src/rpc/server.rs
++++ b/src/rpc/server.rs
+@@ -5058,6 +5058,38 @@ impl BudlumApiServer for RpcServer {
+         Ok(serde_json::json!({ "bannedPeers": banned }))
+     }
+ 
++    async fn admin_dial_peer(
++        &self,
++        address: String,
++    ) -> Result<serde_json::Value, ErrorObjectOwned> {
++        self.require_operator("bud_adminDialPeer")?;
++        let parsed = address.parse::<libp2p::Multiaddr>().map_err(|e| {
++            ErrorObjectOwned::owned(-32602, format!("invalid address: {e}"), None::<()>)
++        })?;
++        self.node
++            .admin_dial_peer(parsed)
++            .await
++            .map_err(|e| ErrorObjectOwned::owned(-32000, e, None::<()>))?;
++        Ok(serde_json::json!({ "dialed": address }))
++    }
++
++    async fn admin_drop_peer(
++        &self,
++        peer_id: String,
++        older_than_ms: u64,
++    ) -> Result<serde_json::Value, ErrorObjectOwned> {
++        self.require_operator("bud_adminDropPeer")?;
++        let parsed = PeerId::from_str(&peer_id).map_err(|e| {
++            ErrorObjectOwned::owned(-32602, format!("invalid peer id: {e}"), None::<()>)
++        })?;
++        let closed = self
++            .node
++            .admin_drop_peer(parsed, std::time::Duration::from_millis(older_than_ms))
++            .await
++            .map_err(|e| ErrorObjectOwned::owned(-32000, e, None::<()>))?;
++        Ok(serde_json::json!({ "peer": peer_id, "closed": closed }))
++    }
++
+     async fn admin_update_sentries(
+         &self,
+         sentries: Vec<String>,
+diff --git a/src/tests/rpc_party_and_upload_doors.rs b/src/tests/rpc_party_and_upload_doors.rs
+index fdc8f8e..5446f04 100644
+--- a/src/tests/rpc_party_and_upload_doors.rs
++++ b/src/tests/rpc_party_and_upload_doors.rs
+@@ -138,6 +138,38 @@ async fn the_party_call_doors_answer_and_refuse() {
+     assert!(sb.party_call_next("0x06".into(), None).await.is_err());
+ }
+ 
++/// One peer dialed at its address, and hung up on: what has not stood for
++/// that long stays, and what names nobody is refused.
++#[tokio::test]
++async fn the_doors_to_one_peer_answer_and_refuse() {
++    let ids = [1, 2];
++    let (ka, kb) = (SharedKv::default(), SharedKv::default());
++    let cfg = PartyConfig::default();
++    let a = up(1, &ids, &ka, &cfg, &[]);
++    let b = up(2, &ids, &kb, &cfg, &[]);
++    let sa = server(&a);
++    let peer = b.multiaddr.rsplit('/').next().unwrap().to_owned();
++    let dialed = sa.admin_dial_peer(b.multiaddr.clone()).await.unwrap();
++    assert_eq!(dialed["dialed"], b.multiaddr.as_str());
++    let nameless = String::from("/ip4/127.0.0.1/tcp/9");
++    assert!(sa.admin_dial_peer(nameless).await.is_err());
++
++    const HOUR: u64 = 3_600_000;
++    let mut closed = 0;
++    for _ in 0..300 {
++        let young = sa.admin_drop_peer(peer.clone(), HOUR).await.unwrap();
++        assert_eq!(young["closed"], 0);
++        let dropped = sa.admin_drop_peer(peer.clone(), 0).await.unwrap();
++        closed = dropped["closed"].as_u64().unwrap();
++        if closed > 0 {
++            break;
++        }
++        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
++    }
++    assert!(closed > 0, "A was never connected to B");
++    assert!(sa.admin_drop_peer("nobody".into(), 0).await.is_err());
++}
++
+ /// The 32 bytes a session id names.
+ fn decode(session: &str) -> [u8; 32] {
+     let bytes = hex::decode(session.trim_start_matches("0x")).unwrap();
