@@ -1,0 +1,35 @@
+[package]
+name = "bud-qrv"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.97.1"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+description = "B.U.D. QR video: content as a video of QR scenes, each scene stored as its difference"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+# Opens deflate streams and writes the corrections that pack them again.
+# Pinned: the corrections' bytes belong to this version.
+preflate-rs = "=0.7.6"
+# Codec 5, the lossless JPEG codec.
+bud-codec = { path = "../.protocol/crates/bud-codec" }
+sha2 = { version = "0.10", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"
+trivial_casts = "deny"
+trivial_numeric_casts = "deny"
+unused_import_braces = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.release]
+opt-level = 3
+overflow-checks = true
+panic = "abort"
+codegen-units = 1
+lto = true
