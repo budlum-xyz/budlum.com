@@ -6,7 +6,11 @@ The Budlum website, and Garden: its page on the site and its Android app. The si
 
 Garden is an Android app and a page. The app is one screen with a garden drawn on it: tap the garden and it grows, which starts a whole Budlum node on the phone; tap it again and it rests. Everything else happens at [budlum.com/garden](https://budlum.com/garden/), the app's window in the browser of the same phone.
 
-A garden is a network of its own. One phone is enough to make blocks. Anyone with an invite joins, any member invites, every member is a validator and holds a part of everything that is shared, and nobody can remove, mute or freeze anyone. Whoever founded it has no power the others lack. It needs neither the testnet nor a server: phones on one Wi-Fi find each other by themselves, and phones elsewhere by the addresses an invite carries.
+A garden is a network of its own. One phone is enough to make blocks. Anyone with an invite joins, any member invites, every member is a validator and holds a part of everything that is shared, and nobody can remove, mute or freeze anyone. Whoever founded it has no power the others lack.
+
+Phones need not be in one place. On one Wi-Fi they find each other by themselves; anywhere else they meet in the open network that libp2p programs share, under a name only the garden's members can work out and that is another one every day, and make their way through both routers or over relays. What they say to each other is encrypted from end to end. Nobody of this repository keeps a server for it.
+
+While its garden is open a phone is also a validator of the Budlum testnet. The phones carry that chain themselves: whoever finds nobody begins it, everyone who comes lets themselves in, and it begins anew with every month.
 
 ### Where things live
 
@@ -14,35 +18,43 @@ A garden is a network of its own. One phone is enough to make blocks. Anyone wit
 | --- | --- |
 | `protocol/` | [budlum-xyz/budlum](https://github.com/budlum-xyz/budlum) at the commit `protocol/SOURCE` names. Never edited here; the gate `garden_protocol_pin` compares it file for file. |
 | `garden/patches/` | What a garden needs beyond that commit, one patch for each reason, meant to go upstream. `garden/protocol.sh` puts the two together as `garden/.protocol`, which the app is built from. |
-| `garden/ffi/` | The native half in Rust: the node in process, the wallet, and the door the page talks to on `127.0.0.1:47613`. It holds no chain rule, encoding or cryptography of its own. |
-| `garden/android/` | The app: one activity, a foreground service, the pairing and confirmation activities, a boot receiver and a Keystore wrapper. `assets/testnet.json` is the testnet as the app knows it, empty until the testnet opens. |
+| `garden/ffi/` | The native half in Rust: the node in process, the wallet, the way to phones elsewhere (`src/wide/`), the testnet of the phones (`src/commons.rs`) and the door the page talks to on `127.0.0.1:47613`. It holds no chain rule, encoding or cryptography of its own. |
+| `garden/qrv/` | B.U.D. QR video: content as a video of QR scenes, each kept as its difference from the ones before it. |
+| `garden/android/` | The app: one activity, a foreground service, the pairing and confirmation activities, a boot receiver and a Keystore wrapper. `assets/meeting.json` names the computers of the open network a phone asks first, and `assets/testnet.json` a testnet with servers of its own, if there ever is one. |
 | `src/garden/` | The page, which is interface alone. Its Turkish is in `src/garden/l10n/tr-TR/`. |
 | `docs/garden/` | [AUDIT.md](docs/garden/AUDIT.md) maps what an attacker can reach and names the test for each boundary. `figma-map.json` and the pictures beside it tie every screen to its frame in the Figma file. |
 
-A post is a B.U.D. object with an NFT over it, and each picture and file it carries is an object of its own, all of them sealed on the phone before they go anywhere. What a member is called is such a record too. Messages, voice messages and calls travel as party sessions between their parties alone. Lists are vault folders: a member's own posts by their records, the others' by a note that names them. Pins and blocks stay on the phone. One wallet signs in every garden and on the testnet; each signature covers its chain id, and a garden's chain id starts with `0x4741`.
+Everything goes through B.U.D., the Broad Universal Database, and as QR codes: a text, a picture, a voice message, a file, a name and every piece of a call become the scenes of a QR video on the sender's phone and are read back out of them on the other. A post is such an object with an NFT over it, and each picture and file it carries is an object of its own, all of them sealed before they go anywhere. Messages and calls travel as party sessions between their parties alone. Lists are vault folders: a member's own posts by their records, the others' by a note that names them. One wallet signs in every garden and on the testnet; each signature covers its chain id, and a garden's chain id starts with `0x4741`.
+
+What its writer takes back is deleted on every phone: posts, words under them, messages, voice messages and files, with their videos and with what was opened of them. A phone that is away does it when it is back. A picture of a screen is beyond anybody's reach.
 
 ### How the page reaches the app
 
-The page opens the app with an intent named for its package. The app answers by opening the page with a secret in the address fragment, which no server receives and which the page removes at once. From then on the page talks only to `127.0.0.1:47613`. A browser keeps one P-256 key that nothing can read out of it, and signs the app's challenge with it the next time, so the app is asked once and not every day. Chrome asks before a public page may reach this phone's own address; the page never tries before a tap, and says what to do when the answer was no.
+The page opens the app with an intent named for its package. The app answers by opening the page with a secret in the address fragment, which no server receives and which the page removes at once. From then on the page talks only to `127.0.0.1:47613`. Chrome asks before a public page may reach this phone's own address; the page never tries before a tap, and says what to do when the answer was no.
 
-Beyond that key, the page remembers its colours and its language and nothing else. It loads no third-party script, font or analytics, and its content policy allows connections to the site and the loopback address alone.
+The page keeps nothing in the browser: no cookie, no storage, no key. Its colours, its language, pinned chats and names given to people are the app's to remember. A page that was closed or loaded again is opened from the app once more. It loads no third-party script, font or analytics, and its content policy allows connections to the site and the loopback address alone.
 
 ### Design
 
-The page `garden` of the Figma file holds the components, the variables in three modes (dark, colored, light) and a frame for every screen on a computer and on a phone, with the app's four moments beside them. The drawing of the garden is Budlum's own artwork, layer by layer, and it carries meaning: the app grows it when the node starts, and in a garden every member is a flower, open while their phone is here. `garden_screens_match_figma` compares the page with those frames.
+The screens are those of the Budlum Figma file. The page `bud` has the social screens (the columns under their arrows, the five icons, posts with a sparkle on their seam, chats with the pinned ones on top, the menus of a chat), the page `web` the grid, its flowers and the garden's drawing. `src/components/icons.json` holds the file's icons as outlines, each with the node it was traced from; nothing on the screens is drawn by anybody else.
+
+The page `garden` of the file holds what this repository added: the variables in three modes (dark, colored, light), the parts, and a frame for every screen on a computer and on a phone, with the app's four moments beside them. `docs/garden/figma-map.json` ties each to the address that shows it, and `garden_screens_match_figma` compares the page with those frames. The drawing carries meaning: the app grows it when the node starts, and in a garden every member is a flower, open while their phone is here.
 
 ### Building and testing it
 
 ```bash
 garden/protocol.sh                                   # protocol/ with the patches on top
 (cd garden/ffi && cargo test -- --test-threads=1)    # the native half
-sudo python3 garden/tests/phones.py <garden-dev>     # three phones on one bridge
+(cd garden/qrv && cargo test --release)              # the QR videos
+sudo python3 garden/tests/phones.py <garden-dev>     # three phones on one Wi-Fi
+sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart]
+sudo python3 garden/tests/far.py <garden-dev> garden/android/app/src/main/assets/meeting.json world
 garden/build-native.sh                               # the libraries and their Kotlin bindings
 (cd garden/android && ./gradlew assembleRelease testDebugUnitTest lintRelease)
 npm run test:garden                                  # the page against a stand-in app
 ```
 
-`garden-dev` is the native half on a computer: `cargo build --features dev-origins --bin garden-dev` in `garden/ffi`. The release APK carries `arm64-v8a` alone; debug builds add `x86_64` for the emulator, where the workflow opens the app, founds a garden and joins the garden of `garden-dev` on the computer beside it (`garden/tests/neighbour.py`).
+`garden-dev` is the native half on a computer and `garden-public` a peer of the open network: `cargo build --features dev-origins --bins` in `garden/ffi`. `far.py` puts two phones into two homes behind a router each, with a small internet of its own between them, or with the real one. The release APK carries `arm64-v8a` alone; debug builds add `x86_64` for the emulator, where the workflow opens the app, founds a garden and joins the garden of `garden-dev` on the computer beside it (`garden/tests/neighbour.py`).
 
 ### Releasing it
 
