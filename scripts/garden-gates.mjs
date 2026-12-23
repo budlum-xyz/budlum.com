@@ -25,8 +25,9 @@
  *   garden_protocol_patches  What the app needs beyond that commit stands in
  *                          garden/patches/, one reason a patch, and applies
  *                          without fuzz.
- *   garden_figma_map       Every screen and state has a frame in the Figma
- *                          map, and every frame has its exported image.
+ *   garden_figma_map       Every screen has a frame in the Figma map, wide
+ *                          and on a phone, the app has one for each of its
+ *                          moments, and every frame has its exported image.
  *   actions_pinned         Every action a workflow uses is pinned to a commit.
  *   workflow_permissions   Every workflow sets its token permissions, and no
  *                          workflow grants write to everything.
@@ -99,9 +100,9 @@ const FFI_TOML = 'garden/ffi/Cargo.toml';
 const MANIFEST = 'garden/android/app/src/main/AndroidManifest.xml';
 const APP_BUILD = 'garden/android/app/build.gradle.kts';
 const FIGMA_MAP = 'docs/garden/figma-map.json';
-const SCREENS = ['entry', 'connection', 'wallet', 'testnet', 'gardens', 'node', 'settings', 'feed', 'share', 'chats', 'members', 'search', 'lists', 'pinned', 'profile', 'data'];
-const STATES = ['ready', 'empty', 'loading', 'error', 'offline'];
-const SIZES = ['desktop', 'phone'];
+const SCREENS = ['entry', 'found', 'join', 'feed', 'search', 'pinned', 'lists', 'share', 'chats', 'call', 'members', 'invite', 'profile', 'gardens', 'settings', 'data', 'node', 'wallet', 'testnet'];
+const IN_EVERY_MODE = ['entry', 'feed', 'chats', 'members', 'settings'];
+const APP = ['closed', 'opening', 'open', 'notification'];
 /** The only storage keys the page may write: its theme and its language. */
 const STORAGE_KEYS = new Set(['garden.theme', 'garden.language']);
 /** Hosts Garden code may name: the site and the loopback address. */
@@ -319,29 +320,17 @@ const gates = {
     try { map = JSON.parse(raw); } catch { return [`${FIGMA_MAP}: not JSON`]; }
     const found = [];
     if (!/^[A-Za-z0-9]{10,}$/.test(map.fileKey ?? '')) found.push(`${FIGMA_MAP}: no file key`);
-    const frames = map.frames ?? {};
     const expected = [];
-    for (const screen of SCREENS) for (const size of SIZES) {
-      for (const state of STATES) expected.push(`${screen}/${state}/${size}/dark`);
-      for (const theme of ['colored', 'light']) expected.push(`${screen}/ready/${size}/${theme}`);
-    }
-    for (const key of expected) {
-      const frame = frames[key];
-      if (!frame) { found.push(`${FIGMA_MAP}: no frame for ${key}`); continue; }
+    for (const screen of SCREENS) for (const size of ['desktop', 'phone']) for (const mode of ['dark', 'colored', 'light']) if (mode === 'dark' || IN_EVERY_MODE.includes(screen)) expected.push(`${screen}/${size}/${mode}`);
+    const hold = (frame, key, name) => {
+      if (!frame) { found.push(`${FIGMA_MAP}: no frame for ${key}`); return; }
       if (!/^\d+:\d+$/.test(frame.id ?? '')) found.push(`${FIGMA_MAP}: ${key} has no node id`);
-      const [screen, state] = key.split('/');
-      if (!(frame.name ?? '').startsWith(`garden / ${screen} / ${state}`)) found.push(`${FIGMA_MAP}: ${key} is named "${frame.name}"`);
+      if (frame.name !== name) found.push(`${FIGMA_MAP}: ${key} is named "${frame.name}"`);
       if (!frame.png || !existsSync(frame.png)) found.push(`${FIGMA_MAP}: ${key} has no exported image`);
-    }
-    for (const key of Object.keys(frames)) if (!expected.includes(key)) found.push(`${FIGMA_MAP}: ${key} is not a screen state`);
-    // Every function the designs draw says where the node serves it, or that
-    // it does not (null), in which case the interface leaves it out.
-    const functions = Array.isArray(map.functions) ? map.functions : [];
-    if (!functions.length) found.push(`${FIGMA_MAP}: no design functions`);
-    for (const [i, fn] of functions.entries()) {
-      if (typeof fn?.figma !== 'string' || !fn.figma) found.push(`${FIGMA_MAP}: function ${i} names no Figma layer`);
-      if (!fn || !('node' in fn) || (fn.node !== null && typeof fn.node !== 'string')) found.push(`${FIGMA_MAP}: function ${i} says nothing of its node source`);
-    }
+    };
+    for (const key of expected) hold(map.frames?.[key], key, `garden / ${key.split('/').join(' / ')}`);
+    for (const key of Object.keys(map.frames ?? {})) if (!expected.includes(key)) found.push(`${FIGMA_MAP}: ${key} is not a screen`);
+    for (const moment of APP) hold(map.app?.[moment], `the app, ${moment}`, `garden / app / ${moment}`);
     return found;
   },
   actions_pinned() {

@@ -34,6 +34,7 @@ async function known(page: Page) {
   await page.waitForTimeout(200);
 }
 const open = (page: Page, path: string) => page.evaluate((to) => { location.hash = `/${to}`; }, path);
+const milo = async () => (await (await fetch(`${APP}/session`)).json() as { chat: string }).chat;
 const card = (page: Page, text: string) => page.locator('.post').filter({ hasText: text });
 
 const ROUTES: [string, string][] = [
@@ -229,3 +230,36 @@ for (const theme of ['dark', 'colored', 'light']) {
     await open(page, 'chats'); await page.getByRole('link', { name: /Milo/ }).click(); await expect(page.locator('.said').first()).toBeVisible(); await look('chat');
   });
 }
+
+/**
+ * The page beside its frame in the design file. Both are reduced to a coarse
+ * grey grid and compared cell by cell, so the lettering does not count, and
+ * where things stand and how dark they are does.
+ */
+test('garden_screens_match_figma', async ({ page, isMobile }) => {
+  const map = JSON.parse(await readFile(root + 'docs/garden/figma-map.json', 'utf8')) as { frames: Record<string, { png: string }> };
+  const size = isMobile ? 'phone' : 'desktop';
+  await page.setViewportSize(isMobile ? { width: 412, height: 915 } : { width: 1440, height: 900 });
+  await pair(page);
+  for (const [screen, path, text] of [['feed', 'feed', 'Kiraz Street'], ['members', 'members', 'Everyone is here'], ['search', 'search', 'Everything the garden shared'], ['settings', 'settings', 'Colours'], ['chats', `chats/${await milo()}`, 'the wheelbarrow']]) {
+    await open(page, path); await expect(page.locator('#main-content')).toContainText(text);
+    const frame = map.frames[`${screen}/${size}/dark`];
+    const pictures = [(await page.screenshot({ animations: 'disabled' })).toString('base64'), (await readFile(root + frame.png)).toString('base64')];
+    const [far, apart] = await page.evaluate(async ([a, b]) => {
+      const grid = async (data: string) => {
+        const image = new Image(); image.src = `data:image/png;base64,${data}`; await image.decode();
+        const canvas = document.createElement('canvas'); canvas.width = 16; canvas.height = 16;
+        const context = canvas.getContext('2d'); if (!context) return [];
+        context.imageSmoothingQuality = 'high'; context.drawImage(image, 0, 0, 16, 16);
+        const { data: pixels } = context.getImageData(0, 0, 16, 16);
+        return Array.from({ length: 256 }, (_, i) => (pixels[i * 4] + pixels[i * 4 + 1] + pixels[i * 4 + 2]) / 3);
+      };
+      const [x, y] = [await grid(a), await grid(b)]; const mean = (list: number[]) => list.reduce((sum, value) => sum + value, 0) / list.length;
+      const [mx, my] = [mean(x), mean(y)]; let both = 0; let one = 0; let two = 0;
+      for (let i = 0; i < x.length; i++) { both += (x[i] - mx) * (y[i] - my); one += (x[i] - mx) ** 2; two += (y[i] - my) ** 2; }
+      return [mean(x.map((value, i) => Math.abs(value - y[i]))), both / Math.sqrt(one * two || 1)];
+    }, pictures as [string, string]);
+    expect(far, `${screen} differs from its frame by ${far.toFixed(1)} grey levels a cell`).toBeLessThan(14);
+    expect(apart, `${screen} is not laid out like its frame (${apart.toFixed(2)})`).toBeGreaterThan(0.45);
+  }
+});

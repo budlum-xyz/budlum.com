@@ -53,7 +53,7 @@ const canaries = [
   }],
   ['garden_protocol_pin', { 'garden/ffi/Cargo.toml': '[dependencies]\nbudlum-core = { git = "https://github.com/budlum-xyz/budlum", branch = "main" }\n' }],
   ['garden_protocol_patches', { 'garden/patches/0001-x.patch': 'Subject: [PATCH] some changes\n' }],
-  ['garden_figma_map', { 'docs/garden/figma-map.json': JSON.stringify({ fileKey: 't144j39IzmJn20oI01jtey', frames: { 'feed/ready/desktop/dark': { id: '1:2', name: 'garden / feed / ready desktop dark', png: 'docs/garden/figma/missing.png' } } }) }],
+  ['garden_figma_map', { 'docs/garden/figma-map.json': JSON.stringify({ fileKey: 't144j39IzmJn20oI01jtey', frames: { 'feed/desktop/dark': { id: '1:2', name: 'garden / feed / desktop / dark', png: 'docs/garden/figma/missing.png' } }, app: {} }) }],
 ];
 
 for (const [gate, files] of canaries) {

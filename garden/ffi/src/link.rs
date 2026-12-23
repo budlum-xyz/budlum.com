@@ -257,7 +257,7 @@ mod tests {
             } else {
                 [5; 32]
             },
-            name: "Kiraz Sokağı".into(),
+            name: "Kiraz Soka\u{11f}\u{131}".into(),
             created_unix_secs: 1_797_986_094,
         };
         Bundle {

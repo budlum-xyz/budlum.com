@@ -121,6 +121,7 @@ function serve() {
     const send = (status, body, type = 'application/json') => { response.writeHead(status, { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Private-Network': 'true', Vary: 'Origin', 'Content-Type': type, 'Cache-Control': 'no-store' }); response.end(Buffer.isBuffer(body) ? body : body === undefined ? undefined : JSON.stringify(body)); };
     const body = await read(request);
     if (path === '/asked') { send(200, asked); return; }
+    if (path === '/session') { send(200, { chat: g.chat }); return; }
     if (path === '/control') {
       const next = JSON.parse(body.toString() || '{}');
       if (next.reset) { g = garden(); mode = 'ready'; asked = []; for (const page of pages) page.close(); }
