@@ -47,6 +47,8 @@ const RING_SECS: u64 = 45;
 /// nobody does.
 const LOOK_OPEN: Duration = Duration::from_millis(900);
 const LOOK_IDLE: Duration = Duration::from_secs(6);
+/// How long a phone that asks to be let in hears nothing before it says so.
+const ASKED_LONG: Duration = Duration::from_secs(90);
 
 /// Seconds since 1970.
 #[must_use]
@@ -121,6 +123,18 @@ pub enum Doc {
         /// The name.
         name: String,
     },
+    /// Another member's post in a list of this one's. A folder of the chain
+    /// holds its owner's records and nobody else's, so what it holds of the
+    /// others' is a note that names their post. The post stays its author's:
+    /// when they take it back, the note names nothing and shows nothing.
+    Kept {
+        /// When.
+        at: u64,
+        /// The post's number.
+        post: u64,
+        /// The post's object.
+        object: String,
+    },
 }
 
 impl Doc {
@@ -163,13 +177,19 @@ impl Doc {
                     return None;
                 }
             }
+            Self::Kept { object, .. } => {
+                crate::soil::parse32(object)?;
+            }
         }
         Some(doc)
     }
 
     const fn at(&self) -> u64 {
         match self {
-            Self::Post { at, .. } | Self::Profile { at, .. } | Self::List { at, .. } => *at,
+            Self::Post { at, .. }
+            | Self::Profile { at, .. }
+            | Self::List { at, .. }
+            | Self::Kept { at, .. } => *at,
         }
     }
 }
@@ -205,6 +225,9 @@ pub struct Seed {
     /// planted.
     #[serde(flatten)]
     pub media: Media,
+    /// Its object, sealed and not known to be in the garden yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed: Option<String>,
 }
 
 /// Something this user shared that is not in the garden yet. It is on disk
@@ -218,6 +241,12 @@ pub struct Pending {
     /// The files it carries.
     #[serde(default)]
     pub seeds: Vec<Seed>,
+    /// The list it goes into, for a note of another's post.
+    #[serde(default)]
+    pub list: Option<u64>,
+    /// The document's object, sealed and not known to be in the garden yet.
+    #[serde(default)]
+    pub sealed: Option<String>,
     /// The document's object, once planted.
     #[serde(default)]
     pub object: Option<String>,
@@ -335,6 +364,10 @@ pub type Bell = Arc<dyn Fn(Notice) + Send + Sync>;
 #[derive(Default)]
 struct State {
     height: Option<u64>,
+    /// When the height last moved.
+    moved: Option<Instant>,
+    /// Since when this phone asks to be let in.
+    asking: Option<Instant>,
     /// The members whose phones this one is connected to now.
     here: BTreeSet<String>,
     members: Vec<String>,
@@ -530,6 +563,7 @@ impl Life {
         let lists = self.read_lists();
         let mut st = self.lock();
         st.height = Some(height);
+        st.moved = Some(Instant::now());
         let mut told = Vec::new();
         if st.members != members {
             st.here = here(&members, &connected);
@@ -652,17 +686,21 @@ impl Life {
     /// Let go of what is no longer on its way: its record is in the garden
     /// and opened here. The record is what counts and not this phone's own
     /// step, since a block can carry it before the step hears of it. A list
-    /// has one step after its record.
+    /// has one step after its record, and so has a note in one.
     fn settle_grown(&self, st: &mut State) {
         let done: Vec<String> = st
             .pending
             .iter()
-            .filter(|(_, p)| p.minted || !matches!(p.doc, Doc::List { .. }))
+            .filter(|(_, p)| p.minted || !matches!(p.doc, Doc::List { .. } | Doc::Kept { .. }))
             .filter(|(_, p)| {
                 p.object.as_ref().is_some_and(|object| {
-                    st.shared
-                        .values()
-                        .any(|s| s.doc.is_some() && s.object == *object)
+                    st.shared.iter().any(|(id, s)| {
+                        s.doc.is_some()
+                            && s.object == *object
+                            && p.list.is_none_or(|list| {
+                                st.lists.get(&list).is_some_and(|l| l.contains(id))
+                            })
+                    })
                 })
             })
             .map(|(id, _)| id.clone())
@@ -836,6 +874,9 @@ impl Life {
                 self.grow(pending);
                 continue;
             }
+            if let Some(note) = self.spent_note() {
+                let _ = self.remove(note);
+            }
             let clock = Instant::now();
             let owed = self.soil.owed();
             due.retain(|object, _| owed.contains(object));
@@ -885,6 +926,7 @@ impl Life {
             let _ = std::fs::remove_file(&file);
             return;
         };
+        let since = *self.lock().asking.get_or_insert_with(Instant::now);
         let sent = self.soil.send(
             &TransactionType::Validator(ValidatorTx::GardenJoin {
                 invite: Box::new(invite),
@@ -894,6 +936,13 @@ impl Life {
         let refused = match sent {
             Ok(_) => None,
             Err((_, reason)) if reason.contains("garden_already_member") => None,
+            // Until this phone has caught up it knows the garden as it was
+            // founded, and whoever joined later and invited it is a stranger.
+            Err((_, reason))
+                if reason.contains("garden_invite_inviter_not_member") && self.catching_up() =>
+            {
+                (since.elapsed() > ASKED_LONG).then(|| "slow".to_string())
+            }
             Err((code, reason)) => Some(join_refusal(&code, &reason)),
         };
         let mut st = self.lock();
@@ -904,13 +953,28 @@ impl Life {
         }
     }
 
+    /// Whether this phone may still be behind the garden: it reaches nobody
+    /// it knows as a member, or blocks have just come in.
+    fn catching_up(&self) -> bool {
+        let st = self.lock();
+        st.here.is_empty()
+            || st
+                .moved
+                .is_none_or(|at| at.elapsed() < Duration::from_secs(10))
+    }
+
     /// Bring one share into the garden: its files, its document, the record
     /// over it. Every step is on disk before the next begins.
     fn grow(&self, mut pending: Pending) {
         if let Err((code, detail)) = self.grow_steps(&mut pending) {
-            // A phone that is stopping, or a node that is, is no failure.
-            if self.ended() || code == "node" {
-                self.pause(Duration::from_secs(2));
+            // A phone that is stopping, or a node that is, is no failure, and
+            // neither is a share that was dropped while it waited.
+            if self.ended() || code == "node" || !self.wanted(&pending.id) {
+                self.pause(Duration::from_secs(if self.wanted(&pending.id) {
+                    2
+                } else {
+                    0
+                }));
                 return;
             }
             pending.failed = Some(code);
@@ -921,7 +985,14 @@ impl Life {
         self.tell(&json!({ "type": "posts" }));
     }
 
+    /// Whether the share `id` was not dropped meanwhile.
+    fn wanted(&self, id: &str) -> bool {
+        self.lock().pending.contains_key(id)
+    }
+
     fn grow_steps(&self, pending: &mut Pending) -> Result<(), Refusal> {
+        let id = pending.id.clone();
+        let over = || self.ended() || !self.wanted(&id);
         for i in 0..pending.seeds.len() {
             let Some(seed) = pending.seeds.get(i).cloned() else {
                 break;
@@ -930,10 +1001,19 @@ impl Life {
                 continue;
             }
             let file = self.upload_path(&seed.upload)?;
-            let object = self.soil.plant(&file)?;
+            let object = match seed.sealed {
+                Some(object) => object,
+                None => self.soil.seal(&file)?,
+            };
+            if let Some(seed) = pending.seeds.get_mut(i) {
+                seed.sealed = Some(object.clone());
+            }
+            self.keep_pending(pending);
+            self.soil.plant(&object, &over)?;
             let _ = std::fs::remove_file(file);
             if let Some(seed) = pending.seeds.get_mut(i) {
                 seed.media.object = object;
+                seed.sealed = None;
             }
             self.keep_pending(pending);
             self.tell(&json!({ "type": "posts" }));
@@ -941,22 +1021,13 @@ impl Life {
         let object = match pending.object.clone() {
             Some(object) => object,
             None => {
-                let media: Vec<Media> = pending.seeds.iter().map(|s| s.media.clone()).collect();
-                match &mut pending.doc {
-                    Doc::Post { media: named, .. } => *named = media,
-                    Doc::Profile { avatar, .. } => {
-                        if let Some(first) = media.into_iter().next() {
-                            *avatar = Some(first);
-                        }
-                    }
-                    Doc::List { .. } => {}
-                }
-                let raw = serde_json::to_vec(&pending.doc).map_err(|e| refuse("storage", e))?;
-                let file = self.dir.join("uploads").join(format!("{}.doc", pending.id));
-                std::fs::write(&file, raw).map_err(|e| refuse("storage", e))?;
-                let object = self.soil.plant(&file)?;
-                let _ = std::fs::remove_file(file);
+                let object = match pending.sealed.clone() {
+                    Some(object) => object,
+                    None => self.seal_document(pending)?,
+                };
+                self.soil.plant(&object, &over)?;
                 pending.object = Some(object.clone());
+                pending.sealed = None;
                 self.keep_pending(pending);
                 object
             }
@@ -971,19 +1042,60 @@ impl Life {
         .map_err(|e| refuse("coding", e))?;
         // A share that is taken up again after a stop may have its record.
         if self.minted_over(&object).is_none() {
-            self.soil.send(&TransactionType::NftMint, &data)?;
+            self.soil
+                .send_patiently(&TransactionType::NftMint, &data, &over)?;
         }
-        if matches!(pending.doc, Doc::List { .. }) {
-            let folder = self
-                .minted_over(&object)
-                .ok_or_else(|| refuse("slow", "the list's token"))?;
-            self.soil.send(
-                &TransactionType::Vault(VaultTx::RegisterFolder { folder }),
-                &[],
-            )?;
+        let last = match (&pending.doc, pending.list) {
+            (Doc::List { .. }, _) => {
+                let folder = self.record_over(&object)?;
+                (!self.read_lists().contains_key(&folder))
+                    .then_some(VaultTx::RegisterFolder { folder })
+            }
+            (Doc::Kept { .. }, Some(folder)) => {
+                let member = self.record_over(&object)?;
+                let lists = self.read_lists();
+                (!lists.get(&folder).is_some_and(|l| l.contains(&member)))
+                    .then_some(VaultTx::AddMember { folder, member })
+            }
+            _ => None,
+        };
+        if let Some(step) = last {
+            self.soil
+                .send_patiently(&TransactionType::Vault(step), &[], &over)?;
+            let lists = self.read_lists();
+            self.lock().lists = lists;
+            self.tell(&json!({ "type": "lists" }));
         }
         pending.minted = true;
         Ok(())
+    }
+
+    /// Seal what `pending` says, once everything it carries is in the garden.
+    fn seal_document(&self, pending: &mut Pending) -> Result<String, Refusal> {
+        let media: Vec<Media> = pending.seeds.iter().map(|s| s.media.clone()).collect();
+        match &mut pending.doc {
+            Doc::Post { media: named, .. } => *named = media,
+            Doc::Profile { avatar, .. } => {
+                if let Some(first) = media.into_iter().next() {
+                    *avatar = Some(first);
+                }
+            }
+            Doc::List { .. } | Doc::Kept { .. } => {}
+        }
+        let raw = serde_json::to_vec(&pending.doc).map_err(|e| refuse("storage", e))?;
+        let file = self.dir.join("uploads").join(format!("{}.doc", pending.id));
+        std::fs::write(&file, raw).map_err(|e| refuse("storage", e))?;
+        let object = self.soil.seal(&file)?;
+        let _ = std::fs::remove_file(file);
+        pending.sealed = Some(object.clone());
+        self.keep_pending(pending);
+        Ok(object)
+    }
+
+    /// The same number, which there is once the record is minted.
+    fn record_over(&self, object: &str) -> Result<u64, Refusal> {
+        self.minted_over(object)
+            .ok_or_else(|| refuse("node", "the record just minted"))
     }
 
     /// The number of this phone's record over `object`.
@@ -998,7 +1110,14 @@ impl Life {
             .as_u64()
     }
 
+    /// Write down how far a share is, unless it was dropped meanwhile.
     fn keep_pending(&self, pending: &Pending) {
+        if self.wanted(&pending.id) {
+            self.write_pending(pending);
+        }
+    }
+
+    fn write_pending(&self, pending: &Pending) {
         let path = self.dir.join("pending").join(&pending.id);
         if let Ok(raw) = serde_json::to_vec(pending) {
             let tmp = path.with_extension("tmp");
@@ -1155,7 +1274,7 @@ impl Life {
             "at": (*at).min(now_ms()),
             "text": text,
             "media": media,
-            "lists": st.lists.iter().filter(|(_, ids)| ids.contains(&id)).map(|(f, _)| f).collect::<Vec<_>>(),
+            "lists": st.lists.keys().filter(|f| gathered(st, **f).contains(&id)).collect::<Vec<_>>(),
         }))
     }
 
@@ -1218,15 +1337,26 @@ impl Life {
     ///
     /// `storage` when it cannot be kept.
     pub fn share(&self, doc: Doc, seeds: Vec<Seed>) -> Result<String, Refusal> {
+        self.begin_share(doc, seeds, None)
+    }
+
+    fn begin_share(
+        &self,
+        doc: Doc,
+        seeds: Vec<Seed>,
+        list: Option<u64>,
+    ) -> Result<String, Refusal> {
         let id = crate::nodes::fresh_key()
             .map_err(|e| refuse("storage", e))?
             .chars()
             .take(16)
             .collect::<String>();
-        self.keep_pending(&Pending {
+        self.write_pending(&Pending {
             id: id.clone(),
             doc,
             seeds,
+            list,
+            sealed: None,
             object: None,
             minted: false,
             failed: None,
@@ -1237,7 +1367,8 @@ impl Life {
         Ok(id)
     }
 
-    /// Try a stopped share again, or drop it.
+    /// Try a stopped share again, or drop it, with whatever of it is in the
+    /// garden already.
     pub fn settle(&self, id: &str, again: bool) {
         let found = self.lock().pending.get(id).cloned();
         let Some(mut pending) = found else { return };
@@ -1253,9 +1384,32 @@ impl Life {
                 if let Ok(path) = self.upload_path(&seed.upload) {
                     let _ = std::fs::remove_file(path);
                 }
+                self.give_back(&seed.media.object);
+                self.give_back(seed.sealed.as_deref().unwrap_or_default());
+            }
+            for object in [&pending.object, &pending.sealed].into_iter().flatten() {
+                self.give_back(object);
             }
         }
         self.tell(&json!({ "type": "posts" }));
+        self.tell(&json!({ "type": "lists" }));
+    }
+
+    /// Delete an object of this phone's own, so that every member's phone lets
+    /// go of its share.
+    fn give_back(&self, object: &str) {
+        let Some(key) = crate::soil::parse32(object) else {
+            return;
+        };
+        if self.soil.lives(object) {
+            let _ = self.soil.send(
+                &TransactionType::Bud(Box::new(budlum_core::bud::tx::BudTx::DeleteObject {
+                    object: key,
+                })),
+                &[],
+            );
+        }
+        self.soil.forget(object);
     }
 
     /// Take a post back: its record is burnt and its objects are deleted, so
@@ -1265,6 +1419,7 @@ impl Life {
     ///
     /// `not_yours`, or the node's refusal.
     pub fn remove(&self, id: u64) -> Result<(), Refusal> {
+        self.not_alone()?;
         let (objects, folders) = {
             let st = self.lock();
             let shared = st
@@ -1293,15 +1448,7 @@ impl Life {
         let data = bincode::serialize(&id).map_err(|e| refuse("coding", e))?;
         self.soil.send(&TransactionType::NftBurn, &data)?;
         for object in objects {
-            if let Some(key) = crate::soil::parse32(&object) {
-                let _ = self.soil.send(
-                    &TransactionType::Bud(Box::new(budlum_core::bud::tx::BudTx::DeleteObject {
-                        object: key,
-                    })),
-                    &[],
-                );
-            }
-            self.soil.forget(&object);
+            self.give_back(&object);
         }
         self.lock().shared.remove(&id);
         self.tell(&json!({ "type": "posts" }));
@@ -1313,12 +1460,13 @@ impl Life {
     pub fn lists(&self) -> Vec<Value> {
         let st = self.lock();
         st.lists
-            .iter()
-            .filter_map(|(folder, posts)| {
+            .keys()
+            .filter_map(|folder| {
                 let name = match st.shared.get(folder).and_then(|s| s.doc.as_ref()) {
                     Some(Doc::List { name, .. }) => name.clone(),
                     _ => return None,
                 };
+                let posts = gathered(&st, *folder);
                 let cover = posts.iter().rev().find_map(|id| {
                     let doc = st.shared.get(id)?.doc.as_ref()?;
                     let found = objects_of(doc)
@@ -1334,7 +1482,146 @@ impl Life {
     /// The posts of the list `folder`.
     #[must_use]
     pub fn list_posts(&self, folder: u64) -> Vec<u64> {
-        self.lock().lists.get(&folder).cloned().unwrap_or_default()
+        gathered(&self.lock(), folder)
+    }
+
+    /// Put `post` into the list `folder`: this user's own by its record,
+    /// another member's by a note of it, which is a share like any other.
+    ///
+    /// # Errors
+    ///
+    /// `no_post`, `no_list`, or the node's refusal.
+    pub fn gather(&self, folder: u64, post: u64) -> Result<(), Refusal> {
+        let (object, member) = {
+            let st = self.lock();
+            if !st.lists.contains_key(&folder) {
+                return Err(refuse("no_list", folder));
+            }
+            if gathered(&st, folder).contains(&post) {
+                return Ok(());
+            }
+            let shared = st
+                .shared
+                .get(&post)
+                .filter(|s| matches!(s.doc, Some(Doc::Post { .. })))
+                .ok_or_else(|| refuse("no_post", post))?;
+            let member = if shared.owner == self.me {
+                Some(post)
+            } else {
+                st.shared
+                    .iter()
+                    .find(|(_, s)| s.owner == self.me && note_of(s) == Some(post))
+                    .map(|(id, _)| *id)
+            };
+            (shared.object.clone(), member)
+        };
+        let Some(member) = member else {
+            self.begin_share(
+                Doc::Kept {
+                    at: now_ms(),
+                    post,
+                    object,
+                },
+                Vec::new(),
+                Some(folder),
+            )?;
+            self.tell(&json!({ "type": "lists" }));
+            return Ok(());
+        };
+        self.list_step(VaultTx::AddMember { folder, member })
+    }
+
+    /// Take `post` out of the list `folder`.
+    ///
+    /// # Errors
+    ///
+    /// The node's refusal.
+    pub fn ungather(&self, folder: u64, post: u64) -> Result<(), Refusal> {
+        let (waiting, member) = {
+            let st = self.lock();
+            let waiting = st
+                .pending
+                .values()
+                .find(|p| {
+                    p.list == Some(folder)
+                        && matches!(p.doc, Doc::Kept { post: of, .. } if of == post)
+                })
+                .map(|p| p.id.clone());
+            let member = st
+                .lists
+                .get(&folder)
+                .into_iter()
+                .flatten()
+                .copied()
+                .find(|id| *id == post || st.shared.get(id).and_then(note_of) == Some(post));
+            (waiting, member)
+        };
+        if let Some(id) = waiting {
+            self.settle(&id, false);
+        }
+        match member {
+            Some(member) => self.list_step(VaultTx::ExtractMember { folder, member }),
+            None => Ok(()),
+        }
+    }
+
+    /// One change of a list, in the garden and then in what this phone shows.
+    fn list_step(&self, step: VaultTx) -> Result<(), Refusal> {
+        self.not_alone()?;
+        self.soil.send(&TransactionType::Vault(step), &[])?;
+        let lists = self.read_lists();
+        self.lock().lists = lists;
+        self.tell(&json!({ "type": "lists" }));
+        self.tell(&json!({ "type": "posts" }));
+        // A note that is in no list any more is tidied away.
+        self.wake();
+        Ok(())
+    }
+
+    /// What changes something of the garden at once needs another phone of it,
+    /// unless it has no other: a block made here alone would stand beside
+    /// theirs.
+    fn not_alone(&self) -> Result<(), Refusal> {
+        if alone(&self.lock()) {
+            Err(refuse("alone", "no other phone of the garden is here"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The lists that are being made, by their names.
+    #[must_use]
+    pub fn growing_lists(&self) -> Vec<Value> {
+        self.lock()
+            .pending
+            .values()
+            .filter_map(|p| match &p.doc {
+                Doc::List { name, .. } => {
+                    Some(json!({ "pending": p.id, "name": name, "failed": p.failed }))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A note of this user's that no list holds and no share is bringing.
+    fn spent_note(&self) -> Option<u64> {
+        let st = self.lock();
+        if st.height.is_none() || st.lists.is_empty() || alone(&st) {
+            return None;
+        }
+        st.shared
+            .iter()
+            .find(|(id, s)| {
+                s.owner == self.me
+                    && note_of(s).is_some()
+                    && !st.lists.values().any(|l| l.contains(id))
+                    && !st
+                        .pending
+                        .values()
+                        .any(|p| p.object.as_ref() == Some(&s.object))
+            })
+            .map(|(id, _)| *id)
     }
 
     /// The chats, the one spoken in last first. `read` answers how many of
@@ -1721,9 +2008,53 @@ fn objects_of(doc: &Doc) -> impl Iterator<Item = &Media> {
     let (many, one): (&[Media], Option<&Media>) = match doc {
         Doc::Post { media, .. } => (media, None),
         Doc::Profile { avatar, .. } => (&[], avatar.as_ref()),
-        Doc::List { .. } => (&[], None),
+        Doc::List { .. } | Doc::Kept { .. } => (&[], None),
     };
     many.iter().chain(one)
+}
+
+/// Whether this phone reaches none of the other members.
+fn alone(st: &State) -> bool {
+    st.members.len() > 1 && st.here.is_empty()
+}
+
+/// The post a record notes, when it is a note.
+fn note_of(shared: &Shared) -> Option<u64> {
+    match shared.doc {
+        Some(Doc::Kept { post, .. }) => Some(post),
+        _ => None,
+    }
+}
+
+/// The posts the list `folder` holds and the garden still has: the user's own
+/// by their records, the others' by the notes of them, and those whose note is
+/// on its way.
+fn gathered(st: &State, folder: u64) -> Vec<u64> {
+    let held = st
+        .lists
+        .get(&folder)
+        .into_iter()
+        .flatten()
+        .map(|id| st.shared.get(id).and_then(note_of).unwrap_or(*id));
+    let coming = st
+        .pending
+        .values()
+        .filter(|p| p.list == Some(folder) && p.failed.is_none())
+        .filter_map(|p| match p.doc {
+            Doc::Kept { post, .. } => Some(post),
+            _ => None,
+        });
+    let mut posts = Vec::new();
+    for id in held.chain(coming) {
+        let there = st
+            .shared
+            .get(&id)
+            .is_some_and(|s| matches!(s.doc, Some(Doc::Post { .. })));
+        if there && !posts.contains(&id) {
+            posts.push(id);
+        }
+    }
+    posts
 }
 
 /// The members whose phones are among the `connected` peers: a member's node

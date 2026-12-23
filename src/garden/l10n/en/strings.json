@@ -286,6 +286,7 @@
   "error.no_garden": "No garden is open.",
   "error.bad_request": "Something in it cannot be read.",
   "error.refused": "The garden refused it.",
+  "error.alone": "None of the others is here now. Do it when one of them is.",
   "error.slow": "No block took it in time. It may be that the others are away; try again.",
   "error.too_large": "The file is larger than 256 MB.",
   "error.coding": "The file could not be prepared.",

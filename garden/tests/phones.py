@@ -137,11 +137,24 @@ class Phone:
     def here(self):
         return sorted(str(member["name"]) for member in self.ask("members")["members"] if member["here"])
 
+    def gathered(self, folder):
+        """The posts of a list, once nothing of it is on its way any more."""
+        lists = self.ask("lists")["lists"]
+        settled = [post["id"] for post in self.ask("list", id=folder)["posts"]]
+        return settled if [one["posts"] for one in lists if one["id"] == folder] == [settled] else None
+
     def names(self):
         return sorted(str(member["name"]) for member in self.ask("members")["members"])
 
 
 PHONES = []
+
+
+def quiet(phones):
+    """Whether the garden stands still for five seconds."""
+    heights = [phone.ask("node")["height"] for phone in phones]
+    time.sleep(5)
+    return heights == [phone.ask("node")["height"] for phone in phones] and len(set(heights)) == 1
 
 
 def until(what, true, seconds):
@@ -200,6 +213,16 @@ def main():
         until("everyone knows everyone", lambda: all(p.names() == everyone for p in PHONES), 240)
         until("and sees who is here", lambda: all(p.here() == everyone for p in PHONES), 60)
 
+        # A list gathers anybody's posts: the others' by a note of them.
+        first = next(post["id"] for post in ines.ask("feed")["posts"] if post["text"] == "The first tomatoes are ripe")
+        ines.ask("list.create", name="Path")
+        path = until("Ines makes a list", lambda: next((one["id"] for one in ines.ask("lists")["lists"]), None), 60)
+        ines.ask("list.add", list=path, post=first)
+        until("with a post of Rosa's in it", lambda: ines.gathered(path) == [first], 60)
+        ines.ask("list.remove", list=path, post=first)
+        until("and takes it out again", lambda: ines.gathered(path) == [], 60)
+        until("a garden with nothing to do makes no blocks", lambda: quiet(PHONES), 60)
+
         address = milo.ask("status")["address"]
         chat = rosa.ask("chat.open", **{"with": [address]})["session"]
         rosa.ask("chat.send", session=chat, text="Hello Milo")
@@ -218,6 +241,10 @@ def main():
         rosa.ask("call.push", session=call, media=sound)
         until("and hears her", lambda: any(f.get("media") == sound for f in milo.ask("call.next", session=call)["frames"]), 30)
         rosa.ask("call.end", session=call)
+        # What the page's own tests take for the app says what the app says.
+        if shutil.which("node"):
+            shapes = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shapes.mjs")
+            print(" ", sh("ip", "netns", "exec", "g1", "node", shapes, rosa.secret).strip(), flush=True)
 
         rosa.switch_off()
         until("Milo sees that she left", lambda: milo.here() == ["Ines", "Milo"], 120)
@@ -226,6 +253,18 @@ def main():
         assert ines.http("GET", "/v1/object/" + media["object"])[0] == 200, "her picture went with her"
         rosa.switch_on()
         until("she reads it when she is back", lambda: "Rosa is away and the garden goes on" in rosa.feed(), 200)
+
+        rosa.switch_off()
+        milo.switch_off()
+        until("Ines is alone", lambda: ines.here() == ["Ines"], 120)
+        ines.ask("post", text="Written with nobody here")
+        time.sleep(12)
+        waits = ines.ask("feed")["pending"]
+        assert [(w["text"], w["failed"]) for w in waits] == [("Written with nobody here", None)], waits
+        milo.switch_on()
+        until("what she wrote alone went when he came", lambda: all("Written with nobody here" in p.feed() for p in (milo, ines)), 200)
+        rosa.switch_on()
+        until("and Rosa has it too", lambda: "Written with nobody here" in rosa.feed(), 200)
         assert all(p.app.poll() is None for p in PHONES)
         print("three phones, one garden: done")
     finally:

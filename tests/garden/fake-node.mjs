@@ -7,12 +7,11 @@
  * {"mode"} is ready, empty, slow, broken or gone; {"event"} is told to every
  * page that listens; {"reset"} starts over. `GET /asked` names the methods
  * the page called. garden/tests/shapes.mjs holds the answers against those
- * of the app itself.
+ * of the app itself, and runs without a package of its own.
  */
 import { createServer } from 'node:http';
 import { createHash, webcrypto } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { WebSocketServer } from 'ws';
 
 export const SECRET = 'gArdEn_tEst_sEcrEt_0123456789abcdefghijklmn'.slice(0, 43);
 export const PORT = 47613;
@@ -72,7 +71,7 @@ export function answer(g, method, params, tell = () => {}) {
     case 'post': g.posts.unshift({ id: g.number += 1, object: hex(`post ${g.number}`), author: g.rosa, mine: true, at, text: params.text ?? '', media: (params.media ?? []).map((one) => { const [type, bytes] = g.uploads.get(one.upload) ?? refuse('bad_request'); const object = hex(one.upload); g.objects.set(object, [one.type || type, bytes]); return { object, type: one.type, width: one.width, height: one.height, name: one.name ?? '', bytes: bytes.length }; }), lists: [] }); tell({ type: 'posts' }); return {};
     case 'post.holders': return { have: people().length, of: people().length };
     case 'post.remove': g.posts = g.posts.filter((post) => post.id !== params.id); tell({ type: 'posts' }); return {};
-    case 'lists': return { lists: g.lists.map((list) => ({ id: list.id, name: list.name, count: list.posts.length, posts: list.posts, cover: null })) };
+    case 'lists': return { lists: g.lists.map((list) => ({ id: list.id, name: list.name, count: list.posts.length, posts: list.posts, cover: null })), growing: [] };
     case 'list': { const list = g.lists.find((one) => one.id === params.id) ?? refuse('no_list'); return page(g.posts.filter((post) => list.posts.includes(post.id))); }
     case 'list.create': g.lists.push({ id: g.number += 1, name: params.name, posts: [] }); tell({ type: 'lists' }); return {};
     case 'list.add': case 'list.remove': { const list = g.lists.find((one) => one.id === params.list) ?? refuse('no_list'); const post = g.posts.find((one) => one.id === params.post) ?? refuse('no_post'); const add = method === 'list.add'; list.posts = add ? [...list.posts, post.id] : list.posts.filter((id) => id !== post.id); post.lists = add ? [...post.lists, list.id] : post.lists.filter((id) => id !== list.id); tell({ type: 'lists' }); tell({ type: 'posts' }); return {}; }
@@ -111,7 +110,8 @@ export function answer(g, method, params, tell = () => {}) {
 /** The link form of an invite as far as the page reads it (garden/ffi/src/link.rs). */
 export const INVITE = (() => { const name = Buffer.from('Kiraz Street'); return Buffer.concat([Buffer.from([1, 0]), Buffer.alloc(8, 7), Buffer.from([0x80, 0x01]), Buffer.from([name.length]), name, Buffer.alloc(150, 9)]).toString('base64url'); })();
 
-function serve() {
+async function serve() {
+  const { WebSocketServer } = await import('ws');
   let g = garden(); let mode = 'ready'; let asked = []; const challenges = new Set(); const pages = new Set();
   const tell = (event) => { for (const page of pages) page.send(JSON.stringify(event)); };
   const allowed = (origin) => origin === 'http://127.0.0.1:8787' || origin === 'http://localhost:8787';
@@ -160,4 +160,4 @@ function serve() {
   server.listen(PORT, '127.0.0.1', () => console.log('listening'));
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) serve();
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await serve();

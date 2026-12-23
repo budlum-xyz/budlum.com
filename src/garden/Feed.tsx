@@ -6,7 +6,7 @@ import { Drawing } from './Drawing';
 import { Icon } from './Icon';
 import { plant, MAX_BYTES, type Seed } from './media';
 import { use, useSession } from './session';
-import type { List, Member, Pending, Post, Posts } from './types';
+import type { GrowingList, List, Member, Pending, Post, Posts } from './types';
 import { moment, useReason, useWords } from './words';
 
 /** The garden as it is now: a flower for each member, open while their phone is here. */
@@ -116,7 +116,7 @@ function Growing({ post }: { post: Pending }) {
   return <article className={`post is-growing${post.failed ? ' has-failed' : ''}`} aria-label={t('post.growing')}>
     <div className="card">{post.text && <Text text={post.text} />}{post.media.length > 0 && <p className="quiet">{t('post.files', { count: post.media.length })}</p>}<span className="card-author">{called(post.author)}</span></div>
     <footer><span role="status">{post.failed ? reason(post.failed) : t(alone ? 'post.waiting' : 'post.growing')}</span>
-      {post.failed ? <span className="line"><button type="button" className="link" disabled={doing} onClick={() => void run(() => call('post.again', { pending: post.pending }))}>{t('again')}</button><button type="button" className="link is-danger" disabled={doing} onClick={() => void run(() => call('post.drop', { pending: post.pending }))}>{t('post.drop')}</button></span>
+      {post.failed || alone ? <span className="line">{post.failed && <button type="button" className="link" disabled={doing} onClick={() => void run(() => call('post.again', { pending: post.pending }))}>{t('again')}</button>}<button type="button" className="link is-danger" disabled={doing} onClick={() => void run(() => call('post.drop', { pending: post.pending }))}>{t('post.drop')}</button></span>
         : <span className="progress"><span style={{ width: `${Math.round(part * 100)}%` }} /></span>}</footer>
   </article>;
 }
@@ -187,14 +187,14 @@ export function Pinned() {
 }
 
 export function Lists({ id }: { id: string }) {
-  const { t } = useWords(); const { data, error, again } = use<{ lists: List[] }>('lists', {}, (event) => event.type === 'lists' || event.type === 'posts');
+  const { t } = useWords(); const reason = useReason(); const { data, error, again } = use<{ lists: List[]; growing: GrowingList[] }>('lists', {}, (event) => event.type === 'lists' || event.type === 'posts');
   const { doing, error: refused, run } = useDoing(); const [name, setName] = useState('');
   const open = data?.lists.find((list) => String(list.id) === id);
   if (id) return <div className="column"><Up to="lists" /><h1 className="screen-name">{open?.name ?? ''}</h1><Stream method="list" params={{ id: Number(id) }} empty={<Empty text={t('list.empty')} />} /></div>;
   return <div className="column"><Up /><h1 className="garden-sr">{t('rail.lists')}</h1>
     <form className="searching card" onSubmit={(event) => { event.preventDefault(); if (name.trim()) void run(async () => { await call('list.create', { name: name.trim() }); setName(''); }); }}><input value={name} maxLength={48} onChange={(event) => setName(event.target.value)} placeholder={t('lists.new')} aria-label={t('lists.new')} /><button className="round" disabled={doing || !name.trim()} aria-label={t('lists.make')}><Icon name="send" /></button></form>
     <Reason code={refused} />
-    {!data ? error ? <Trouble code={error} onAgain={() => void again()} /> : <Waiting label={t('feed.reading')} /> : data.lists.length === 0 ? <Empty text={t('lists.empty')} />
-      : <ul className="boxes">{data.lists.map((list) => <li key={list.id}><a className="card" href={`#/lists/${list.id}`}>{list.cover ? <Shown media={list.cover} path={objectOf(list.cover)} /> : <Drawing flowers={list.posts.slice(0, 9).map(() => ({ open: true }))} />}<strong>{list.name}</strong><span>{t('lists.count', { count: list.count })}</span></a></li>)}</ul>}
+    {!data ? error ? <Trouble code={error} onAgain={() => void again()} /> : <Waiting label={t('feed.reading')} /> : data.lists.length + data.growing.length === 0 ? <Empty text={t('lists.empty')} />
+      : <ul className="boxes">{data.growing.map((list) => <li key={list.pending}><div className="card"><Drawing grass={false} /><strong>{list.name}</strong><span role="status">{list.failed ? reason(list.failed) : t('post.growing')}</span>{list.failed && <button type="button" className="link is-danger" disabled={doing} onClick={() => void run(() => call('post.drop', { pending: list.pending }))}>{t('post.drop')}</button>}</div></li>)}{data.lists.map((list) => <li key={list.id}><a className="card" href={`#/lists/${list.id}`}>{list.cover ? <Shown media={list.cover} path={objectOf(list.cover)} /> : <Drawing flowers={list.posts.slice(0, 9).map(() => ({ open: true }))} />}<strong>{list.name}</strong><span>{t('lists.count', { count: list.count })}</span></a></li>)}</ul>}
   </div>;
 }

@@ -18,7 +18,6 @@ use budlum_core::core::transaction::{Transaction, TransactionType};
 use budlum_core::crypto::primitives::KeyPair;
 use budlum_core::garden::invite::{GardenInvite, InviteContext, InviteRefusal};
 use budlum_core::garden::GardenGenesis;
-use budlum_core::socialfi::VaultTx;
 use serde_json::{json, Value};
 
 use crate::device::{ChatMarks, Device, GardenEntry};
@@ -605,7 +604,10 @@ pub fn garden_call(
             }
             Ok((answer, none))
         }
-        "lists" => Ok((json!({ "lists": life.lists() }), none)),
+        "lists" => Ok((
+            json!({ "lists": life.lists(), "growing": life.growing_lists() }),
+            none,
+        )),
         "list" => {
             let folder = need_id(params, "id")?;
             let only = life.list_posts(folder);
@@ -628,12 +630,11 @@ pub fn garden_call(
         "list.add" | "list.remove" => {
             let member = need_id(params, "post")?;
             let folder = need_id(params, "list")?;
-            let body = if method == "list.add" {
-                VaultTx::AddMember { folder, member }
+            if method == "list.add" {
+                life.gather(folder, member)?;
             } else {
-                VaultTx::ExtractMember { folder, member }
-            };
-            life.soil.send(&TransactionType::Vault(body), &[])?;
+                life.ungather(folder, member)?;
+            }
             Ok((json!({ "list": folder, "post": member }), none))
         }
         "chats" => {
@@ -846,6 +847,7 @@ fn seeds(params: &Value) -> Result<Vec<Seed>, Refusal> {
                         .collect(),
                     bytes: item.get("bytes").and_then(Value::as_u64).unwrap_or(0),
                 },
+                sealed: None,
             })
         })
         .collect()

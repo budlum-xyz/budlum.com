@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 use budlum_core::bud::client;
@@ -22,7 +22,7 @@ use budlum_core::bud::content_id::ContentKey;
 use budlum_core::bud::custody::prove_segment_root;
 use budlum_core::bud::fountain::FountainError;
 use budlum_core::bud::limits::{BudLimits, Profile};
-use budlum_core::bud::pipeline::{fresh_sealed_salt, PipelineError};
+use budlum_core::bud::pipeline::{fresh_sealed_salt, ObjectRecord, PipelineError};
 use budlum_core::bud::segment::Segmentation;
 use budlum_core::bud::stream::{FileSource, Reopen, StreamUpload};
 use budlum_core::bud::tx::BudTx;
@@ -47,6 +47,8 @@ const LIFETIME_EPOCHS: u64 = 1 << 40;
 const BLOCK_WAIT: Duration = Duration::from_secs(90);
 /// How often the node is asked while something is awaited.
 const POLL: Duration = Duration::from_millis(300);
+/// How many polls pass before a transaction that waits is offered again.
+const ASK_AGAIN: u32 = 10;
 /// The largest object one share may be. Longer content has no place on every
 /// member's phone.
 pub const MAX_OBJECT_BYTES: u64 = 256 << 20;
@@ -82,6 +84,9 @@ struct Owed {
     salt: String,
     /// The repair space it was coded with.
     symbols_per_segment: u32,
+    /// What the chain is to record of it.
+    #[serde(default)]
+    record: Option<ObjectRecord>,
     /// The holders that took their share, by segment.
     #[serde(default)]
     taken: BTreeMap<u64, BTreeSet<String>>,
@@ -152,18 +157,51 @@ impl Soil {
         number(&answer).ok_or_else(|| "nonce".to_string())
     }
 
-    /// Sign and send one transaction and wait until it is in a block.
+    /// Sign and send one transaction and wait until it is in a block, for as
+    /// long as a page waits for an answer.
     ///
     /// # Errors
     ///
     /// `refused` with the node's reason, or `slow` when no block took it in
     /// time.
     pub fn send(&self, tx_type: &TransactionType, data: &[u8]) -> Result<String, Refusal> {
-        let _turn = self
-            .turn
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let deadline = Instant::now() + BLOCK_WAIT;
+        let end = Instant::now() + BLOCK_WAIT;
+        self.carry(tx_type, data, &|| Instant::now() >= end)
+    }
+
+    /// The same for a share, which waits as long as it takes: a phone that is
+    /// alone in a garden of several makes no block until another one comes.
+    ///
+    /// # Errors
+    ///
+    /// `refused` with the node's reason, or `slow` once `ended` says that the
+    /// garden is being closed.
+    pub fn send_patiently(
+        &self,
+        tx_type: &TransactionType,
+        data: &[u8],
+        ended: &dyn Fn() -> bool,
+    ) -> Result<String, Refusal> {
+        self.carry(tx_type, data, ended)
+    }
+
+    fn carry(
+        &self,
+        tx_type: &TransactionType,
+        data: &[u8],
+        over: &dyn Fn() -> bool,
+    ) -> Result<String, Refusal> {
+        let late = || refuse("slow", "no block took it yet");
+        // A share may hold the turn for hours, and a page does not wait that
+        // long.
+        let _turn = loop {
+            match self.turn.try_lock() {
+                Ok(turn) => break turn,
+                Err(TryLockError::Poisoned(turn)) => break turn.into_inner(),
+                Err(TryLockError::WouldBlock) if over() => return Err(late()),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(POLL / 3),
+            }
+        };
         loop {
             let nonce = self.nonce().map_err(|e| refuse("node", e))?;
             let mut tx = Transaction::new_with_chain_id(
@@ -177,39 +215,69 @@ impl Soil {
                 tx_type.clone(),
             );
             tx.sign(&self.key);
-            match self.rpc.call_sync("bud_sendRawTransaction", json!([tx])) {
-                Ok(hash) => {
-                    let hash = hash.as_str().unwrap_or_default().to_string();
-                    return self.included(&hash, nonce, deadline).map(|()| hash);
+            match self.offer(&tx) {
+                // Not in a block and never in one: its place went to another
+                // of this account's transactions, and it is made anew.
+                Offer::Taken(hash) => {
+                    if self.included(&tx, &hash, over)? {
+                        return Ok(hash);
+                    }
                 }
                 // The node's own custody duty signs with the same account: its
                 // transaction holds this nonce until the next block.
-                Err(e) if nonce_taken(&e) && Instant::now() < deadline => std::thread::sleep(POLL),
-                Err(e) => return Err(refuse("refused", e)),
+                Offer::Later if over() => return Err(late()),
+                Offer::Later => rest(POLL, over),
+                Offer::Refused(why) => return Err(refuse("refused", why)),
             }
         }
     }
 
-    fn included(&self, hash: &str, nonce: u64, deadline: Instant) -> Result<(), Refusal> {
-        while Instant::now() < deadline {
-            if let Ok(receipt) = self
-                .rpc
-                .call_sync("bud_getTransactionReceipt", json!([hash]))
-            {
-                if !receipt.is_null() {
-                    return Ok(());
+    /// Hand `tx` to the node.
+    fn offer(&self, tx: &Transaction) -> Offer {
+        match self.rpc.call_sync("bud_sendRawTransaction", json!([tx])) {
+            Ok(hash) => Offer::Taken(hash.as_str().unwrap_or_default().to_string()),
+            Err(why) => Offer::of(why),
+        }
+    }
+
+    /// Whether a block carries the transaction with this hash.
+    fn carried(&self, hash: &str) -> bool {
+        self.rpc
+            .call_sync("bud_getTransactionReceipt", json!([hash]))
+            .is_ok_and(|receipt| !receipt.is_null())
+    }
+
+    /// Wait for `tx`, known as `hash`: true once a block carries it, false
+    /// when none can any more because its nonce was used by another.
+    fn included(
+        &self,
+        tx: &Transaction,
+        hash: &str,
+        over: &dyn Fn() -> bool,
+    ) -> Result<bool, Refusal> {
+        for looked in 1u32.. {
+            if self.carried(hash) {
+                return Ok(true);
+            }
+            if self.nonce().is_ok_and(|now| now > tx.nonce) {
+                return Ok(self.carried(hash));
+            }
+            if over() {
+                break;
+            }
+            // Another member's block can have made it impossible, and the
+            // node has let go of it then: offered again, it says why.
+            if looked % ASK_AGAIN == 0 {
+                if let Offer::Refused(why) = self.offer(tx) {
+                    return if self.carried(hash) {
+                        Ok(true)
+                    } else {
+                        Err(refuse("refused", why))
+                    };
                 }
             }
-            // Another of this account's transactions took the nonce.
-            if self.nonce().is_ok_and(|now| now > nonce)
-                && self
-                    .rpc
-                    .call_sync("bud_getTransactionReceipt", json!([hash]))
-                    .is_ok_and(|r| r.is_null())
-            {
-                return Err(refuse("refused", "another transaction took its place"));
-            }
-            std::thread::sleep(POLL);
+            // Whoever is alone may wait for a day, and looks seldom then.
+            rest(if looked < 100 { POLL } else { POLL * 10 }, over);
         }
         Err(refuse("slow", "no block took it yet"))
     }
@@ -253,14 +321,15 @@ impl Soil {
         .map_err(|e| refuse("coding", format!("{e:?}")))
     }
 
-    /// Seal the file at `source`, register it and hand every holder that is
-    /// here its share. The content moves into this phone's own copy. Returns
-    /// the object's commitment.
+    /// Seal the file at `source` into an object. The content moves into this
+    /// phone's own copy, and what it owes is on disk before the chain hears of
+    /// the object, so a stop at any point loses nothing and makes nothing
+    /// twice. Returns the object's commitment.
     ///
     /// # Errors
     ///
-    /// `too_large`, `coding`, or the node's refusal of the registration.
-    pub fn plant(&self, source: &Path) -> Result<String, Refusal> {
+    /// `too_large`, `coding` or `storage`.
+    pub fn seal(&self, source: &Path) -> Result<String, Refusal> {
         let file = FileSource::open(source).map_err(|e| refuse("storage", e))?;
         let len = file.content_len();
         if len > MAX_OBJECT_BYTES {
@@ -276,8 +345,6 @@ impl Soil {
             .record()
             .map_err(|e| refuse("coding", format!("{e:?}")))?;
         let object = hex::encode(record.commitment);
-        // This phone's own copy and what it owes are on disk before the chain
-        // hears of the object, so a stop in between loses nothing.
         let kept = self.content_path(&object);
         std::fs::copy(source, &kept).map_err(|e| refuse("storage", e))?;
         self.save_owed(
@@ -285,25 +352,53 @@ impl Soil {
             &Owed {
                 salt: hex::encode(salt),
                 symbols_per_segment: space,
+                record: Some(record),
                 taken: BTreeMap::new(),
             },
         )
         .map_err(|e| refuse("storage", e))?;
-        let registered = self.send(
-            &TransactionType::Bud(Box::new(BudTx::RegisterObject {
-                record,
-                lifetime_epochs: LIFETIME_EPOCHS,
-                gateway: None,
-            })),
-            &[],
-        );
-        if let Err(e) = registered {
-            let _ = std::fs::remove_file(self.owed_path(&object));
-            let _ = std::fs::remove_file(&kept);
-            return Err(e);
-        }
-        let _ = self.deliver(&object);
         Ok(object)
+    }
+
+    /// Register a sealed `object` and hand every holder that is here its
+    /// share.
+    ///
+    /// # Errors
+    ///
+    /// The node's refusal, after which nothing of the object is left here, or
+    /// `slow` once `over`.
+    pub fn plant(&self, object: &str, over: &dyn Fn() -> bool) -> Result<(), Refusal> {
+        if !self.lives(object) {
+            let owed: Owed = std::fs::read(self.owed_path(object))
+                .ok()
+                .and_then(|raw| serde_json::from_slice(&raw).ok())
+                .ok_or_else(|| refuse("storage", "a sealed object"))?;
+            let record = owed.record.ok_or_else(|| refuse("storage", "record"))?;
+            let registered = self.send_patiently(
+                &TransactionType::Bud(Box::new(BudTx::RegisterObject {
+                    record,
+                    lifetime_epochs: LIFETIME_EPOCHS,
+                    gateway: None,
+                })),
+                &[],
+                over,
+            );
+            if let Err((code, why)) = registered {
+                if code == "refused" {
+                    self.forget(object);
+                }
+                return Err((code, why));
+            }
+        }
+        let _ = self.deliver(object);
+        Ok(())
+    }
+
+    /// Whether the garden has `object` now.
+    #[must_use]
+    pub fn lives(&self, object: &str) -> bool {
+        self.storage("bud_storageGetObject", json!({ "object": object }))
+            .is_ok_and(|answer| answer.get("status").and_then(Value::as_str) == Some("live"))
     }
 
     fn save_owed(&self, object: &str, owed: &Owed) -> std::io::Result<()> {
@@ -525,10 +620,42 @@ pub fn parse32(text: &str) -> Option<[u8; 32]> {
         .ok()
 }
 
-/// Whether the node refused a transaction because its nonce is not free now.
-fn nonce_taken(reason: &str) -> bool {
-    let reason = reason.to_ascii_lowercase();
-    reason.contains("rbffeetoolow") || reason.contains("nonce") || reason.contains("duplicate")
+/// Sleep for `long`, or until it is `over`.
+fn rest(long: Duration, over: &dyn Fn() -> bool) {
+    let end = Instant::now() + long;
+    while Instant::now() < end && !over() {
+        std::thread::sleep(Duration::from_millis(100).min(long));
+    }
+}
+
+/// What the node said to a transaction.
+#[derive(Debug, PartialEq, Eq)]
+enum Offer {
+    /// It waits for a block, by this hash.
+    Taken(String),
+    /// Not now: its nonce is not free, or it waits already.
+    Later,
+    /// Never, and why.
+    Refused(String),
+}
+
+impl Offer {
+    fn of(why: String) -> Self {
+        // The words of a refusal can be any, so the chain's own are read off
+        // by what stands before them.
+        if let Some((_, rule)) = why.split_once("no block can carry it: ") {
+            return Self::Refused(rule.to_string());
+        }
+        let said = why.to_ascii_lowercase();
+        if ["rbffeetoolow", "nonce", "duplicate"]
+            .iter()
+            .any(|word| said.contains(word))
+        {
+            Self::Later
+        } else {
+            Self::Refused(why)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -546,13 +673,19 @@ mod tests {
 
     #[test]
     fn garden_waits_for_a_nonce_and_not_for_a_refusal() {
-        assert!(nonce_taken("Invalid params: Mempool error: RbfFeeTooLow"));
-        assert!(nonce_taken(
-            "Invalid params: Invalid transaction: nonce 3 is used"
-        ));
-        assert!(!nonce_taken(
-            "Invalid params: bud_refused: NotEnoughHolders"
-        ));
+        for later in [
+            "Invalid params: Mempool error: RbfFeeTooLow",
+            "Invalid params: Invalid transaction: nonce 3 is used",
+            "Mempool error: DuplicateTransaction",
+        ] {
+            assert_eq!(Offer::of(later.into()), Offer::Later, "{later}");
+        }
+        assert_eq!(
+            Offer::of("Invalid transaction: no block can carry it: vault_tx_failed: a duplicate nonce of a rule".into()),
+            Offer::Refused("vault_tx_failed: a duplicate nonce of a rule".into())
+        );
+        let other = "Invalid params: bud_refused: NotEnoughHolders".to_string();
+        assert_eq!(Offer::of(other.clone()), Offer::Refused(other));
     }
 
     #[test]

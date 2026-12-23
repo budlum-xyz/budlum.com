@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:13:35 +0300
+Subject: [PATCH] net: the relay of the test knows where it is reached
+
+A reservation carries the relay's own external addresses, and a client takes
+none without them, so the two nodes of the test never met.
+---
+ src/tests/party_relay.rs | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/tests/party_relay.rs b/src/tests/party_relay.rs
+index 8e1d4e1..8f0f121 100644
+--- a/src/tests/party_relay.rs
++++ b/src/tests/party_relay.rs
+@@ -146,6 +146,9 @@ pub(crate) async fn meet_through_a_relay() {
+             break address;
+         }
+     };
++    // Whoever is reachable knows where. A relay that names no address of its
++    // own hands out reservations nobody can use, and a client refuses them.
++    relay_node.add_external_address(relay_addr.clone());
+     tokio::spawn(async move {
+         loop {
+             relay_node.select_next_some().await;

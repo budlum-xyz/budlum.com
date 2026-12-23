@@ -19,7 +19,7 @@ A garden is a network of its own. One phone is enough to make blocks. Anyone wit
 | `src/garden/` | The page, which is interface alone. Its Turkish is in `src/garden/l10n/tr-TR/`. |
 | `docs/garden/` | [AUDIT.md](docs/garden/AUDIT.md) maps what an attacker can reach and names the test for each boundary. `figma-map.json` and the pictures beside it tie every screen to its frame in the Figma file. |
 
-A post, a picture or a voice is a B.U.D. object with an NFT over it, sealed on the phone before it goes anywhere. Messages, voice messages and calls travel as party sessions between their parties alone. Lists are vault folders, names come from BNS, and pins and blocks stay on the phone. One wallet signs in every garden and on the testnet; each signature covers its chain id, and a garden's chain id starts with `0x4741`.
+A post is a B.U.D. object with an NFT over it, and each picture and file it carries is an object of its own, all of them sealed on the phone before they go anywhere. What a member is called is such a record too. Messages, voice messages and calls travel as party sessions between their parties alone. Lists are vault folders: a member's own posts by their records, the others' by a note that names them. Pins and blocks stay on the phone. One wallet signs in every garden and on the testnet; each signature covers its chain id, and a garden's chain id starts with `0x4741`.
 
 ### How the page reaches the app
 

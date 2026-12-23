@@ -19,6 +19,8 @@ export type Pending = {
 };
 export type Posts = { posts: Post[]; more: boolean; unread: number; pending?: Pending[]; member?: Member; members?: Member[]; q?: string };
 export type List = { id: number; name: string; count: number; posts: number[]; cover: Media | null };
+/** A list whose record is on its way into the garden. */
+export type GrowingList = { pending: string; name: string; failed: string | null };
 
 export type Message = { id: string; sender: string; mine: boolean; at: number; kind: 'text' | 'voice' | 'image' | 'file'; text: string; type: string; bytes: number; waiting: boolean };
 export type Chat = {
