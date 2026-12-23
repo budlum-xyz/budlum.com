@@ -146,9 +146,15 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           df -h /
-      - name: The app, its service and a garden of its own on an emulator
+      - name: The app's native half for this computer, the phone beside the emulator
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
+        working-directory: garden/ffi
+        run: cargo build --locked --features dev-origins --bin garden-dev
+      - name: The app on an emulator, its service, a garden of its own and the garden of the phone beside it
         if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          GARDEN_DEV: ${{ github.workspace }}/garden/ffi/target/debug/garden-dev
         with:
           api-level: 34
           target: google_apis

@@ -50,7 +50,8 @@ def wifi(phones):
 
 
 class Phone:
-    """One phone: its app, and a page that is paired with it."""
+    """One phone: its app, and a page that is paired with it. Phone 0 is this
+    computer itself, in no namespace."""
 
     def __init__(self, n, name, program, home):
         self.n, self.name, self.program = n, name, program
@@ -61,7 +62,8 @@ class Phone:
         self.switch_on()
 
     def _stand_in_the_namespace(self):
-        os.setns(os.open(f"/var/run/netns/g{self.n}", os.O_RDONLY), NEW_NET)
+        if self.n:
+            os.setns(os.open(f"/var/run/netns/g{self.n}", os.O_RDONLY), NEW_NET)
         while True:
             job, answer = self.jobs.get()
             try:
@@ -81,7 +83,7 @@ class Phone:
         os.makedirs(self.dir, exist_ok=True)
         self.log = open(self.dir + ".log", "ab")
         self.app = subprocess.Popen(
-            ["ip", "netns", "exec", f"g{self.n}", self.program, "--dir", self.dir],
+            [*(["ip", "netns", "exec", f"g{self.n}"] if self.n else []), self.program, "--dir", self.dir],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
             env=dict(os.environ, RUST_LOG="info"))
         for line in self.app.stdout:
@@ -134,6 +136,17 @@ class Phone:
     def feed(self):
         return [post["text"] for post in self.ask("feed")["posts"]]
 
+    def share_picture(self, text, picture):
+        status, body = self.http("POST", "/v1/upload", picture)
+        assert status == 200, body
+        upload = json.loads(body)["result"]
+        self.ask("post", text=text, media=[{
+            "upload": upload["upload"], "type": "image/webp", "width": 100, "height": 80, "bytes": upload["bytes"]}])
+
+    def chat_ending_in(self, text):
+        """The chat whose last words are `text`."""
+        return next((c["session"] for c in self.ask("chats")["chats"] if (c["last"] or {}).get("text") == text), None)
+
     def here(self):
         return sorted(str(member["name"]) for member in self.ask("members")["members"] if member["here"])
 
@@ -184,11 +197,7 @@ def main():
         until("her first post is in it", lambda: rosa.feed() == ["The first tomatoes are ripe"], 120)
 
         picture = os.urandom(400_000)
-        status, body = rosa.http("POST", "/v1/upload", picture)
-        assert status == 200, body
-        upload = json.loads(body)["result"]
-        rosa.ask("post", text="A picture of them", media=[{
-            "upload": upload["upload"], "type": "image/webp", "width": 100, "height": 80, "bytes": upload["bytes"]}])
+        rosa.share_picture("A picture of them", picture)
         until("and one with a picture", lambda: len(rosa.feed()) == 2, 120)
         media = rosa.ask("feed")["posts"][0]["media"][0]
 
@@ -238,11 +247,11 @@ def main():
         address = milo.ask("status")["address"]
         chat = rosa.ask("chat.open", **{"with": [address]})["session"]
         rosa.ask("chat.send", session=chat, text="Hello Milo")
-        until("Milo reads a message", lambda: any((c["last"] or {}).get("text") == "Hello Milo" for c in milo.ask("chats")["chats"]), 60)
+        until("Milo reads a message", lambda: milo.chat_ending_in("Hello Milo"), 60)
         # No page is open on his phone: the app itself tells him.
         until("and his phone told him", lambda: any(n["from"] == "Rosa" and n["text"] == "Hello Milo" for n in milo.notices), 15)
         milo.ask("chat.send", session=chat, text="Hello Rosa")
-        until("Rosa reads his answer", lambda: any((c["last"] or {}).get("text") == "Hello Rosa" for c in rosa.ask("chats")["chats"]), 60)
+        until("Rosa reads his answer", lambda: rosa.chat_ending_in("Hello Rosa"), 60)
         assert not ines.ask("chats")["chats"], "a chat of two is on the third phone"
         call = rosa.ask("call.start", **{"with": [address], "video": False})["session"]
         until("Milo's phone knows of a call", lambda: milo.http("POST", "/v1/call", json.dumps(
