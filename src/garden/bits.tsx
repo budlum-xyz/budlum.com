@@ -31,8 +31,8 @@ export function useContent(path: string | null): { url: string | null; error: st
 }
 
 export function Avatar({ who, size: side = 'row' }: { who: Party; size?: 'small' | 'row' | 'big' }) {
-  const { url } = useContent(who.avatar ? objectPath(who.avatar.object) : null);
-  return <span className={`avatar is-${side}`} aria-hidden="true">{url ? <img src={url} alt="" /> : <span>{(who.nick || who.name || who.address.slice(2)).trim().slice(0, 1).toUpperCase()}</span>}</span>;
+  const { url } = useContent(who.avatar ? objectPath(who.avatar.object) : null); const letter = (who.nick || who.name || '').trim().slice(0, 1).toUpperCase();
+  return <span className={`avatar is-${side}`} aria-hidden="true">{url ? <img src={url} alt="" /> : letter ? <span>{letter}</span> : <Icon name="sparkle" full />}</span>;
 }
 
 export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
@@ -138,7 +138,7 @@ export function Folded({ column }: { column: Column }) {
 
 /** Nothing here yet: the bare ground, and what to do with it. */
 export function Empty({ text, children }: { text: string; children?: ReactNode }) {
-  return <div className="empty"><Drawing soil={false} grass={false} /><p>{text}</p>{children}</div>;
+  return <div className="empty"><Drawing grass={false} /><p>{text}</p>{children}</div>;
 }
 export function Waiting({ label }: { label: string }) {
   return <div className="empty is-waiting" role="status"><Drawing flowers={[]} /><p>{label}</p></div>;

@@ -2,7 +2,7 @@
 export type Media = { object: string; type: string; width: number; height: number; name?: string; bytes: number };
 export type Person = { address: string; name: string | null; nick?: string | null; about: string; avatar: Media | null };
 export type Way = 'near' | 'direct' | 'relay';
-export type Member = Person & { you: boolean; here: boolean; way?: Way | null; blocked?: boolean; pinned?: boolean };
+export type Member = Person & { you: boolean; here: boolean; way?: Way | null; blocked?: boolean; pinned?: boolean; /** What they are called is on its way into the garden. */ growing?: boolean };
 
 export type Marks = { sum: number; count: number; mine: number };
 export type Post = {

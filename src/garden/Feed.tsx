@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { call, objectPath } from './local';
 import { Add, called, Empty, Gear, Press, Reason, Shell, Shown, Someone, Trouble, useDoing, Waiting, type Choice, type Standing } from './bits';
-import { close, open } from './columns';
+import { close, open, read } from './columns';
 import { Drawing } from './Drawing';
 import { Icon } from './Icon';
 import { use, useSession } from './session';
@@ -27,11 +27,17 @@ export function Island({ whole = false }: { whole?: boolean }) {
 }
 
 export function Feed({ column, one }: Standing) {
-  const { t } = useWords();
-  return <Shell {...{ column, one }} label={t('column.feed')} add={<Add label={t('write.new')} choices={useNew()} />}>
-    <Island />
+  const { t } = useWords(); const list = useChoosing(); const choices = useNew();
+  return <Shell {...{ column, one }} label={t('column.feed')} add={list === null ? <Add label={t('write.new')} choices={choices} /> : undefined}>
+    {list !== null && <Choosing id={list} />}<Island />
     <Stream method="feed" empty={<Empty text={t('feed.empty')} />} />
   </Shell>;
+}
+
+/** While posts are chosen for a list: which one it is, and the way back to it. */
+function Choosing({ id }: { id: number }) {
+  const { t } = useWords(); const { data } = use<{ lists: List[] }>('lists', {}, (event) => event.type === 'lists'); const list = data?.lists.find((one) => one.id === id);
+  return <div className="choosing" role="status"><strong>{list?.name}</strong><span>{t('lists.count', { count: list?.count ?? 0 })}</span><button type="button" className="button" onClick={() => { setChoosing(null); open('list', String(id)); }}>{t('list.chosen')}</button></div>;
 }
 
 /** What the green sparkle makes: the menu of the design's own-page screens. */
@@ -81,10 +87,15 @@ function Text({ text }: { text: string }) {
   return <p className="post-text">{long && !whole ? `${text.slice(0, 560).trimEnd()}\u2026 ` : text}{long && !whole && <button type="button" className="link" onClick={() => setWhole(true)}>{t('post.whole')}</button>}</p>;
 }
 
-/** The list whose posts are being chosen: every post then has a corner to touch. */
+/**
+ * The list whose posts are being chosen: every post then has a corner to
+ * touch. It lasts while the list is among the page's columns, also folded, as
+ * it is on a phone while the garden's own column is open.
+ */
 let choosing: number | null = null;
 const choosers = new Set<() => void>();
 const setChoosing = (list: number | null) => { choosing = list; choosers.forEach((watch) => watch()); };
+if (typeof window !== 'undefined') window.addEventListener('hashchange', () => { if (choosing !== null && !read(window.location.hash).some((one) => one.kind === 'list' && one.rest === String(choosing))) setChoosing(null); });
 const useChoosing = () => useSyncExternalStore((watch) => { choosers.add(watch); return () => choosers.delete(watch); }, () => choosing, () => choosing);
 
 /** Pictures, a title over a hair, the words, and any files: what a post is made of wherever it stands. */
@@ -169,7 +180,6 @@ export function Lists({ column, one }: Standing) {
 export function OneList({ column, one }: Standing) {
   const { t } = useWords(); const id = Number(column.rest); const list = useChoosing(); const { data } = use<{ lists: List[] }>('lists', {}, (event) => event.type === 'lists'); const { doing, error, run } = useDoing();
   const mine = data?.lists.find((other) => other.id === id); const on = list === id;
-  useEffect(() => () => { if (choosing === id) setChoosing(null); }, [id]);
   return <Shell {...{ column, one }} label={mine?.name ?? t('column.list')}>
     <header className="head"><strong>{mine?.name}</strong><Gear label={t('list.more')} choices={[{ label: t('list.remove'), danger: true, on: () => void run(async () => { await call('post.remove', { id }); close('list', column.rest); }) }]} /></header>
     <p className="actions is-middle"><button type="button" className="button" aria-pressed={on} disabled={doing} onClick={() => { setChoosing(on ? null : id); if (!on) open('feed'); }}>{t(on ? 'list.chosen' : 'list.choose')}</button></p>

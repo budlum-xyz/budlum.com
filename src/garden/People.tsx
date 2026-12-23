@@ -23,7 +23,7 @@ export function Me({ column, one }: Standing) {
   const head = ({ member, posts, more }: Posts) => member && <>
     <header className="person"><Press icon="gear" label={t('column.settings')} onClick={() => open('settings')} /><Avatar who={member} size="big" /><Press icon="pencil" className={editing ? 'is-lying' : ''} label={t('me.edit')} on={editing} onClick={() => setEditing(!editing)} /></header>
     {editing ? <Edit member={member} onDone={() => setEditing(false)} /> : <>
-      <p className="person-name"><strong>{member.name ?? short(member.address)}</strong><span>{t('me.posts', { count: `${posts.length}${more ? '+' : ''}` })}</span><button type="button" onClick={() => open('people')}>{t('me.people', { count: garden?.members ?? 1 })}</button></p>
+      <p className={`person-name${member.growing ? ' is-growing' : ''}`}><strong>{member.name ?? short(member.address)}</strong>{member.growing && <span role="status">{t('post.growing')}</span>}<span>{t('me.posts', { count: `${posts.length}${more ? '+' : ''}` })}</span><button type="button" onClick={() => open('people')}>{t('me.people', { count: garden?.members ?? 1 })}</button></p>
       {member.about ? <p className="about">{member.about}</p> : !member.name && <button type="button" className="about" onClick={() => setEditing(true)}>{t('me.first')}</button>}</>}</>;
   return <Shell {...{ column, one }} label={t('column.me')} add={<Add label={t('write.new')} choices={choices} />}><Stream method="profile" head={head} empty={<p className="quiet is-middle">{t('me.none')}</p>} /></Shell>;
 }

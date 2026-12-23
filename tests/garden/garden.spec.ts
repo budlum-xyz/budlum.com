@@ -295,6 +295,17 @@ test('garden_chats_are_pinned_muted_named_and_blocked', async ({ page }) => {
   await gear.click(); await chat.getByRole('button', { name: 'Unblock' }).click(); await expect(chat.getByLabel('Message', { exact: true })).toBeVisible();
 });
 
+test('garden_list_is_filled_from_the_garden', async ({ page }) => {
+  await pair(page); await open(page, 'list=6'); const list = column(page, 'list'); await expect(list.locator('.post')).toHaveCount(1);
+  await list.getByRole('button', { name: 'Choose from the garden' }).click();
+  // On a phone the garden's column takes the place of the list's, and the choosing goes on.
+  const feed = column(page, 'feed'); const bar = feed.locator('.choosing'); await expect(bar).toContainText('Path'); await expect(bar).toContainText('1 post');
+  const post = card(page, 'Who has the long ladder?'); await post.getByRole('button', { name: 'Put into the list' }).click(); await expect(post.getByRole('button', { name: 'Take out of the list' })).toHaveAttribute('aria-pressed', 'true'); await expect(bar).toContainText('2 posts');
+  await bar.getByRole('button', { name: 'Done' }).click(); await expect(list.locator('.post')).toHaveCount(2); await expect(page.locator('.post-choose')).toHaveCount(0);
+  // It ends with the list's column, too.
+  await list.getByRole('button', { name: 'Choose from the garden' }).click(); await expect(bar).toBeVisible(); await open(page, 'feed'); await expect(bar).toHaveCount(0);
+});
+
 test('garden_a_new_chat_begins_with_people', async ({ page }) => {
   await pair(page); await open(page, 'chats');
   await page.getByRole('button', { name: 'Start a chat' }).click(); const people = column(page, 'people');

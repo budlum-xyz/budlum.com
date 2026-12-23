@@ -1852,11 +1852,29 @@ impl Life {
     pub fn profile(&self, address: &str) -> Value {
         let st = self.lock();
         let mut one = person_of(&st, address, &self.me);
+        // What this user has only now chosen to be called is on its way into
+        // the garden, and theirs to see at once.
+        let coming = st
+            .pending
+            .values()
+            .filter(|_| address == self.me)
+            .filter_map(|p| match &p.doc {
+                Doc::Profile {
+                    at, name, about, ..
+                } => Some((*at, name, about)),
+                _ => None,
+            })
+            .max_by_key(|(at, ..)| *at);
         if let Some(map) = one.as_object_mut() {
             map.insert(
                 "member".into(),
                 json!(st.members.iter().any(|m| m == address)),
             );
+            map.insert("growing".into(), json!(coming.is_some()));
+            if let Some((_, name, about)) = coming {
+                map.insert("name".into(), json!(name));
+                map.insert("about".into(), json!(about));
+            }
         }
         one
     }

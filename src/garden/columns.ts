@@ -75,7 +75,9 @@ export function arrange(columns: readonly Column[], room: number, one = room ===
 /** Let the columns move to their new places, where the browser can. */
 function moving(change: () => void) {
   if (!('startViewTransition' in document) || document.visibilityState === 'hidden' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { change(); return; }
-  document.startViewTransition(() => flushSync(change));
+  const move = document.startViewTransition(() => flushSync(change));
+  // The next step comes before this one has ended: it is skipped, and that is no fault.
+  for (const end of [move.ready, move.finished]) end.catch(() => undefined);
 }
 
 export function useColumns(): Seen {
