@@ -159,7 +159,7 @@ async function serve() {
     const { method, params = {} } = JSON.parse(body.toString()); asked.push(method);
     if (mode === 'slow' && method !== 'status') return;
     if (mode === 'broken' && method !== 'status') { send(422, { error: { code: 'slow', message: 'a test' } }); return; }
-    if (mode === 'empty' && method !== 'status') { const none = { feed: { posts: [], more: false, unread: 0, pending: [] }, chats: { chats: [] }, lists: { lists: [] }, pinned: { members: [], posts: [], more: false }, profile: { ...answer(g, 'profile', params), posts: [] } }; if (none[method]) { send(200, { result: none[method] }); return; } }
+    if (mode === 'empty' && method !== 'status') { const none = { feed: { posts: [], more: false, unread: 0, pending: [] }, chats: { chats: [] }, lists: { lists: [], growing: [] }, pinned: { members: [], posts: [], more: false }, profile: { ...answer(g, 'profile', params), posts: [] } }; if (none[method]) { send(200, { result: none[method] }); return; } }
     try { send(200, { result: answer(g, method, params, tell) }); } catch (error) { send(422, { error: { code: error.code ?? 'error', message: error.message } }); }
   });
   const sockets = new WebSocketServer({ server, path: '/v1/events', verifyClient: ({ origin }) => allowed(origin) && mode !== 'gone' });
