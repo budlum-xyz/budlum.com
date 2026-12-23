@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 01:35:32 +0300
+Subject: [PATCH] garden: a Garden chain id starts on the devnet profile
+
+---
+ src/cli/commands.rs | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/cli/commands.rs b/src/cli/commands.rs
+index c9d9fd9..af8295f 100644
+--- a/src/cli/commands.rs
++++ b/src/cli/commands.rs
+@@ -1397,7 +1397,11 @@ impl NodeConfig {
+ 
+         if let Some(chain_id) = self.chain_id {
+             let expected_chain_id = self.network.chain_id().value();
+-            if chain_id != expected_chain_id {
++            // A Garden starts from the devnet profile under a chain id of its
++            // own; its genesis file is held to the same id at start.
++            let garden =
++                self.network == Network::Devnet && crate::garden::is_garden_chain_id(chain_id);
++            if chain_id != expected_chain_id && !garden {
+                 eprintln!(
+                     "CRITICAL CONFIGURATION ERROR: Network profile '{}' requires chain ID {}, got {}.",
+                     self.network, expected_chain_id, chain_id

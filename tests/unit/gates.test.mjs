@@ -52,7 +52,8 @@ const canaries = [
     'garden/android/app/build.gradle.kts': 'android { defaultConfig { minSdk = 21 } }\n',
   }],
   ['garden_protocol_pin', { 'garden/ffi/Cargo.toml': '[dependencies]\nbudlum-core = { git = "https://github.com/budlum-xyz/budlum", branch = "main" }\n' }],
-  ['garden_figma_map', { 'docs/garden/figma-map.json': JSON.stringify({ fileKey: 't144j39IzmJn20oI01jtey', frames: { 'feed/ready/desktop/dark': { id: '1:2', name: 'garden / feed / ready desktop dark', png: 'docs/garden/figma/missing.png' } } }) }],
+  ['garden_protocol_patches', { 'garden/patches/0001-x.patch': 'Subject: [PATCH] some changes\n' }],
+  ['garden_figma_map', { 'docs/garden/figma-map.json': JSON.stringify({ fileKey: 't144j39IzmJn20oI01jtey', frames: { 'feed/desktop/dark': { id: '1:2', name: 'garden / feed / desktop / dark', png: 'docs/garden/figma/missing.png' } }, app: {} }) }],
 ];
 
 for (const [gate, files] of canaries) {
@@ -80,7 +81,7 @@ test('gate content_policy rejects a page that may connect to another host', () =
 
 test('gate garden_protocol_pin passes the protocol tree by path and rejects one fetched from the network', () => {
   const rev = 'a'.repeat(40);
-  const byPath = '[dependencies]\nbudlum-core = { path = "../../protocol" }\nbudlum-wallet-core = { path = "../../protocol/crates/wallet-core" }\n';
+  const byPath = '[dependencies]\nbudlum-core = { path = "../.protocol" }\nbudlum-wallet-core = { path = "../.protocol/crates/wallet-core" }\n';
   const good = run(repository({ 'garden/ffi/Cargo.toml': byPath, 'protocol/SOURCE': `${rev}\n`, 'protocol/Cargo.toml': '[package]\nname = "budlum-core"\n' }), 'garden_protocol_pin');
   assert.equal(good.status, 0, good.stdout);
   const fetched = run(repository({ 'garden/ffi/Cargo.toml': `[dependencies]\nbudlum-core = { git = "https://github.com/budlum-xyz/budlum", rev = "${rev}" }\n`, 'protocol/SOURCE': `${rev}\n` }), 'garden_protocol_pin');

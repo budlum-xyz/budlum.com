@@ -13,16 +13,21 @@
  *   garden_no_service      Garden code names no host but the site and the
  *                          loopback address. XML namespaces are not hosts.
  *   garden_headings        Garden headings carry no punctuation.
- *   garden_web_storage     The Garden page keeps nothing but its theme and
- *                          language.
+ *   garden_web_storage     The Garden page keeps its theme and language, and
+ *                          the key of this browser in browser.ts, which
+ *                          nothing can read out of it.
  *   garden_apk_manifest    The app's manifest and build follow the app rules.
  *   garden_protocol_pin    The native half builds the protocol tree under
  *                          protocol/ by path; protocol/SOURCE names the full
  *                          budlum-xyz/budlum commit that tree is, and when
  *                          BUDLUM_DIR names a budlum checkout the tree must
  *                          match that commit file for file.
- *   garden_figma_map       Every screen and state has a frame in the Figma
- *                          map, and every frame has its exported image.
+ *   garden_protocol_patches  What the app needs beyond that commit stands in
+ *                          garden/patches/, one reason a patch, and applies
+ *                          without fuzz.
+ *   garden_figma_map       Every screen has a frame in the Figma map, wide
+ *                          and on a phone, the app has one for each of its
+ *                          moments, and every frame has its exported image.
  *   actions_pinned         Every action a workflow uses is pinned to a commit.
  *   workflow_permissions   Every workflow sets its token permissions, and no
  *                          workflow grants write to everything.
@@ -39,7 +44,9 @@
  * `node scripts/garden-gates.mjs` runs them all; a gate name runs one.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const TURKISH_CHARS = /[\u015f\u011f\u0131\u00e7\u00f6\u00fc\u015e\u011e\u0130\u00c7\u00d6\u00dc]/;
 const PROPER_NOUNS = ['Gr\u00f6bner', 'Schr\u00f6dinger', 'Poincar\u00e9', '\u00c5ngstr\u00f6m', 'Erd\u0151s'];
@@ -93,9 +100,9 @@ const FFI_TOML = 'garden/ffi/Cargo.toml';
 const MANIFEST = 'garden/android/app/src/main/AndroidManifest.xml';
 const APP_BUILD = 'garden/android/app/build.gradle.kts';
 const FIGMA_MAP = 'docs/garden/figma-map.json';
-const SCREENS = ['entry', 'connection', 'wallet', 'testnet', 'gardens', 'node', 'settings', 'feed', 'share', 'chats', 'members', 'search', 'lists', 'pinned', 'profile', 'data'];
-const STATES = ['ready', 'empty', 'loading', 'error', 'offline'];
-const SIZES = ['desktop', 'phone'];
+const SCREENS = ['entry', 'found', 'join', 'feed', 'search', 'pinned', 'lists', 'share', 'chats', 'call', 'members', 'invite', 'profile', 'gardens', 'settings', 'data', 'node', 'wallet', 'testnet'];
+const IN_EVERY_MODE = ['entry', 'feed', 'chats', 'members', 'settings'];
+const APP = ['closed', 'opening', 'open', 'notification'];
 /** The only storage keys the page may write: its theme and its language. */
 const STORAGE_KEYS = new Set(['garden.theme', 'garden.language']);
 /** Hosts Garden code may name: the site and the loopback address. */
@@ -133,7 +140,7 @@ function protocolPin() {
   if (!toml) return { rev: null, problems: [`${FFI_TOML}: missing`] };
   const problems = [];
   if (/github\.com\/budlum-xyz\/budlum/.test(toml)) problems.push(`${FFI_TOML}: fetches budlum from the network instead of protocol/`);
-  for (const [name, path] of [['budlum-core', '../../protocol'], ['budlum-wallet-core', '../../protocol/crates/wallet-core']]) {
+  for (const [name, path] of [['budlum-core', '../.protocol'], ['budlum-wallet-core', '../.protocol/crates/wallet-core']]) {
     const line = new RegExp(`^${name}\\s*=\\s*\\{[^}]*path\\s*=\\s*"${path.replace(/\./g, '\\.')}"`, 'm');
     if (!line.test(toml)) problems.push(`${FFI_TOML}: ${name} is not built from ${path}`);
   }
@@ -231,10 +238,15 @@ const gates = {
     const found = [];
     for (const file of files.filter((name) => name.startsWith('src/garden/') && /\.(ts|tsx)$/.test(name))) {
       lines(file).forEach((line, index) => {
+        // The key a browser signs with once the app let it in. It is made so
+        // that no script, the page's own included, can read it.
+        if (file === 'src/garden/browser.ts' && line.includes('indexedDB')) return;
         for (const api of ['indexedDB', 'sessionStorage', 'document.cookie', 'caches.open', 'serviceWorker', 'navigator.storage']) if (line.includes(api)) found.push(`${file}:${index + 1}: uses ${api}`);
         if (line.includes('localStorage') && file !== 'src/garden/preferences.ts') found.push(`${file}:${index + 1}: uses localStorage outside preferences.ts`);
       });
     }
+    const browser = text.get('src/garden/browser.ts');
+    if (browser !== undefined && !/generateKey\(\{ name: 'ECDSA', namedCurve: 'P-256' \}, false,/.test(browser)) found.push('src/garden/browser.ts: the key can be read out');
     const preferences = text.get('src/garden/preferences.ts') ?? '';
     for (const match of preferences.matchAll(/['"`](garden\.[\w.]+)['"`]/g)) if (!STORAGE_KEYS.has(match[1])) found.push(`src/garden/preferences.ts: stores ${match[1]}`);
     // One setItem, inside write(); every write names one of the two keys.
@@ -260,8 +272,8 @@ const gates = {
     need(domains.every((d) => d === '127.0.0.1'), `network_security_config.xml: cleartext to ${domains.join(', ')}`);
     for (const [rule, pattern] of [
       ['application id com.budlum.garden', /applicationId = "com\.budlum\.garden"/], ['minSdk 29', /minSdk = 29\b/], ['targetSdk 36', /targetSdk = 36\b/],
-      ['NDK 27.2.12479018', /ndkVersion = "27\.2\.12479018"/], ['ABIs arm64-v8a and x86_64', /abiFilters \+= listOf\("arm64-v8a", "x86_64"\)/],
-      ['native libraries stored uncompressed', /useLegacyPackaging = false/], ['JDK 17', /JavaVersion\.VERSION_17/],
+      ['NDK 27.2.12479018', /ndkVersion = "27\.2\.12479018"/], ['a release for arm64-v8a alone', /release \{(?:(?!debug \{)[\s\S])*ndk \{ abiFilters \+= "arm64-v8a" \}/],
+      ['native libraries compressed in the APK', /useLegacyPackaging = true/], ['JDK 17', /JavaVersion\.VERSION_17/],
     ]) need(pattern.test(build), `${APP_BUILD}: not ${rule}`);
     for (const kit of ['firebase', 'crashlytics', 'sentry', 'bugsnag', 'admob', 'play-services-ads', 'appsflyer', 'mixpanel', 'amplitude']) need(!build.toLowerCase().includes(kit), `${APP_BUILD}: brings ${kit}`);
     return found;
@@ -289,6 +301,18 @@ const gates = {
     for (const path of ours.keys()) found.push(`${PROTOCOL}${path}: not in budlum ${pin.rev.slice(0, 12)}`);
     return found.slice(0, 50);
   },
+  /** What the app adds to that commit is a series of patches, each with its reason, and it applies as it is. */
+  garden_protocol_patches() {
+    const found = [];
+    if (tracked.some((name) => name.startsWith('garden/.protocol/'))) found.push('garden/.protocol: made by garden/protocol.sh, not kept');
+    const patches = files.filter((name) => name.startsWith('garden/patches/'));
+    for (const file of patches) if (!/^Subject: \[PATCH\] (garden|net|poa|rpc): \S/m.test(text.get(file))) found.push(`${file}: says no reason`);
+    const out = mkdtempSync(join(tmpdir(), 'garden-protocol-'));
+    try { execFileSync('garden/protocol.sh', { env: { ...process.env, GARDEN_PROTOCOL_DIR: join(out, 'tree') }, stdio: 'pipe' }); }
+    catch (error) { found.push(`garden/patches: ${String(error.stderr ?? '') || String(error.stdout ?? '') || error.message}`.trim()); }
+    finally { rmSync(out, { recursive: true, force: true }); }
+    return found;
+  },
   garden_figma_map() {
     const raw = text.get(FIGMA_MAP);
     if (!raw) return [`${FIGMA_MAP}: missing`];
@@ -296,29 +320,17 @@ const gates = {
     try { map = JSON.parse(raw); } catch { return [`${FIGMA_MAP}: not JSON`]; }
     const found = [];
     if (!/^[A-Za-z0-9]{10,}$/.test(map.fileKey ?? '')) found.push(`${FIGMA_MAP}: no file key`);
-    const frames = map.frames ?? {};
     const expected = [];
-    for (const screen of SCREENS) for (const size of SIZES) {
-      for (const state of STATES) expected.push(`${screen}/${state}/${size}/dark`);
-      for (const theme of ['colored', 'light']) expected.push(`${screen}/ready/${size}/${theme}`);
-    }
-    for (const key of expected) {
-      const frame = frames[key];
-      if (!frame) { found.push(`${FIGMA_MAP}: no frame for ${key}`); continue; }
+    for (const screen of SCREENS) for (const size of ['desktop', 'phone']) for (const mode of ['dark', 'colored', 'light']) if (mode === 'dark' || IN_EVERY_MODE.includes(screen)) expected.push(`${screen}/${size}/${mode}`);
+    const hold = (frame, key, name) => {
+      if (!frame) { found.push(`${FIGMA_MAP}: no frame for ${key}`); return; }
       if (!/^\d+:\d+$/.test(frame.id ?? '')) found.push(`${FIGMA_MAP}: ${key} has no node id`);
-      const [screen, state] = key.split('/');
-      if (!(frame.name ?? '').startsWith(`garden / ${screen} / ${state}`)) found.push(`${FIGMA_MAP}: ${key} is named "${frame.name}"`);
+      if (frame.name !== name) found.push(`${FIGMA_MAP}: ${key} is named "${frame.name}"`);
       if (!frame.png || !existsSync(frame.png)) found.push(`${FIGMA_MAP}: ${key} has no exported image`);
-    }
-    for (const key of Object.keys(frames)) if (!expected.includes(key)) found.push(`${FIGMA_MAP}: ${key} is not a screen state`);
-    // Every function the designs draw says where the node serves it, or that
-    // it does not (null), in which case the interface leaves it out.
-    const functions = Array.isArray(map.functions) ? map.functions : [];
-    if (!functions.length) found.push(`${FIGMA_MAP}: no design functions`);
-    for (const [i, fn] of functions.entries()) {
-      if (typeof fn?.figma !== 'string' || !fn.figma) found.push(`${FIGMA_MAP}: function ${i} names no Figma layer`);
-      if (!fn || !('node' in fn) || (fn.node !== null && typeof fn.node !== 'string')) found.push(`${FIGMA_MAP}: function ${i} says nothing of its node source`);
-    }
+    };
+    for (const key of expected) hold(map.frames?.[key], key, `garden / ${key.split('/').join(' / ')}`);
+    for (const key of Object.keys(map.frames ?? {})) if (!expected.includes(key)) found.push(`${FIGMA_MAP}: ${key} is not a screen`);
+    for (const moment of APP) hold(map.app?.[moment], `the app, ${moment}`, `garden / app / ${moment}`);
     return found;
   },
   actions_pinned() {

@@ -1,28 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { checkRelease, externalRelease } from '../../scripts/garden-release.mjs';
+import { checkRelease, newest } from '../../scripts/garden-release.mjs';
+import { loadRelease } from '../../src/garden/release.ts';
 
-const apk = Buffer.from('a signed release, as the deploy step fetched it');
+const apk = Buffer.from('a signed file, as it lies in garden/release');
 const digest = createHash('sha256').update(apk).digest('hex');
-const fingerprint = 'AB'.repeat(32);
+const certificate = 'ab'.repeat(32);
+const name = 'budlum-garden-1.0.0.apk';
+const good = { name, apk, sha256File: `${digest}  ${name}\n`, pinned: `${certificate}\n`, signer: certificate };
 
-test('garden_site_links_to_the_latest_published_APK_from_the_canonical_repository', () => {
-  const release = externalRelease([
-    { tag_name: 'garden-apk-v0.16', draft: false, prerelease: false, published_at: '2026-10-01T12:00:00Z', html_url: 'https://github.com/budlum-xyz/budlum/releases/tag/garden-apk-v0.16', assets: [{ name: 'garden-0.16.apk', state: 'uploaded', digest: `sha256:${'a'.repeat(64)}`, browser_download_url: 'https://github.com/budlum-xyz/budlum/releases/download/garden-apk-v0.16/garden-0.16.apk' }] },
-    { tag_name: 'garden-apk-v0.17', draft: false, prerelease: false, published_at: '2026-11-28T18:03:58Z', html_url: 'https://github.com/budlum-xyz/budlum/releases/tag/garden-apk-v0.17', assets: [{ name: 'garden-0.17.apk', state: 'uploaded', digest: `sha256:${'b'.repeat(64)}`, browser_download_url: 'https://github.com/budlum-xyz/budlum/releases/download/garden-apk-v0.17/garden-0.17.apk' }] },
-    { tag_name: 'garden-apk-v9.9.9', draft: true, prerelease: false, published_at: '2026-12-01T12:00:00Z', assets: [] },
-  ]);
-  assert.deepEqual(release, { published: true, version: '0.17', sha256: 'b'.repeat(64), file: 'garden-0.17.apk', url: 'https://github.com/budlum-xyz/budlum/releases/download/garden-apk-v0.17/garden-0.17.apk', releaseUrl: 'https://github.com/budlum-xyz/budlum/releases/tag/garden-apk-v0.17' });
-  assert.deepEqual(externalRelease([{ tag_name: 'garden-apk-v0.17', draft: false, prerelease: false, assets: [] }]), { published: false });
+test('garden_site_serves_the_newest_whole_release', () => {
+  const whole = (...versions) => versions.flatMap((version) => [`budlum-garden-${version}.apk`, `budlum-garden-${version}.apk.sha256`]);
+  assert.equal(newest([...whole('1.2.0', '1.10.0', '1.9.9'), 'budlum-garden-4.0.0.apk', 'budlum-garden-unsigned.apk', 'budlum-garden-unsigned.apk.sha256', 'README.md']), 'budlum-garden-1.10.0.apk');
+  assert.equal(newest([]), null);
 });
 
-test('garden_download_matches_published_digest', () => {
-  const release = checkRelease({ apk, sha256File: `${digest}  budlum-garden.apk\n`, version: '1.0.0', fingerprint, expectedFingerprint: fingerprint });
-  assert.deepEqual(release, { published: true, version: '1.0.0', sha256: digest, file: 'budlum-garden.apk', fingerprint });
-  // A file that is not the published one is not served.
-  assert.throws(() => checkRelease({ apk: Buffer.concat([apk, Buffer.from('x')]), sha256File: digest, version: '1.0.0', fingerprint, expectedFingerprint: fingerprint }), /digest/);
-  // Nor is one signed by another key, a debug key included.
-  assert.throws(() => checkRelease({ apk, sha256File: digest, version: '1.0.0', fingerprint: 'CD'.repeat(32), expectedFingerprint: fingerprint }), /fingerprint/);
-  assert.throws(() => checkRelease({ apk, sha256File: digest, version: '1.0.0', fingerprint, expectedFingerprint: '' }), /fingerprint/);
+test('garden_download_matches_published_digest', async () => {
+  const said = checkRelease(good);
+  assert.deepEqual(said, { published: true, version: '1.0.0', file: name, bytes: apk.length, sha256: digest, certificate });
+  // The page takes the record the script writes, and nothing less.
+  const answer = globalThis.fetch;
+  try {
+    for (const [body, published] of [[said, true], [{ ...said, sha256: 'x' }, false], [{ ...said, file: 'other.apk' }, false], [{ published: false }, false]]) {
+      globalThis.fetch = async () => new Response(JSON.stringify(body), { status: 200 });
+      assert.equal((await loadRelease('/')).published, published);
+    }
+  } finally { globalThis.fetch = answer; }
+  // A file that is not the published one is not served, nor one of another key.
+  assert.throws(() => checkRelease({ ...good, apk: Buffer.concat([apk, Buffer.from('x')]) }), /digest/);
+  assert.throws(() => checkRelease({ ...good, name: 'other.apk' }), /no version/);
+  assert.throws(() => checkRelease({ ...good, signer: 'cd'.repeat(32) }), /signed with/);
+  assert.throws(() => checkRelease({ ...good, pinned: '' }), /signed with/);
 });

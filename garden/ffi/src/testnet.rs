@@ -458,51 +458,6 @@ fn custody_page(page: &serde_json::Value) -> Result<CustodyPage, String> {
     Ok((held, next))
 }
 
-/// Send the join a pending invite asks for, once the garden's node runs.
-///
-/// # Errors
-///
-/// When the invite cannot be read or the node refuses the join.
-pub async fn send_join(
-    node: &crate::nodes::Running,
-    keys: &budlum_core::crypto::primitives::ValidatorKeys,
-    chain_id: u64,
-    record: &str,
-) -> Result<(), String> {
-    let invite = budlum_core::garden::invite::GardenInvite::from_record(record.trim())
-        .map_err(|r| r.code().to_string())?;
-    let me = budlum_core::core::address::Address::from(keys.sig_key.public_key_bytes());
-    let nonce = node
-        .rpc
-        .call("bud_getNonce", serde_json::json!([me.to_hex()]))
-        .await?;
-    let nonce = nonce
-        .as_str()
-        .and_then(|s| s.parse().ok())
-        .or_else(|| nonce.as_u64())
-        .unwrap_or(0);
-    let tx_type = budlum_core::core::transaction::TransactionType::Validator(
-        budlum_core::validators::ValidatorTx::GardenJoin {
-            invite: Box::new(invite),
-        },
-    );
-    let mut tx = budlum_core::core::transaction::Transaction::new_with_chain_id(
-        me,
-        budlum_core::core::address::Address::zero(),
-        0,
-        0,
-        nonce,
-        Vec::new(),
-        chain_id,
-        tx_type,
-    );
-    tx.sign(&keys.sig_key);
-    node.rpc
-        .call("bud_sendRawTransaction", serde_json::json!([tx]))
-        .await
-        .map(|_| ())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

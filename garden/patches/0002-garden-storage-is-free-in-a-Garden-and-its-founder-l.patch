@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 01:35:32 +0300
+Subject: [PATCH] garden: storage is free in a Garden and its founder leads
+ from the first block
+
+---
+ src/bud/params.rs    | 38 +++++++++++++++++++++++++++++++++++++-
+ src/chain/genesis.rs |  6 ++++--
+ src/garden/mod.rs    |  1 +
+ 3 files changed, 42 insertions(+), 3 deletions(-)
+
+diff --git a/src/bud/params.rs b/src/bud/params.rs
+index 70e324c..9b482fd 100644
+--- a/src/bud/params.rs
++++ b/src/bud/params.rs
+@@ -475,12 +475,48 @@ impl BudParams {
+         if t.max_declines_per_validator == 0 {
+             return Err("bud.retention.max_declines_per_validator must be positive".into());
+         }
+-        if self.fees.min_fee == 0 || self.fees.price_per_gib_year == 0 {
++        // Free or priced, never half: one governance update alone cannot
++        // reach the free profile from a priced chain.
++        if (self.fees.min_fee == 0) != (self.fees.price_per_gib_year == 0) {
+             return Err("bud.fees must be positive".into());
+         }
+         Ok(())
+     }
+ 
++    /// The parameters of a Garden: the testnet's rules with storage free of
++    /// charge, because its members hold every byte themselves and nobody
++    /// there holds a balance. In force only on a Garden chain id
++    /// ([`Self::validate_for_chain`]).
++    #[must_use]
++    pub const fn garden() -> Self {
++        let mut p = Self::TESTNET;
++        p.fees.min_fee = 0;
++        p.fees.price_per_gib_year = 0;
++        p.fees.reference_share_ppm = 0;
++        p
++    }
++
++    /// Whether storage costs nothing here.
++    #[must_use]
++    pub const fn is_free(&self) -> bool {
++        self.fees.min_fee == 0 && self.fees.price_per_gib_year == 0
++    }
++
++    /// [`Self::validate`], and the rule that ties the free profile to the
++    /// Garden range: a Garden charges nothing and every other chain charges.
++    ///
++    /// # Errors
++    ///
++    /// A message naming the first inconsistent value.
++    pub fn validate_for_chain(&self, chain_id: u64) -> Result<(), String> {
++        self.validate()?;
++        match (crate::garden::is_garden_chain_id(chain_id), self.is_free()) {
++            (true, false) => Err("a Garden charges no storage fee".into()),
++            (false, true) => Err("only a Garden stores free of charge".into()),
++            _ => Ok(()),
++        }
++    }
++
+     /// The set with one governance key changed, checked.
+     ///
+     /// # Errors
+diff --git a/src/chain/genesis.rs b/src/chain/genesis.rs
+index acc83d0..3818cbb 100644
+--- a/src/chain/genesis.rs
++++ b/src/chain/genesis.rs
+@@ -758,7 +758,7 @@ impl GenesisConfig {
+     pub fn validate_consensus_ceremony(&self, network: Network) -> Result<(), String> {
+         self.validate_aggregation()?;
+         self.bud_params()
+-            .validate()
++            .validate_for_chain(self.chain_id)
+             .map_err(|e| format!("genesis bud parameters: {e}"))?;
+         self.ldf_params()
+             .validate(self.chain_id)
+@@ -1214,7 +1214,9 @@ impl GenesisConfig {
+             if let Some(entry) = state.get_validator_mut(validator) {
+                 // Address-only legacy genesis entries are bonded but cannot
+                 // Enter PoS/finality until RegisterConsensusKeys is applied.
+-                entry.active = false;
++                // A Garden has no keyed validator: its founder is a member,
++                // and the one `PoA` leader, from the first block.
++                entry.active = crate::garden::is_garden_chain_id(self.chain_id);
+                 if let Some(keys) = self
+                     .validator_consensus_keys
+                     .iter()
+diff --git a/src/garden/mod.rs b/src/garden/mod.rs
+index 57b46d7..86192d9 100644
+--- a/src/garden/mod.rs
++++ b/src/garden/mod.rs
+@@ -164,6 +164,7 @@ impl GardenGenesis {
+             validators: self.initial_validators(),
+             block_reward: GARDEN_PROFILE.block_reward,
+             base_fee: GARDEN_PROFILE.base_fee,
++            bud: Some(crate::bud::params::BudParams::garden()),
+             timestamp: u128::from(self.created_unix_secs).saturating_mul(1_000),
+             ..crate::chain::genesis::GenesisConfig::default()
+         }

@@ -1,0 +1,15 @@
+[package]
+name = "budlum-garden-bindgen"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.97.1"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+description = "Writes the Kotlin bindings of the Garden app's native half"
+publish = false
+
+# A crate of its own, so that writing the bindings does not build the node
+# once more: it reads them out of a library that is already built.
+[dependencies]
+uniffi = { version = "=0.32.2", features = ["cli", "cargo-metadata"] }
+
+[workspace]

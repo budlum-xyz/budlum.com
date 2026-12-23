@@ -20,6 +20,7 @@ test('public documents are rendered as HTML and contain no operational explanati
   assert.match(home, /<h1[^>]*>[\s\S]*?Consensus of consensuses/);
   assert.match(home, /<h2[^>]*id="garden-spotlight-title"[^>]*>Garden<\/h2>/);
   assert.ok(home.includes('A PLACE TO GROW TOGETHER'));
+  assert.match(home, /<svg class="drawing/, 'the garden is drawn, not a picture of one');
   assert.ok(home.includes('href="/garden/"'));
   assert.ok(docs.includes('Build with Budlum'));
   assert.ok(docs.includes('Getting started'));
@@ -105,14 +106,20 @@ test('every page connects only to the site and the loopback listener', async () 
   }
 });
 
-test('the published Garden APK points to the official release asset and digest', async () => {
+test('the site serves the Garden APK its release file describes, or says there is none', async () => {
   const release = JSON.parse(await text('garden/release.json'));
-  assert.equal(release.published, true);
-  assert.match(release.version, /^\d+(?:\.\d+){1,2}$/);
-  assert.match(release.sha256, /^[0-9a-f]{64}$/);
-  assert.equal(release.file, `garden-${release.version}.apk`);
-  assert.equal(release.url, `https://github.com/budlum-xyz/budlum/releases/download/garden-apk-v${release.version}/${release.file}`);
-  assert.equal(release.releaseUrl, `https://github.com/budlum-xyz/budlum/releases/tag/garden-apk-v${release.version}`);
-  await assert.rejects(access(dist + 'garden/budlum-garden.apk'));
-  await assert.rejects(access(dist + `garden/${release.file}`));
+  const files = (await readdir(dist + 'garden')).filter((name) => name.endsWith('.apk'));
+  if (!release.published) {
+    assert.deepEqual(release, { published: false });
+    assert.deepEqual(files, [], 'an APK that no release describes');
+    return;
+  }
+  assert.match(release.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(release.file, `budlum-garden-${release.version}.apk`);
+  assert.deepEqual(files, [release.file]);
+  const apk = await readFile(dist + 'garden/' + release.file);
+  assert.equal(apk.length, release.bytes);
+  assert.equal(createHash('sha256').update(apk).digest('hex'), release.sha256);
+  const pinned = await readFile(new URL('../../garden/certificate.sha256', import.meta.url), 'utf8');
+  assert.equal(release.certificate, pinned.trim());
 });

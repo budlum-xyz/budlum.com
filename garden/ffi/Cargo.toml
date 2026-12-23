@@ -12,31 +12,38 @@ name = "budlum_garden_ffi"
 crate-type = ["lib", "cdylib"]
 
 [[bin]]
-# Generates the Kotlin bindings from the built library:
-# cargo run --features cli --bin uniffi-bindgen -- generate --library <lib> --language kotlin
-name = "uniffi-bindgen"
-path = "uniffi-bindgen.rs"
-required-features = ["cli"]
+# The native half on a computer, for development and the end-to-end tests.
+name = "garden-dev"
+path = "src/bin/garden-dev.rs"
+required-features = ["dev-origins"]
 
 [features]
-cli = ["uniffi/cli", "uniffi/cargo-metadata"]
 # Debug builds also accept the local development origins.
 dev-origins = []
 
 [dependencies]
-# The node, the Garden profile and the testnet duty, from the protocol tree
-# kept in this repository under protocol/ (protocol/SOURCE names the
-# budlum-xyz/budlum commit it is). garden_protocol_pin checks both.
-budlum-core = { path = "../../protocol", features = ["p2p-mdns"] }
-budlum-wallet-core = { path = "../../protocol/crates/wallet-core", features = ["production"] }
+# The node, the Garden profile and the testnet duty: the protocol tree kept in
+# this repository under protocol/ (protocol/SOURCE names the budlum-xyz/budlum
+# commit it is) with the patches of garden/patches/, put together by
+# garden/protocol.sh. Run that script before cargo.
+budlum-core = { path = "../.protocol", features = ["p2p-mdns"] }
+budlum-wallet-core = { path = "../.protocol/crates/wallet-core", features = ["production"] }
 uniffi = { version = "=0.32.2", default-features = false }
-tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "fs", "sync", "time", "macros"] }
 tokio-tungstenite = { version = "0.27", default-features = false, features = ["handshake"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 getrandom = "0.3"
 zeroize = "1"
+# The same crates the node is built with, at its versions.
+base64 = "0.22"
+bincode = "1.3.3"
+hex = "0.4"
+if-addrs = "0.15"
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 
 [dev-dependencies]
 tempfile = "3"
@@ -51,6 +58,23 @@ expect_used = "deny"
 [profile.release]
 overflow-checks = true
 panic = "unwind"
-lto = true
-codegen-units = 1
-strip = "symbols"
+lto = "thin"
+# The symbols stay in the library cargo writes: the Kotlin bindings are read
+# out of them. garden/build-native.sh strips the copy the app carries.
+strip = "none"
+debug = false
+
+# Debug builds keep the node's code quick to compile; the hashing that opens
+# the sealed keys is optimised all the same, or a start takes half a minute.
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.digest]
+opt-level = 3
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.sha3]
+opt-level = 3
+[profile.dev.package.keccak]
+opt-level = 3

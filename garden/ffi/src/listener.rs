@@ -17,11 +17,21 @@
 //!
 //! Nothing a request carries past its head is read before the door has let it
 //! through, and at most [`MAX_CONNECTIONS`] connections are served at once.
+//!
+//! A browser paired once is known again without the app: it keeps a key whose
+//! private half no script can read, the phone keeps the public half, and
+//! [`resume`](Session::resume) answers a signed challenge with the session's
+//! secret. The challenge is made here, holds once and for a minute, and what
+//! is signed names the site.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
+use p256::ecdsa::signature::Verifier;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, watch, Mutex};
@@ -34,12 +44,21 @@ pub const PORT: u16 = 47613;
 pub const SITE_ORIGIN: &str = "https://budlum.com";
 /// Wrong secrets tolerated in a minute.
 pub const MAX_BAD_SECRETS: u32 = 5;
-/// Connections served at the same time; more wait in the kernel's queue.
-pub const MAX_CONNECTIONS: usize = 16;
+/// Connections served at the same time.
+pub const MAX_CONNECTIONS: usize = 48;
 /// The longest request head and body read.
 const MAX_HEAD: usize = 8 * 1024;
-const MAX_BODY: usize = 24 * 1024 * 1024;
+const MAX_BODY: usize = 4 * 1024 * 1024;
+/// The longest upload, streamed to a file.
+const MAX_UPLOAD: usize = 256 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a whole upload may take; each part of it is still held to
+/// [`REQUEST_TIMEOUT`].
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// How long a challenge may be answered.
+const CHALLENGE_SECS: Duration = Duration::from_secs(60);
+/// What a known browser signs, before the site and the challenge.
+const RESUME_TAG: &str = "BUDLUM_GARDEN_RESUME_V1";
 
 /// Whether `origin` may talk to the listener.
 #[must_use]
@@ -80,6 +99,7 @@ pub struct Session {
     changes: watch::Sender<u64>,
     bad: u32,
     window: Option<Instant>,
+    challenge: Option<(String, Instant)>,
 }
 
 impl Default for Session {
@@ -91,23 +111,66 @@ impl Default for Session {
             changes,
             bad: 0,
             window: None,
+            challenge: None,
         }
     }
+}
+
+/// 32 random bytes, base64url.
+fn random_text() -> Result<String, String> {
+    let mut bytes = zeroize::Zeroizing::new([0u8; 32]);
+    getrandom::fill(bytes.as_mut()).map_err(|e| e.to_string())?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes.as_ref()))
 }
 
 impl Session {
     /// Start a new session: a fresh 32-byte secret, base64url, replacing
     /// any earlier one.
     pub fn pair(&mut self) -> Result<String, String> {
-        let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
-        let secret = base64url(&bytes);
-        bytes.iter_mut().for_each(|b| *b = 0);
+        let secret = random_text()?;
         self.secret = Some(zeroize::Zeroizing::new(secret.clone()));
         self.generation = self.generation.wrapping_add(1);
         self.changes.send_replace(self.generation);
         self.bad = 0;
         Ok(secret)
+    }
+
+    /// A challenge for a browser that says it is known.
+    ///
+    /// # Errors
+    ///
+    /// When the system has no randomness to give.
+    pub fn challenge(&mut self, now: Instant) -> Result<String, String> {
+        let challenge = random_text()?;
+        self.challenge = Some((challenge.clone(), now));
+        Ok(challenge)
+    }
+
+    /// Answer a signed challenge of the browser whose public key is `key`
+    /// (uncompressed P-256, hex): the session's secret, the same one another
+    /// tab of it holds, or a new session when none is live. A challenge is
+    /// spent whatever the answer.
+    pub fn resume(
+        &mut self,
+        key: &str,
+        challenge: &str,
+        signature: &str,
+        origin: &str,
+        now: Instant,
+    ) -> Option<String> {
+        let (issued, at) = self.challenge.take()?;
+        if now.duration_since(at) > CHALLENGE_SECS || !same_secret(&issued, challenge) {
+            return None;
+        }
+        let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(&hex::decode(key).ok()?).ok()?;
+        let signature =
+            p256::ecdsa::Signature::from_slice(&URL_SAFE_NO_PAD.decode(signature).ok()?).ok()?;
+        let signed = format!("{RESUME_TAG}|{origin}|{challenge}");
+        key.verify(signed.as_bytes(), &signature).ok()?;
+        match &self.secret {
+            Some(live) => Some(live.to_string()),
+            None => self.pair().ok(),
+        }
     }
 
     /// End the session.
@@ -151,27 +214,23 @@ pub enum Verdict {
     Limited,
 }
 
-fn base64url(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity(bytes.len() * 4 / 3 + 1);
-    for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
-        let chars = chunk.len() + 1;
-        for i in 0..chars {
-            let index = usize::try_from((n >> (18 - 6 * i)) & 63).unwrap_or(0);
-            out.push(char::from(ALPHABET[index]));
-        }
-    }
-    out
-}
-
 /// The answer to one call, as the app computes it.
 pub type CallFuture<'a> = std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<serde_json::Value, (String, String)>> + Send + 'a>,
 >;
+
+/// Bytes the page may show: a file of the garden, or a message's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Content {
+    /// A file on this phone.
+    File(PathBuf),
+    /// Bytes in memory.
+    Bytes(Vec<u8>),
+}
+
+/// The answer to a request for bytes: they, or the code of why not.
+pub type ContentFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Content, String>> + Send + 'a>>;
 
 /// What the listener asks of the app for each call.
 pub trait Handler: Send + Sync + 'static {
@@ -179,13 +238,18 @@ pub trait Handler: Send + Sync + 'static {
     fn version(&self) -> String;
     /// Answer `method` with `params`.
     fn call(&self, method: &str, params: serde_json::Value) -> CallFuture<'_>;
+    /// The bytes at `path`, a path under `/v1/` that [`call`](Self::call)
+    /// named: `object/<commitment>` or `chat/<session>/<message>`.
+    fn content(&self, path: &str) -> ContentFuture<'_>;
+    /// A new file of the open garden for an upload: its name and its path.
+    fn upload(&self) -> Option<(String, PathBuf)>;
+    /// The public key of the known browser `id`.
+    fn browser(&self, id: &str) -> Option<String>;
 }
 
 /// A running listener; dropping the handle's stop sender ends it.
 pub struct Listener {
     stop: Option<tokio::sync::oneshot::Sender<()>>,
-    /// Events pushed to the connected page.
-    pub events: broadcast::Sender<String>,
 }
 
 impl Listener {
@@ -208,22 +272,30 @@ pub async fn start(
     port: u16,
     session: Arc<Mutex<Session>>,
     handler: Arc<dyn Handler>,
+    events: broadcast::Sender<String>,
 ) -> std::io::Result<Listener> {
-    start_with_limits(port, session, handler, REQUEST_TIMEOUT, MAX_CONNECTIONS).await
+    start_with_limits(
+        port,
+        session,
+        handler,
+        events,
+        REQUEST_TIMEOUT,
+        MAX_CONNECTIONS,
+    )
+    .await
 }
 
 async fn start_with_limits(
     port: u16,
     session: Arc<Mutex<Session>>,
     handler: Arc<dyn Handler>,
+    events: broadcast::Sender<String>,
     request_timeout: Duration,
     max_connections: usize,
 ) -> std::io::Result<Listener> {
     let socket = TcpListener::bind(("127.0.0.1", port)).await?;
     let slots = Arc::new(tokio::sync::Semaphore::new(max_connections));
     let (stop, mut stopped) = tokio::sync::oneshot::channel();
-    let (events, _) = broadcast::channel(64);
-    let events_out = events.clone();
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -233,7 +305,7 @@ async fn start_with_limits(
                     if !peer.ip().is_loopback() { continue; }
                     // A full house closes the newcomer rather than queueing work.
                     let Ok(slot) = slots.clone().try_acquire_owned() else { continue };
-                    let (session, handler, events) = (session.clone(), handler.clone(), events_out.clone());
+                    let (session, handler, events) = (session.clone(), handler.clone(), events.clone());
                     tokio::spawn(async move {
                         let _ = serve(stream, port, session, handler, events, request_timeout).await;
                         drop(slot);
@@ -242,10 +314,7 @@ async fn start_with_limits(
             }
         }
     });
-    Ok(Listener {
-        stop: Some(stop),
-        events,
-    })
+    Ok(Listener { stop: Some(stop) })
 }
 
 struct Head {
@@ -344,6 +413,14 @@ async fn serve(
         }
         return websocket(stream, port, session, events, deadline).await;
     }
+    // Only the head was looked at so far. It is taken off the socket now, and
+    // it alone: what follows it waits until the door has let it through.
+    let mut taken = vec![0u8; body_at];
+    match tokio::time::timeout_at(deadline, stream.read_exact(&mut taken)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => return Err(error),
+        Err(_) => return Ok(()),
+    }
     if head.method == "OPTIONS" {
         return respond(stream, 204, "", &origin, "").await;
     }
@@ -352,12 +429,25 @@ async fn serve(
             serde_json::json!({ "app": "budlum-garden", "version": handler.version() }).to_string();
         return respond(stream, 200, "application/json", &origin, &body).await;
     }
-    // No other route consumes a request body, so unknown paths cannot occupy
-    // all listener slots by advertising bytes they never send.
-    if head.method != "POST" || head.path != "/v1/call" {
+    if head.method == "POST" && head.path == "/v1/resume" {
+        let Some(body) = read_body(&mut stream, head.length, 4096, deadline).await? else {
+            return respond(stream, 400, "", &origin, "").await;
+        };
+        return resume(stream, &origin, &session, &handler, &body).await;
+    }
+    // No other route is open to an unpaired page, and none but these consumes
+    // a request body, so unknown paths cannot occupy all listener slots by
+    // advertising bytes they never send.
+    let known = match head.method.as_str() {
+        "POST" => matches!(head.path.as_str(), "/v1/call" | "/v1/upload"),
+        "GET" => head.path.starts_with("/v1/object/") || head.path.starts_with("/v1/chat/"),
+        _ => false,
+    };
+    if !known {
         return respond(stream, 404, "", &origin, "").await;
     }
-    if head.length > MAX_BODY {
+    let uploading = head.path == "/v1/upload";
+    if head.length > if uploading { MAX_UPLOAD } else { MAX_BODY } {
         return respond(stream, 413, "", &origin, "").await;
     }
     let secret = head
@@ -371,47 +461,37 @@ async fn serve(
             Verdict::Ok => paired.generation,
         }
     };
-    // Consume exactly the validated head; body bytes remain unread until the
-    // host, origin and current pairing have passed.
-    let mut buffer = vec![0u8; body_at];
-    if tokio::time::Instant::now() >= deadline {
-        return Ok(());
-    }
-    match tokio::time::timeout_at(deadline, stream.read_exact(&mut buffer)).await {
-        Ok(Ok(_)) => {}
-        Ok(Err(error)) => return Err(error),
-        Err(_) => return Ok(()),
-    }
-    if tokio::time::Instant::now() >= deadline {
-        return Ok(());
-    }
-    let mut chunk = [0u8; 8192];
-    while buffer.len() < body_at + head.length {
-        if tokio::time::Instant::now() >= deadline {
-            return Ok(());
-        }
-        let read = match tokio::time::timeout_at(deadline, stream.read(&mut chunk)).await {
-            Ok(Ok(read)) => read,
-            Ok(Err(error)) => return Err(error),
-            Err(_) => return Ok(()),
+    if head.method == "GET" {
+        let path = head.path.trim_start_matches("/v1/").to_string();
+        return match handler.content(&path).await {
+            Ok(content) => respond_content(stream, &origin, content).await,
+            Err(code) => {
+                let body = serde_json::json!({ "error": { "code": code } }).to_string();
+                respond(stream, 404, "application/json", &origin, &body).await
+            }
         };
-        if tokio::time::Instant::now() >= deadline {
-            return Ok(());
-        }
-        if read == 0 {
-            return Ok(());
-        }
-        let remaining = body_at + head.length - buffer.len();
-        buffer.extend_from_slice(&chunk[..read.min(remaining)]);
     }
+    if uploading {
+        let Some((name, path)) = handler.upload() else {
+            return respond(stream, 409, "", &origin, "").await;
+        };
+        let taken = take_upload(&mut stream, head.length, &path, request_timeout).await;
+        if !matches!(taken, Ok(true)) || session.lock().await.generation != generation {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Ok(());
+        }
+        let body = serde_json::json!({ "result": { "upload": name, "bytes": head.length } });
+        return respond(stream, 200, "application/json", &origin, &body.to_string()).await;
+    }
+    let Some(body) = read_body(&mut stream, head.length, MAX_BODY, deadline).await? else {
+        return Ok(());
+    };
     // Pairing may have been replaced while the sender was delivering its
     // body. Never dispatch a call authorized by a retired session.
     if session.lock().await.generation != generation {
         return respond(stream, 401, "", &origin, "").await;
     }
-    let Ok(request) =
-        serde_json::from_slice::<serde_json::Value>(&buffer[body_at..body_at + head.length])
-    else {
+    let Ok(request) = serde_json::from_slice::<serde_json::Value>(&body) else {
         return respond(stream, 400, "", &origin, "").await;
     };
     let method = request
@@ -444,6 +524,188 @@ async fn serve(
     .await
 }
 
+/// Read `length` bytes of body: nothing of it was read before the door let
+/// the request through. `None` when the body is longer than `max` or did not
+/// come before `deadline`.
+async fn read_body(
+    stream: &mut TcpStream,
+    length: usize,
+    max: usize,
+    deadline: tokio::time::Instant,
+) -> std::io::Result<Option<Vec<u8>>> {
+    if length > max {
+        return Ok(None);
+    }
+    let mut buffer = vec![0u8; length];
+    let mut have = 0;
+    while have < buffer.len() {
+        // A sender whose bytes keep the socket ready must not outrun the
+        // timer: the absolute deadline is checked on every turn too.
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(None);
+        }
+        let Some(part) = buffer.get_mut(have..) else {
+            return Ok(None);
+        };
+        match tokio::time::timeout_at(deadline, stream.read(part)).await {
+            Ok(Ok(0)) | Err(_) => return Ok(None),
+            Ok(Ok(n)) => have += n,
+            Ok(Err(error)) => return Err(error),
+        }
+    }
+    Ok((tokio::time::Instant::now() < deadline).then_some(buffer))
+}
+
+/// Stream an upload into the new file at `path`. True once all of it is there.
+async fn take_upload(
+    stream: &mut TcpStream,
+    length: usize,
+    path: &std::path::Path,
+    part_timeout: Duration,
+) -> std::io::Result<bool> {
+    let whole = tokio::time::Instant::now() + UPLOAD_TIMEOUT;
+    let mut file = tokio::fs::File::create(path).await?;
+    let mut left = length;
+    let mut chunk = vec![0u8; 64 * 1024];
+    while left > 0 {
+        if tokio::time::Instant::now() >= whole {
+            return Ok(false);
+        }
+        let want = left.min(chunk.len());
+        let Some(part) = chunk.get_mut(..want) else {
+            return Ok(false);
+        };
+        let read = match tokio::time::timeout(part_timeout, stream.read(part)).await {
+            Ok(Ok(0)) | Err(_) => return Ok(false),
+            Ok(Ok(n)) => n,
+            Ok(Err(error)) => return Err(error),
+        };
+        file.write_all(chunk.get(..read).unwrap_or_default())
+            .await?;
+        left -= read;
+    }
+    file.flush().await?;
+    Ok(true)
+}
+
+/// A known browser asks for a challenge, then answers it. Every refusal is
+/// the same: it does not say whether the browser is known.
+async fn resume(
+    stream: TcpStream,
+    origin: &str,
+    session: &Arc<Mutex<Session>>,
+    handler: &Arc<dyn Handler>,
+    body: &[u8],
+) -> std::io::Result<()> {
+    let asked: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    let field = |name: &str| asked.get(name).and_then(|v| v.as_str()).unwrap_or("");
+    let mut paired = session.lock().await;
+    if field("signature").is_empty() {
+        let Ok(challenge) = paired.challenge(Instant::now()) else {
+            return respond(stream, 503, "", origin, "").await;
+        };
+        let body = serde_json::json!({ "challenge": challenge }).to_string();
+        return respond(stream, 200, "application/json", origin, &body).await;
+    }
+    let secret = handler.browser(field("browser")).and_then(|key| {
+        paired.resume(
+            &key,
+            field("challenge"),
+            field("signature"),
+            origin,
+            Instant::now(),
+        )
+    });
+    match secret {
+        Some(secret) => {
+            let body = serde_json::json!({ "secret": secret }).to_string();
+            respond(stream, 200, "application/json", origin, &body).await
+        }
+        // Counted with the wrong secrets: guessing here is guessing there.
+        None => match paired.check(None, Instant::now()) {
+            Verdict::Limited => respond(stream, 429, "", origin, "").await,
+            _ => respond(stream, 401, "", origin, "").await,
+        },
+    }
+}
+
+/// The media type of `head`, the first bytes of a file, told from the bytes
+/// alone: what an author calls a file decides nothing here.
+#[must_use]
+pub fn sniff(head: &[u8]) -> &'static str {
+    let at = |from: usize, mark: &[u8]| head.get(from..from + mark.len()) == Some(mark);
+    if at(0, b"\xFF\xD8\xFF") {
+        "image/jpeg"
+    } else if at(0, b"\x89PNG\r\n\x1A\n") {
+        "image/png"
+    } else if at(0, b"GIF87a") || at(0, b"GIF89a") {
+        "image/gif"
+    } else if at(0, b"RIFF") && at(8, b"WEBP") {
+        "image/webp"
+    } else if at(4, b"ftypavif") {
+        "image/avif"
+    } else if at(4, b"ftyp") {
+        "video/mp4"
+    } else if at(0, b"\x1A\x45\xDF\xA3") {
+        "video/webm"
+    } else if at(0, b"OggS") {
+        "audio/ogg"
+    } else if at(0, b"ID3") || at(0, b"\xFF\xFB") {
+        "audio/mpeg"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+async fn respond_content(
+    mut stream: TcpStream,
+    origin: &str,
+    content: Content,
+) -> std::io::Result<()> {
+    match content {
+        Content::Bytes(bytes) => {
+            stream
+                .write_all(answer_head(200, sniff(&bytes), origin, bytes.len()).as_bytes())
+                .await?;
+            stream.write_all(&bytes).await?;
+        }
+        Content::File(path) => {
+            let mut file = tokio::fs::File::open(&path).await?;
+            let length = usize::try_from(file.metadata().await?.len()).unwrap_or(usize::MAX);
+            let mut chunk = vec![0u8; 64 * 1024];
+            let mut read = file.read(&mut chunk).await?;
+            let kind = sniff(chunk.get(..read).unwrap_or_default());
+            stream
+                .write_all(answer_head(200, kind, origin, length).as_bytes())
+                .await?;
+            while read > 0 {
+                stream
+                    .write_all(chunk.get(..read).unwrap_or_default())
+                    .await?;
+                read = file.read(&mut chunk).await?;
+            }
+        }
+    }
+    close(stream).await
+}
+
+/// Close after the answer: whatever the page still sends is read for a moment
+/// and dropped. A socket closed with unread bytes resets, and a reset takes
+/// the answer with it: the page would hear of a dead app instead of a refusal.
+async fn close(mut stream: TcpStream) -> std::io::Result<()> {
+    stream.shutdown().await?;
+    let mut chunk = [0u8; 4096];
+    let mut left = 64 * 1024usize;
+    let end = tokio::time::Instant::now() + Duration::from_millis(400);
+    while left > 0 {
+        match tokio::time::timeout_at(end, stream.read(&mut chunk)).await {
+            Ok(Ok(n)) if n > 0 => left = left.saturating_sub(n),
+            _ => break,
+        }
+    }
+    Ok(())
+}
+
 async fn respond(
     mut stream: TcpStream,
     status: u16,
@@ -451,6 +713,14 @@ async fn respond(
     origin: &str,
     body: &str,
 ) -> std::io::Result<()> {
+    stream
+        .write_all(answer_head(status, kind, origin, body.len()).as_bytes())
+        .await?;
+    stream.write_all(body.as_bytes()).await?;
+    close(stream).await
+}
+
+fn answer_head(status: u16, kind: &str, origin: &str, length: usize) -> String {
     let reason = match status {
         200 => "OK",
         204 => "No Content",
@@ -458,13 +728,15 @@ async fn respond(
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        409 => "Conflict",
         413 => "Payload Too Large",
         422 => "Unprocessable Content",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
+        503 => "Service Unavailable",
         _ => "Error",
     };
-    let mut head = format!("HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n", body.len());
+    let mut head = format!("HTTP/1.1 {status} {reason}\r\nContent-Length: {length}\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n");
     if !kind.is_empty() {
         head.push_str(&format!("Content-Type: {kind}\r\n"));
     }
@@ -473,9 +745,7 @@ async fn respond(
         head.push_str(&format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, POST\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 600\r\n"));
     }
     head.push_str("\r\n");
-    stream.write_all(head.as_bytes()).await?;
-    stream.write_all(body.as_bytes()).await?;
-    stream.shutdown().await
+    head
 }
 
 async fn websocket(
@@ -573,7 +843,9 @@ mod tests {
     use super::*;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-    struct Echo;
+    /// Answers with what it was asked: an upload directory and the key of
+    /// the one browser it knows.
+    struct Echo(PathBuf, String);
     impl Handler for Echo {
         fn version(&self) -> String {
             "1.0.0".into()
@@ -582,6 +854,28 @@ mod tests {
             let method = method.to_string();
             Box::pin(async move { Ok(serde_json::json!({ "method": method })) })
         }
+        fn content(&self, path: &str) -> ContentFuture<'_> {
+            let found = match path {
+                "object/seed" => Ok(Content::Bytes(b"\x89PNG\r\n\x1A\nseed".to_vec())),
+                _ => Err("gone".to_string()),
+            };
+            Box::pin(async move { found })
+        }
+        fn upload(&self) -> Option<(String, PathBuf)> {
+            Some(("ab12".into(), self.0.join("ab12")))
+        }
+        fn browser(&self, id: &str) -> Option<String> {
+            (id == "known").then(|| self.1.clone())
+        }
+    }
+
+    fn echo() -> Arc<Echo> {
+        let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
+        Arc::new(Echo(dir, String::new()))
+    }
+
+    fn quiet() -> broadcast::Sender<String> {
+        broadcast::channel(8).0
     }
 
     async fn raw(port: u16, request: String) -> String {
@@ -605,10 +899,16 @@ mod tests {
         let port = 47_714;
         let session = Arc::new(Mutex::new(Session::default()));
         let secret = session.lock().await.pair().unwrap();
-        let _listener =
-            start_with_limits(port, session, Arc::new(Echo), Duration::from_millis(150), 1)
-                .await
-                .unwrap();
+        let _listener = start_with_limits(
+            port,
+            session,
+            echo(),
+            quiet(),
+            Duration::from_millis(150),
+            1,
+        )
+        .await
+        .unwrap();
         let host = format!("127.0.0.1:{port}");
         let body = r#"{"method":"status","params":{}}"#;
         let mut slow = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -644,10 +944,16 @@ mod tests {
     async fn garden_partial_ready_head_cannot_hold_a_connection_slot_past_its_deadline() {
         let port = 47_716;
         let session = Arc::new(Mutex::new(Session::default()));
-        let _listener =
-            start_with_limits(port, session, Arc::new(Echo), Duration::from_millis(100), 1)
-                .await
-                .unwrap();
+        let _listener = start_with_limits(
+            port,
+            session,
+            echo(),
+            quiet(),
+            Duration::from_millis(100),
+            1,
+        )
+        .await
+        .unwrap();
         let mut partial = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         partial.write_all(b"G").await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -666,7 +972,7 @@ mod tests {
         let port = 47_715;
         let session = Arc::new(Mutex::new(Session::default()));
         let old_secret = session.lock().await.pair().unwrap();
-        let _listener = start(port, session.clone(), Arc::new(Echo)).await.unwrap();
+        let _listener = start(port, session.clone(), echo(), quiet()).await.unwrap();
         let host = format!("127.0.0.1:{port}");
         let body = r#"{"method":"status","params":{}}"#;
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -692,7 +998,7 @@ mod tests {
         let session = Arc::new(Mutex::new(Session::default()));
         let secret = session.lock().await.pair().unwrap();
         let _listener =
-            start_with_limits(port, session.clone(), Arc::new(Echo), REQUEST_TIMEOUT, 1)
+            start_with_limits(port, session.clone(), echo(), quiet(), REQUEST_TIMEOUT, 1)
                 .await
                 .unwrap();
 
@@ -734,7 +1040,7 @@ mod tests {
         let session = Arc::new(Mutex::new(Session::default()));
         let secret = session.lock().await.pair().unwrap();
         assert_eq!(secret.len(), 43);
-        let _listener = start(port, session.clone(), Arc::new(Echo)).await.unwrap();
+        let _listener = start(port, session.clone(), echo(), quiet()).await.unwrap();
         let host = format!("127.0.0.1:{port}");
         // The site, the loopback Host and the secret: answered.
         let ok = raw(port, call(port, SITE_ORIGIN, &host, Some(&secret))).await;
@@ -798,5 +1104,114 @@ mod tests {
                 && !origin_allowed("http://budlum.com")
                 && !origin_allowed("https://budlum.com.evil.example")
         );
+    }
+
+    #[tokio::test]
+    async fn garden_bytes_pass_the_same_door() {
+        let port = 47_718;
+        let session = Arc::new(Mutex::new(Session::default()));
+        let secret = session.lock().await.pair().unwrap();
+        let handler = echo();
+        let _listener = start(port, session.clone(), handler.clone(), quiet())
+            .await
+            .unwrap();
+        let host = format!("127.0.0.1:{port}");
+        let get = |path: &str, auth: &str| {
+            format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\nAuthorization: Bearer {auth}\r\n\r\n")
+        };
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        stream
+            .write_all(get("/v1/object/seed", &secret).as_bytes())
+            .await
+            .unwrap();
+        let mut found = Vec::new();
+        stream.read_to_end(&mut found).await.unwrap();
+        let head = String::from_utf8_lossy(&found).to_string();
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        assert!(head.contains("Content-Type: image/png") && head.contains("nosniff"));
+        assert!(found.ends_with(b"seed"));
+        let shut = raw(port, get("/v1/object/seed", "wrong")).await;
+        assert!(shut.starts_with("HTTP/1.1 401"), "{shut}");
+        let gone = raw(port, get("/v1/object/other", &secret)).await;
+        assert!(
+            gone.starts_with("HTTP/1.1 404") && gone.contains("gone"),
+            "{gone}"
+        );
+
+        // An upload goes to the file the app named, whole.
+        let body = "x".repeat(200_000);
+        let sent = raw(port, format!("POST /v1/upload HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\nAuthorization: Bearer {secret}\r\nContent-Length: {}\r\n\r\n{body}", body.len())).await;
+        assert!(sent.contains("\"upload\":\"ab12\""), "{sent}");
+        assert_eq!(
+            std::fs::read(handler.0.join("ab12")).unwrap(),
+            body.as_bytes()
+        );
+        // One without the secret is refused before a byte of it is read.
+        let blind = raw(port, format!("POST /v1/upload HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\nContent-Length: {MAX_UPLOAD}\r\n\r\n")).await;
+        assert!(blind.starts_with("HTTP/1.1 401"), "{blind}");
+    }
+
+    #[test]
+    fn garden_content_types_are_told_from_the_bytes() {
+        assert_eq!(sniff(b"\xFF\xD8\xFF\xE0"), "image/jpeg");
+        assert_eq!(sniff(b"RIFF\x00\x00\x00\x00WEBPVP8 "), "image/webp");
+        assert_eq!(sniff(b"\x00\x00\x00\x20ftypisom"), "video/mp4");
+        assert_eq!(sniff(b"<html><script>"), "application/octet-stream");
+        assert_eq!(sniff(b"<svg onload=x>"), "application/octet-stream");
+        assert_eq!(sniff(b""), "application/octet-stream");
+    }
+
+    #[test]
+    fn garden_known_browser_resumes_and_no_other_does() {
+        use p256::ecdsa::signature::Signer;
+        let mine = p256::ecdsa::SigningKey::from_slice(&[5; 32]).unwrap();
+        let other = p256::ecdsa::SigningKey::from_slice(&[6; 32]).unwrap();
+        let key = hex::encode(mine.verifying_key().to_sec1_point(false).as_bytes());
+        let sign = |key: &p256::ecdsa::SigningKey, origin: &str, challenge: &str| {
+            let signature: p256::ecdsa::Signature =
+                key.sign(format!("{RESUME_TAG}|{origin}|{challenge}").as_bytes());
+            URL_SAFE_NO_PAD.encode(signature.to_bytes())
+        };
+        let mut session = Session::default();
+        let clock = Instant::now();
+        let ask = |s: &mut Session| s.challenge(clock).unwrap();
+
+        let c = ask(&mut session);
+        let first = session.resume(&key, &c, &sign(&mine, SITE_ORIGIN, &c), SITE_ORIGIN, clock);
+        assert!(first.is_some());
+        assert_eq!(session.check(first.as_deref(), clock), Verdict::Ok);
+        // A second tab of the same browser gets the session it is in.
+        let c = ask(&mut session);
+        let again = session.resume(&key, &c, &sign(&mine, SITE_ORIGIN, &c), SITE_ORIGIN, clock);
+        assert_eq!(first, again);
+        // A challenge is spent once.
+        assert!(session
+            .resume(&key, &c, &sign(&mine, SITE_ORIGIN, &c), SITE_ORIGIN, clock)
+            .is_none());
+        // Another key, another site's signature, or a late answer: nothing.
+        let c = ask(&mut session);
+        assert!(session
+            .resume(&key, &c, &sign(&other, SITE_ORIGIN, &c), SITE_ORIGIN, clock)
+            .is_none());
+        let c = ask(&mut session);
+        assert!(session
+            .resume(
+                &key,
+                &c,
+                &sign(&mine, "https://evil.example", &c),
+                SITE_ORIGIN,
+                clock
+            )
+            .is_none());
+        let c = ask(&mut session);
+        assert!(session
+            .resume(
+                &key,
+                &c,
+                &sign(&mine, SITE_ORIGIN, &c),
+                SITE_ORIGIN,
+                clock + CHALLENGE_SECS + Duration::from_secs(1)
+            )
+            .is_none());
     }
 }

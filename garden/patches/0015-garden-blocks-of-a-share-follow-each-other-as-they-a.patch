@@ -1,0 +1,252 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:13:26 +0300
+Subject: [PATCH] garden: blocks of a share follow each other as they are made
+
+Two blocks were stamped a second apart at the least. A Garden makes a block
+whenever a member did something and a share is several of them, so a lively
+minute was stamped ahead of the clock: past fifteen seconds every phone refused
+its own next block, and before that whoever stood in for a member who is away
+waited until the clock had come after. In a Garden a tick of the producer
+stands between two blocks.
+---
+ src/chain/blockchain.rs |  2 +-
+ src/consensus/mod.rs    | 23 +++++++++++------
+ src/consensus/poa.rs    | 18 +++++++++-----
+ src/garden/mod.rs       | 14 +++++++++++
+ src/tests/garden.rs     | 55 +++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 97 insertions(+), 15 deletions(-)
+
+diff --git a/src/chain/blockchain.rs b/src/chain/blockchain.rs
+index ed14bc0..65e9ec4 100644
+--- a/src/chain/blockchain.rs
++++ b/src/chain/blockchain.rs
+@@ -1510,7 +1510,7 @@ impl Blockchain {
+             let floor = self
+                 .last_block()
+                 .timestamp
+-                .saturating_add(crate::consensus::MIN_BLOCK_INTERVAL_MS);
++                .saturating_add(crate::garden::block_interval_ms(self.chain_id));
+             return crate::consensus::now_millis().max(floor);
+         }
+         let slot_ms = crate::core::chain_config::slot_ms_for_chain_id(self.chain_id);
+diff --git a/src/consensus/mod.rs b/src/consensus/mod.rs
+index 1eadba4..73a5129 100644
+--- a/src/consensus/mod.rs
++++ b/src/consensus/mod.rs
+@@ -255,6 +255,7 @@ pub fn affordable_leader_round(parent_timestamp_ms: u128, now_ms: u128) -> u64 {
+     round_affordable_from_anchor(
+         parent_timestamp_ms,
+         now_ms,
++        MIN_BLOCK_INTERVAL_MS,
+         ROUND_TIMEOUT_MS,
+         MAX_LEADER_ROUNDS,
+     )
+@@ -262,7 +263,7 @@ pub fn affordable_leader_round(parent_timestamp_ms: u128, now_ms: u128) -> u64 {
+ 
+ /// [`affordable_leader_round`] on `chain_id`, whose set has `members`: a
+ /// Garden has rounds of its own ([`crate::garden::leader_rounds`],
+-/// [`crate::garden::round_timeout_ms`]).
++/// [`crate::garden::round_timeout_ms`], [`crate::garden::block_interval_ms`]).
+ #[must_use]
+ pub fn affordable_leader_round_on(
+     chain_id: u64,
+@@ -273,17 +274,22 @@ pub fn affordable_leader_round_on(
+     round_affordable_from_anchor(
+         parent_timestamp_ms,
+         now_ms,
++        crate::garden::block_interval_ms(chain_id),
+         crate::garden::round_timeout_ms(chain_id),
+         crate::garden::leader_rounds(chain_id, members),
+     )
+ }
+ 
+ /// The ladder walk itself: how many `timeout_ms` fit between `anchor_ms` and
+-/// `now_ms` after the mandatory [`MIN_BLOCK_INTERVAL_MS`], at most `most`.
+-fn round_affordable_from_anchor(anchor_ms: u128, now_ms: u128, timeout_ms: u128, most: u64) -> u64 {
+-    let spaced = now_ms
+-        .saturating_sub(anchor_ms)
+-        .saturating_sub(MIN_BLOCK_INTERVAL_MS);
++/// `now_ms` after the mandatory `interval_ms`, at most `most`.
++fn round_affordable_from_anchor(
++    anchor_ms: u128,
++    now_ms: u128,
++    interval_ms: u128,
++    timeout_ms: u128,
++    most: u64,
++) -> u64 {
++    let spaced = now_ms.saturating_sub(anchor_ms).saturating_sub(interval_ms);
+     u64::try_from(spaced / timeout_ms.max(1))
+         .unwrap_or(u64::MAX)
+         .min(most)
+@@ -555,9 +561,10 @@ pub trait ConsensusEngine: Send + Sync {
+                 )));
+             }
+             let interval = block.timestamp - prev.timestamp;
+-            if interval < MIN_BLOCK_INTERVAL_MS {
++            let least = crate::garden::block_interval_ms(block.chain_id);
++            if interval < least {
+                 return Err(ConsensusError(format!(
+-                    "Block produced too fast. Min interval: {MIN_BLOCK_INTERVAL_MS} ms, Got: {interval} ms"
++                    "Block produced too fast. Min interval: {least} ms, Got: {interval} ms"
+                 )));
+             }
+         }
+diff --git a/src/consensus/poa.rs b/src/consensus/poa.rs
+index b4f7bd0..114d625 100644
+--- a/src/consensus/poa.rs
++++ b/src/consensus/poa.rs
+@@ -1,11 +1,11 @@
+ use super::{
+     affordable_leader_round_on, now_millis, ConsensusEngine, ConsensusError, RoundPriceBook,
+-    MAX_LEADER_ROUNDS, MIN_BLOCK_INTERVAL_MS,
++    MAX_LEADER_ROUNDS,
+ };
+ use crate::core::account::{AccountState, Validator};
+ use crate::core::address::Address;
+ use crate::core::block::Block;
+-use crate::garden::{is_garden_chain_id, leader_rounds, round_timeout_ms};
++use crate::garden::{block_interval_ms, is_garden_chain_id, leader_rounds, round_timeout_ms};
+ 
+ use crate::consensus::split_resolver::{resolve_split_tie, SplitCandidate, SplitDecision};
+ use tracing::{info, warn};
+@@ -166,7 +166,10 @@ impl PoAEngine {
+             if block.hash != block.calculate_hash()
+                 || Some(block.index) != prev.index.checked_add(1)
+                 || block.previous_hash != prev.hash
+-                || block.timestamp < prev.timestamp.saturating_add(MIN_BLOCK_INTERVAL_MS)
++                || block.timestamp
++                    < prev
++                        .timestamp
++                        .saturating_add(block_interval_ms(block.chain_id))
+                 || !block.domain_digest.is_empty()
+                 || !block.domain_witness.is_empty()
+                 || block.hcle_reveal != [0u8; 32]
+@@ -473,7 +476,7 @@ impl PoAEngine {
+                 block.nonce = round;
+                 if let Some(prev_ts) = parent_timestamp {
+                     let floor = prev_ts
+-                        .saturating_add(MIN_BLOCK_INTERVAL_MS)
++                        .saturating_add(block_interval_ms(block.chain_id))
+                         .saturating_add(
+                             round_timeout_ms(block.chain_id).saturating_mul(u128::from(round)),
+                         );
+@@ -670,7 +673,9 @@ impl ConsensusEngine for PoAEngine {
+                     prev_block.hash, block.previous_hash
+                 )));
+             }
+-            let min_stamp = prev_block.timestamp.saturating_add(MIN_BLOCK_INTERVAL_MS);
++            let min_stamp = prev_block
++                .timestamp
++                .saturating_add(block_interval_ms(block.chain_id));
+             if block.timestamp < min_stamp {
+                 return Err(ConsensusError(format!(
+                     "PoA block timestamp {} precedes parent floor {}",
+@@ -707,7 +712,7 @@ impl ConsensusEngine for PoAEngine {
+                 if let Some(prev) = chain.last() {
+                     let floor = prev
+                         .timestamp
+-                        .saturating_add(MIN_BLOCK_INTERVAL_MS)
++                        .saturating_add(block_interval_ms(block.chain_id))
+                         .saturating_add(
+                             round_timeout_ms(block.chain_id).saturating_mul(u128::from(round)),
+                         );
+@@ -851,6 +856,7 @@ impl ConsensusEngine for PoAEngine {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use crate::consensus::MIN_BLOCK_INTERVAL_MS;
+     use crate::core::account::{AccountState, Validator};
+     use crate::core::address::Address;
+     use crate::crypto::primitives::KeyPair;
+diff --git a/src/garden/mod.rs b/src/garden/mod.rs
+index 00b4810..e1627e6 100644
+--- a/src/garden/mod.rs
++++ b/src/garden/mod.rs
+@@ -226,6 +226,20 @@ pub const TURN_MS: u64 = 500;
+ /// moment, so that a block that is just arriving can still make it possible.
+ pub const IMPOSSIBLE_MS: u128 = 2_000;
+ 
++/// How far apart two blocks on `chain_id` are stamped at the least. A Garden
++/// makes a block whenever a member did something, and a share is several of
++/// them: a second between two of them would stamp a lively minute ahead of
++/// the clock, and whoever stands in for a member who is away would wait until
++/// the clock had come after.
++#[must_use]
++pub fn block_interval_ms(chain_id: u64) -> u128 {
++    if is_garden_chain_id(chain_id) {
++        u128::from(PRODUCER_TICK_MS)
++    } else {
++        crate::consensus::MIN_BLOCK_INTERVAL_MS
++    }
++}
++
+ /// The wall time one leader round costs on `chain_id`. A Garden's member who
+ /// is away is waited for at every block of every share, and a turn there is
+ /// taken by one member and by nobody else.
+diff --git a/src/tests/garden.rs b/src/tests/garden.rs
+index 37727b6..a5f52f6 100644
+--- a/src/tests/garden.rs
++++ b/src/tests/garden.rs
+@@ -1033,6 +1033,61 @@ fn garden_old_and_quiet_still_admits_someone() {
+     );
+ }
+ 
++/// A lively minute stays with the clock: blocks that follow each other at once
++/// are stamped a tick apart and not a second, so nobody waits for the clock to
++/// come after them.
++#[test]
++fn garden_share_does_not_run_ahead_of_the_clock() {
++    let founder = key();
++    let now = u64::try_from(crate::consensus::now_millis() / 1_000).unwrap();
++    let genesis = GardenGenesis::new(founder.public_key_bytes(), "the garden", 7, now).unwrap();
++    let mut chain = crate::chain::blockchain::Blockchain::new_with_genesis(
++        std::sync::Arc::new(PoAEngine::new(PoAConfig::default(), Some(founder.clone()))),
++        None,
++        genesis.chain_id,
++        None,
++        Some(genesis.to_genesis_config()),
++    );
++    const BLOCKS: u32 = 8;
++    let invite = GardenInvite::sign(
++        &founder,
++        genesis.chain_id,
++        genesis.digest(),
++        now + 1_000,
++        BLOCKS,
++        [3; 16],
++        Vec::new(),
++    );
++    for _ in 0..BLOCKS {
++        let one = key();
++        let mut tx = garden_tx(
++            address(&one),
++            0,
++            genesis.chain_id,
++            ValidatorTx::GardenJoin {
++                invite: Box::new(invite.clone()),
++            },
++        );
++        tx.sign(&one);
++        chain.add_transaction(tx).unwrap();
++        // Whoever joined leads some of these heights, and is away.
++        let before = chain.chain.len();
++        while chain.chain.len() == before {
++            if chain.produce_block(address(&founder)).is_none() {
++                std::thread::sleep(std::time::Duration::from_millis(50));
++            }
++        }
++    }
++    let ahead = chain
++        .last_block()
++        .timestamp
++        .saturating_sub(crate::consensus::now_millis());
++    assert!(
++        ahead <= garden::block_interval_ms(genesis.chain_id) * u128::from(BLOCKS),
++        "stamped {ahead} ms ahead of the clock"
++    );
++}
++
+ /// What no block can carry is refused where it comes in, with the reason, and
+ /// the garden goes on: no pool keeps it, no block is made for it, and its
+ /// sender's next word is heard. What became impossible while it waited leaves

@@ -2,11 +2,10 @@
  * The one connection the Garden page makes besides the site itself: the
  * Garden app's listener on this device's loopback address.
  *
- * Pairing: the page opens the app with an explicit-package Android intent;
- * the app answers by opening `https://budlum.com/garden/#paired=<secret>`.
- * The page takes the secret from the fragment, removes it from the address
- * bar and the history, and keeps it in this module's memory alone. Closing
- * the tab forgets it.
+ * Pairing: the app opens `https://budlum.com/garden/#paired=<secret>`. The
+ * page takes the secret from the fragment, removes it from the address bar
+ * and the history, and keeps it in this module's memory alone. Closing the
+ * tab forgets it; browser.ts is how the same browser comes back.
  */
 export const LOCAL_PORT = 47613;
 export const LOCAL_ORIGIN = `http://127.0.0.1:${LOCAL_PORT}`;
@@ -14,45 +13,57 @@ export const LOCAL_EVENTS = `ws://127.0.0.1:${LOCAL_PORT}/v1/events`;
 export const APP_PACKAGE = 'com.budlum.garden';
 export type LoopbackPermission = PermissionState | 'unsupported';
 
-/** Query Chrome's loopback permission without triggering a request or prompt. */
+/** Query the browser's loopback permission without a request or a prompt. */
 export async function loopbackPermissionState(permissions: Pick<Permissions, 'query'> | null | undefined = typeof navigator === 'undefined' ? undefined : navigator.permissions): Promise<LoopbackPermission> {
   if (!permissions?.query) return 'unsupported';
-  try {
-    const descriptor = { name: 'loopback-network' } as unknown as PermissionDescriptor;
-    return (await permissions.query(descriptor)).state;
-  } catch {
-    // Older browsers do not know the granular Local Network Access permission.
-    return 'unsupported';
+  // The name since Chrome 145, then the one before it was split in two.
+  for (const name of ['loopback-network', 'local-network-access']) {
+    try {
+      return (await permissions.query({ name } as unknown as PermissionDescriptor)).state;
+    } catch { /* This browser does not know the name. */ }
   }
+  return 'unsupported';
 }
 
 /** A pairing secret is 32 random bytes in base64url: exactly 43 characters. */
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
+/** An invite is a base64url record; the app reads no longer one. */
+const INVITE = /^[A-Za-z0-9_-]{16,16384}$/;
+const SESSION = /^(?:0x)?[0-9a-f]{64}$/;
 
 let secret: string | null = null;
 
 /** The intent that opens the app's pairing activity, and nothing else. */
-export function pairingIntent(): string {
-  return `intent://pair#Intent;scheme=budlum-garden;package=${APP_PACKAGE};S.browser_fallback_url=${encodeURIComponent('https://budlum.com/garden/')};end`;
+export function pairingIntent(invite?: string | null): string {
+  const query = invite ? `?invite=${invite}` : '';
+  return `intent://pair${query}#Intent;scheme=budlum-garden;package=${APP_PACKAGE};S.browser_fallback_url=${encodeURIComponent('https://budlum.com/garden/')};end`;
 }
 
+/** What the page was opened with, in its fragment. */
+export type Opened = { paired: boolean; invite: string | null; chat: string | null };
+
 /**
- * Take a pairing secret from `#paired=` and scrub it from the address bar and
- * the history. Returns whether one was taken.
+ * Read `#paired=`, `#invite=` and `#chat=`. A pairing secret is scrubbed from
+ * the address bar and the history at once. An invite stays in the address
+ * until it is used: whoever has to install the app first comes back to it.
  */
-export function takePairing(location: Location, history: History): boolean {
-  const hash = location.hash;
-  if (!hash.startsWith('#paired=')) return false;
-  history.replaceState(null, '', location.pathname + location.search);
-  const value = hash.slice('#paired='.length);
-  if (!SECRET.test(value)) return false;
-  secret = value;
-  return true;
+export function takeFragment(location: Location, history: History): Opened {
+  const opened: Opened = { paired: false, invite: null, chat: null };
+  if (!/^#(?:paired|invite)=/.test(location.hash)) return opened;
+  const parts = new URLSearchParams(location.hash.slice(1));
+  const invite = parts.get('invite'); const chat = parts.get('chat'); const value = parts.get('paired');
+  if (invite && INVITE.test(invite)) opened.invite = invite;
+  if (chat && SESSION.test(chat)) opened.chat = chat;
+  if (value !== null) {
+    history.replaceState(null, '', location.pathname + location.search);
+    if (SECRET.test(value)) { secret = value; opened.paired = true; }
+  }
+  return opened;
 }
 
 export function paired(): boolean { return secret !== null; }
 export function forget() { secret = null; }
-/** For tests: set the secret as a pairing would. */
+/** The secret a remembered browser was given again, or a test's. */
 export function pairWith(value: string) { if (SECRET.test(value)) secret = value; }
 
 export class LocalError extends Error {
@@ -64,55 +75,114 @@ type LoopbackRequestInit = RequestInit & { targetAddressSpace: 'loopback' };
 function fetchLoopback(url: string, init: RequestInit): Promise<Response> {
   // Chrome's Local Network Access model requires declaring the destination
   // space so an HTTPS page can request permission for this HTTP loopback API.
-  return fetch(url, { ...init, targetAddressSpace: 'loopback' } as LoopbackRequestInit);
+  return fetch(url, { mode: 'cors', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', ...init, targetAddressSpace: 'loopback' } as LoopbackRequestInit);
 }
-
-/** Whether an error means the app did not answer at all. */
-export const isOffline = (error: unknown) => error instanceof LocalError && error.code === 'offline';
 
 /** What the app says before pairing: that it runs, and its version. */
 export async function hello(signal?: AbortSignal): Promise<{ app: string; version: string } | null> {
   try {
-    const response = await fetchLoopback(`${LOCAL_ORIGIN}/v1/hello`, { method: 'GET', mode: 'cors', credentials: 'omit', cache: 'no-store', signal });
+    const response = await fetchLoopback(`${LOCAL_ORIGIN}/v1/hello`, { method: 'GET', signal });
     if (!response.ok) return null;
     const body = await response.json() as { app?: unknown; version?: unknown };
     return body.app === 'budlum-garden' && typeof body.version === 'string' ? { app: body.app, version: body.version } : null;
   } catch { return null; }
 }
 
-/** Call `method` on the paired app. */
-export async function call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
-  if (!secret) throw new LocalError('unpaired', 'This page is not connected to your phone.');
+type Answer<T> = { result?: T; error?: { code?: string; message?: string } } | null;
+
+async function ask<T>(path: string, init: RequestInit): Promise<T> {
   let response: Response;
-  try {
-    response = await fetchLoopback(`${LOCAL_ORIGIN}/v1/call`, {
-      method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` },
-      body: JSON.stringify({ method, params }),
-    });
-  } catch {
-    throw new LocalError('offline', 'Your phone does not answer.');
-  }
-  if (response.status === 401 || response.status === 403) { forget(); throw new LocalError('unpaired', 'The app refused this page. Connect again.'); }
-  if (response.status === 429) throw new LocalError('busy', 'Too many attempts. Wait a minute.');
-  const body = await response.json().catch(() => null) as { result?: T; error?: { code?: string; message?: string } } | null;
+  try { response = await fetchLoopback(LOCAL_ORIGIN + path, init); }
+  catch { throw new LocalError('offline', 'The app does not answer.'); }
+  if (response.status === 401) { forget(); throw new LocalError('unpaired', 'The app does not know this page.'); }
+  if (response.status === 429) throw new LocalError('busy', 'Too many attempts.');
+  const body = await response.json().catch(() => null) as Answer<T>;
   if (!response.ok || !body || body.error) throw new LocalError(body?.error?.code ?? 'error', body?.error?.message ?? 'The app could not answer.');
   return body.result as T;
 }
+
+function bearer(): string {
+  if (!secret) throw new LocalError('unpaired', 'This page is not connected.');
+  return `Bearer ${secret}`;
+}
+
+/** Call `method` on the paired app. */
+export async function call<T = Record<string, never>>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  return ask<T>('/v1/call', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: bearer() }, body: JSON.stringify({ method, params }),
+  });
+}
+
+/** Hand the app a file. It stays on this device until something is shared with it. */
+export async function upload(file: Blob): Promise<{ upload: string; bytes: number }> {
+  return ask('/v1/upload', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', Authorization: bearer() }, body: file });
+}
+
+/** The door of a known browser: it answers without a secret, so without the frame of a call. */
+async function door<T>(body: object): Promise<T> {
+  let response: Response;
+  try { response = await fetchLoopback(`${LOCAL_ORIGIN}/v1/resume`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
+  catch { throw new LocalError('offline', 'The app does not answer.'); }
+  if (!response.ok) throw new LocalError(response.status === 429 ? 'busy' : 'unpaired', 'The app does not know this browser.');
+  return await response.json() as T;
+}
+/** What a known browser signs to be let in again. */
+export const challenge = () => door<{ challenge: string }>({});
+export const resume = (answer: { browser: string; challenge: string; signature: string }) => door<{ secret: string }>(answer);
+
+/**
+ * The bytes of an object or of a chat message, as an address this page can
+ * show. The newest are kept while the page is open, and let go after that.
+ */
+const shown = new Map<string, Promise<string>>();
+const SHOWN = 160;
+export function content(path: string): Promise<string> {
+  const known = shown.get(path);
+  if (known) { shown.delete(path); shown.set(path, known); return known; }
+  const wanted = (async () => {
+    let response: Response;
+    try { response = await fetchLoopback(LOCAL_ORIGIN + path, { method: 'GET', headers: { Authorization: bearer() } }); }
+    catch { throw new LocalError('offline', 'The app does not answer.'); }
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as Answer<never>;
+      throw new LocalError(body?.error?.code ?? 'away', 'It cannot be read now.');
+    }
+    return URL.createObjectURL(await response.blob());
+  })();
+  shown.set(path, wanted);
+  wanted.catch(() => shown.delete(path));
+  while (shown.size > SHOWN) {
+    const [oldest, address] = shown.entries().next().value as [string, Promise<string>];
+    shown.delete(oldest);
+    void address.then((url) => URL.revokeObjectURL(url), () => undefined);
+  }
+  return wanted;
+}
+export const objectPath = (object: string) => `/v1/object/${object.replace(/^0x/, '')}`;
+export const messagePath = (session: string, message: string) => `/v1/chat/${session}/${message}`;
+
+/** What the app tells of as it happens. */
+export type Event = { type: string; session?: string; object?: string; from?: string; with?: string[]; video?: boolean };
 
 /**
  * Listen to the app's events. The secret goes in the first message, never in
  * the address, so no log of the address holds it.
  */
-export function events(onEvent: (event: { kind: string; [key: string]: unknown }) => void): () => void {
+export function events(onEvent: (event: Event) => void, onEnd: () => void): () => void {
   if (!secret || typeof WebSocket === 'undefined') return () => {};
+  const mine = secret;
   const socket = new WebSocket(LOCAL_EVENTS);
-  socket.addEventListener('open', () => socket.send(JSON.stringify({ secret })));
+  let over = false;
+  socket.addEventListener('open', () => socket.send(JSON.stringify({ secret: mine })));
   socket.addEventListener('message', (message) => {
     try {
-      const event = JSON.parse(String(message.data)) as { kind?: unknown };
-      if (typeof event.kind === 'string') onEvent(event as { kind: string });
+      const event = JSON.parse(String(message.data)) as Event;
+      if (typeof event.type === 'string') onEvent(event);
     } catch { /* A frame that is not an event is ignored. */ }
   });
-  return () => socket.close();
+  socket.addEventListener('close', () => { if (!over) onEnd(); });
+  return () => { over = true; socket.close(); };
 }
+
+/** Whether an error means the app did not answer at all. */
+export const isOffline = (error: unknown) => error instanceof LocalError && error.code === 'offline';

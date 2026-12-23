@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 03:28:58 +0300
+Subject: [PATCH] net: a Garden's waiting transactions are published until a
+ block carries them
+
+A phone that joins sends its place in the instant it connects, before its
+first peer has subscribed to the topic, and a member may share while every
+other phone is away. Published once, such a transaction reached nobody and
+no block could carry it.
+---
+ src/chain/chain_actor.rs | 15 +++++++++++++++
+ src/network/node.rs      | 25 +++++++++++++++++++++++++
+ 2 files changed, 40 insertions(+)
+
+diff --git a/src/chain/chain_actor.rs b/src/chain/chain_actor.rs
+index b7a59f8..68bd39d 100644
+--- a/src/chain/chain_actor.rs
++++ b/src/chain/chain_actor.rs
+@@ -106,6 +106,8 @@ pub enum ChainCommand {
+     GetRequiredFee(Box<Transaction>, oneshot::Sender<u64>),
+     GetValidatorSetHash(oneshot::Sender<String>),
+     GetMempoolSize(oneshot::Sender<usize>),
++    /// The transactions the pool holds, best paid first, at most this many.
++    GetPendingTransactions(usize, oneshot::Sender<Vec<Transaction>>),
+     /// Whether the mempool still holds the transaction with this hash.
+     MempoolContains(String, oneshot::Sender<bool>),
+     HandleFinalityCert(FinalityCert, oneshot::Sender<Result<(), String>>),
+@@ -951,6 +953,16 @@ impl ChainHandle {
+         rx.await.unwrap_or(0)
+     }
+ 
++    /// The transactions the pool holds, best paid first, at most `limit`.
++    pub async fn get_pending_transactions(&self, limit: usize) -> Vec<Transaction> {
++        let (tx, rx) = oneshot::channel();
++        let _ = self
++            .tx
++            .send(ChainCommand::GetPendingTransactions(limit, tx))
++            .await;
++        rx.await.unwrap_or_default()
++    }
++
+     /// Whether the mempool still holds `hash`.
+     ///
+     /// `add_transaction` confirms admission, not execution: the pool can
+@@ -3150,6 +3162,9 @@ impl ChainActor {
+                 ChainCommand::GetMempoolSize(tx) => {
+                     let _ = tx.send(self.blockchain.mempool.len());
+                 }
++                ChainCommand::GetPendingTransactions(limit, tx) => {
++                    let _ = tx.send(self.blockchain.mempool.all_pending_transactions(limit));
++                }
+                 ChainCommand::MempoolContains(hash, tx) => {
+                     let _ = tx.send(self.blockchain.mempool.get(&hash).is_some());
+                 }
+diff --git a/src/network/node.rs b/src/network/node.rs
+index f191b53..3f8a1f9 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -2099,6 +2099,28 @@ impl Node {
+         }
+     }
+ 
++    /// Publish again what this node's pool still holds.
++    ///
++    /// A transaction is published once, when it enters the pool. In a Garden
++    /// that is often a moment when nobody listens: a phone that joins sends
++    /// its place in the instant it connects, before its first peer has
++    /// subscribed, and a member may share while every other phone is away.
++    /// No block would ever carry it. A peer that has the transaction already
++    /// drops it by its message id, and so does this node's own gossip.
++    async fn offer_pending_transactions(&mut self) {
++        const OFFERED: usize = 64;
++        if self.peer_count.load(Ordering::SeqCst) == 0 {
++            return;
++        }
++        for transaction in self.chain.get_pending_transactions(OFFERED).await {
++            let topic = gossipsub::IdentTopic::new("transactions");
++            let message = NetworkMessage::Transaction(transaction).to_bytes();
++            if let Err(e) = self.swarm.behaviour_mut().gossipsub.publish(topic, message) {
++                tracing::debug!("Pending transaction not published again: {e}");
++            }
++        }
++    }
++
+     async fn handle_sync_reconcile_tick(&mut self) {
+         self.expire_stuck_sync_round();
+         let tip = self.chain.get_height().await;
+@@ -2110,6 +2132,9 @@ impl Node {
+             self.stale_tip_ticks = self.stale_tip_ticks.saturating_add(1);
+         }
+         let chain_id = self.chain.get_chain_id().await;
++        if crate::garden::is_garden_chain_id(chain_id) {
++            self.offer_pending_transactions().await;
++        }
+         let interval =
+             crate::core::chain_config::finality_checkpoint_interval_for_chain_id(chain_id);
+         let (mut all_peers, mut sync_peers) = {

@@ -1,0 +1,170 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 01:36:25 +0300
+Subject: [PATCH] garden: a member is a holder, a duty signer and a peer from
+ the block it joins in
+
+---
+ src/chain/chain_actor.rs | 20 ++++++++++++++------
+ src/core/account.rs      | 10 ++++++++++
+ src/crypto/primitives.rs | 11 +++++++++++
+ src/garden/membership.rs | 10 ++++++++++
+ src/node_entry.rs        | 26 +++++++++++++++++++++-----
+ 5 files changed, 66 insertions(+), 11 deletions(-)
+
+diff --git a/src/chain/chain_actor.rs b/src/chain/chain_actor.rs
+index eb8f66e..b7a59f8 100644
+--- a/src/chain/chain_actor.rs
++++ b/src/chain/chain_actor.rs
+@@ -3485,12 +3485,20 @@ impl ChainActor {
+                     let _ = reply.send(self.blockchain.bud_duty_view(&node));
+                 }
+                 ChainCommand::ValidatorPeerId(owner, reply) => {
+-                    let record = self
+-                        .blockchain
+-                        .state
+-                        .validator_directory
+-                        .get(&Address(owner));
+-                    let _ = reply.send(record.map(|r| r.peer_id));
++                    let state = &self.blockchain.state;
++                    // A Garden member registers no transport key: its node's
++                    // peer identity is its account key, so the address alone
++                    // names the peer.
++                    let peer = if crate::garden::is_garden_chain_id(self.blockchain.chain_id) {
++                        crate::garden::membership::is_member(state, &Address(owner))
++                            .then_some(owner)
++                    } else {
++                        state
++                            .validator_directory
++                            .get(&Address(owner))
++                            .map(|r| r.peer_id)
++                    };
++                    let _ = reply.send(peer);
+                 }
+                 ChainCommand::GetValidatorDirectory(query, tx) => {
+                     let state = &self.blockchain.state;
+diff --git a/src/core/account.rs b/src/core/account.rs
+index 66be3d8..d3e7bb7 100644
+--- a/src/core/account.rs
++++ b/src/core/account.rs
+@@ -2218,6 +2218,16 @@ impl AccountState {
+         &self,
+         chain_id: u64,
+     ) -> std::collections::BTreeSet<Address> {
++        // A Garden's members bond nothing: membership alone is the seat, and
++        // every member owes the duty for the shares it holds.
++        if crate::garden::is_garden_chain_id(chain_id) {
++            return self
++                .validators
++                .iter()
++                .filter(|(_, v)| v.active && !v.slashed && !v.jailed)
++                .map(|(address, _)| *address)
++                .collect();
++        }
+         let network = crate::core::chain_config::Network::from_chain_id(chain_id);
+         let registry_floor = self.registry.params().min_stake.max(1);
+         let full_floor = self.full_validator_stake_floor(chain_id);
+diff --git a/src/crypto/primitives.rs b/src/crypto/primitives.rs
+index 466d72c..7bdd677 100644
+--- a/src/crypto/primitives.rs
++++ b/src/crypto/primitives.rs
+@@ -754,6 +754,17 @@ impl KeyPair {
+     pub fn private_key_bytes(&self) -> [u8; SECRET_KEY_LENGTH] {
+         *self.signing_key.as_bytes()
+     }
++    /// This key as a libp2p identity: a Garden member's node is the peer its
++    /// account names. The seed goes into the identity and nowhere else.
++    ///
++    /// # Errors
++    ///
++    /// When libp2p refuses the key, which a well-formed one is not.
++    pub fn peer_identity(&self) -> Result<libp2p::identity::Keypair, CryptoError> {
++        let mut seed = Zeroizing::new(*self.signing_key.as_bytes());
++        libp2p::identity::Keypair::ed25519_from_bytes(seed.as_mut_slice())
++            .map_err(|e| CryptoError::InvalidKey(e.to_string()))
++    }
+     #[must_use]
+     pub fn public_key(&self) -> VerifyingKey {
+         self.signing_key.verifying_key()
+diff --git a/src/garden/membership.rs b/src/garden/membership.rs
+index 689c84a..99e8135 100644
+--- a/src/garden/membership.rs
++++ b/src/garden/membership.rs
+@@ -148,9 +148,18 @@ pub fn apply_join(
+         MembershipError::new("garden_invite_used_up", "the invite counter is full")
+     })?;
+     state.add_validator(*joiner, super::GARDEN_PROFILE.member_stake);
++    refresh_holders(state);
+     Ok(())
+ }
+ 
++/// The members of this moment are the holders of what is shared from now on:
++/// a joiner does not wait for an epoch to end, and a member who left is
++/// given nothing more to keep.
++fn refresh_holders(state: &mut AccountState) {
++    let directory = state.bud_custody_directory();
++    state.bud.set_directory(directory);
++}
++
+ /// Check a leave: a Garden chain and a sender who is a member. Leaving
+ /// names nobody but the sender, so no member can remove another.
+ ///
+@@ -196,5 +205,6 @@ pub fn apply_leave(
+     state.validators.remove(member);
+     state.sync_validator_registration(member);
+     state.keys_dirty = true;
++    refresh_holders(state);
+     Ok(())
+ }
+diff --git a/src/node_entry.rs b/src/node_entry.rs
+index c6e43f4..5cded5c 100644
+--- a/src/node_entry.rs
++++ b/src/node_entry.rs
+@@ -1652,8 +1652,11 @@ pub async fn run(args: Vec<String>, shutdown: impl std::future::Future<Output =
+     // so the check here is on the network alone.
+     let mainnet = config.network == crate::core::chain_config::Network::Mainnet;
+     // The account key of the loaded validator also signs its custody duty.
++    // A Garden runs under `PoA` and its members keep the shares, so its nodes
++    // do the duty too.
++    let garden = crate::garden::is_garden_chain_id(chain_id);
+     let validator_sig_key: Option<crate::crypto::primitives::KeyPair> = (!mainnet
+-        && consensus_type == ConsensusType::PoS)
++        && (consensus_type == ConsensusType::PoS || garden))
+         .then_some(config.validator_key_file.clone())
+         .flatten()
+         .and_then(|v_path| {
+@@ -1735,9 +1738,15 @@ pub async fn run(args: Vec<String>, shutdown: impl std::future::Future<Output =
+         }
+     }
+ 
+-    // Load or generate persistent P2P identity
+-    let identity_key =
+-        crate::network::node::load_or_generate_identity_key(config.p2p_identity_file.as_deref());
++    // Load or generate persistent P2P identity. A Garden member is reached at
++    // the peer its address names, so there the account key is the identity.
++    let member_identity = garden
++        .then_some(validator_sig_key.as_ref())
++        .flatten()
++        .and_then(|key| key.peer_identity().ok());
++    let identity_key = member_identity.unwrap_or_else(|| {
++        crate::network::node::load_or_generate_identity_key(config.p2p_identity_file.as_deref())
++    });
+ 
+     let sentry_policy = config.sentry_policy().unwrap_or_else(|e| {
+         eprintln!("CRITICAL SECURITY FAILURE: {e}");
+@@ -1904,7 +1913,14 @@ pub async fn run(args: Vec<String>, shutdown: impl std::future::Future<Output =
+         eprintln!("Error: {e}");
+         exit_node(1);
+     }
+-    if let Some(me) = chain.get_validator_address().await {
++    // A Garden node starts before its join is in a block; it opens and takes
++    // sessions from the moment the chain names it a member.
++    let party_owner = match chain.get_validator_address().await {
++        Some(me) => Some(me),
++        None if garden => local_signer_address,
++        None => None,
++    };
++    if let Some(me) = party_owner {
+         if let Err(e) = node.enable_party(
+             Box::new(party_kv),
+             *me.as_bytes(),

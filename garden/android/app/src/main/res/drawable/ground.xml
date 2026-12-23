@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The ground of the Figma frames "garden / apk / switch off" and "switch on": black, with the white halo from the top. -->
+<!-- The ground of the Figma frames "garden / apk": black, with the light of the web page falling from the top. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <color android:color="@color/ground" />
@@ -11,7 +11,7 @@
                 android:centerY="0"
                 android:endColor="#00FBFCFA"
                 android:gradientRadius="420dp"
-                android:startColor="@color/halo"
+                android:startColor="@color/light"
                 android:type="radial" />
         </shape>
     </item>

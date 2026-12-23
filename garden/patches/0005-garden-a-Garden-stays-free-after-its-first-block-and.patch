@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 02:01:41 +0300
+Subject: [PATCH] garden: a Garden stays free after its first block and its
+ pool takes a free transaction from the start
+
+---
+ src/chain/blockchain.rs | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/src/chain/blockchain.rs b/src/chain/blockchain.rs
+index 3b59db4..d74194f 100644
+--- a/src/chain/blockchain.rs
++++ b/src/chain/blockchain.rs
+@@ -1207,6 +1207,10 @@ impl Blockchain {
+             .map(|network| network.mempool_config())
+             .unwrap_or_default();
+         let mut mempool = Mempool::new(mempool_config);
++        // The floor is the chain's fee from the start, not from the first
++        // block: a chain whose fee is zero takes its first transaction, and
++        // the ones kept over a restart.
++        mempool.set_min_fee(state.base_fee);
+         mempool.sync_scheme_registry(&state.scheme_registry);
+         mempool.sync_duty_validators(state.duty_lane_signers_for_chain(chain_id));
+         if let Some(ref store) = storage {
+@@ -6227,7 +6231,10 @@ impl Blockchain {
+             state.advance_epoch(block.timestamp, block.chain_id);
+         }
+ 
+-        if block.index > 0 {
++        // A Garden's fee is its profile's at every height. Nobody there holds
++        // a balance, so the floor of one a quiet block moves the fee to would
++        // shut every member out after the first block.
++        if block.index > 0 && !crate::garden::is_garden_chain_id(block.chain_id) {
+             Self::adjust_base_fee(state, block.transactions.len());
+         }
+ 
+@@ -8635,6 +8642,7 @@ impl Blockchain {
+             .map(|network| network.mempool_config())
+             .unwrap_or_default();
+         self.mempool = crate::mempool::pool::Mempool::new(mempool_config);
++        self.mempool.set_min_fee(self.state.base_fee);
+         self.mempool
+             .sync_scheme_registry(&self.state.scheme_registry);
+         self.mempool

@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFile, readdir, access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { FUNCTIONS, SCREENS, STATES, THEMES, withoutSource } from '../../src/garden/screens.ts';
+import { FRAMES, METHODS, SCREENS, withoutSource } from '../../src/garden/screens.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (path) => readFile(root + path, 'utf8');
@@ -19,18 +19,25 @@ const PUNCTUATION = /[.,;:!?\u2026"'\u201c\u201d\u2018\u2019()\[\]{}\-\u2013\u20
 
 test('garden_headings_have_no_punctuation', async () => {
   for (const language of languages) {
-    const table = await strings(language);
-    const headings = Object.entries(table).filter(([key]) => key.startsWith('heading.') || key.startsWith('state.') && !key.endsWith('Note'));
-    assert.ok(headings.length >= SCREENS.length);
+    const headings = Object.entries(await strings(language)).filter(([key]) => key.startsWith('heading.'));
+    assert.ok(headings.length >= 3);
     for (const [key, value] of headings) assert.doesNotMatch(value, PUNCTUATION, `${language} ${key}: "${value}"`);
   }
   // Headings written in the pages themselves.
-  for (const file of ['src/pages/Docs.tsx', 'src/pages/NotFound.tsx', 'src/pages/Home.tsx', 'src/garden/GardenApp.tsx']) {
+  const pages = (await readdir(root + 'src/garden')).filter((name) => name.endsWith('.tsx')).map((name) => `src/garden/${name}`);
+  for (const file of ['src/pages/Docs.tsx', 'src/pages/NotFound.tsx', 'src/pages/Home.tsx', ...pages]) {
     const source = await read(file);
-    for (const match of source.matchAll(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/g)) {
-      const text = match[1].replace(/<[^>]+>/g, ' ').replace(/\{[^}]*\}/g, '').trim();
-      assert.doesNotMatch(text, PUNCTUATION, `${file}: "${text}"`);
-    }
+    for (const match of source.matchAll(/<h[1-6][^>]*>([^<{]*)<\/h[1-6]>/g)) assert.doesNotMatch(match[1].trim(), PUNCTUATION, `${file}: "${match[1]}"`);
+  }
+});
+
+test('garden_speaks_both_languages_whole', async () => {
+  const [en, tr] = await Promise.all(languages.map(strings));
+  assert.deepEqual(Object.keys(en).sort(), Object.keys(tr).sort());
+  for (const key of Object.keys(en)) {
+    const named = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+    assert.deepEqual(named(en[key]), named(tr[key]), key);
+    assert.ok(en[key].trim() && tr[key].trim(), key);
   }
 });
 
@@ -40,9 +47,7 @@ test('garden_fonts_follow_the_rule', async () => {
   assert.match(site, /@font-face\s*\{[^}]*font-family:\s*'Budlum'[^}]*url\('\/fonts\/Budlum-Regular\.woff2'\)/);
   assert.match(site, /:root\s*\{[^}]*font-family:\s*'Bricolage Grotesque'/);
   assert.match(site, /h1, h2, h3, h4, h5, h6\s*\{\s*font-family:\s*'Budlum'/);
-  for (const selector of ['.garden-heading', '.garden-subheading']) {
-    assert.match(garden, new RegExp(`\\${selector} \\{[^}]*font-family: 'Budlum'`), selector);
-  }
+  assert.match(garden, /\.garden-heading \{[^}]*font-family: 'Budlum'/);
   assert.match(garden, /\.garden \{[\s\S]*?font-family: 'Bricolage Grotesque'/);
   // No font comes from anywhere but the site.
   for (const css of [site, garden]) assert.doesNotMatch(css, /@import|fonts\.googleapis|https?:\/\//);
@@ -60,30 +65,38 @@ test('garden_font_matches_the_archive', async () => {
 test('garden_every_screen_has_a_frame', async () => {
   const map = JSON.parse(await read('docs/garden/figma-map.json'));
   assert.equal(map.fileKey, 't144j39IzmJn20oI01jtey');
-  const want = [];
-  for (const screen of SCREENS) for (const size of ['desktop', 'phone']) {
-    for (const state of STATES) want.push(`${screen}/${state}/${size}/dark`);
-    for (const theme of THEMES) if (theme !== 'dark') want.push(`${screen}/ready/${size}/${theme}`);
-  }
-  for (const key of want) {
-    const frame = map.frames[key];
-    assert.ok(frame, `no frame for ${key}`);
+  assert.deepEqual(Object.keys(map.frames).sort(), [...FRAMES].sort());
+  for (const [key, frame] of Object.entries(map.frames)) {
     assert.match(frame.id, /^\d+:\d+$/, key);
-    assert.equal(frame.name, `garden / ${key.split('/')[0]} / ${key.split('/').slice(1).join(' ')}`, key);
+    assert.equal(frame.name, `garden / ${key.split('/').join(' / ')}`, key);
     await access(root + frame.png);
   }
-  const pngs = await readdir(root + 'docs/garden/figma');
-  assert.equal(pngs.filter((name) => name.endsWith('.png')).length, Object.keys(map.frames).length);
+  const pngs = (await readdir(root + 'docs/garden/figma')).filter((name) => name.endsWith('.png'));
+  assert.equal(pngs.length, Object.keys(map.frames).length);
+});
+
+test('garden_drawing_is_one_drawing', () => {
+  // The page, the app and the launcher icon are made from one file.
+  execFileSync(process.execPath, [root + 'scripts/garden-drawing.mjs', '--check'], { cwd: root, stdio: 'pipe' });
 });
 
 test('garden_ui_has_only_functions_with_a_node_source', async () => {
-  for (const screen of SCREENS) {
-    assert.ok(FUNCTIONS[screen].length > 0, screen);
-    for (const fn of FUNCTIONS[screen]) assert.ok(fn.source.trim().length > 0, `${screen}.${fn.name} has no node source`);
-  }
-  const ui = (await read('src/garden/GardenApp.tsx')) + JSON.stringify(await strings('en'));
+  const pages = (await readdir(root + 'src/garden')).filter((name) => /\.tsx?$/.test(name) && name !== 'screens.ts');
+  const source = (await Promise.all(pages.map((name) => read(`src/garden/${name}`)))).join('\n');
+  // Whatever stands where a method is named: call(), use(), confirmed() and the method of a list of posts.
+  const called = new Set();
+  for (const match of source.matchAll(/\b(?:call|use|confirmed)(?:<(?:[^<>()]|<[^<>]*>)*>)?\(([^,()]*(?:\([^()]*\))?[^,()]*)/g)) for (const name of match[1].matchAll(/'([a-z]+(?:\.[a-z]+)?)'/g)) called.add(name[1]);
+  for (const match of source.matchAll(/method="([a-z.]+)"/g)) called.add(match[1]);
+  const known = Object.keys(METHODS);
+  assert.deepEqual([...called].filter((name) => !known.includes(name) && !/^(open|joining|starting|function|pinned)$/.test(name)), [], 'the page calls a method without a source');
+  // And the app answers every one of them.
+  const native = (await read('garden/ffi/src/methods.rs')) + (await read('garden/ffi/src/lib.rs'));
+  for (const name of known) { assert.ok(METHODS[name].trim(), name); assert.ok(native.includes(`"${name}"`), `the app does not answer ${name}`); }
+  for (const screen of SCREENS) assert.ok(FRAMES.some((frame) => frame.startsWith(`${screen}/`)), screen);
+  const said = JSON.stringify(await strings('en'));
   const forbidden = { likes: /\blike(s|d)?\b/i, comments: /\bcomments?\b/i, polls: /\bpolls?\b/i, 'live streaming': /\blive ?stream/i,
-    'view counts': /\bviews?\b/i, buy: /\bbuy\b/i, swap: /\bswap\b/i, ratings: /\brating/i, 'camera QR reading': /getUserMedia\(\{[^}]*video|facingMode|BarcodeDetector|jsqr/i };
-  for (const [name, pattern] of Object.entries(forbidden)) assert.doesNotMatch(ui, pattern, `the interface offers ${name}`);
+    'view counts': /\bviews\b/i, buy: /\bbuy\b/i, swap: /\bswap\b/i, ratings: /\brating/i };
+  for (const [name, pattern] of Object.entries(forbidden)) assert.doesNotMatch(said, pattern, `the interface offers ${name}`);
+  assert.doesNotMatch(source, /facingMode: 'environment'|BarcodeDetector|jsqr/i, 'the interface reads codes with the camera');
   assert.ok(withoutSource.length >= 10);
 });

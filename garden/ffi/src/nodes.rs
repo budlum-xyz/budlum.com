@@ -16,6 +16,12 @@ pub const TESTNET_PORTS: u16 = 47620;
 pub const GARDEN_PORTS: u16 = 47630;
 /// Ports per node: p2p, rpc, operator rpc, metrics.
 pub const PORTS_PER_NODE: u16 = 4;
+/// The node's RPC answers this process alone, which reads it every second
+/// while a page is open.
+const RPC_CALLS_PER_MINUTE: u32 = 60_000;
+/// The node opens these beside its own RPC unless told not to. Nothing on
+/// this phone speaks either.
+const CLOSED_LISTENERS: [&str; 2] = ["BUDLUM_APTOS_LISTENER", "BUDLUM_SOLANA_LISTENER"];
 /// How long a node has to flush its storage when it stops.
 pub const STOP_GRACE: Duration = Duration::from_secs(10);
 
@@ -86,6 +92,10 @@ impl Spec {
             dir,
             "--port".into(),
             self.p2p_port().to_string(),
+            // Every path the node would otherwise look for in the working
+            // directory, which on Android is the read-only root.
+            "--validators-file".into(),
+            self.dir.join("validators.json").display().to_string(),
             "--rpc-host".into(),
             "127.0.0.1".into(),
             "--rpc-port".into(),
@@ -94,8 +104,9 @@ impl Spec {
             self.metrics_port().to_string(),
             "--validator-key-file".into(),
             self.key_file.display().to_string(),
-            "--role".into(),
-            "validator".into(),
+            // No `--role`: the node's `validator` role switches its RPC off,
+            // and this process reaches the node by RPC alone. Which seat the
+            // phone holds is decided by its key, not by the label.
             "--mobile-mode".into(),
         ];
         match &self.network {
@@ -121,22 +132,27 @@ impl Spec {
                 ]);
             }
         }
-        // The node takes one bootstrap address and one address to dial;
-        // the rest are found through them.
-        if let Some(first) = self.peers.first() {
-            args.extend(["--bootstrap".into(), first.clone()]);
-        }
-        if let Some(second) = self.peers.get(1) {
-            args.extend(["--dial".into(), second.clone()]);
-        }
         args
     }
 
-    /// The config file: both RPC listeners on loopback, both behind the key.
+    /// The config file: every file under this node's own directory, both RPC
+    /// listeners on loopback and behind the key.
     #[must_use]
     pub fn config(&self) -> String {
+        let file = |name: &str| toml_string(&self.dir.join(name).display().to_string());
+        let peers: Vec<String> = self.peers.iter().map(|p| toml_string(p)).collect();
         format!(
-            "[rpc]\nenabled = true\npublic_listener = \"127.0.0.1:{rpc}\"\noperator_listener = \"127.0.0.1:{op}\"\nauth_required = true\noperator_auth_required = true\napi_key_env = \"{env}\"\n\n[metrics]\nlistener = \"127.0.0.1:{metrics}\"\n",
+            "[storage]\ndb_path = {db}\nsnapshot_dir = {snapshots}\nbackup_dir = {backups}\nbackups_enabled = false\n\n\
+             [p2p]\nidentity_file = {identity}\nbanned_peer_db = {banned}\nvote_history_db = {votes}\nbootnodes = [{peers}]\n\n\
+             [rpc]\nenabled = true\npublic_listener = \"127.0.0.1:{rpc}\"\noperator_listener = \"127.0.0.1:{op}\"\nauth_required = true\noperator_auth_required = true\nrate_limit_per_minute = {RPC_CALLS_PER_MINUTE}\nallowed_ips = [\"127.0.0.1\"]\napi_key_env = \"{env}\"\n\n\
+             [metrics]\nlistener = \"127.0.0.1:{metrics}\"\n",
+            db = file("chain.db"),
+            snapshots = file("snapshots"),
+            backups = file("backups"),
+            identity = file("peer.key"),
+            banned = file("banned-peers.json"),
+            votes = file("vote-history.json"),
+            peers = peers.join(", "),
             rpc = self.rpc_port(),
             op = self.operator_port(),
             env = self.key_env,
@@ -161,6 +177,24 @@ impl Spec {
             .collect();
         format!("\n[party]\ndeny = [{}]\n", list.join(", "))
     }
+}
+
+/// `text` as a TOML basic string.
+fn toml_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// A random key, as 64 hex digits.
@@ -219,6 +253,9 @@ pub fn start(spec: Spec) -> Result<Running, String> {
         .map_err(|e| format!("config: {e}"))?;
     let key = fresh_key()?;
     std::env::set_var(&spec.key_env, &key);
+    for listener in CLOSED_LISTENERS {
+        std::env::set_var(listener, "none");
+    }
     let handle = NodeHandle::start(spec.args()).map_err(|e| format!("start: {e}"))?;
     Ok(Running {
         handle: Some(handle),

@@ -1,0 +1,259 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:56:39 +0300
+Subject: [PATCH] garden: what no block can carry is refused where it comes in
+
+A Garden takes no fee, so nothing but validation keeps a transaction out of
+its pools, and validation did not ask whether the next block could carry it.
+One that none could stayed in every member's pool for an hour on its sender's
+next nonce. Nothing that member did in that hour happened, and since a Garden
+makes a block whenever something waits, all the phones together made an empty
+one every second. Putting another member's post into a list was enough.
+
+The door now holds the transaction against the block it would be in, on a copy
+of the state, and answers with the reason. That block's time is today's: held
+against the last block's, an invite made today was from the future in a garden
+that had been quiet for three weeks. What becomes impossible while it waits,
+because another member's block was first, leaves the pool after two seconds,
+and a block that would carry nothing is not made.
+---
+ src/chain/blockchain.rs | 65 ++++++++++++++++++++++++++---
+ src/garden/mod.rs       |  4 ++
+ src/mempool/pool.rs     | 10 +++++
+ src/tests/garden.rs     | 90 +++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 163 insertions(+), 6 deletions(-)
+
+diff --git a/src/chain/blockchain.rs b/src/chain/blockchain.rs
+index 2037694..ed14bc0 100644
+--- a/src/chain/blockchain.rs
++++ b/src/chain/blockchain.rs
+@@ -5104,12 +5104,60 @@ impl Blockchain {
+         crate::settlement::domains::check_ingest_garden_domain_reservation(tx)?;
+ 
+         let (expected_nonce, spendable_balance) = self.projected_sender_state(tx);
+-        self.state.validate_transaction_with_context(
+-            tx,
+-            expected_nonce,
+-            spendable_balance,
+-            crate::core::account::TxAuthority::Inline,
+-        )
++        let inline = crate::core::account::TxAuthority::Inline;
++        if !crate::garden::is_garden_chain_id(self.chain_id) {
++            return self.state.validate_transaction_with_context(
++                tx,
++                expected_nonce,
++                spendable_balance,
++                inline,
++            );
++        }
++        // A Garden's last block can be weeks old, and what is new today is
++        // no more than from the future by its clock: the transaction is held
++        // against the block it would be in.
++        let mut next = self.next_block_state();
++        next.validate_transaction_with_context(tx, expected_nonce, spendable_balance, inline)?;
++        // A Garden takes no fee, so no price keeps out what no block can
++        // carry. It would sit in every member's pool on its sender's next
++        // nonce, and nothing that sender did afterwards would ever happen.
++        // Whoever sent it hears why instead.
++        if tx.nonce == self.state.get_nonce(&tx.from) {
++            Executor::apply_transaction_checked(&mut next, tx).map_err(|error| {
++                format!(
++                    "no block can carry it: {}: {}",
++                    error.code(),
++                    error.message()
++                )
++            })?;
++        }
++        Ok(())
++    }
++
++    /// The state as the block after the tip would meet it.
++    fn next_block_state(&self) -> AccountState {
++        let index = self.chain.len() as u64;
++        let mut state = self.state.clone();
++        state.current_block_height = index;
++        state.current_block_unix_secs =
++            Self::block_timestamp_secs(self.planned_block_timestamp(index));
++        state.current_block_entropy =
++            Self::block_context_entropy(&self.last_block().hash, &[0u8; 32]);
++        state
++    }
++
++    /// Let go of what waited here and no block can carry: another member's
++    /// block was first, or its time is over. Asked when a block found nothing
++    /// to carry, so whatever is not brand new will not be carried either.
++    fn drop_what_no_block_takes(&mut self) {
++        let now = crate::consensus::now_millis();
++        for hash in self.mempool.waited_for(crate::garden::IMPOSSIBLE_MS, now) {
++            self.mempool.remove_transaction(&hash);
++            if let Some(store) = &self.storage {
++                let _ = store.remove_mempool_tx(&hash);
++            }
++            tracing::info!("No block of this garden can carry {hash}: it left the pool");
++        }
+     }
+ 
+     pub fn tx_precheck(&self, tx: &Transaction) -> serde_json::Value {
+@@ -6926,6 +6974,11 @@ impl Blockchain {
+             frame_txs,
+             frame_bytes,
+         );
++        // A Garden makes a block for what its members do and for nothing else.
++        if index > 0 && valid_txs.is_empty() && crate::garden::is_garden_chain_id(self.chain_id) {
++            self.drop_what_no_block_takes();
++            return None;
++        }
+         let mut block = Block::new_with_chain_id(index, previous_hash, valid_txs, self.chain_id);
+         if let (false, Some((frame, _))) = (frame_taken, pending_frame.as_ref()) {
+             // The block goes without the frame. As it is, the frame cannot
+diff --git a/src/garden/mod.rs b/src/garden/mod.rs
+index 344c0fa..00b4810 100644
+--- a/src/garden/mod.rs
++++ b/src/garden/mod.rs
+@@ -222,6 +222,10 @@ pub const PRODUCER_TICK_MS: u64 = 250;
+ /// before its own: what a leader round costs in a Garden.
+ pub const TURN_MS: u64 = 500;
+ 
++/// How long a transaction no block can carry stays in a Garden's pool. A
++/// moment, so that a block that is just arriving can still make it possible.
++pub const IMPOSSIBLE_MS: u128 = 2_000;
++
+ /// The wall time one leader round costs on `chain_id`. A Garden's member who
+ /// is away is waited for at every block of every share, and a turn there is
+ /// taken by one member and by nobody else.
+diff --git a/src/mempool/pool.rs b/src/mempool/pool.rs
+index 8b688be..29abb6a 100644
+--- a/src/mempool/pool.rs
++++ b/src/mempool/pool.rs
+@@ -983,6 +983,16 @@ impl Mempool {
+         count
+     }
+ 
++    /// The transactions that have been here for `ms` or longer.
++    #[must_use]
++    pub fn waited_for(&self, ms: u128, now_ms: u128) -> Vec<String> {
++        self.transactions
++            .iter()
++            .filter(|(_, pending)| now_ms.saturating_sub(pending.added_at) >= ms)
++            .map(|(hash, _)| hash.clone())
++            .collect()
++    }
++
+     #[must_use]
+     pub fn len(&self) -> usize {
+         self.transactions.len()
+diff --git a/src/tests/garden.rs b/src/tests/garden.rs
+index 55ab54b..37727b6 100644
+--- a/src/tests/garden.rs
++++ b/src/tests/garden.rs
+@@ -991,6 +991,13 @@ fn garden_old_and_quiet_still_admits_someone() {
+         None,
+         Some(genesis.to_genesis_config()),
+     );
++    let mut on_another_phone = crate::chain::blockchain::Blockchain::new_with_genesis(
++        std::sync::Arc::new(PoAEngine::new(PoAConfig::default(), None)),
++        None,
++        genesis.chain_id,
++        None,
++        Some(genesis.to_genesis_config()),
++    );
+     let mut ask = |expires: u64| {
+         let one = key();
+         let invite = GardenInvite::sign(
+@@ -1015,6 +1022,7 @@ fn garden_old_and_quiet_still_admits_someone() {
+             let block = chain.produce_block(address(&founder)).unwrap();
+             let off = block.timestamp.abs_diff(crate::consensus::now_millis());
+             assert!(off < 5_000, "stamped {off} ms away from now");
++            on_another_phone.validate_and_add_block(block).unwrap();
+             membership::members(&chain.state).contains(&address(&one))
+         })
+     };
+@@ -1025,6 +1033,88 @@ fn garden_old_and_quiet_still_admits_someone() {
+     );
+ }
+ 
++/// What no block can carry is refused where it comes in, with the reason, and
++/// the garden goes on: no pool keeps it, no block is made for it, and its
++/// sender's next word is heard. What became impossible while it waited leaves
++/// the pool by itself.
++#[test]
++fn garden_impossible_is_refused_and_never_waits() {
++    use crate::socialfi::VaultTx;
++    let founder = key();
++    let now = u64::try_from(crate::consensus::now_millis() / 1_000).unwrap();
++    let genesis = GardenGenesis::new(founder.public_key_bytes(), "the garden", 7, now).unwrap();
++    let mut chain = crate::chain::blockchain::Blockchain::new_with_genesis(
++        std::sync::Arc::new(PoAEngine::new(PoAConfig::default(), Some(founder.clone()))),
++        None,
++        genesis.chain_id,
++        None,
++        Some(genesis.to_genesis_config()),
++    );
++    let signed = |by: &KeyPair, nonce: u64, tx_type: TransactionType| {
++        let mut tx = Transaction::new_with_chain_id(
++            address(by),
++            Address::zero(),
++            0,
++            0,
++            nonce,
++            Vec::new(),
++            genesis.chain_id,
++            tx_type,
++        );
++        tx.sign(by);
++        tx
++    };
++    // A list nobody made: the vault refuses it, so the pool does.
++    let nowhere = VaultTx::AddMember {
++        folder: 40,
++        member: 41,
++    };
++    let refused = chain
++        .add_transaction(signed(&founder, 0, TransactionType::Vault(nowhere)))
++        .unwrap_err();
++    assert!(
++        refused.contains("no block can carry it: vault"),
++        "{refused}"
++    );
++    assert!(chain.mempool.is_empty());
++    assert!(chain.produce_block(address(&founder)).is_none());
++    assert_eq!(chain.chain.len(), 1, "no block was made for nothing");
++
++    // One invite for one, and two who come with it: the first block takes
++    // one of them, and the other does not stay behind.
++    let invite = GardenInvite::sign(
++        &founder,
++        genesis.chain_id,
++        genesis.digest(),
++        now + 1_000,
++        1,
++        [3; 16],
++        Vec::new(),
++    );
++    for _ in 0..2 {
++        let one = key();
++        let join = TransactionType::Validator(ValidatorTx::GardenJoin {
++            invite: Box::new(invite.clone()),
++        });
++        chain.add_transaction(signed(&one, 0, join)).unwrap();
++    }
++    assert_eq!(
++        chain
++            .produce_block(address(&founder))
++            .unwrap()
++            .transactions
++            .len(),
++        1
++    );
++    assert_eq!(chain.mempool.len(), 1);
++    std::thread::sleep(std::time::Duration::from_millis(
++        u64::try_from(garden::IMPOSSIBLE_MS).unwrap() + 50,
++    ));
++    assert!(chain.produce_block(address(&founder)).is_none());
++    assert!(chain.mempool.is_empty());
++    assert_eq!(chain.chain.len(), 2);
++}
++
+ /// Two phones behind NAT reach each other: a Garden serves a relay by
+ /// default, and two nodes with no reachable address meet through one.
+ #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

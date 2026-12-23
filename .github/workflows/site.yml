@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: website-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gates:
@@ -70,10 +70,10 @@ jobs:
       - run: npm run build
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
-      # Garden Android releases live in the protocol repository, not this
-      # website repository. Link the newest published APK asset directly.
-      - name: Publish the official Garden APK download link
-        run: node scripts/garden-release.mjs dist --github
+      # garden/release/, once its digest, its signature and the certificate
+      # in garden/certificate.sha256 agree.
+      - name: Put the signed Garden APK into the site
+        run: node scripts/garden-release.mjs dist
       - run: npm run test:built
       - run: npx --no-install playwright install --with-deps chromium
       - run: npm run test:e2e

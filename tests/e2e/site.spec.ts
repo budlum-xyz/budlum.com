@@ -38,10 +38,13 @@ test('the main call to action opens the usable Garden application', async ({ pag
   await expect(page.getByRole('link', { name: 'Open Garden', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Grow and cultivate. Open Garden.' }).click();
   await expect(page).toHaveURL(/\/garden\/$/);
-  // A first visit with no app says what Garden is and how to start, and keeps the download in its corner.
-  await expect(page.locator('[data-screen="entry"][data-state="ready"]')).toBeVisible();
-  await expect(page.locator('.garden-howto-step')).toHaveCount(3);
-  await expect(page.locator('.garden-download')).toBeVisible();
+  // A first visit says what Garden is, how it begins, and where the app is, if there is one to have.
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Garden');
+  await expect(page.getByRole('region', { name: 'How it begins' }).getByRole('listitem')).toHaveCount(3);
+  const release = await (await page.request.get(new URL('release.json', page.url()).href)).json() as { published: boolean; file?: string };
+  // A computer shows the code for a phone first, and the file beside it.
+  if (release.published) await expect(page.getByRole('link', { name: /^Download the (app|APK here)$/ }).first()).toHaveAttribute('href', `/garden/${release.file}`);
+  else await expect(page.getByText('The app is not published yet.').first()).toBeVisible();
 });
 
 test('public pages contain product resources rather than internal status or deployment notes', async ({ page }) => {

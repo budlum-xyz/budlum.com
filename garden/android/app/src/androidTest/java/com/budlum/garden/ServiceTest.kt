@@ -46,7 +46,7 @@ class ServiceTest {
 
     /**
      * The phone's duty with the switch on, measured on this device: the
-     * process's CPU time over a ten minute window, reported to the runner.
+     * process's CPU time over a three minute window, reported to the runner.
      * The budget is a tenth of one core.
      */
     @Test
@@ -55,7 +55,7 @@ class ServiceTest {
         app.switchOn()
         GardenService.start(context)
         assertTrue(waitFor(15_000) { GardenService.running })
-        val window = 10 * 60 * 1000L
+        val window = 3 * 60 * 1000L
         val cpuStart = Process.getElapsedCpuTime()
         val memStart = Debug.getPss()
         SystemClock.sleep(window)

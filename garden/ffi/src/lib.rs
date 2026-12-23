@@ -9,11 +9,16 @@
 
 pub mod device;
 pub mod host;
+pub mod life;
+pub mod link;
 pub mod listener;
 pub mod methods;
 pub mod nodes;
+pub mod peers;
 pub mod rpc;
+pub mod soil;
 pub mod testnet;
+pub mod trouble;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,12 +27,13 @@ use budlum_core::crypto::key_file;
 use budlum_core::crypto::primitives::ValidatorKeys;
 use budlum_core::garden::duty::TestnetStep;
 use serde_json::{json, Value};
-use tokio::sync::Mutex;
+use tokio::sync::{broadcast, Mutex};
 use zeroize::Zeroizing;
 
 use crate::device::Device;
 use crate::host::{AppHost, NetworkDefinition};
-use crate::listener::{Handler, Listener, Session};
+use crate::life::Life;
+use crate::listener::{Content, Handler, Listener, Session};
 use crate::nodes::{Network, Running, Spec};
 
 uniffi::setup_scaffolding!();
@@ -74,6 +80,10 @@ struct Inner {
     listener: Option<Listener>,
     testnet: Option<Running>,
     garden: Option<Running>,
+    /// The open garden as this phone lives in it, while its node runs.
+    life: Option<Arc<Life>>,
+    /// What changed, told to the page.
+    events: broadcast::Sender<String>,
     duty: testnet::Duty,
     step: TestnetStep,
     /// The testnet as the APK describes it.
@@ -104,7 +114,174 @@ const GUARDED: &[&str] = &[
 struct Shared {
     inner: Mutex<Inner>,
     session: Arc<Mutex<Session>>,
+    /// The key of each known browser, read by the door without the app's lock.
+    browsers: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
+    /// The version, for the same reason.
+    version: String,
+    /// The open garden, for the same reason: a page's pictures do not wait
+    /// for a node that is starting.
+    life: std::sync::RwLock<Option<Arc<Life>>>,
     me: std::sync::Weak<Shared>,
+}
+
+/// A garden call that panics or is cancelled answers with this.
+fn lost(e: impl std::fmt::Display) -> methods::Refusal {
+    methods::refuse("node", e)
+}
+
+/// The most browsers one phone knows; pairing another forgets the oldest.
+const MAX_BROWSERS: usize = 8;
+
+impl Shared {
+    /// Bring the nodes in line with the device file, then let the door see
+    /// the garden that is open now. Blocks: it stops and starts nodes.
+    fn reconcile(&self, inner: &mut Inner) -> Result<(), GardenError> {
+        let done = inner.reconcile();
+        if let Ok(mut life) = self.life.write() {
+            life.clone_from(&inner.life);
+        }
+        done
+    }
+
+    fn open_life(&self) -> Option<Arc<Life>> {
+        self.life.read().ok().and_then(|l| l.clone())
+    }
+
+    fn learn_browsers(&self, device: &Device) {
+        if let Ok(mut known) = self.browsers.write() {
+            *known = device
+                .browsers
+                .iter()
+                .map(|(id, b)| (id.clone(), b.key.clone()))
+                .collect();
+        }
+    }
+
+    /// Do what an answered call asks of the app. The answer waits for it.
+    async fn apply(&self, effect: methods::Effect) -> Result<(), methods::Refusal> {
+        match effect {
+            methods::Effect::None => Ok(()),
+            methods::Effect::Read(session, count) => {
+                let mut inner = self.inner.lock().await;
+                let inner = &mut *inner;
+                let marks = inner.device.chats.entry(session).or_default();
+                marks.read = marks.read.max(count);
+                marks.unread = false;
+                inner
+                    .device
+                    .save(&inner.data_dir)
+                    .map_err(|e| methods::refuse("storage", e))?;
+                if let Some(life) = &inner.life {
+                    life.tell(&serde_json::json!({ "type": "chats" }));
+                }
+                Ok(())
+            }
+            effect => {
+                let Some(shared) = self.me.upgrade() else {
+                    return Ok(());
+                };
+                let restart = effect == methods::Effect::Restart;
+                tokio::task::spawn_blocking(move || {
+                    let mut inner = shared.inner.blocking_lock();
+                    if restart {
+                        inner.close_garden();
+                    }
+                    shared.reconcile(&mut inner)
+                })
+                .await
+                .map_err(lost)?
+                .map_err(|e| methods::refuse("start", e))
+            }
+        }
+    }
+
+    /// Leave the open garden: the chain is told first, for as long as a block
+    /// takes, then everything of the garden leaves this phone.
+    async fn leave(&self) -> Result<Value, methods::Refusal> {
+        if let Some(life) = self.open_life() {
+            tokio::task::spawn_blocking(move || life.leave())
+                .await
+                .map_err(lost)?;
+        }
+        let shared = self
+            .me
+            .upgrade()
+            .ok_or_else(|| methods::refuse("node", "stopping"))?;
+        tokio::task::spawn_blocking(move || {
+            let mut inner = shared.inner.blocking_lock();
+            inner.close_garden();
+            let id = inner
+                .device
+                .current
+                .clone()
+                .ok_or_else(|| methods::refuse("no_garden", "no garden is open"))?;
+            let data_dir = inner.data_dir.clone();
+            inner
+                .device
+                .wipe_garden(&data_dir, &id)
+                .map_err(|e| methods::refuse("storage", e))?;
+            // The next garden this phone is in opens in its place.
+            inner.device.current = inner.device.gardens.keys().next().cloned();
+            inner
+                .device
+                .save(&data_dir)
+                .map_err(|e| methods::refuse("storage", e))?;
+            shared
+                .reconcile(&mut inner)
+                .map_err(|e| methods::refuse("start", e))?;
+            Ok(json!({ "left": id }))
+        })
+        .await
+        .map_err(lost)?
+    }
+
+    /// Know this browser from now on by its public key.
+    async fn remember(&self, params: &Value) -> Result<Value, methods::Refusal> {
+        let field = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or("");
+        let key = field("key").to_ascii_lowercase();
+        let known = hex::decode(&key)
+            .ok()
+            .filter(|raw| raw.len() == 65)
+            .and_then(|raw| p256::ecdsa::VerifyingKey::from_sec1_bytes(&raw).ok());
+        if known.is_none() {
+            return Err(methods::refuse("bad_request", "key"));
+        }
+        let id: String = hex::encode(budlum_core::core::hash::hash_fields_bytes(&[
+            b"BDLM_GARDEN_BROWSER_V1",
+            key.as_bytes(),
+        ]))
+        .chars()
+        .take(16)
+        .collect();
+        let mut inner = self.inner.lock().await;
+        let inner = &mut *inner;
+        inner.device.browsers.insert(
+            id.clone(),
+            device::Browser {
+                key,
+                name: field("name").chars().take(40).collect(),
+                since: now(),
+            },
+        );
+        while inner.device.browsers.len() > MAX_BROWSERS {
+            let oldest = inner
+                .device
+                .browsers
+                .iter()
+                .min_by_key(|(_, b)| b.since)
+                .map(|(id, _)| id.clone());
+            match oldest {
+                Some(oldest) => inner.device.browsers.remove(&oldest),
+                None => break,
+            };
+        }
+        inner
+            .device
+            .save(&inner.data_dir)
+            .map_err(|e| methods::refuse("storage", e))?;
+        self.learn_browsers(&inner.device);
+        Ok(json!({ "browser": id }))
+    }
 }
 
 /// The app's native half.
@@ -201,9 +378,7 @@ impl Inner {
     /// Runs off any async runtime: a node's runtime is stopped by blocking.
     fn reconcile(&mut self) -> Result<(), GardenError> {
         if !self.device.switch_on || self.paused.is_some() {
-            if let Some(mut n) = self.garden.take() {
-                n.stop();
-            }
+            self.close_garden();
             if let Some(mut n) = self.testnet.take() {
                 n.stop();
             }
@@ -244,9 +419,7 @@ impl Inner {
             Network::Testnet => None,
         });
         if running != want || self.garden.as_ref().is_some_and(|n| !n.is_running()) {
-            if let Some(mut n) = self.garden.take() {
-                n.stop();
-            }
+            self.close_garden();
             if let Some(chain_id) = want {
                 let dir = nodes::garden_dir(&data_dir, chain_id);
                 let peers: Vec<String> = std::fs::read(dir.join("peers.json"))
@@ -265,12 +438,77 @@ impl Inner {
                     key_env: "BUDLUM_GARDEN_RPC_KEY".into(),
                     deny: self.device.blocked.iter().cloned().collect(),
                 };
-                self.garden =
-                    Some(nodes::start(spec).map_err(|detail| GardenError::Start { detail })?);
+                let node = nodes::start(spec).map_err(|detail| GardenError::Start { detail })?;
+                // Without its key a garden's content cannot be opened or
+                // shared; the node still keeps the chain.
+                if let Some(garden_key) = methods::garden_key(&dir) {
+                    let soil = soil::Soil::new(
+                        node.rpc.clone(),
+                        keys.sig_key.clone(),
+                        chain_id,
+                        dir.join("soil"),
+                        &garden_key,
+                    )
+                    .map_err(storage)?;
+                    self.life = Some(Life::begin(
+                        soil,
+                        node.rpc.clone(),
+                        node.operator.clone(),
+                        dir,
+                        self.events.clone(),
+                        bell(self.host.clone(), data_dir),
+                    ));
+                }
+                self.garden = Some(node);
             }
         }
         Ok(())
     }
+
+    /// Stop living in the open garden, then stop its node.
+    fn close_garden(&mut self) {
+        if let Some(life) = self.life.take() {
+            life.end();
+        }
+        if let Some(mut node) = self.garden.take() {
+            node.stop();
+        }
+    }
+
+    /// This phone's own choices, as a garden call reads them.
+    fn view(&self) -> methods::View {
+        let entry = self
+            .device
+            .current
+            .as_ref()
+            .and_then(|id| self.device.gardens.get(id));
+        methods::View {
+            blocked: self.device.blocked.iter().cloned().collect(),
+            pinned: entry
+                .map(|e| e.pinned.iter().cloned().collect())
+                .unwrap_or_default(),
+            chats: self.device.chats.clone(),
+            data_dir: self.data_dir.clone(),
+            garden_dir: entry
+                .map(|e| self.data_dir.join(&e.dir))
+                .unwrap_or_default(),
+            quota_bytes: self.device.quota_bytes,
+        }
+    }
+}
+
+/// What rings the phone: the app's own notification, unless the user muted
+/// that chat here.
+fn bell(host: Option<Arc<dyn AppHost>>, data_dir: PathBuf) -> life::Bell {
+    Arc::new(move |notice| {
+        let muted = Device::load(&data_dir)
+            .chats
+            .get(&notice.session)
+            .is_some_and(|marks| marks.muted_until > now());
+        if let (Some(host), false) = (&host, muted) {
+            host.notify(notice.session, notice.from, notice.kind, notice.text);
+        }
+    })
 }
 
 trait CloneKeys {
@@ -289,117 +527,175 @@ impl CloneKeys for ValidatorKeys {
 
 impl Handler for Shared {
     fn version(&self) -> String {
-        self.inner
-            .try_lock()
-            .map(|i| i.version.clone())
-            .unwrap_or_default()
+        self.version.clone()
+    }
+
+    fn content(&self, path: &str) -> listener::ContentFuture<'_> {
+        let path = path.to_string();
+        let life = self.open_life();
+        Box::pin(async move {
+            let life = life.ok_or_else(|| "no_garden".to_string())?;
+            tokio::task::spawn_blocking(move || {
+                let mut parts = path.split('/');
+                match (parts.next(), parts.next(), parts.next(), parts.next()) {
+                    (Some("object"), Some(object), None, None)
+                        if object.len() == 64 && soil::parse32(object).is_some() =>
+                    {
+                        life.soil
+                            .read(object)
+                            .map(Content::File)
+                            .map_err(|e| e.code().to_string())
+                    }
+                    (Some("chat"), Some(session), Some(message), None) => life
+                        .message_body(session, message)
+                        .map(|(_, body)| Content::Bytes(body))
+                        .ok_or_else(|| "gone".to_string()),
+                    _ => Err("gone".to_string()),
+                }
+            })
+            .await
+            .unwrap_or_else(|_| Err("away".to_string()))
+        })
+    }
+
+    fn upload(&self) -> Option<(String, PathBuf)> {
+        let life = self.open_life()?;
+        let name: String = nodes::fresh_key().ok()?.chars().take(32).collect();
+        let path = life.upload_path(&name).ok()?;
+        Some((name, path))
+    }
+
+    fn browser(&self, id: &str) -> Option<String> {
+        self.browsers.read().ok()?.get(id).cloned()
     }
 
     fn call(&self, method: &str, params: Value) -> listener::CallFuture<'_> {
         let method = method.to_string();
         Box::pin(async move {
-            let mut guard = self.inner.lock().await;
-            let inner = &mut *guard;
-            if GUARDED.contains(&method.as_str()) && now() >= inner.auth_until {
-                // Android's own window asks for the fingerprint or the screen
-                // lock; the page asks again once the user has answered.
-                if let Some(host) = inner.host.clone() {
-                    std::thread::spawn(move || host.authenticate());
-                }
-                return Err((
-                    "auth_required".to_string(),
-                    "confirm on your phone".to_string(),
-                ));
+            match method.as_str() {
+                "garden.leave" => return self.leave().await,
+                "browser.remember" => return self.remember(&params).await,
+                _ => {}
             }
-            if method == "wallet.words" {
-                let words = wallet_words(&inner.data_dir, &inner.secret)
-                    .map_err(|e| ("storage".to_string(), e.to_string()))?;
-                inner.auth_until = 0;
-                return Ok(
-                    json!({ "words": words.split_whitespace().collect::<Vec<_>>(), "checked": !inner.no_lock }),
-                );
-            }
-            if method == "wallet.restore" {
-                let words: Vec<String> = params
-                    .get("words")
-                    .and_then(Value::as_array)
-                    .map(|w| {
-                        w.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                inner.auth_until = 0;
-                restore_wallet(inner, &words)
-                    .map_err(|e| ("bad_words".to_string(), e.to_string()))?;
-                drop(guard);
-                if let Some(shared) = self.me.upgrade() {
-                    let _ = tokio::task::spawn_blocking(move || {
-                        let mut inner = shared.inner.blocking_lock();
-                        if let Some(mut n) = inner.garden.take() {
-                            n.stop();
-                        }
-                        if let Some(mut n) = inner.testnet.take() {
-                            n.stop();
-                        }
-                        inner.reconcile()
-                    })
-                    .await;
-                }
-                return Ok(json!({ "restored": true }));
-            }
-            let key = inner
-                .keys()
-                .map_err(|e| ("storage".to_string(), e.to_string()))?
-                .sig_key
-                .clone();
-            let step = inner.step.code().to_string();
-            let retry_at = match inner.step {
-                TestnetStep::WaitingFaucet { retry_at } => Some(retry_at),
-                _ => None,
-            };
-            let testnet_chain = inner.network.chain_id;
-            let paused = inner.paused.clone();
-            let mut ctx = methods::Ctx {
-                data_dir: &inner.data_dir,
-                device: &mut inner.device,
-                key: &key,
-                garden: inner.garden.as_ref(),
-                testnet: inner.testnet.as_ref(),
-                testnet_step: &step,
-                testnet_retry_at: retry_at,
-                version: &inner.version,
-                testnet_chain,
-            };
-            let (mut answer, effect) = methods::call(&mut ctx, &method, &params).await?;
-            if method == "status" {
-                if let Some(map) = answer.as_object_mut() {
-                    map.insert("paused".into(), json!(paused));
-                }
-            }
-            if effect == methods::Effect::Restart {
-                if let Some(mut n) = inner.garden.take() {
-                    n.stop();
-                }
-            }
-            if matches!(
-                effect,
-                methods::Effect::Reconcile | methods::Effect::Restart
-            ) {
-                drop(guard);
-                if let Some(shared) = self.me.upgrade() {
-                    let outcome = tokio::task::spawn_blocking(move || {
-                        shared.inner.blocking_lock().reconcile()
-                    })
-                    .await;
-                    if let Ok(Err(e)) = outcome {
-                        return Err(("start".to_string(), e.to_string()));
+            // The app's own state is held only to read it: a call that waits
+            // for a block or for another phone waits without it.
+            let (life, key, view) = {
+                let mut guard = self.inner.lock().await;
+                let inner = &mut *guard;
+                if GUARDED.contains(&method.as_str()) && now() >= inner.auth_until {
+                    // Android's own window asks for the fingerprint or the
+                    // screen lock; the page asks again once the user has
+                    // answered.
+                    if let Some(host) = inner.host.clone() {
+                        std::thread::spawn(move || host.authenticate());
                     }
+                    return Err(methods::refuse("auth_required", "confirm on your phone"));
                 }
-            }
+                if method == "wallet.words" {
+                    let words = wallet_words(&inner.data_dir, &inner.secret)
+                        .map_err(|e| methods::refuse("storage", e))?;
+                    inner.auth_until = 0;
+                    return Ok(
+                        json!({ "words": words.split_whitespace().collect::<Vec<_>>(), "checked": !inner.no_lock }),
+                    );
+                }
+                if method == "wallet.restore" {
+                    let words: Vec<String> = params
+                        .get("words")
+                        .and_then(Value::as_array)
+                        .map(|w| {
+                            w.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    inner.auth_until = 0;
+                    restore_wallet(inner, &words).map_err(|e| methods::refuse("bad_words", e))?;
+                    drop(guard);
+                    self.restart_all().await?;
+                    return Ok(json!({ "restored": true }));
+                }
+                let key = inner
+                    .keys()
+                    .map_err(|e| methods::refuse("storage", e))?
+                    .sig_key
+                    .clone();
+                if method == "wallet" || method == "wallet.send" {
+                    let node = inner.testnet.as_ref().map(|n| n.rpc.clone());
+                    let chain_id = inner.network.chain_id;
+                    drop(guard);
+                    return methods::wallet_call(node, &key, chain_id, &method, &params).await;
+                }
+                let step = inner.step.code().to_string();
+                let retry_at = match inner.step {
+                    TestnetStep::WaitingFaucet { retry_at } => Some(retry_at),
+                    _ => None,
+                };
+                let mut ctx = methods::Ctx {
+                    data_dir: &inner.data_dir,
+                    device: &mut inner.device,
+                    key: &key,
+                    life: inner.life.as_ref(),
+                    testnet_runs: inner.testnet.is_some(),
+                    testnet_step: &step,
+                    testnet_retry_at: retry_at,
+                    version: &inner.version,
+                    testnet_chain: inner.network.chain_id,
+                };
+                if let Some(answer) = methods::device_call(&mut ctx, &method, &params) {
+                    let (mut answer, effect) = answer?;
+                    if method == "status" {
+                        if let Some(map) = answer.as_object_mut() {
+                            map.insert("paused".into(), json!(inner.paused));
+                            let ended = inner.garden.as_ref().is_some_and(|n| !n.is_running());
+                            map.insert(
+                                "trouble".into(),
+                                json!(ended.then(trouble::last).flatten()),
+                            );
+                        }
+                    }
+                    if method == "browser.forget" {
+                        self.learn_browsers(&inner.device);
+                    }
+                    drop(guard);
+                    self.apply(effect).await?;
+                    return Ok(answer);
+                }
+                let life = inner
+                    .life
+                    .clone()
+                    .ok_or_else(|| methods::refuse("no_garden", "no garden is open"))?;
+                (life, key, inner.view())
+            };
+            let (answer, effect) = tokio::task::spawn_blocking(move || {
+                methods::garden_call(&life, &key, &view, &method, &params)
+            })
+            .await
+            .map_err(lost)??;
+            self.apply(effect).await?;
             Ok(answer)
         })
+    }
+}
+
+impl Shared {
+    /// The wallet changed: every node starts again with the new key.
+    async fn restart_all(&self) -> Result<(), methods::Refusal> {
+        let Some(shared) = self.me.upgrade() else {
+            return Ok(());
+        };
+        tokio::task::spawn_blocking(move || {
+            let mut inner = shared.inner.blocking_lock();
+            inner.close_garden();
+            if let Some(mut node) = inner.testnet.take() {
+                node.stop();
+            }
+            shared.reconcile(&mut inner)
+        })
+        .await
+        .map_err(lost)?
+        .map_err(|e| methods::refuse("start", e))
     }
 }
 
@@ -413,6 +709,8 @@ fn empty_inner() -> Inner {
         listener: None,
         testnet: None,
         garden: None,
+        life: None,
+        events: broadcast::channel(256).0,
         duty: testnet::Duty::default(),
         step: TestnetStep::NotOpen,
         network: NetworkDefinition::default(),
@@ -442,8 +740,12 @@ impl GardenApp {
         if device_secret.len() < 32 {
             return Err(storage("the device secret is too short"));
         }
+        trouble::listen();
         let data_dir = PathBuf::from(data_dir);
         std::fs::create_dir_all(&data_dir).map_err(storage)?;
+        // A node names every file it keeps; whatever still names one without
+        // a directory lands here and not in the system's root.
+        std::env::set_current_dir(&data_dir).map_err(storage)?;
         let device = Device::load(&data_dir);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -453,15 +755,20 @@ impl GardenApp {
         let mut inner = empty_inner();
         inner.data_dir = data_dir;
         inner.secret = Zeroizing::new(device_secret);
-        inner.version = version;
+        inner.version.clone_from(&version);
         inner.device = device;
         inner.network = NetworkDefinition::parse(&network).map_err(storage)?;
         inner.host = Some(Arc::from(host));
+        let known = inner.device.clone();
         let shared = Arc::new_cyclic(|me| Shared {
             inner: Mutex::new(inner),
             session: Arc::new(Mutex::new(Session::default())),
+            browsers: std::sync::RwLock::default(),
+            version,
+            life: std::sync::RwLock::new(None),
             me: me.clone(),
         });
+        shared.learn_browsers(&known);
         Ok(Arc::new(Self { shared, runtime }))
     }
 
@@ -480,15 +787,16 @@ impl GardenApp {
         if inner.listener.is_none() {
             let handler: Arc<dyn Handler> = shared.clone();
             let session = shared.session.clone();
+            let events = inner.events.clone();
             let listener = self
                 .runtime
-                .block_on(listener::start(listener::PORT, session, handler))
+                .block_on(listener::start(listener::PORT, session, handler, events))
                 .map_err(|e| GardenError::Start {
                     detail: e.to_string(),
                 })?;
             inner.listener = Some(listener);
         }
-        inner.reconcile()
+        shared.reconcile(&mut inner)
     }
 
     /// Turn everything off: the listener closes, the page's pairing is
@@ -501,7 +809,7 @@ impl GardenApp {
             l.stop();
         }
         self.shared.session.blocking_lock().forget();
-        let _ = inner.reconcile();
+        let _ = self.shared.reconcile(&mut inner);
     }
 
     /// The user confirmed in Android's own window; `no_lock` when the phone
@@ -521,7 +829,7 @@ impl GardenApp {
             return;
         }
         inner.paused = reason;
-        let _ = inner.reconcile();
+        let _ = self.shared.reconcile(&mut inner);
     }
 
     /// Why the nodes are paused, if they are.
@@ -567,8 +875,8 @@ impl GardenApp {
         Ok(format!("{PAIRED_URL}{secret}"))
     }
 
-    /// One step of the testnet duty and of a pending garden join; the app's
-    /// service calls it every minute while the switch is on. The status code
+    /// One step of the testnet duty; the app's service calls it every minute
+    /// while the switch is on. The status code
     /// the notification shows.
     pub fn tick(&self) -> String {
         let shared = self.shared.clone();
@@ -577,7 +885,7 @@ impl GardenApp {
         {
             let mut inner = shared.inner.blocking_lock();
             if inner.device.switch_on {
-                let _ = inner.reconcile();
+                let _ = shared.reconcile(&mut inner);
             }
         }
         let (status, stop_testnet) = self.runtime.block_on(async move {
@@ -635,28 +943,13 @@ impl GardenApp {
                     stop_testnet = true;
                 }
             }
-            if let (Some(garden), Some(id)) = (inner.garden.as_ref(), inner.device.current.clone())
-            {
-                if let Ok(chain_id) = u64::from_str_radix(id.trim_start_matches("0x"), 16) {
-                    let pending =
-                        nodes::garden_dir(&inner.data_dir, chain_id).join("pending-join.txt");
-                    if let Ok(record) = std::fs::read_to_string(&pending) {
-                        if testnet::send_join(garden, &keys, chain_id, &record)
-                            .await
-                            .is_ok()
-                        {
-                            let _ = std::fs::remove_file(pending);
-                        }
-                    }
-                }
-            }
             (inner.step.code().to_string(), stop_testnet)
         });
         if stop_testnet {
             // Stopping a node calls its own runtime's block_on. Do this only
             // after the app runtime's block_on has returned.
             let mut inner = shared_after.inner.blocking_lock();
-            let _ = inner.reconcile();
+            let _ = shared_after.reconcile(&mut inner);
         }
         status
     }
@@ -679,6 +972,7 @@ mod tests {
                 body: String::new(),
             }
         }
+        fn notify(&self, _session: String, _from: String, _kind: String, _text: String) {}
         fn post(&self, _url: String, _body: String) -> host::HttpAnswer {
             host::HttpAnswer {
                 status: 0,
@@ -781,6 +1075,9 @@ mod tests {
             include_str!("lib.rs"),
             include_str!("methods.rs"),
             include_str!("nodes.rs"),
+            include_str!("life.rs"),
+            include_str!("soil.rs"),
+            include_str!("peers.rs"),
             include_str!("rpc.rs"),
             include_str!("testnet.rs"),
             include_str!("device.rs"),

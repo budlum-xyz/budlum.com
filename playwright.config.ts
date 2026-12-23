@@ -15,7 +15,8 @@ export default defineConfig({
   use: {
     baseURL, trace: 'retain-on-failure', screenshot: 'only-on-failure', reducedMotion: 'reduce',
     // A preinstalled browser outside Playwright's own cache, when one is named.
-    launchOptions: process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {},
+    // Its microphone and camera are the browser's own test pictures and tones.
+    launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}) },
   },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 1000 } } },

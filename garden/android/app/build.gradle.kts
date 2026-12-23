@@ -6,6 +6,10 @@ plugins {
 // The Kotlin bindings uniffi-bindgen writes from the built native library.
 val uniffiDir = layout.buildDirectory.dir("generated/source/uniffi/kotlin")
 
+// One place names the version: gardenVersion in gradle.properties. The code
+// follows from it, so every build of one version is the same build.
+val gardenVersion = providers.gradleProperty("gardenVersion").get()
+
 android {
     namespace = "com.budlum.garden"
     compileSdk = 36
@@ -15,12 +19,9 @@ android {
         applicationId = "com.budlum.garden"
         minSdk = 29
         targetSdk = 36
-        versionCode = (project.findProperty("gardenVersionCode") as String?)?.toInt() ?: 1
-        versionName = (project.findProperty("gardenVersion") as String?) ?: "1.0.0"
+        versionCode = gardenVersion.split(".").fold(0) { code, part -> code * 100 + part.toInt() }
+        versionName = gardenVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
-        }
         buildConfigField("String", "SITE_ORIGIN", "\"https://budlum.com\"")
     }
 
@@ -28,31 +29,27 @@ android {
         buildConfig = true
     }
 
-    signingConfigs {
-        // The release key exists only in the release workflow, from secrets.
-        create("release") {
-            val store = System.getenv("GARDEN_KEYSTORE_FILE")
-            if (store != null) {
-                storeFile = file(store)
-                storePassword = System.getenv("GARDEN_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("GARDEN_KEY_ALIAS")
-                keyPassword = System.getenv("GARDEN_KEY_PASSWORD")
-            }
-        }
-    }
-
     buildTypes {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = if (System.getenv("GARDEN_KEYSTORE_FILE") != null) signingConfigs.getByName("release") else null
+            // Built unsigned. garden/sign.sh signs the file that was tested.
+            signingConfig = null
+            // A phone's own library and no other: the emulator's would
+            // double what everybody downloads.
+            ndk { abiFilters += "arm64-v8a" }
+        }
+        debug {
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         }
     }
 
     packaging {
         jniLibs {
-            // Stored uncompressed and page aligned, loaded in place.
-            useLegacyPackaging = false
+            // Compressed: the APK comes from the site over whatever
+            // connection there is, and is a third of the size this way. The
+            // system unpacks the library when it installs the app.
+            useLegacyPackaging = true
         }
     }
 
@@ -69,6 +66,7 @@ android {
     }
 
     lint {
+        lintConfig = file("lint.xml")
         abortOnError = true
         warningsAsErrors = false
         checkReleaseBuilds = true

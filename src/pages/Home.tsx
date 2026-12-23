@@ -1,7 +1,22 @@
+import { useEffect, useRef, useState } from 'react';
 import { Header } from '../components/Header';
 import { LandingFooter } from '../components/Footer';
 import { InteractiveGrid } from '../components/InteractiveGrid';
+import { Drawing, useBlooming } from '../garden/Drawing';
 import { asset, pageHref } from '../metadata';
+
+/** The garden of the Garden page, in flower once it is looked at. */
+function Spotlight() {
+  const art = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (!art.current) return;
+    const watch = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) { setSeen(true); watch.disconnect(); } }, { threshold: 0.35 });
+    watch.observe(art.current);
+    return () => watch.disconnect();
+  }, []);
+  return <div ref={art} className="garden-spotlight-art" aria-hidden="true"><Drawing flowers={useBlooming(seen)} /></div>;
+}
 
 export function Home() {
   return <div className="landing">
@@ -23,13 +38,11 @@ export function Home() {
       </a>
     </main>
     <section className="garden-spotlight" aria-labelledby="garden-spotlight-title">
-      <div className="garden-spotlight-art" aria-hidden="true">
-        <img src={pageHref('garden/island.webp')} alt="" width="600" height="668" loading="lazy" />
-      </div>
+      <Spotlight />
       <div className="garden-spotlight-copy">
         <p className="eyebrow">A PLACE TO GROW TOGETHER</p>
-        <h2 id="garden-spotlight-title">Garden</h2>
-        <p>Run a small Budlum network across your phones, where every member is a validator. Invite your people and share messages, posts and photos.</p>
+        <h2 id="garden-spotlight-title" className="garden-heading">Garden</h2>
+        <p>A network of your own, on your own phones. Every member is a validator, and what you share stays with the people in it.</p>
         <a className="garden-spotlight-link" href={pageHref('garden/')}>Explore Garden <span aria-hidden="true">↗</span></a>
       </div>
     </section>

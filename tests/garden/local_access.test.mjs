@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { call, forget, hello, loopbackPermissionState, pairWith } from '../../src/garden/local.ts';
+import { call, forget, hello, loopbackPermissionState, pairingIntent, pairWith, takeFragment } from '../../src/garden/local.ts';
 
 const releaseSource = await readFile(new URL('../../src/garden/release.ts', import.meta.url), 'utf8');
-const appSource = await readFile(new URL('../../src/garden/GardenApp.tsx', import.meta.url), 'utf8');
+const session = await readFile(new URL('../../src/garden/session.ts', import.meta.url), 'utf8');
+const body = (name) => { const start = session.indexOf(`export async function ${name}(`); return session.slice(start, session.indexOf('\n}', start)); };
 
 test('garden_loopback_permission_query_is_safe_on_older_browsers', async () => {
   assert.equal(await loopbackPermissionState(undefined), 'unsupported');
@@ -15,14 +16,30 @@ test('garden_loopback_permission_query_is_safe_on_older_browsers', async () => {
 test('garden_does_not_probe_loopback_on_page_load_before_permission', () => {
   assert.match(releaseSource, /if \(await permission\(\) !== 'granted'\) return downloadState\(release, null\)/);
   assert.match(releaseSource, /permission: \(\) => Promise<LoopbackPermission> = loopbackPermissionState/);
+  // Opened by the app or by a browser it knows, the page asks what the
+  // browser would do before it reaches for the app.
+  const begin = body('begin');
+  assert.ok(begin.indexOf('await loopbackPermissionState()') > 0);
+  assert.match(begin, /permission === 'denied'\) set\(\{ phase: 'blocked' \}\);\s*else if \(permission === 'prompt'\) set\(\{ phase: 'asking' \}\);\s*else await enter\(\)/);
 });
 
 test('garden_connect_starts_request_from_user_click_before_permission_query', () => {
-  const start = appSource.indexOf('const connect = async () => {');
-  const end = appSource.indexOf('\n  };', start);
-  const handler = appSource.slice(start, end);
-  assert.ok(start >= 0 && end > start);
-  assert.ok(handler.indexOf('await hello(') < handler.indexOf('await loopbackPermissionState()'));
+  // The browser asks the user at the request the click made, not at a later one.
+  const enter = body('enter');
+  assert.ok(enter.indexOf('await hello()') > 0 && enter.indexOf('await hello()') < enter.indexOf('await loopbackPermissionState()'));
+});
+
+test('garden_fragment_is_read_once_and_leaves_no_secret_behind', () => {
+  const secret = 'S'.repeat(43); const invite = 'I'.repeat(300); const chat = `0x${'c'.repeat(64)}`;
+  const open = (hash) => { const left = []; const opened = takeFragment({ hash, pathname: '/garden/', search: '' }, { replaceState: (_state, _title, address) => left.push(address) }); return { ...opened, left }; };
+  assert.deepEqual(open(`#paired=${secret}&invite=${invite}&chat=${chat}`), { paired: true, invite, chat, left: ['/garden/'] });
+  // An invite alone stays: whoever installs the app first comes back to it.
+  assert.deepEqual(open(`#invite=${invite}`), { paired: false, invite, chat: null, left: [] });
+  assert.deepEqual(open('#paired=short'), { paired: false, invite: null, chat: null, left: ['/garden/'] });
+  assert.deepEqual(open('#invite=<script>'), { paired: false, invite: null, chat: null, left: [] });
+  assert.deepEqual(open('#/feed'), { paired: false, invite: null, chat: null, left: [] });
+  assert.match(pairingIntent(invite), new RegExp(`^intent://pair\\?invite=${invite}#Intent;scheme=budlum-garden;package=com\\.budlum\\.garden;`));
+  forget();
 });
 
 test('garden_loopback_fetches_declare_loopback_target_space', async () => {

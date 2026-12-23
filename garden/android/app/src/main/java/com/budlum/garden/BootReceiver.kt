@@ -8,12 +8,13 @@ import android.content.Intent
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
-        val pending = goAsync()
+        // Null when the receiver is called and not sent to: a test does that.
+        val pending: PendingResult? = goAsync()
         Thread {
             try {
                 if (Garden.app(context).startOnBoot()) GardenService.start(context)
             } finally {
-                pending.finish()
+                pending?.finish()
             }
         }.start()
     }

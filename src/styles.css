@@ -75,8 +75,8 @@ h1, h2, h3, h4, h5, h6 { font-family: 'Budlum', 'Bricolage Grotesque', Arial, sa
 #site-navigation a:hover, #site-navigation a[aria-current="page"] { color: var(--sage); }
 #site-navigation .external-indicator { font-size: 20px; }
 .garden-spotlight { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .9fr); align-items: center; gap: clamp(32px, 8vw, 120px); width: min(1240px, calc(100% - 96px)); min-height: 520px; margin: 0 auto; padding: 76px 0 88px; border-top: 1px solid #2d3227; }
-.garden-spotlight-art { display: grid; place-items: center; min-height: 340px; background: radial-gradient(ellipse, #9caa7a22 0, transparent 68%); }
-.garden-spotlight-art img { width: min(100%, 500px); max-height: 440px; object-fit: contain; filter: drop-shadow(0 24px 50px #94a77d22); }
+.garden-spotlight-art { --outline: #050604; display: grid; place-items: center; min-height: 340px; background: radial-gradient(ellipse, #9caa7a22 0, transparent 68%); }
+.garden-spotlight-art .drawing { width: min(100%, 500px); }
 .garden-spotlight-copy { max-width: 530px; }
 .garden-spotlight-copy .eyebrow { margin: 0 0 22px; color: var(--sage); }
 .garden-spotlight-copy h2 { margin: 0 0 20px; font-size: clamp(56px, 7vw, 96px); line-height: .98; }
@@ -137,9 +137,9 @@ h1, h2, h3, h4, h5, h6 { font-family: 'Budlum', 'Bricolage Grotesque', Arial, sa
   .hero-art { width: 190%; left: -45%; top: 180px; }
   .cultivate-link { top: calc(180px + 69.5vw); left: 16%; width: 68%; min-height: 48px; align-items: center; }
   .cultivate-link > span { top: calc(100% + 12px); padding: 8px 12px; font-size: 11px; }
-  .garden-spotlight { grid-template-columns: 1fr; gap: 6px; width: calc(100% - 42px); min-height: 0; padding: 50px 0 64px; }
+  .garden-spotlight { grid-template-columns: 1fr; gap: 28px; width: calc(100% - 42px); min-height: 0; padding: 50px 0 64px; }
   .garden-spotlight-art { min-height: 260px; }
-  .garden-spotlight-art img { width: min(78%, 350px); max-height: 300px; }
+  .garden-spotlight-art .drawing { width: min(86%, 350px); }
   .garden-spotlight-copy { margin: 0 auto; }
   .garden-spotlight-copy h2 { font-size: 64px; }
   .landing-footer { padding: 20px 22px; gap: 18px; font-size: 10px; }

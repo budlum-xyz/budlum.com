@@ -1,0 +1,170 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 06:11:59 +0300
+Subject: [PATCH] net: a Garden shuts nobody out
+
+A handshake from another chain is an offence, and its sender is banned for an
+hour. A phone has one node and one identity for all its gardens, so a member
+who opened another garden and came back stood before a closed door, and so did
+whoever had founded a garden of their own on the same Wi-Fi before they were
+invited into this one: their join never came through. In a Garden the two
+part without a word.
+
+Every other ban there is a rest of ten seconds, and a transaction that the
+last block made impossible does not count against the phone that passed it on.
+---
+ src/garden/mod.rs           |  5 +++++
+ src/network/node.rs         | 20 ++++++++++++++++++--
+ src/network/peer_manager.rs | 15 ++++++++++++---
+ src/tests/garden.rs         | 27 +++++++++++++++++++++++++++
+ 4 files changed, 62 insertions(+), 5 deletions(-)
+
+diff --git a/src/garden/mod.rs b/src/garden/mod.rs
+index e1627e6..2426967 100644
+--- a/src/garden/mod.rs
++++ b/src/garden/mod.rs
+@@ -222,6 +222,11 @@ pub const PRODUCER_TICK_MS: u64 = 250;
+ /// before its own: what a leader round costs in a Garden.
+ pub const TURN_MS: u64 = 500;
+ 
++/// How long a Garden's member keeps out a phone that misbehaved. Nobody is
++/// shut out of a garden, and a phone that lags or restarts looks much like one
++/// that misbehaves: it is given a moment to come to itself, not an hour.
++pub const REST: std::time::Duration = std::time::Duration::from_secs(10);
++
+ /// How long a transaction no block can carry stays in a Garden's pool. A
+ /// moment, so that a block that is just arriving can still make it possible.
+ pub const IMPOSSIBLE_MS: u128 = 2_000;
+diff --git a/src/network/node.rs b/src/network/node.rs
+index ac44258..ce8bf68 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -679,6 +679,9 @@ fn tx_refusal_is_pool_race(
+             | "Mempool error: TransactionExpired"
+             | "Mempool error: InvalidNonce"
+     ) || err.starts_with("Invalid transaction: Invalid nonce:")
++        // What a Garden's next block cannot carry any more the one before
++        // could: its relayer has not seen that block yet.
++        || err.starts_with("Invalid transaction: no block can carry it:")
+ }
+ 
+ /// Whether an address a peer advertised may enter the routing table.
+@@ -3038,6 +3041,15 @@ impl Node {
+         } = fields;
+         let supported_schemes = supported_schemes.as_slice();
+         let my_chain_id = self.chain.get_chain_id().await;
++        if chain_id != my_chain_id && crate::garden::is_garden_chain_id(my_chain_id) {
++            // A phone has one node and one identity for all its gardens. The
++            // member who opened another one is back in this one with the next
++            // tap, and whoever founded a garden of their own this morning
++            // comes here with an invite tonight.
++            info!("Peer {peer_id} is in another garden now ({what})");
++            let _ = self.swarm.disconnect_peer_id(peer_id);
++            return None;
++        }
+         if chain_id != my_chain_id {
+             warn!("Peer {peer_id} {what} has wrong chain_id {chain_id} (expected {my_chain_id}). Banning.");
+             self.peer_manager_lock().ban_peer(&peer_id);
+@@ -4436,8 +4448,12 @@ impl Node {
+             tokio::spawn(party.run_delivery());
+         }
+ 
+-        // Load durable banned peers
+-        self.load_banned_peers_from_db();
++        if crate::garden::is_garden_chain_id(self.chain.get_chain_id().await) {
++            self.peer_manager_lock().set_ban_duration(crate::garden::REST);
++        } else {
++            // Load durable banned peers
++            self.load_banned_peers_from_db();
++        }
+         self.sync_connection_caps();
+         self.maintain_sentry_shield_links();
+ 
+diff --git a/src/network/peer_manager.rs b/src/network/peer_manager.rs
+index 5617ff1..63dfaff 100644
+--- a/src/network/peer_manager.rs
++++ b/src/network/peer_manager.rs
+@@ -322,6 +322,8 @@ pub struct PeerManager {
+     /// table stays full of unprunable records, scanning it again on every
+     /// message from an unknown peer is a CPU amplifier.
+     last_empty_prune: Option<Instant>,
++    /// How long a peer that misbehaved is kept out.
++    ban_duration: Duration,
+ }
+ impl Default for PeerManager {
+     fn default() -> Self {
+@@ -346,9 +348,15 @@ impl PeerManager {
+             outbound_subnet_counts: HashMap::new(),
+             outbound_peer_subnets: HashMap::new(),
+             last_empty_prune: None,
++            ban_duration: BAN_DURATION,
+         }
+     }
+ 
++    /// Keep a peer that misbehaved out for `duration` from now on.
++    pub fn set_ban_duration(&mut self, duration: Duration) {
++        self.ban_duration = duration;
++    }
++
+     /// Apply network security profile to P2P rate limiting.
+     /// `peer_rate_limit_per_minute` becomes tokens/second = limit/60.
+     pub fn apply_security_config(&mut self, security: crate::core::chain_config::SecurityConfig) {
+@@ -900,6 +908,7 @@ impl PeerManager {
+         // always found, and only a peer with no entry at all can be refused.
+         let ceiling = self.max_tracked_peers;
+         let tracked = self.peers.len();
++        let duration = self.ban_duration;
+         let Some(score) = self.get_or_create(peer_id) else {
+             warn!(
+                 "Cannot ban peer {}: score map full at {}/{} entries, ban not recorded",
+@@ -907,9 +916,9 @@ impl PeerManager {
+             );
+             return;
+         };
+-        score.banned_until = Some(Instant::now() + BAN_DURATION);
+-        score.ban_expires_unix = Some(unix_now_secs().saturating_add(BAN_DURATION.as_secs()));
+-        warn!("Peer {} banned for {:?}", peer_id, BAN_DURATION);
++        score.banned_until = Some(Instant::now() + duration);
++        score.ban_expires_unix = Some(unix_now_secs().saturating_add(duration.as_secs()));
++        warn!("Peer {} banned for {:?}", peer_id, duration);
+     }
+     pub fn is_banned(&self, peer_id: &PeerId) -> bool {
+         self.peers.get(peer_id).is_some_and(PeerScore::is_banned)
+diff --git a/src/tests/garden.rs b/src/tests/garden.rs
+index bfcfc71..7f66a5e 100644
+--- a/src/tests/garden.rs
++++ b/src/tests/garden.rs
+@@ -1172,6 +1172,33 @@ fn garden_impossible_is_refused_and_never_waits() {
+     assert_eq!(chain.chain.len(), 2);
+ }
+ 
++/// A phone that misbehaved in a Garden rests for a moment. On every other
++/// chain it stays out for an hour.
++#[test]
++fn garden_shuts_nobody_out() {
++    use crate::network::peer_manager::{PeerManager, BAN_DURATION};
++    let phone = libp2p::PeerId::random();
++    for (chain_id, kept_out) in [(key_garden_id(), garden::REST), (TESTNET, BAN_DURATION)] {
++        let mut peers = PeerManager::new();
++        if garden::is_garden_chain_id(chain_id) {
++            peers.set_ban_duration(garden::REST);
++        }
++        peers.ban_peer(&phone);
++        assert!(peers.is_banned(&phone));
++        let left = peers
++            .get_peer_info(&phone)
++            .and_then(crate::network::peer_manager::PeerScore::ban_remaining)
++            .unwrap();
++        assert!(left <= kept_out && left + std::time::Duration::from_secs(5) > kept_out);
++    }
++    let node = include_str!("../network/node.rs");
++    assert!(node.contains("set_ban_duration(crate::garden::REST)"));
++}
++
++fn key_garden_id() -> u64 {
++    found(&key()).genesis.chain_id
++}
++
+ /// Two phones behind NAT reach each other: a Garden serves a relay by
+ /// default, and two nodes with no reachable address meet through one.
+ #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

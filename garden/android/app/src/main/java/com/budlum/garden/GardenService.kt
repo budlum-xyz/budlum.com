@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
@@ -27,6 +28,12 @@ import java.util.concurrent.TimeUnit
 class GardenService : Service() {
     private var ticker: ScheduledExecutorService? = null
 
+    /**
+     * Without it Android drops the multicast packets the phones of a garden
+     * find each other by on one Wi-Fi.
+     */
+    private var multicast: WifiManager.MulticastLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -36,6 +43,11 @@ class GardenService : Service() {
             ACTION_RESUME -> userPaused = false
         }
         startForeground(NOTIFICATION_ID, notification(getString(R.string.testnet_not_open), null), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        if (multicast == null) {
+            multicast = applicationContext.getSystemService(WifiManager::class.java)
+                ?.createMulticastLock("garden")
+                ?.apply { setReferenceCounted(false) }
+        }
         val worker = ticker ?: Executors.newSingleThreadScheduledExecutor().also { ticker = it }
         if (intent?.action == null) {
             worker.execute { runCatching { app.switchOn() }.onFailure { stopSelf() } }
@@ -54,6 +66,8 @@ class GardenService : Service() {
         val app = Garden.app(this)
         val reason = pauseReason(app.wifiOnly())
         runCatching { app.setPaused(reason) }
+        // Only while the nodes run: it costs battery.
+        runCatching { if (reason == null) multicast?.acquire() else multicast?.release() }
         val code = runCatching { app.tick() }.getOrDefault("error")
         if (code == "off") {
             stopSelf()
@@ -89,22 +103,19 @@ class GardenService : Service() {
         scheduled = false
         ticker?.shutdownNow()
         ticker = null
+        runCatching { multicast?.release() }
+        multicast = null
         super.onDestroy()
     }
 
     private fun notification(testnet: String, paused: String?): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        // The notification is the way back to the page from anywhere.
+        val open = PendingIntent.getActivity(this, 0, PairActivity.own(this), PendingIntent.FLAG_IMMUTABLE)
         val toggle = Intent(this, GardenService::class.java).setAction(if (paused == "user") ACTION_RESUME else ACTION_PAUSE)
         val action = PendingIntent.getService(this, 1, toggle, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val text = when (paused) {
-            null -> getString(R.string.notification_testnet, testnet)
-            "battery" -> getString(R.string.paused_battery)
-            "heat" -> getString(R.string.paused_heat)
-            "metered" -> getString(R.string.paused_metered)
-            else -> getString(R.string.paused_user)
-        }
+        val text = if (paused == null) getString(R.string.notification_testnet, testnet) else getString(pausedText(paused))
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(if (paused == null) R.string.notification_on else R.string.notification_paused))
@@ -116,6 +127,14 @@ class GardenService : Service() {
     }
 
     companion object {
+        /** Why the nodes are paused, in a sentence. */
+        fun pausedText(reason: String): Int = when (reason) {
+            "battery" -> R.string.paused_battery
+            "heat" -> R.string.paused_heat
+            "metered" -> R.string.paused_metered
+            else -> R.string.paused_user
+        }
+
         private const val CHANNEL = "garden"
         private const val NOTIFICATION_ID = 1
         private const val TICK_SECONDS = 60L
