@@ -42,7 +42,8 @@ test('the main call to action opens the usable Garden application', async ({ pag
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Garden');
   await expect(page.getByRole('region', { name: 'How it begins' }).getByRole('listitem')).toHaveCount(3);
   const release = await (await page.request.get(new URL('release.json', page.url()).href)).json() as { published: boolean; file?: string };
-  if (release.published) await expect(page.getByRole('link', { name: 'Download the app' }).first()).toHaveAttribute('href', `/garden/${release.file}`);
+  // A computer shows the code for a phone first, and the file beside it.
+  if (release.published) await expect(page.getByRole('link', { name: /^Download the (app|APK here)$/ }).first()).toHaveAttribute('href', `/garden/${release.file}`);
   else await expect(page.getByText('The app is not published yet.').first()).toBeVisible();
 });
 

@@ -55,6 +55,27 @@ jobs:
           (cd garden/ffi && cargo build --locked --features dev-origins --bin garden-dev)
           sudo python3 garden/tests/phones.py garden/ffi/target/debug/garden-dev
 
+  # The emulator is no ARM machine, and the released APK is for nothing else.
+  processor:
+    name: Three phones on the processor phones have
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: '1.97.1'
+      - name: protoc for the node's build script
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
+      - name: protocol/ with garden/patches/ on top
+        run: garden/protocol.sh
+      - name: Three phones found, join, share, talk and go on without the founder
+        run: |
+          (cd garden/ffi && cargo build --locked --features dev-origins --bin garden-dev)
+          sudo python3 garden/tests/phones.py garden/ffi/target/debug/garden-dev
+
   protocol:
     name: The protocol's own tests of a garden, with the patches on top
     runs-on: ubuntu-latest
@@ -217,7 +238,7 @@ jobs:
     name: Release
     # Started by hand, for the version in garden/android/gradle.properties.
     if: github.event_name == 'workflow_dispatch' && inputs.release
-    needs: [native, protocol, apk, reproducible]
+    needs: [native, processor, protocol, apk, reproducible]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
