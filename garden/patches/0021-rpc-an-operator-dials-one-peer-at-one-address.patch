@@ -1,0 +1,207 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:05:18 +0300
+Subject: [PATCH] rpc: an operator dials one peer at one address
+
+A Garden's phones that are not on one Wi-Fi are met by the program around the
+node, which then holds a way to each of them that begins at a loopback port.
+The node is told of it with bud_adminDialPeer: it dials the peer the address
+names, there and now, and the rules of every other dial hold.
+---
+ docs/openrpc.json       | 21 ++++++++++++
+ src/network/node.rs     | 71 +++++++++++++++++++++++++++++++++++++++++
+ src/rpc/api.rs          |  6 ++++
+ src/rpc/method_class.rs |  1 +
+ src/rpc/server.rs       | 15 +++++++++
+ 5 files changed, 114 insertions(+)
+
+diff --git a/docs/openrpc.json b/docs/openrpc.json
+index 530ddea..12fc5a3 100644
+--- a/docs/openrpc.json
++++ b/docs/openrpc.json
+@@ -2187,6 +2187,27 @@
+       "x-effect": "read",
+       "x-listener": "operator"
+     },
++    {
++      "description": "Operator-only: dial one peer at one address now. The address names the\npeer (`/p2p/<PeerId>`), and nobody else can answer there.",
++      "name": "bud_adminDialPeer",
++      "paramStructure": "by-position",
++      "params": [
++        {
++          "name": "address",
++          "required": true,
++          "schema": {
++            "type": "string"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {}
++      },
++      "summary": "Operator-only: dial one peer at one address now.",
++      "x-effect": "local-admin",
++      "x-listener": "operator"
++    },
+     {
+       "description": "Operator-only: atomically replace a shielded validator's sentry peer\nlist at runtime without restarting or exporting validator keys.",
+       "name": "bud_adminUpdateSentries",
+diff --git a/src/network/node.rs b/src/network/node.rs
+index 97680dd..39a7a4f 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -866,6 +866,11 @@ pub enum NodeCommand {
+     AdminListPeers {
+         response: oneshot::Sender<Result<Vec<String>, String>>,
+     },
++    /// Operator RPC (`bud_adminDialPeer`): dial the peer an address names.
++    AdminDialPeer {
++        address: Multiaddr,
++        response: oneshot::Sender<Result<(), String>>,
++    },
+     /// Operator RPC (`bud_adminUpdateSentries`): live zero-downtime replacement
+     /// of sentry peers on a shielded validator without restarting or exporting
+     /// validator keys.
+@@ -1038,6 +1043,28 @@ impl NodeClient {
+             .map_err(|e| format!("failed to receive peer list response: {e}"))?
+     }
+ 
++    /// Dials the peer `address` names, at that address (`bud_adminDialPeer`);
++    /// operator listener only.
++    ///
++    /// # Errors
++    ///
++    /// Returns an error when the address names no peer or the dial is refused.
++    pub async fn admin_dial_peer(&self, address: Multiaddr) -> Result<(), String> {
++        const ADMIN_DIAL_TIMEOUT: Duration = Duration::from_secs(5);
++        let (tx, rx) = oneshot::channel();
++        self.sender
++            .send(NodeCommand::AdminDialPeer {
++                address,
++                response: tx,
++            })
++            .await
++            .map_err(|e| format!("failed to send dial request: {e}"))?;
++        tokio::time::timeout(ADMIN_DIAL_TIMEOUT, rx)
++            .await
++            .map_err(|_| "dial request timed out".to_string())?
++            .map_err(|e| format!("failed to receive dial response: {e}"))?
++    }
++
+     /// Replaces the sentry peer list on a shielded validator without
+     /// restarting (`bud_adminUpdateSentries`); operator listener only.
+     ///
+@@ -2187,6 +2214,47 @@ impl Node {
+         }
+     }
+ 
++    /// Dial the peer `address` names, unless it is connected.
++    /// The rules of every other dial hold: a banned peer is not dialed, and a
++    /// shielded validator dials nobody but its sentries.
++    fn dial_named_peer(&mut self, address: Multiaddr) -> Result<(), String> {
++        use libp2p::swarm::{
++            dial_opts::{DialOpts, PeerCondition},
++            DialError,
++        };
++        let peer = address
++            .iter()
++            .filter_map(|part| match part {
++                libp2p::multiaddr::Protocol::P2p(id) => Some(id),
++                _ => None,
++            })
++            .last()
++            .ok_or("the address names no peer")?;
++        if peer == self.peer_id {
++            return Err("the address names this node".into());
++        }
++        if self.peer_manager_lock().is_banned(&peer) {
++            return Err("the peer is banned".into());
++        }
++        if !self
++            .sentry_shield
++            .allows_outbound_dial(Some(peer), std::slice::from_ref(&address))
++        {
++            return Err("the sentry shield refuses this address".into());
++        }
++        // A dial of the same peer at an address it has left may still be on
++        // its way, for as long as that address does not answer.
++        let opts = DialOpts::peer_id(peer)
++            .condition(PeerCondition::Disconnected)
++            .addresses(vec![address])
++            .allocate_new_port()
++            .build();
++        match self.swarm.dial(opts) {
++            Ok(()) | Err(DialError::DialPeerConditionFalse(_)) => Ok(()),
++            Err(e) => Err(e.to_string()),
++        }
++    }
++
+     async fn handle_sync_reconcile_tick(&mut self) {
+         self.expire_stuck_sync_round();
+         let tip = self.chain.get_height().await;
+@@ -5288,6 +5356,9 @@ impl Node {
+                                     });
+                                 let _ = response.send(result);
+                             }
++                            NodeCommand::AdminDialPeer { address, response } => {
++                                let _ = response.send(self.dial_named_peer(address));
++                            }
+                             NodeCommand::AdminListPeers { response } => {
+                                 let result = self
+                                     .peer_manager
+diff --git a/src/rpc/api.rs b/src/rpc/api.rs
+index 9efd789..988c83c 100644
+--- a/src/rpc/api.rs
++++ b/src/rpc/api.rs
+@@ -746,6 +746,12 @@ pub trait BudlumApi {
+     #[method(name = "bud_adminListBannedPeers")]
+     async fn admin_list_banned_peers(&self) -> Result<serde_json::Value, ErrorObjectOwned>;
+ 
++    /// Operator-only: dial one peer at one address now. The address names the
++    /// peer (`/p2p/<PeerId>`), and nobody else can answer there.
++    #[method(name = "bud_adminDialPeer")]
++    async fn admin_dial_peer(&self, address: String)
++        -> Result<serde_json::Value, ErrorObjectOwned>;
++
+     /// Operator-only: atomically replace a shielded validator's sentry peer
+     /// list at runtime without restarting or exporting validator keys.
+     #[method(name = "bud_adminUpdateSentries")]
+diff --git a/src/rpc/method_class.rs b/src/rpc/method_class.rs
+index 66d934d..68e2d1c 100644
+--- a/src/rpc/method_class.rs
++++ b/src/rpc/method_class.rs
+@@ -189,6 +189,7 @@ pub(crate) const METHOD_CLASSES: &[MethodClass] = &[
+     row("bud_adminBanPeer", Operator, LocalAdmin),
+     row("bud_adminUnbanPeer", Operator, LocalAdmin),
+     row("bud_adminListBannedPeers", Operator, Read),
++    row("bud_adminDialPeer", Operator, LocalAdmin),
+     row("bud_adminUpdateSentries", Operator, LocalAdmin),
+     row("bud_adminSentryStatus", Operator, Read),
+     row("bud_partyOpen", Operator, LocalAdmin),
+diff --git a/src/rpc/server.rs b/src/rpc/server.rs
+index d00f685..7bcbdf9 100644
+--- a/src/rpc/server.rs
++++ b/src/rpc/server.rs
+@@ -5058,6 +5058,21 @@ impl BudlumApiServer for RpcServer {
+         Ok(serde_json::json!({ "bannedPeers": banned }))
+     }
+ 
++    async fn admin_dial_peer(
++        &self,
++        address: String,
++    ) -> Result<serde_json::Value, ErrorObjectOwned> {
++        self.require_operator("bud_adminDialPeer")?;
++        let parsed = address.parse::<libp2p::Multiaddr>().map_err(|e| {
++            ErrorObjectOwned::owned(-32602, format!("invalid address: {e}"), None::<()>)
++        })?;
++        self.node
++            .admin_dial_peer(parsed)
++            .await
++            .map_err(|e| ErrorObjectOwned::owned(-32000, e, None::<()>))?;
++        Ok(serde_json::json!({ "dialed": address }))
++    }
++
+     async fn admin_update_sentries(
+         &self,
+         sentries: Vec<String>,

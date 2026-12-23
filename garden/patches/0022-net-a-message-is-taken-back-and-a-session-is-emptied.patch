@@ -1,0 +1,1111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:54:40 +0300
+Subject: [PATCH] net: a message is taken back, and a session is emptied
+
+What was said to a party could be deleted by nobody but the reader. Its sender
+withdraws it now: the content goes from the sender's own store at once, and a
+request tells every other party, which erases it too and keeps the link of the
+chain without what it said. A party that is away hears of it when it is back.
+Clearing a session withdraws everything the node said in it and erases what it
+heard, and the session goes on.
+
+A reader reads from a place of its own (bud_partyRead), so that what was taken
+back is known to it, and an archive is refused when a link of it is gone.
+---
+ docs/openrpc.json                             |  86 ++++++
+ src/bud/party/store.rs                        | 251 ++++++++++++++++-
+ src/bud/party/wire.rs                         |  53 ++++
+ src/network/party.rs                          | 260 +++++++++++++-----
+ src/rpc/api.rs                                |  27 ++
+ src/rpc/method_class.rs                       |   5 +-
+ src/rpc/server.rs                             |  48 +++-
+ .../rpc_admin_wallet_identity_coverage.rs     |  14 +-
+ src/tests/rpc_party_and_upload_doors.rs       |  63 ++++-
+ 9 files changed, 718 insertions(+), 89 deletions(-)
+
+diff --git a/docs/openrpc.json b/docs/openrpc.json
+index 12fc5a3..33065cd 100644
+--- a/docs/openrpc.json
++++ b/docs/openrpc.json
+@@ -2408,6 +2408,92 @@
+       "x-effect": "local-admin",
+       "x-listener": "operator"
+     },
++    {
++      "description": "Operator-only: the first message of `sender`'s chain in a party session\nthat begins at link `from_seq` or after it, opened, or null, and the\nlinks of that chain its sender took back. It moves no cursor.",
++      "name": "bud_partyRead",
++      "paramStructure": "by-position",
++      "params": [
++        {
++          "name": "session",
++          "required": true,
++          "schema": {
++            "type": "string"
++          }
++        },
++        {
++          "name": "sender",
++          "required": true,
++          "schema": {
++            "type": "string"
++          }
++        },
++        {
++          "name": "from_seq",
++          "required": true,
++          "schema": {
++            "minimum": 0,
++            "type": "integer"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {}
++      },
++      "summary": "Operator-only: the first message of `sender`'s chain in a party session that begins at link `from_seq` or after it, opened, or null, and the links of that chain its sender took back.",
++      "x-effect": "read",
++      "x-listener": "operator"
++    },
++    {
++      "description": "Operator-only: take one message of this node's own back, named by its\nfirst link. Its bytes go here at once and at every other party as soon\nas it answers; the chain keeps its place.",
++      "name": "bud_partyWithdraw",
++      "paramStructure": "by-position",
++      "params": [
++        {
++          "name": "session",
++          "required": true,
++          "schema": {
++            "type": "string"
++          }
++        },
++        {
++          "name": "first_seq",
++          "required": true,
++          "schema": {
++            "minimum": 0,
++            "type": "integer"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {}
++      },
++      "summary": "Operator-only: take one message of this node's own back, named by its first link.",
++      "x-effect": "local-admin",
++      "x-listener": "operator"
++    },
++    {
++      "description": "Operator-only: empty a party session. This node's own messages are\ntaken back at every party, the others' go here alone, and the session\ngoes on.",
++      "name": "bud_partyClear",
++      "paramStructure": "by-position",
++      "params": [
++        {
++          "name": "session",
++          "required": true,
++          "schema": {
++            "type": "string"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {}
++      },
++      "summary": "Operator-only: empty a party session.",
++      "x-effect": "local-admin",
++      "x-listener": "operator"
++    },
+     {
+       "description": "Operator-only: every message of a party session, opened, for the\nuser to keep; with `sealed` true, the session's archive instead,\nevery link byte for byte, as hex.",
+       "name": "bud_partyExport",
+diff --git a/src/bud/party/store.rs b/src/bud/party/store.rs
+index 4c40f4b..7215e55 100644
+--- a/src/bud/party/store.rs
++++ b/src/bud/party/store.rs
+@@ -6,7 +6,7 @@
+ //! A node holds no byte of a session it is not a party to: a session is
+ //! stored only when this node is among its parties, and a push for any other
+ //! is refused before it is read. Deleting is local and removes this node's
+-//! copy alone.
++//! copy alone; a sender who takes a link back removes it from every party's.
+ 
+ use super::chain::{seal_link, LinkCodec, PartyHead};
+ use super::session::{PartyKind, PartySession, SenderKey, SessionSecret};
+@@ -446,6 +446,173 @@ impl<K: PartyKv> PartyStore<K> {
+         }
+     }
+ 
++    /// What is left of link `seq` of `sender`'s chain once its sender took it
++    /// back: its commitment and its length.
++    #[must_use]
++    pub fn withdrawn(&self, id: &[u8; 32], sender: &Address, seq: u64) -> Option<([u8; 32], u64)> {
++        let v = self.kv.get(&key(&[b"w", id, sender, &seq.to_be_bytes()]))?;
++        Some((
++            v.get(..32)?.try_into().ok()?,
++            u64::from_le_bytes(v.get(32..40)?.try_into().ok()?),
++        ))
++    }
++
++    /// The links of `sender`'s chain in `id` that were taken back.
++    #[must_use]
++    pub fn withdrawn_links(&self, id: &[u8; 32], sender: &Address) -> Vec<u64> {
++        self.kv
++            .keys(&key(&[b"w", id, sender]))
++            .iter()
++            .filter_map(|k| {
++                let at = k.len().checked_sub(8)?;
++                Some(u64::from_be_bytes(k.get(at..)?.try_into().ok()?))
++            })
++            .collect()
++    }
++
++    fn put_withdrawn(
++        &mut self,
++        id: &[u8; 32],
++        sender: &Address,
++        seq: u64,
++        commitment: &[u8; 32],
++        bytes: u64,
++    ) -> Result<(), PartyError> {
++        let mut v = commitment.to_vec();
++        v.extend_from_slice(&bytes.to_le_bytes());
++        self.kv
++            .put(&key(&[b"w", id, sender, &seq.to_be_bytes()]), &v)
++    }
++
++    /// Take link `seq` of this node's own chain in `id` back: its bytes go
++    /// here at once, and every other party is told as it would have been told
++    /// of the link. The chain keeps the link's place, so what follows it
++    /// still follows.
++    ///
++    /// # Errors
++    ///
++    /// [`PartyError::Store`] for an unknown session or a link this node never
++    /// made, and a write that fails.
++    pub fn withdraw(&mut self, id: &[u8; 32], seq: u64) -> Result<(), PartyError> {
++        let session = self
++            .session(id)
++            .ok_or(PartyError::Store("no such session"))?;
++        let me = self.me;
++        if self.withdrawn(id, &me, seq).is_none() {
++            let link = self
++                .link(id, &me, seq)
++                .ok_or(PartyError::Store("no such link"))?;
++            self.erase(id, &me, seq, &link)?;
++        }
++        for to in session.parties.iter().filter(|p| **p != me) {
++            self.requeue(to, id, seq)?;
++        }
++        Ok(())
++    }
++
++    /// Empty session `id` on this node: this node's own links are taken back
++    /// everywhere ([`Self::withdraw`]) and the other parties' go here alone.
++    /// The session stays, and what is said next is said in it.
++    ///
++    /// # Errors
++    ///
++    /// [`PartyError::Store`] for an unknown session, and a write that fails.
++    pub fn clear(&mut self, id: &[u8; 32]) -> Result<(), PartyError> {
++        let session = self
++            .session(id)
++            .ok_or(PartyError::Store("no such session"))?;
++        let me = self.me;
++        for sender in &session.parties {
++            let objects = self.head(id, sender).map_or(0, |head| head.objects);
++            for seq in 0..objects {
++                match self.link(id, sender, seq) {
++                    Some(_) if *sender == me => self.withdraw(id, seq)?,
++                    Some(link) => self.erase(id, sender, seq, &link)?,
++                    None => {}
++                }
++            }
++        }
++        Ok(())
++    }
++
++    /// Keep the place of a stored link and drop its bytes.
++    fn erase(
++        &mut self,
++        id: &[u8; 32],
++        sender: &Address,
++        seq: u64,
++        link: &[u8],
++    ) -> Result<(), PartyError> {
++        let commitment = crate::bud::segment::commit_object(link, &crate::bud::limits::Profile::P0)
++            .ok_or(PartyError::BadLink("commit"))?;
++        self.put_withdrawn(id, sender, seq, &commitment, link.len() as u64)?;
++        self.kv
++            .delete(&key(&[b"l", id, sender, &seq.to_be_bytes()]))?;
++        self.add_used(-i128::from(u32::try_from(link.len()).unwrap_or(u32::MAX)))
++    }
++
++    /// The answer to `sender`, whose authenticated address is `peer`, taking
++    /// link `seq` of its chain back. Nobody takes back another's.
++    pub fn accept_withdraw(
++        &mut self,
++        peer: &Address,
++        id: &[u8; 32],
++        sender: &Address,
++        seq: u64,
++        commitment: &[u8; 32],
++        bytes: u64,
++    ) -> PartyResponse {
++        let reject = |reason| PartyResponse::Reject { reason };
++        let Some(session) = self.session(id) else {
++            return reject(RejectReason::UnknownSession);
++        };
++        if sender != peer || sender == &self.me || session.parties.binary_search(sender).is_err() {
++            return reject(RejectReason::NotParty);
++        }
++        let Some(head) = self.head(id, sender) else {
++            return reject(RejectReason::UnknownSession);
++        };
++        let receipt = PartyResponse::Receipt {
++            seq,
++            commitment: *commitment,
++        };
++        if seq > head.objects {
++            return PartyResponse::Nack {
++                expected_seq: head.objects,
++            };
++        }
++        if seq == head.objects {
++            // It never came: its place is taken without it.
++            let next = PartyHead {
++                head: *commitment,
++                objects: head.objects.saturating_add(1),
++                bytes: head.bytes.saturating_add(bytes),
++            };
++            let kept = self
++                .put_withdrawn(id, sender, seq, commitment, bytes)
++                .and_then(|()| self.put_head(id, sender, &next));
++            return match kept {
++                Ok(()) => receipt,
++                Err(_) => reject(RejectReason::StoreFull),
++            };
++        }
++        if self.withdrawn(id, sender, seq).is_some() {
++            return receipt;
++        }
++        let Some(link) = self.link(id, sender, seq) else {
++            return receipt;
++        };
++        if crate::bud::segment::commit_object(&link, &crate::bud::limits::Profile::P0)
++            != Some(*commitment)
++        {
++            return reject(RejectReason::BadLink);
++        }
++        match self.erase(id, sender, seq, &link) {
++            Ok(()) => receipt,
++            Err(_) => reject(RejectReason::BadLink),
++        }
++    }
++
+     /// The answer to a fetch from `asker` of `sender`'s links.
+     #[must_use]
+     pub fn answer_fetch(
+@@ -522,6 +689,9 @@ impl<K: PartyKv> PartyStore<K> {
+             freed += self.kv.get(&k).map_or(0, |v| v.len() as i128);
+             self.kv.delete(&k)?;
+         }
++        for k in self.kv.keys(&key(&[b"w", id])) {
++            self.kv.delete(&k)?;
++        }
+         for p in &session.parties {
+             self.put_head(id, p, &PartyHead::origin(id, p))?;
+         }
+@@ -773,6 +943,85 @@ mod tests {
+         assert!(!outsider.holds(&id));
+     }
+ 
++    #[test]
++    fn a_link_taken_back_leaves_its_place_and_none_of_its_bytes() {
++        let (mut sa, mut sb, s, secret) = pair(1 << 30);
++        let (a, b) = ([1u8; 32], [2u8; 32]);
++        let id = *s.id();
++        for i in 0..3u8 {
++            sa.send(&id, &[i; 300], LinkCodec::Raw, [i; 32]).unwrap();
++        }
++        // The second party has the first two; the third never left.
++        for seq in 0..2 {
++            let link = sa.link(&id, &a, seq).unwrap();
++            assert!(matches!(
++                sb.accept_push(&a, &id, &a, seq, &link),
++                PartyResponse::Receipt { .. }
++            ));
++            sa.delivered(&b, &id, seq).unwrap();
++        }
++        let heads = sa.heads(&id);
++        let used = sb.used_bytes();
++        for seq in [1, 2] {
++            sa.withdraw(&id, seq).unwrap();
++            assert!(sa.link(&id, &a, seq).is_none());
++        }
++        assert_eq!(sa.heads(&id), heads, "the chain is as long as it was");
++        assert_eq!(sa.pending(&b), vec![(id, 1), (id, 2)]);
++        for (_, seq) in sa.pending(&b) {
++            let (commitment, bytes) = sa.withdrawn(&id, &a, seq).unwrap();
++            // Nobody else takes it back, and not for another link.
++            assert!(matches!(
++                sb.accept_withdraw(&[3u8; 32], &id, &a, seq, &commitment, bytes),
++                PartyResponse::Reject { .. }
++            ));
++            assert!(matches!(
++                sb.accept_withdraw(&a, &id, &a, 0, &commitment, bytes),
++                PartyResponse::Reject { .. }
++            ));
++            let receipt = PartyResponse::Receipt { seq, commitment };
++            assert_eq!(
++                sb.accept_withdraw(&a, &id, &a, seq, &commitment, bytes),
++                receipt
++            );
++            // Asked again, it is answered again.
++            assert_eq!(
++                sb.accept_withdraw(&a, &id, &a, seq, &commitment, bytes),
++                receipt
++            );
++        }
++        assert!(sb.link(&id, &a, 1).is_none() && sb.link(&id, &a, 2).is_none());
++        assert_eq!(sb.withdrawn_links(&id, &a), vec![1, 2]);
++        assert!(sb.used_bytes() < used);
++        assert_eq!(sb.heads(&id), heads);
++        // What is said next follows as if nothing had happened.
++        let (seq, _) = sa.send(&id, b"next", LinkCodec::Raw, [9; 32]).unwrap();
++        let link = sa.link(&id, &a, seq).unwrap();
++        assert!(matches!(
++            sb.accept_push(&a, &id, &a, seq, &link),
++            PartyResponse::Receipt { .. }
++        ));
++        let key = secret.sender_key(&id, &a);
++        assert_eq!(open_link(&link, &key, seq).unwrap(), b"next");
++        // An emptied session goes on: what was said is gone here, and the
++        // other party is told of what was this one's own.
++        sb.send(&id, b"mine", LinkCodec::Raw, [8; 32]).unwrap();
++        sb.clear(&id).unwrap();
++        assert!(sb.link(&id, &a, 0).is_none() && sb.link(&id, &b, 0).is_none());
++        assert_eq!(sb.pending(&a), vec![(id, 0)]);
++        assert!(sb.withdrawn(&id, &b, 0).is_some());
++        assert_eq!(sa.withdrawn_links(&id, &a), vec![1, 2]);
++        let (seq, _) = sa.send(&id, b"again", LinkCodec::Raw, [9; 32]).unwrap();
++        let link = sa.link(&id, &a, seq).unwrap();
++        assert!(matches!(
++            sb.accept_push(&a, &id, &a, seq, &link),
++            PartyResponse::Receipt { .. }
++        ));
++        // A session that is deleted takes the places with it.
++        sb.delete(&id).unwrap();
++        assert!(sb.kv().0.keys().all(|k| !k.windows(32).any(|w| w == id)));
++    }
++
+     #[test]
+     fn a_full_store_refuses_a_push_and_keeps_its_head() {
+         let (mut sa, mut sb, s, _) = pair(100);
+diff --git a/src/bud/party/wire.rs b/src/bud/party/wire.rs
+index f7806d3..3ee6bb5 100644
+--- a/src/bud/party/wire.rs
++++ b/src/bud/party/wire.rs
+@@ -98,6 +98,21 @@ pub enum PartyRequest {
+         /// At most [`MAX_FETCH_LINKS`].
+         count: u32,
+     },
++    /// `sender` takes link `seq` of its chain back: whoever holds it keeps
++    /// its place in the chain and none of its bytes, and whoever has not had
++    /// it yet takes the place alone.
++    Withdraw {
++        /// The session id.
++        session_id: [u8; 32],
++        /// The sender: the asking peer's own address.
++        sender: Address,
++        /// The link's sequence number.
++        seq: u64,
++        /// The link's commitment: the next link names it.
++        commitment: [u8; 32],
++        /// The link's length: the heads count it.
++        bytes: u64,
++    },
+     /// The asker's heads, one a party in party order.
+     Close {
+         /// The session id.
+@@ -355,6 +370,20 @@ impl PartyRequest {
+                 w.fixed(session_id);
+                 w.heads(heads);
+             }
++            Self::Withdraw {
++                session_id,
++                sender,
++                seq,
++                commitment,
++                bytes,
++            } => {
++                w.u8(5);
++                w.fixed(session_id);
++                w.fixed(sender);
++                w.u64(*seq);
++                w.fixed(commitment);
++                w.u64(*bytes);
++            }
+         }
+         w.0
+     }
+@@ -415,6 +444,23 @@ impl PartyRequest {
+                 session_id: r.fixed()?,
+                 heads: r.heads()?,
+             },
++            5 => {
++                let session_id = r.fixed()?;
++                let sender = r.fixed()?;
++                let seq = r.u64()?;
++                let commitment = r.fixed()?;
++                let bytes = r.u64()?;
++                if bytes > MAX_LINK_BYTES {
++                    return Err(PartyError::Wire("withdrawn length"));
++                }
++                Self::Withdraw {
++                    session_id,
++                    sender,
++                    seq,
++                    commitment,
++                    bytes,
++                }
++            }
+             _ => return Err(PartyError::Wire("request tag")),
+         };
+         r.end()?;
+@@ -547,6 +593,13 @@ mod tests {
+                     bytes: 9000,
+                 }],
+             },
++            PartyRequest::Withdraw {
++                session_id: [1; 32],
++                sender: [2; 32],
++                seq: 9,
++                commitment: [8; 32],
++                bytes: 4_000,
++            },
+         ]
+     }
+ 
+diff --git a/src/network/party.rs b/src/network/party.rs
+index 85bace1..31804ab 100644
+--- a/src/network/party.rs
++++ b/src/network/party.rs
+@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, oneshot};
+ use crate::bud::party::archive::PartyArchive;
+ use crate::bud::party::chain::{open_link, LinkCodec};
+ use crate::bud::party::session::{
+-    check_parties, session_id, PartyKind, PartySession, SessionSecret,
++    check_parties, session_id, PartyKind, PartySession, SenderKey, SessionSecret,
+ };
+ use crate::bud::party::store::{session_of, PartyKv, PartyStore, SessionState};
+ use crate::bud::party::wire::{DeclineReason, PartyRequest, PartyResponse, RejectReason};
+@@ -182,6 +182,45 @@ impl std::fmt::Debug for PartyService {
+     }
+ }
+ 
++/// The first message of `sender`'s chain that begins at link `from` or after
++/// it and is whole, opened. What was taken back is passed over, and a message
++/// it cut goes on nowhere.
++fn message_from(
++    store: &PartyStore<Box<dyn PartyKv + Send>>,
++    id: &[u8; 32],
++    sender: &Address,
++    key: &SenderKey,
++    from: u64,
++) -> Result<Option<PartyMessage>, String> {
++    let objects = store.head(id, sender).map_or(0, |head| head.objects);
++    let mut content = Vec::new();
++    let mut first = from;
++    for seq in from..objects {
++        let Some(link) = store.link(id, sender, seq) else {
++            if store.withdrawn(id, sender, seq).is_none() {
++                return Err(String::from("a link is missing: refill first"));
++            }
++            content.clear();
++            first = seq + 1;
++            continue;
++        };
++        let body = open_link(&link, key, seq).map_err(store_err)?;
++        let (flag, data) = body
++            .split_first()
++            .ok_or_else(|| String::from("an empty link"))?;
++        content.extend_from_slice(data);
++        if *flag == PART_LAST {
++            return Ok(Some(PartyMessage {
++                sender: *sender,
++                first_seq: first,
++                last_seq: seq,
++                content,
++            }));
++        }
++    }
++    Ok(None)
++}
++
+ fn store_err(e: PartyError) -> String {
+     e.to_string()
+ }
+@@ -500,35 +539,13 @@ impl PartyService {
+         };
+         let me = *st.store.me();
+         for sender in stored.parties.iter().filter(|p| **p != me) {
+-            let Some(head) = st.store.head(id, sender) else {
+-                continue;
+-            };
+             let from = st.store.cursor(id, sender);
+             let key = secret.sender_key(id, sender);
+-            let mut content = Vec::new();
+-            let mut seq = from;
+-            while seq < head.objects {
+-                let link = st
+-                    .store
+-                    .link(id, sender, seq)
+-                    .ok_or_else(|| String::from("a stored link is missing"))?;
+-                let body = open_link(&link, &key, seq).map_err(store_err)?;
+-                let (flag, data) = body
+-                    .split_first()
+-                    .ok_or_else(|| String::from("an empty link"))?;
+-                content.extend_from_slice(data);
+-                if *flag == PART_LAST {
+-                    st.store
+-                        .set_cursor(id, sender, seq + 1)
+-                        .map_err(store_err)?;
+-                    return Ok(Some(PartyMessage {
+-                        sender: *sender,
+-                        first_seq: from,
+-                        last_seq: seq,
+-                        content,
+-                    }));
+-                }
+-                seq += 1;
++            if let Some(message) = message_from(&st.store, id, sender, &key, from)? {
++                st.store
++                    .set_cursor(id, sender, message.last_seq + 1)
++                    .map_err(store_err)?;
++                return Ok(Some(message));
+             }
+         }
+         Ok(None)
+@@ -591,6 +608,7 @@ impl PartyService {
+                     "head": h(&head.head),
+                     "objects": head.objects,
+                     "bytes": head.bytes,
++                    "withdrawn": st.store.withdrawn_links(id, p).len(),
+                     "read": st.store.cursor(id, p),
+                     "pending": pending,
+                     "hello_pending": st.store.hello_pending(id, p),
+@@ -632,6 +650,60 @@ impl PartyService {
+         json!({ "sessions": rows, "used_bytes": st.store.used_bytes() })
+     }
+ 
++    /// Take back the message of this node's own that begins with link `first`
++    /// of its chain in `id`: its bytes go here at once and at every other
++    /// party as soon as it answers. The last link of it.
++    ///
++    /// # Errors
++    ///
++    /// An unknown session, a missing secret, or no message of this node's
++    /// beginning there.
++    pub async fn withdraw(&self, id: &[u8; 32], first: u64) -> Result<u64, String> {
++        let last = {
++            let mut st = self.lock();
++            let me = *st.store.me();
++            let head = st
++                .store
++                .head(id, &me)
++                .ok_or_else(|| String::from("no such session"))?;
++            let secret = st
++                .store
++                .secret(id)
++                .ok_or_else(|| String::from("no session secret"))?;
++            let key = secret.sender_key(id, &me);
++            let mut last = None;
++            for seq in first..head.objects {
++                let Some(link) = st.store.link(id, &me, seq) else {
++                    break;
++                };
++                let body = open_link(&link, &key, seq).map_err(store_err)?;
++                if body.first() == Some(&PART_LAST) {
++                    last = Some(seq);
++                    break;
++                }
++            }
++            let last = last.ok_or_else(|| String::from("no message of this node begins there"))?;
++            for seq in first..=last {
++                st.store.withdraw(id, seq).map_err(store_err)?;
++            }
++            last
++        };
++        self.deliver().await;
++        Ok(last)
++    }
++
++    /// Empty session `id`: this node's own messages are taken back at every
++    /// party, the others' go here alone, and the session goes on.
++    ///
++    /// # Errors
++    ///
++    /// An unknown session, or a write that fails.
++    pub async fn clear(&self, id: &[u8; 32]) -> Result<(), String> {
++        self.lock().store.clear(id).map_err(store_err)?;
++        self.deliver().await;
++        Ok(())
++    }
++
+     /// Remove this node's copy of session `id`.
+     ///
+     /// # Errors
+@@ -668,6 +740,11 @@ impl PartyService {
+                 .store
+                 .head(id, p)
+                 .ok_or_else(|| String::from("no such chain"))?;
++            if !st.store.withdrawn_links(id, p).is_empty() {
++                return Err(String::from(
++                    "a message was taken back: export the open messages",
++                ));
++            }
+             let chain: Option<Vec<Vec<u8>>> = (0..head.objects)
+                 .map(|seq| st.store.link(id, p, seq))
+                 .collect();
+@@ -702,37 +779,42 @@ impl PartyService {
+             .ok_or_else(|| String::from("no session secret"))?;
+         let mut out = Vec::new();
+         for sender in &stored.parties {
+-            let head = st
+-                .store
+-                .head(id, sender)
+-                .ok_or_else(|| String::from("no such chain"))?;
+             let key = secret.sender_key(id, sender);
+-            let mut content = Vec::new();
+-            let mut first = 0;
+-            for seq in 0..head.objects {
+-                let link = st
+-                    .store
+-                    .link(id, sender, seq)
+-                    .ok_or_else(|| String::from("a link is missing: refill first"))?;
+-                let body = open_link(&link, &key, seq).map_err(store_err)?;
+-                let (flag, data) = body
+-                    .split_first()
+-                    .ok_or_else(|| String::from("an empty link"))?;
+-                content.extend_from_slice(data);
+-                if *flag == PART_LAST {
+-                    out.push(PartyMessage {
+-                        sender: *sender,
+-                        first_seq: first,
+-                        last_seq: seq,
+-                        content: std::mem::take(&mut content),
+-                    });
+-                    first = seq + 1;
+-                }
++            let mut from = 0;
++            while let Some(message) = message_from(&st.store, id, sender, &key, from)? {
++                from = message.last_seq + 1;
++                out.push(message);
+             }
+         }
+         Ok(out)
+     }
+ 
++    /// The first message of `sender`'s chain in session `id` that begins at
++    /// link `from` or after it, opened, and the links of that chain its
++    /// sender took back: what a reader that keeps its own place asks for. It
++    /// moves no cursor.
++    ///
++    /// # Errors
++    ///
++    /// An unknown session, a missing secret, or a link that does not open.
++    pub fn read(
++        &self,
++        id: &[u8; 32],
++        sender: &Address,
++        from: u64,
++    ) -> Result<(Option<PartyMessage>, Vec<u64>), String> {
++        let st = self.lock();
++        let secret = st
++            .store
++            .secret(id)
++            .ok_or_else(|| String::from("no session secret"))?;
++        let key = secret.sender_key(id, sender);
++        Ok((
++            message_from(&st.store, id, sender, &key, from)?,
++            st.store.withdrawn_links(id, sender),
++        ))
++    }
++
+     /// Check an archive read back from the network: it names session `id`,
+     /// its links make the heads this node keeps, and every link opens under
+     /// the session's sender keys. Returns how many links and bytes it holds.
+@@ -1013,25 +1095,35 @@ impl PartyService {
+             if skip == Some(id) {
+                 continue;
+             }
+-            let link = self
+-                .lock()
+-                .store
+-                .link(&id, &me, seq)
+-                .ok_or_else(|| String::from("a queued link is missing"))?;
+-            let started = Instant::now();
+-            let size = link.len();
+-            let answer = match self
+-                .request(
+-                    to,
+-                    PartyRequest::Push {
++            let request = {
++                let st = self.lock();
++                match (
++                    st.store.link(&id, &me, seq),
++                    st.store.withdrawn(&id, &me, seq),
++                ) {
++                    (Some(object), _) => PartyRequest::Push {
+                         session_id: id,
+                         sender: me,
+                         seq,
+-                        object: link,
++                        object,
+                     },
+-                )
+-                .await
+-            {
++                    (None, Some((commitment, bytes))) => PartyRequest::Withdraw {
++                        session_id: id,
++                        sender: me,
++                        seq,
++                        commitment,
++                        bytes,
++                    },
++                    (None, None) => return Err(String::from("a queued link is missing")),
++                }
++            };
++            let started = Instant::now();
++            // The length of a push; a withdrawal carries none.
++            let pushed = match &request {
++                PartyRequest::Push { object, .. } => Some(object.len()),
++                _ => None,
++            };
++            let answer = match self.request(to, request).await {
+                 Ok(a) => a,
+                 Err(e) => {
+                     if let Some(m) = &self.metrics {
+@@ -1045,18 +1137,22 @@ impl PartyService {
+                     if let Some(m) = &self.metrics {
+                         let ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+                         m.bud_party_latency_ms.observe(f64::from(ms));
+-                        let kib = u32::try_from(size / 1_024).unwrap_or(u32::MAX);
++                        let kib = u32::try_from(pushed.unwrap_or(0) / 1_024).unwrap_or(u32::MAX);
+                         m.bud_party_link_kib.observe(f64::from(kib));
+                     }
+                     let mut st = self.lock();
+                     st.refusals.remove(&(id, *to));
+-                    st.store.delivered(to, &id, seq).map_err(store_err)?;
++                    // A link taken back while it was on its way stays queued:
++                    // the party has it now and has still to be told.
++                    if pushed.is_none() || st.store.withdrawn(&id, &me, seq).is_none() {
++                        st.store.delivered(to, &id, seq).map_err(store_err)?;
++                    }
+                 }
+                 PartyResponse::Nack { expected_seq } if expected_seq > seq => {
+-                    self.lock()
+-                        .store
+-                        .delivered(to, &id, seq)
+-                        .map_err(store_err)?;
++                    let mut st = self.lock();
++                    if pushed.is_none() || st.store.withdrawn(&id, &me, seq).is_none() {
++                        st.store.delivered(to, &id, seq).map_err(store_err)?;
++                    }
+                 }
+                 PartyResponse::Nack { expected_seq } => {
+                     // The party lost links: queue them again from where it
+@@ -1125,6 +1221,22 @@ impl PartyService {
+                 }
+                 st.store.accept_push(&sender, &id, &sender, seq, &object)
+             }
++            PartyRequest::Withdraw {
++                session_id: id,
++                sender,
++                seq,
++                commitment,
++                bytes,
++            } => {
++                if self.peer_of(&sender).await != Some(peer) {
++                    return PartyResponse::Reject {
++                        reason: RejectReason::NotParty,
++                    };
++                }
++                self.lock()
++                    .store
++                    .accept_withdraw(&sender, &id, &sender, seq, &commitment, bytes)
++            }
+             PartyRequest::Fetch {
+                 session_id: id,
+                 sender,
+diff --git a/src/rpc/api.rs b/src/rpc/api.rs
+index 988c83c..20e639b 100644
+--- a/src/rpc/api.rs
++++ b/src/rpc/api.rs
+@@ -811,6 +811,33 @@ pub trait BudlumApi {
+     #[method(name = "bud_partyDelete")]
+     async fn party_delete(&self, session: String) -> Result<serde_json::Value, ErrorObjectOwned>;
+ 
++    /// Operator-only: the first message of `sender`'s chain in a party session
++    /// that begins at link `from_seq` or after it, opened, or null, and the
++    /// links of that chain its sender took back. It moves no cursor.
++    #[method(name = "bud_partyRead")]
++    async fn party_read(
++        &self,
++        session: String,
++        sender: String,
++        from_seq: u64,
++    ) -> Result<serde_json::Value, ErrorObjectOwned>;
++
++    /// Operator-only: take one message of this node's own back, named by its
++    /// first link. Its bytes go here at once and at every other party as soon
++    /// as it answers; the chain keeps its place.
++    #[method(name = "bud_partyWithdraw")]
++    async fn party_withdraw(
++        &self,
++        session: String,
++        first_seq: u64,
++    ) -> Result<serde_json::Value, ErrorObjectOwned>;
++
++    /// Operator-only: empty a party session. This node's own messages are
++    /// taken back at every party, the others' go here alone, and the session
++    /// goes on.
++    #[method(name = "bud_partyClear")]
++    async fn party_clear(&self, session: String) -> Result<serde_json::Value, ErrorObjectOwned>;
++
+     /// Operator-only: every message of a party session, opened, for the
+     /// user to keep; with `sealed` true, the session's archive instead,
+     /// every link byte for byte, as hex.
+diff --git a/src/rpc/method_class.rs b/src/rpc/method_class.rs
+index 68e2d1c..a9f2c38 100644
+--- a/src/rpc/method_class.rs
++++ b/src/rpc/method_class.rs
+@@ -199,6 +199,9 @@ pub(crate) const METHOD_CLASSES: &[MethodClass] = &[
+     row("bud_partyClose", Operator, LocalAdmin),
+     row("bud_partyList", Operator, Read),
+     row("bud_partyDelete", Operator, LocalAdmin),
++    row("bud_partyRead", Operator, Read),
++    row("bud_partyWithdraw", Operator, LocalAdmin),
++    row("bud_partyClear", Operator, LocalAdmin),
+     row("bud_partyExport", Operator, Read),
+     row("bud_partyRefill", Operator, LocalAdmin),
+     row("bud_partyCheckArchive", Operator, Read),
+@@ -236,9 +239,9 @@ pub(crate) const METHOD_CLASSES: &[MethodClass] = &[
+     row("bud_bnsPrepareTransfer", Public, TxSubmit),
+     row("bud_socialGetPost", Public, Read),
+     row("bud_socialGetProfile", Public, Read),
+-    row("bud_socialGetFeed", Public, Read),
+     row("bud_gardenMembers", Public, Read),
+     row("bud_vaultFolders", Public, Read),
++    row("bud_socialGetFeed", Public, Read),
+     row("bud_socialPreparePost", Public, TxSubmit),
+     row("bud_gatewayFetchContent", Public, Read),
+     row("bud_passportGetProfile", Public, Read),
+diff --git a/src/rpc/server.rs b/src/rpc/server.rs
+index 7bcbdf9..33bad4f 100644
+--- a/src/rpc/server.rs
++++ b/src/rpc/server.rs
+@@ -5189,6 +5189,50 @@ impl BudlumApiServer for RpcServer {
+         Ok(serde_json::json!({ "deleted": session }))
+     }
+ 
++    async fn party_read(
++        &self,
++        session: String,
++        sender: String,
++        from_seq: u64,
++    ) -> Result<serde_json::Value, ErrorObjectOwned> {
++        self.require_operator("bud_partyRead")?;
++        let (message, withdrawn) = self
++            .party_service()?
++            .read(
++                &party_hex32(&session, "session")?,
++                &party_hex32(&sender, "sender")?,
++                from_seq,
++            )
++            .map_err(party_err)?;
++        Ok(serde_json::json!({
++            "message": message.as_ref().map(party_message_json),
++            "withdrawn": withdrawn,
++        }))
++    }
++
++    async fn party_withdraw(
++        &self,
++        session: String,
++        first_seq: u64,
++    ) -> Result<serde_json::Value, ErrorObjectOwned> {
++        self.require_operator("bud_partyWithdraw")?;
++        let last = self
++            .party_service()?
++            .withdraw(&party_hex32(&session, "session")?, first_seq)
++            .await
++            .map_err(party_err)?;
++        Ok(serde_json::json!({ "first_seq": first_seq, "last_seq": last }))
++    }
++
++    async fn party_clear(&self, session: String) -> Result<serde_json::Value, ErrorObjectOwned> {
++        self.require_operator("bud_partyClear")?;
++        self.party_service()?
++            .clear(&party_hex32(&session, "session")?)
++            .await
++            .map_err(party_err)?;
++        Ok(serde_json::json!({ "cleared": session }))
++    }
++
+     async fn party_export(
+         &self,
+         session: String,
+@@ -7111,7 +7155,9 @@ impl BudlumApiServer for RpcServer {
+         Ok(serde_json::Value::Array(
+             folders
+                 .into_iter()
+-                .map(|(folder, members)| serde_json::json!({ "folder": folder, "members": members }))
++                .map(
++                    |(folder, members)| serde_json::json!({ "folder": folder, "members": members }),
++                )
+                 .collect(),
+         ))
+     }
+diff --git a/src/tests/rpc_admin_wallet_identity_coverage.rs b/src/tests/rpc_admin_wallet_identity_coverage.rs
+index 1085eb7..064eb2f 100644
+--- a/src/tests/rpc_admin_wallet_identity_coverage.rs
++++ b/src/tests/rpc_admin_wallet_identity_coverage.rs
+@@ -145,7 +145,15 @@ async fn operator_peer_ban_sentry_prune_snapshot_endpoints_enforce_boundaries()
+         .unwrap_err();
+     assert_eq!(unban_bad_err.code(), -32602);
+ 
+-    // 2. Sentry status & live sentry list update.
++    // 2. One named peer dialed at one address: the public door is shut, and an
++    // address that names nobody is refused.
++    let near = format!("/ip4/127.0.0.1/tcp/9/p2p/{}", PeerId::random());
++    let dial_pub_err = pub_server.admin_dial_peer(near.clone()).await.unwrap_err();
++    assert_eq!(dial_pub_err.code(), -32004);
++    let nameless = String::from("/ip4/127.0.0.1/tcp/9");
++    assert!(op_server.admin_dial_peer(nameless).await.is_err());
++
++    // 3. Sentry status & live sentry list update.
+     let sentry_before = op_server
+         .admin_sentry_status()
+         .await
+@@ -169,7 +177,7 @@ async fn operator_peer_ban_sentry_prune_snapshot_endpoints_enforce_boundaries()
+         Some(rotated_sentry.to_string().as_str())
+     );
+ 
+-    // 3. Prune status & manual prune trigger.
++    // 4. Prune status & manual prune trigger.
+     let prune_info = op_server
+         .prune_status()
+         .await
+@@ -182,7 +190,7 @@ async fn operator_peer_ban_sentry_prune_snapshot_endpoints_enforce_boundaries()
+         .expect("operator runs bounded prune");
+     assert!(prune_run.is_object());
+ 
+-    // 4. State snapshot: genesis success on Operator + Public/missing refusals.
++    // 5. State snapshot: genesis success on Operator + Public/missing refusals.
+     let snap_ok = op_server
+         .get_state_snapshot(Some(0))
+         .await
+diff --git a/src/tests/rpc_party_and_upload_doors.rs b/src/tests/rpc_party_and_upload_doors.rs
+index fdc8f8e..4f4f0b1 100644
+--- a/src/tests/rpc_party_and_upload_doors.rs
++++ b/src/tests/rpc_party_and_upload_doors.rs
+@@ -37,6 +37,8 @@ async fn the_party_message_doors_answer_and_refuse() {
+     let b = up(2, &ids, &kb, &cfg, &[&a.multiaddr]);
+     let (sa, sb) = (server(&a), server(&b));
+     let with = vec![hex0x(&addr(2))];
++    let dialed = sa.admin_dial_peer(b.multiaddr.clone()).await.unwrap();
++    assert_eq!(dialed["dialed"], b.multiaddr.as_str());
+ 
+     // Open: a session with B, and a party that is no address refused.
+     let opened = sa.party_open(with.clone(), None).await.unwrap();
+@@ -66,6 +68,41 @@ async fn the_party_message_doors_answer_and_refuse() {
+     assert_eq!(heard["sender"], hex0x(&addr(1)));
+     assert!(sb.party_next("0x00".into()).await.is_err());
+ 
++    // Read one message at a time, from the reader's own place.
++    let me = hex0x(&addr(1));
++    let read = sb.party_read(session.clone(), me.clone(), 0).await.unwrap();
++    assert_eq!(
++        read["message"]["content_hex"],
++        hex::encode(b"only for B").as_str()
++    );
++    assert!(read["withdrawn"].as_array().unwrap().is_empty());
++    let after = sb.party_read(session.clone(), me.clone(), 1).await.unwrap();
++    assert!(after["message"].is_null());
++    assert!(sb
++        .party_read(session.clone(), "zz".into(), 0)
++        .await
++        .is_err());
++
++    // Take a message back: it goes on both nodes, and only its sender can.
++    let regret = hex0x(b"not this");
++    let sent = sa.party_send(session.clone(), regret, None).await.unwrap();
++    assert_eq!(sent["first_seq"], 1);
++    eventually("B has the second message", || {
++        matches!(
++            b.party.read(&decode(&session), &addr(1), 1),
++            Ok((Some(_), _))
++        )
++    })
++    .await;
++    assert!(sb.party_withdraw(session.clone(), 1).await.is_err());
++    let back = sa.party_withdraw(session.clone(), 1).await.unwrap();
++    assert_eq!(back["last_seq"], 1);
++    eventually(
++        "and has none of it any more",
++        || matches!(b.party.read(&decode(&session), &addr(1), 1), Ok((None, gone)) if gone == [1]),
++    )
++    .await;
++
+     // Status, list and refill.
+     let status = sa.party_status(session.clone()).await.unwrap();
+     assert_eq!(status["kind"], "message");
+@@ -78,27 +115,35 @@ async fn the_party_message_doors_answer_and_refuse() {
+     assert!(refilled["taken"].is_u64());
+     assert!(sb.party_refill("0x02".into()).await.is_err());
+ 
+-    // Export, open and sealed, and the archive checks against the session.
++    // Export, open and sealed, and the archive checks against the session. An
++    // archive holds every link: one that was taken back leaves none to make.
+     let open_export = sa.party_export(session.clone(), None).await.unwrap();
+-    assert!(open_export["messages"].is_array());
++    assert_eq!(open_export["messages"].as_array().unwrap().len(), 1);
+     assert!(sa.party_export("0x03".into(), None).await.is_err());
+-    let sealed = sa.party_export(session.clone(), Some(true)).await.unwrap();
++    assert!(sa.party_export(session.clone(), Some(true)).await.is_err());
++    let whole = sa.party_open(with.clone(), None).await.unwrap();
++    let whole = whole["session"].as_str().unwrap().to_owned();
++    let said = hex0x(b"kept");
++    sa.party_send(whole.clone(), said, None).await.unwrap();
++    let sealed = sa.party_export(whole.clone(), Some(true)).await.unwrap();
+     let archive = sealed["archive_hex"].as_str().unwrap().to_owned();
+     let checked = sa
+-        .party_check_archive(session.clone(), archive)
++        .party_check_archive(whole.clone(), archive)
+         .await
+         .unwrap();
+     assert!(checked.is_object());
+     let broken = String::from("zz");
+-    assert!(sa
+-        .party_check_archive(session.clone(), broken)
+-        .await
+-        .is_err());
++    assert!(sa.party_check_archive(whole.clone(), broken).await.is_err());
+ 
+-    // Close, then delete what is closed.
++    // Close, then empty and delete what is closed.
+     let closed = sa.party_close(session.clone()).await.unwrap();
+     assert_eq!(closed["state"], "Closed");
+     assert!(sa.party_close("0x04".into()).await.is_err());
++    let cleared = sa.party_clear(session.clone()).await.unwrap();
++    assert_eq!(cleared["cleared"], session);
++    assert!(sa.party_clear("0x06".into()).await.is_err());
++    let left = sa.party_export(session.clone(), None).await.unwrap();
++    assert!(left["messages"].as_array().unwrap().is_empty());
+     let deleted = sa.party_delete(session.clone()).await.unwrap();
+     assert_eq!(deleted["deleted"], session);
+     assert!(sa.party_delete("0x05".into()).await.is_err());
