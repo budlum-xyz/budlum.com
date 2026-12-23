@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 06:38:19 +0300
+Subject: [PATCH] net: the members of a Garden look for each other
+
+Phones walk in and out of the Wi-Fi without a word. The connection to one that
+left stood for another quarter of an hour, during which it counted as here, and
+nobody dialed it again when it came back: local discovery speaks up for a peer
+once, until its record has run out.
+
+A connection whose pings stay unanswered is now closed, and every member that is
+not connected is dialed again, after eight seconds first and then less and less
+often. More than eight phones of one Wi-Fi may be connected too: the limit per
+subnet is there against strangers, and a garden lives on one subnet more often
+than not.
+---
+ src/network/node.rs | 82 ++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 78 insertions(+), 4 deletions(-)
+
+diff --git a/src/network/node.rs b/src/network/node.rs
+index ce8bf68..97680dd 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -1454,6 +1454,9 @@ pub struct Node {
+     cert_fetches: HashMap<request_response::OutboundRequestId, (PeerId, u64)>,
+     sync_poll_cursor: usize,
+     last_observed_tip: u64,
++    /// The members of a Garden that are not connected: when each is looked for
++    /// next, and how long the pause after that is.
++    member_looks: std::collections::HashMap<PeerId, (std::time::Instant, Duration)>,
+     stale_tip_ticks: u8,
+     pub bootstrap_peers: Vec<String>,
+     pub dns_seeds: Vec<String>,
+@@ -2140,6 +2143,50 @@ impl Node {
+         }
+     }
+ 
++    /// Dial the members of a Garden that are not connected, at whatever
++    /// addresses discovery and the routing table have for them.
++    ///
++    /// A phone that loses its Wi-Fi for a minute comes back at the address it
++    /// had, and nothing says so: local discovery speaks up for a peer once,
++    /// until its record has run out. Whoever stays away is looked for less and
++    /// less often.
++    async fn look_for_members(&mut self) {
++        use libp2p::swarm::dial_opts::{DialOpts, PeerCondition};
++        const FIRST: Duration = Duration::from_secs(8);
++        const LAST: Duration = Duration::from_mins(5);
++        let now = std::time::Instant::now();
++        let members: Vec<PeerId> = self
++            .chain
++            .garden_members()
++            .await
++            .iter()
++            .filter_map(|member| {
++                crate::network::bud_protocol::ed25519_key_to_peer_id(&member.0).ok()
++            })
++            .filter(|peer| *peer != self.peer_id)
++            .collect();
++        self.member_looks.retain(|peer, _| members.contains(peer));
++        for peer in members {
++            if self.swarm.is_connected(&peer) {
++                if self.peer_manager_lock().is_handshaked(&peer) {
++                    self.member_looks.remove(&peer);
++                }
++                continue;
++            }
++            let look = self.member_looks.entry(peer).or_insert((now, FIRST));
++            if look.0 > now {
++                continue;
++            }
++            *look = (now + look.1, (look.1 * 2).min(LAST));
++            let opts = DialOpts::peer_id(peer)
++                .condition(PeerCondition::DisconnectedAndNotDialing)
++                .build();
++            if let Err(e) = self.swarm.dial(opts) {
++                tracing::debug!("Member {peer} is not dialed: {e}");
++            }
++        }
++    }
++
+     async fn handle_sync_reconcile_tick(&mut self) {
+         self.expire_stuck_sync_round();
+         let tip = self.chain.get_height().await;
+@@ -2153,6 +2200,7 @@ impl Node {
+         let chain_id = self.chain.get_chain_id().await;
+         if crate::garden::is_garden_chain_id(chain_id) {
+             self.offer_pending_transactions().await;
++            self.look_for_members().await;
+         }
+         let interval =
+             crate::core::chain_config::finality_checkpoint_interval_for_chain_id(chain_id);
+@@ -3023,8 +3071,8 @@ impl Node {
+     /// Admit or ban a peer on the fields of its `Handshake` / `HandshakeAck`.
+     ///
+     /// Returns the peer's advertised height when the handshake is accepted,
+-    /// `None` when the peer was banned. The same rule for both directions
+-    /// and both transports.
++    /// `None` when the peer was banned or is in another garden. The same rule
++    /// for both directions and both transports.
+     async fn admit_handshake(
+         &mut self,
+         peer_id: PeerId,
+@@ -3047,6 +3095,12 @@ impl Node {
+             // tap, and whoever founded a garden of their own this morning
+             // comes here with an invite tonight.
+             info!("Peer {peer_id} is in another garden now ({what})");
++            self.peer_manager_lock().set_handshaked(&peer_id, false);
++            // The next look for this member is a while off.
++            let minute = Duration::from_mins(1);
++            self.member_looks
++                .entry(peer_id)
++                .or_insert((std::time::Instant::now() + minute, minute * 2));
+             let _ = self.swarm.disconnect_peer_id(peer_id);
+             return None;
+         }
+@@ -3598,6 +3652,7 @@ impl Node {
+             cert_fetches: HashMap::new(),
+             sync_poll_cursor: 0,
+             last_observed_tip: 0,
++            member_looks: std::collections::HashMap::new(),
+             stale_tip_ticks: 0,
+             bootstrap_peers: Vec::new(),
+             dns_seeds: Vec::new(),
+@@ -4449,7 +4504,12 @@ impl Node {
+         }
+ 
+         if crate::garden::is_garden_chain_id(self.chain.get_chain_id().await) {
+-            self.peer_manager_lock().set_ban_duration(crate::garden::REST);
++            let phones = self.max_peers;
++            let mut peers = self.peer_manager_lock();
++            peers.set_ban_duration(crate::garden::REST);
++            // A garden lives on one Wi-Fi more often than not, and a member
++            // counts as here only while its phone is connected.
++            peers.set_max_peers_per_subnet(phones);
+         } else {
+             // Load durable banned peers
+             self.load_banned_peers_from_db();
+@@ -5720,7 +5780,21 @@ impl Node {
+                         SwarmEvent::Behaviour(BudlumBehaviourEvent::SentryGate(
+                             crate::network::sentry::SentryGateEvent,
+                         )) => {}
+-                        SwarmEvent::Behaviour(BudlumBehaviourEvent::Ping(_event)) => {
++                        SwarmEvent::Behaviour(BudlumBehaviourEvent::Ping(event)) => {
++                            // A phone that walks out of the Wi-Fi says no
++                            // goodbye. Its connection would stand for another
++                            // quarter of an hour, and while it stands nobody
++                            // dials the phone at its next address.
++                            let gone = matches!(
++                                event.result,
++                                Err(ping::Failure::Timeout | ping::Failure::Other { .. })
++                            );
++                            if gone
++                                && crate::garden::is_garden_chain_id(self.chain.get_chain_id().await)
++                            {
++                                info!("Member {} does not answer any more", event.peer);
++                                self.swarm.close_connection(event.connection);
++                            }
+                         }
+                         #[cfg(feature = "p2p-mdns")]
+                         SwarmEvent::Behaviour(BudlumBehaviourEvent::Mdns(event)) => {

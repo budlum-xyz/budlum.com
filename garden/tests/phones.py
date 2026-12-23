@@ -196,10 +196,17 @@ def main():
         rosa.switch_on()
         until("the garden is there after a restart", lambda: rosa.open() and len(rosa.feed()) == 2, 60)
 
+        # Her phone meets his in a garden of his own before he is invited into
+        # hers. A phone has one node for all its gardens, and it is not held
+        # against it where it has been.
         milo = Phone(2, "Milo", program, home)
         PHONES.append(milo)
+        milo.ask("garden.found", name="His own")
+        until("Milo founds a garden on the same Wi-Fi", milo.open, 60)
+        his = milo.ask("status")["current"]
+        time.sleep(8)
         milo.ask("garden.join", invite=rosa.ask("garden.invite")["invite"])
-        until("Milo joins by her invite", milo.open, 150)
+        until("and joins hers by her invite", lambda: milo.open() and milo.ask("status")["current"] != his, 150)
         until("and reads what was there before him", lambda: len(milo.feed()) == 2, 90)
         until("the picture arrives whole", lambda: milo.http("GET", "/v1/object/" + media["object"]) == (200, picture), 90)
 
@@ -222,6 +229,11 @@ def main():
         ines.ask("list.remove", list=path, post=first)
         until("and takes it out again", lambda: ines.gathered(path) == [], 60)
         until("a garden with nothing to do makes no blocks", lambda: quiet(PHONES), 60)
+
+        sh("ip", "link", "set", "gv2", "down")
+        until("Milo walks out of the Wi-Fi", lambda: all(p.here() == ["Ines", "Rosa"] for p in (rosa, ines)), 120)
+        sh("ip", "link", "set", "gv2", "up")
+        until("and is here again when he is back in it", lambda: all(p.here() == everyone for p in PHONES), 120)
 
         address = milo.ask("status")["address"]
         chat = rosa.ask("chat.open", **{"with": [address]})["session"]
