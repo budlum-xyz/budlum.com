@@ -177,7 +177,7 @@
 .seam { position: absolute; left: 50%; top: -28px; display: grid; place-items: center; width: 56px; height: 56px; margin-left: -28px; padding: 0; border: 0; background: none; color: var(--sage); cursor: pointer; }
 .seam .icon { width: 46px; height: 46px; overflow: visible; } .seam path { fill: var(--card); transition: fill .15s ease; } .seam:hover path { fill: var(--sage); }
 .garden[data-theme='light'] .seam { filter: drop-shadow(0 2px 2px rgba(125, 142, 113, .55)); }
-.post.is-growing .card { opacity: .7; } .post.is-growing footer { gap: 16px; } .post.has-failed footer { color: var(--danger); }
+.post.is-growing .card { opacity: .7; } .post.is-growing .card > .quiet { padding: 0 18px; } .post.is-growing footer { gap: 16px; } .post.has-failed footer { color: var(--danger); }
 .progress { flex: 1; display: block; height: 4px; border-radius: 2px; background: var(--well); overflow: hidden; } .progress span { display: block; height: 100%; border-radius: 2px; background: var(--sage); transition: width .6s ease; }
 
 .empty { display: grid; justify-items: center; gap: 16px; padding: 28px 12px; color: var(--soft); text-align: center; } .empty .drawing { width: 190px; } .empty p { max-width: 380px; }
