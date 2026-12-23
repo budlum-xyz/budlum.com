@@ -47,7 +47,7 @@ garden/protocol.sh                                   # protocol/ with the patche
 (cd garden/ffi && cargo test -- --test-threads=1)    # the native half
 (cd garden/qrv && cargo test --release)              # the QR videos
 sudo python3 garden/tests/phones.py <garden-dev>     # three phones on one Wi-Fi
-sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart|leave]
+sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart|leave|three]
 sudo python3 garden/tests/update.py <garden-dev of the version before> <garden-dev>
 sudo python3 garden/tests/far.py <garden-dev> garden/android/app/src/main/assets/meeting.json world
 garden/build-native.sh                               # the libraries and their Kotlin bindings

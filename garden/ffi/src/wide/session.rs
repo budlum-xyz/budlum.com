@@ -20,7 +20,7 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use super::greeting::{self, Hello};
+use super::greeting::{self, Hello, Kind};
 
 /// A session's name.
 pub type Id = [u8; 16];
@@ -35,6 +35,8 @@ const MAX_FRAME: usize = 64 * 1024;
 const CONFIRM: u64 = 64 * 1024;
 /// How long a session waits for something to carry it.
 const PATIENCE: Duration = Duration::from_secs(40);
+/// How long the last word of a session has to get out.
+pub const LAST: Duration = Duration::from_millis(200);
 
 const DATA: u8 = 1;
 const SEEN: u8 = 2;
@@ -65,6 +67,8 @@ pub enum Offer<S> {
 pub enum Need {
     /// Nothing carries it any more.
     Stream,
+    /// The stream it was offered came to nothing.
+    Another,
     /// It is over.
     Over,
 }
@@ -156,7 +160,8 @@ fn frame(kind: u8, body: &[u8]) -> Vec<u8> {
 }
 
 /// Take an offer: the stream, and how much of the session the other side has.
-async fn take<S>(offer: Offer<S>, got: u64) -> io::Result<(S, u64, Arc<AtomicU64>)>
+/// Nothing, when the session is over there.
+async fn take<S>(offer: Offer<S>, got: u64) -> io::Result<Option<(S, u64, Arc<AtomicU64>)>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -173,7 +178,7 @@ where
             if !check(&answer) || answer.session != hello.session {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
-            Ok((stream, answer.got, load))
+            Ok((answer.kind != Kind::Gone).then_some((stream, answer.got, load)))
         }
         Offer::Theirs {
             mut stream,
@@ -183,7 +188,7 @@ where
         } => {
             answer.got = got;
             greeting::say(&mut stream, &answer).await?;
-            Ok((stream, theirs, load))
+            Ok(Some((stream, theirs, load)))
         }
     }
 }
@@ -220,7 +225,7 @@ pub async fn run<S>(
     let (mut base, mut sent) = (0u64, 0u64);
     // What came in, and how much of it the other side knows of.
     let (mut got, mut told) = (0u64, 0u64);
-    let mut closing = false;
+    let (mut closing, mut deaf) = (false, false);
     let mut carrier: Option<Carrier> = None;
     let mut alone = Instant::now();
     let mut buffer = vec![0u8; CHUNK];
@@ -234,9 +239,22 @@ pub async fn run<S>(
         let out = carrier.as_ref().map(|c| c.to.clone());
         tokio::select! {
             offer = offers.recv() => {
-                let Some(offer) = offer else { break };
+                let Some(offer) = offer else {
+                    // This phone leaves the network, or the other one has
+                    // another name now. The node knows at once. If anybody
+                    // is there still, they are told, and need not wait for
+                    // it to be carried on.
+                    drop((from_node, to_node));
+                    if let Some(carrier) = &carrier {
+                        let end = carrier.to.send(frame(END, &[]));
+                        let _ = tokio::time::timeout(LAST, end).await;
+                        tokio::time::sleep(LAST).await;
+                    }
+                    break;
+                };
                 match take(offer, got).await {
-                    Ok((stream, theirs, load)) => {
+                    Ok(None) => break,
+                    Ok(Some((stream, theirs, load))) => {
                         // It has what it confirmed at the least, and no more
                         // than went out.
                         let Some(more) = theirs.checked_sub(base).and_then(|n| usize::try_from(n).ok()).filter(|n| *n <= kept.len()) else { break };
@@ -247,14 +265,16 @@ pub async fn run<S>(
                         confirm = false;
                         carrier = Some(Carrier::start(stream, load));
                     }
-                    Err(_) if carrier.is_none() => need(Need::Stream),
+                    Err(_) if carrier.is_none() => need(Need::Another),
                     Err(_) => {}
                 }
             }
             frame = heard(&mut carrier) => match frame {
                 Some(Frame::Data(data)) => {
-                    if to_node.write_all(&data).await.is_err() {
-                        break;
+                    // A node that has closed hears no more. What it said last
+                    // is still to go out, and that it is gone.
+                    if !deaf {
+                        deaf = to_node.write_all(&data).await.is_err();
                     }
                     got += data.len() as u64;
                     confirm |= got - told >= CONFIRM;
@@ -295,7 +315,7 @@ pub async fn run<S>(
                 } else {
                     permit.send(frame(END, &[]));
                     // The writer lets it out before the stream is dropped.
-                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    tokio::time::sleep(LAST).await;
                     break;
                 }
             }
@@ -346,6 +366,41 @@ mod tests {
             Err(_) => panic!("key"),
         };
         Hello::new(&[1; 32], &key, &PeerId::random(), &PeerId::random())
+    }
+
+    /// The other phone was started again, or its node takes nobody: it says
+    /// so, and the session ends there and then, with the node's connection.
+    #[tokio::test]
+    async fn garden_session_the_other_side_does_not_know_is_over() {
+        let (mut node, end) = pair().await;
+        let (offers, taken) = mpsc::channel::<Offer<Wire>>(4);
+        let (wants, mut wanted) = mpsc::unbounded_channel();
+        let session = tokio::spawn(run(end, taken, move |need| {
+            let _ = wants.send(need);
+        }));
+        let offer = |stream: Wire| Offer::Ours {
+            stream,
+            hello: hello().about(Kind::Resume, [5; 16], 0),
+            check: Box::new(|_| true),
+            load: Arc::default(),
+        };
+        // A stream that ends without an answer says nothing about it.
+        let (near, far) = tokio::io::duplex(8 * 1024);
+        drop(far);
+        assert!(offers.send(offer(near.compat())).await.is_ok());
+        assert_eq!(wanted.recv().await, Some(Need::Another));
+        let (near, far) = tokio::io::duplex(8 * 1024);
+        assert!(offers.send(offer(near.compat())).await.is_ok());
+        let mut far = far.compat();
+        let Ok(asked) = greeting::hear(&mut far).await else {
+            panic!("nothing was asked")
+        };
+        assert_eq!((asked.kind, asked.session), (Kind::Resume, [5; 16]));
+        greeting::refuse(far, hello().about(Kind::Resume, [5; 16], 0)).await;
+        let over = tokio::time::timeout(Duration::from_secs(5), wanted.recv()).await;
+        assert_eq!(over, Ok(Some(Need::Over)));
+        assert!(session.await.is_ok());
+        assert_eq!(node.read(&mut [0; 1]).await.ok(), Some(0));
     }
 
     /// Streams that die after a few kilobytes, one after the other, the way
@@ -402,7 +457,7 @@ mod tests {
                 used += 1;
                 let _ = cut.await;
                 match wanted.recv().await {
-                    Some(Need::Stream) => {}
+                    Some(Need::Stream | Need::Another) => {}
                     Some(Need::Over) | None => return used,
                 }
             }

@@ -32,6 +32,10 @@ pub enum Kind {
     Open = 2,
     /// To carry a session on.
     Resume = 3,
+    /// An answer to the last two: there is no such session, or no node for
+    /// it. Without it the other side would ask again and again, and use up
+    /// what the relays lend.
+    Gone = 4,
 }
 
 /// Who speaks, and what the stream is for.
@@ -130,6 +134,7 @@ impl Hello {
             1 => Kind::Greet,
             2 => Kind::Open,
             3 => Kind::Resume,
+            4 => Kind::Gone,
             _ => return None,
         };
         let note = usize::from(u16::from_be_bytes([raw[157], raw[158]]));
@@ -165,6 +170,17 @@ pub async fn say<S: AsyncWrite + Unpin>(stream: &mut S, hello: &Hello) -> io::Re
     tokio::time::timeout(PATIENCE, said)
         .await
         .map_err(|_| io::ErrorKind::TimedOut)?
+}
+
+/// Say on `stream` that what it was opened for is over here, and let that out.
+pub async fn refuse<S: AsyncWrite + Unpin>(mut stream: S, answer: Hello) {
+    let session = answer.session;
+    if say(&mut stream, &answer.about(Kind::Gone, session, 0))
+        .await
+        .is_ok()
+    {
+        let _ = tokio::time::timeout(PATIENCE, stream.close()).await;
+    }
 }
 
 /// Hear the other side's part on `stream`.

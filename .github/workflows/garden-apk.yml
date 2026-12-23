@@ -87,6 +87,8 @@ jobs:
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public direct
       - name: Two homes and no direct way between them
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public relay
+      - name: Three homes, and relays between any two of them
+        run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public three
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: garden-dev

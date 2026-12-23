@@ -541,7 +541,7 @@ impl Inner {
         if !self.device.switch_on || self.paused.is_some() {
             self.close_garden();
             self.close_testnet();
-            self.leave_wide();
+            self.leave_wide(true);
             return Ok(());
         }
         let secret = self.secret.clone();
@@ -708,10 +708,10 @@ impl Inner {
         }
     }
 
-    fn leave_wide(&mut self) {
+    fn leave_wide(&mut self, farewell: bool) {
         self.met.clear();
         if let Some(wide) = self.wide.take() {
-            wide.stop();
+            wide.stop(farewell);
         }
     }
 
@@ -746,7 +746,7 @@ impl Inner {
             }
         }
         if meets.is_empty() || self.meeting.first.is_empty() {
-            self.leave_wide();
+            self.leave_wide(true);
             return;
         }
         if self.wide.is_none() {
@@ -1125,7 +1125,7 @@ impl GardenApp {
         let moved = Instant::now();
         let mut inner = self.shared.inner.blocking_lock();
         inner.dns = dns.iter().filter_map(|a| a.parse().ok()).collect();
-        inner.leave_wide();
+        inner.leave_wide(false);
         let _ = self.shared.reconcile(&mut inner);
         inner.moved = Some(moved);
         if let Some(thread) = inner.tender.get() {

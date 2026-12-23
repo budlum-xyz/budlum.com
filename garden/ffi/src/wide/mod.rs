@@ -98,7 +98,9 @@ enum Command {
         members: BTreeSet<[u8; 32]>,
         missing: bool,
     },
-    Stop,
+    Stop {
+        farewell: bool,
+    },
 }
 
 /// Where to begin, as the file beside the app says.
@@ -236,9 +238,10 @@ impl Wide {
         of
     }
 
-    /// Leave the open network.
-    pub fn stop(&self) {
-        let _ = self.commands.send(Command::Stop);
+    /// Leave the open network: with a farewell once this phone's nodes have
+    /// stopped, and without one when the network has already gone.
+    pub fn stop(&self, farewell: bool) {
+        let _ = self.commands.send(Command::Stop { farewell });
         let thread = self.thread.lock().ok().and_then(|mut t| t.take());
         if let Some(thread) = thread {
             let _ = thread.join();
@@ -248,7 +251,7 @@ impl Wide {
 
 impl Drop for Wide {
     fn drop(&mut self) {
-        self.stop();
+        self.stop(false);
     }
 }
 

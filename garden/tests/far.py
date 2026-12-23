@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two phones that are not on one Wi-Fi, and nobody's server between them.
 
-    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart|leave]
+    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart|leave|three]
     sudo python3 garden/tests/far.py <garden-dev> <meeting.json> world
 
 A small internet of its own stands in network namespaces: a few peers of the
@@ -18,6 +18,8 @@ own, and it is one chain once the homes are back in the open network.
 
 With `leave` both phones are on one Wi-Fi first. One walks out of it into its
 mobile network in the middle of a talk, and later comes back.
+
+With `three` there is a third home, and nothing but relays between any two.
 
 With `world` nothing is made up but the homes: their routers go out through this
 computer into the open network itself, and the phones ask those the app is
@@ -112,7 +114,7 @@ def doors(through, do):
 
 
 def clear():
-    for name in ("g1", "g2", "gr1", "gr2", "gnet"):
+    for name in ("g1", "g2", "g3", "gr1", "gr2", "gr3", "gnet"):
         sh("ip", "netns", "del", name, check=False)
 
 
@@ -216,6 +218,49 @@ def leave(program, meeting, home):
     assert all(p.app.poll() is None for p in PHONES)
 
 
+def three(program, meeting, home):
+    """Three phones in three homes, each reached by the others over relays."""
+    for n in (1, 2, 3):
+        home_of(n, True)
+    rosa = Phone(1, "Rosa", program, home, "--meeting", meeting)
+    PHONES.append(rosa)
+    rosa.ask("garden.found", name="Three homes")
+    until("Rosa founds a garden", rosa.open, 60)
+    until("and is in the open network", lambda: (rosa.ask("status")["wide"] or {}).get("relays", 0) > 0, 60)
+    rosa.ask("post", text="From my home")
+    until("she writes something", lambda: rosa.feed() == ["From my home"], 60)
+    for n, name in ((2, "Milo"), (3, "Ines")):
+        phone = Phone(n, name, program, home, "--meeting", meeting)
+        phone.ask("garden.join", invite=PHONES[-1].ask("garden.invite")["invite"])
+        PHONES.append(phone)
+        until(f"{name} joins from another home and reads it", lambda p=phone: p.open() and p.feed() == ["From my home"], 60)
+    milo, ines = PHONES[1:]
+    for phone in PHONES:
+        phone.ask("profile.set", name=phone.name)
+    names = ["Ines", "Milo", "Rosa"]
+    until("everyone is here", lambda: all(p.here() == names for p in PHONES), 120)
+    assert {way(p, name) for p in PHONES for name in names if name != p.name} == {"relay"}
+    picture = os.urandom(300_000)
+    began = time.time()
+    milo.share_picture("From mine", picture)
+    until("a picture of his", lambda: all(len(p.feed()) == 2 for p in PHONES), 120)
+    media = rosa.ask("feed")["posts"][0]["media"][0]
+    until("arrives whole at both others", lambda: all(p.http("GET", "/v1/object/" + media["object"]) == (200, picture) for p in PHONES), 120)
+    print(f"  {time.time() - began:5.1f} s  for {len(picture) // 1000} kB", flush=True)
+    chat = rosa.ask("chat.open", **{"with": [p.ask("status")["address"] for p in (milo, ines)]})["session"]
+    rosa.ask("chat.send", session=chat, text="All of us")
+    until("they read what she says to both", lambda: all(p.chat_ending_in("All of us") for p in (milo, ines)), 60)
+    # Whoever is switched off says so: nobody waits for an answer first.
+    rosa.switch_off()
+    until("Rosa is seen to leave", lambda: all(p.here() == ["Ines", "Milo"] for p in (milo, ines)), 30)
+    milo.ask("post", text="She is away")
+    until("and the garden goes on", lambda: "She is away" in ines.feed(), 60)
+    rosa.switch_on()
+    until("she reads it when she is back", lambda: rosa.open() and "She is away" in rosa.feed(), 90)
+    until("and everyone is here", lambda: all(p.here() == names for p in PHONES), 60)
+    assert all(p.app.poll() is None for p in PHONES)
+
+
 def world(program, meeting, home):
     """Two phones in the open network itself: nobody in it knows of them."""
     through = json.loads(sh("ip", "-j", "route", "show", "default"))[0]["dev"]
@@ -272,9 +317,9 @@ def main():
             world(program, public, home)
             return
         meeting = internet(public, home)
-        if kind in ("apart", "leave"):
-            (apart if kind == "apart" else leave)(program, meeting, home)
-            print(f"two homes, {kind}: done")
+        if kind in ("apart", "leave", "three"):
+            {"apart": apart, "leave": leave, "three": three}[kind](program, meeting, home)
+            print(f"{'three' if kind == 'three' else 'two'} homes, {kind}: done")
             return
         for n in (1, 2):
             home_of(n, kind == "relay")

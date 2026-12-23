@@ -62,10 +62,12 @@ Phones that are not on one Wi-Fi meet in the open network libp2p programs share,
 
 | Threat | Defense | Test |
 | --- | --- | --- |
-| A stranger learns who is in a garden from where its phones leave word | The place is a hash of the garden's own key and the day: 32 random bytes to everybody else, and other ones tomorrow | `garden_place_is_another_one_tomorrow_and_in_another_garden` (garden/ffi) |
+| A stranger learns who is in a garden from where its phones leave word | The place is a hash of the garden's own key and the hour, in watches of three: 32 random bytes to everybody else, and other ones in the next watch | `garden_place_is_another_one_in_every_watch_and_garden` (garden/ffi) |
 | A stranger who found the place talks to the phone there | Whoever dials proves that they know the garden's key and are the member they say, for this pair and this connection alone, before a byte reaches the node | `garden_greeting_needs_the_secret_and_the_pair_it_was_made_for` (garden/ffi) |
 | A relay, or anybody on the way, reads or changes what passes | The two phones encrypt from end to end over the relay, and the two nodes once more inside. A relay sees two addresses and how much passes | `garden/tests/far.py relay` |
 | A relay ends the way in the middle of something | A session goes on over the next way from the byte the other side has | `garden_session_goes_on_over_the_next_stream` (garden/ffi), `garden/tests/far.py relay` |
+| A phone that asks for a session the other one no longer has asks without a pause, and uses up what the relays lend | It is told that there is none, and the session ends with it. What comes to nothing twice waits | `garden_session_the_other_side_does_not_know_is_over` (garden/ffi) |
+| Phones that could not reach each other for a while, as when the internet is gone at one home, give each other up | A name is dialed for as long as word is left of it, less and less often, and at once when this phone is back in the open network | `garden_phone_under_a_new_name_leaves_nothing_behind` (garden/ffi) |
 | A phone that walked out of the Wi-Fi is taken for one that is still there, and hears nothing until the old connections are given up | It greets from where it is now, under a new name, and says since when. What stood before that is closed at both ends, and in one Wi-Fi the phones take the near way again | `garden_phone_under_a_new_name_leaves_nothing_behind` (garden/ffi), `garden/tests/far.py leave` |
 | Phones wear out the relays, which are other people's | A phone holds a place at two of them, and asks for at most twelve circuits to one phone in 24 seconds | `garden_relays_are_left_alone_after_a_picture` (garden/ffi) |
 
