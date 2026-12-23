@@ -130,8 +130,10 @@ impl Drop for Line {
 }
 
 /// Android's own log. An app's error output goes nowhere there, so it is led
-/// into a pipe and read line by line.
+/// into a pipe and read line by line. The one place that calls C: the log
+/// and the pipe have no other way in.
 #[cfg(target_os = "android")]
+#[allow(unsafe_code)]
 mod system {
     use std::ffi::{c_char, c_int, CString};
     use std::io::{BufRead, BufReader};
