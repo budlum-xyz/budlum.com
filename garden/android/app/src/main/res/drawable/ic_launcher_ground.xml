@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The ground of the launcher icon: black, with the light of the web page behind the garden. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <color android:color="@color/ground" />
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:endColor="#0098AE89"
+                android:gradientRadius="56dp"
+                android:startColor="#6698AE89"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>

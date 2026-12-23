@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The open garden of the app's screen, on its ground. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_ground" />
+    <foreground android:drawable="@drawable/ic_launcher_garden" />
+    <monochrome android:drawable="@drawable/ic_launcher_mono" />
+</adaptive-icon>

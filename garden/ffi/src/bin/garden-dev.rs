@@ -33,6 +33,12 @@ impl AppHost for Desk {
             body: String::new(),
         }
     }
+    fn notify(&self, session: String, from: String, kind: String, text: String) {
+        println!(
+            "{}",
+            serde_json::json!({ "notice": { "session": session, "from": from, "kind": kind, "text": text } })
+        );
+    }
     fn post(&self, _url: String, _body: String) -> HttpAnswer {
         HttpAnswer {
             status: 0,

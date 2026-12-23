@@ -34,6 +34,7 @@ class ApkRulesTest {
         val found = controls.flatMap { root.all(it) } + root.all("*").filter { it.android("clickable") == "true" }
         assertEquals("one control", 1, found.size)
         assertEquals("Switch", found.single().tagName)
+        assertEquals("the control is the garden", "@drawable/garden", found.single().android("background"))
         // One activity is the app; one only answers the site's pairing link;
         // one only opens Android's own confirmation window. The last two set
         // no layout of their own.
@@ -68,9 +69,14 @@ class ApkRulesTest {
         val pair = manifest.all("activity").single { it.android("name") == ".PairActivity" }
         val data = pair.all("data").single()
         assertEquals("budlum-garden", data.android("scheme"))
+        // The secret goes to the user's own default browser, asked of Android
+        // for any address and not for this site's, or to the chooser.
         val pairSource = File("src/main/java/com/budlum/garden/PairActivity.kt").readText()
-        assertTrue(pairSource.contains("Intent.createChooser(pairingLink, null)"))
-        assertFalse(pairSource.contains(".setPackage("))
+        assertTrue(pairSource.contains("startActivity(Intent.createChooser(link, null))"))
+        assertEquals(1, Regex("\\.setPackage\\(").findAll(pairSource).count())
+        assertTrue(pairSource.contains("link.setPackage(browser)"))
+        assertTrue(pairSource.contains("resolveActivity(anyAddress(), PackageManager.MATCH_DEFAULT_ONLY)"))
+        assertFalse(pairSource.contains("resolveActivity(link"))
         // Cleartext only to loopback.
         val network = xml("src/main/res/xml/network_security_config.xml")
         assertEquals("false", network.all("base-config").single().getAttribute("cleartextTrafficPermitted"))

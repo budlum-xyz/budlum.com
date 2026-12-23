@@ -23,6 +23,10 @@ pub trait AppHost: Send + Sync {
     fn get(&self, url: String) -> HttpAnswer;
     /// An HTTPS POST of a JSON body.
     fn post(&self, url: String, body: String) -> HttpAnswer;
+    /// Tell the user of a message or a call while no page is open. `kind` is
+    /// `text`, `voice`, `image`, `file` or `call`; `text` is the start of a
+    /// text message.
+    fn notify(&self, session: String, from: String, kind: String, text: String);
 }
 
 /// The testnet as the APK describes it. No value is written in code: an

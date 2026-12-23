@@ -9,7 +9,7 @@
 //! it reads what others shared while they are here, so it opens later when
 //! they are not. The page never waits for any of them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -316,10 +316,27 @@ struct Chat {
     messages: Vec<Message>,
 }
 
+/// Something for the user while no page is open to show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    /// The chat it belongs to.
+    pub session: String,
+    /// Who it is from: a name, or the start of an address.
+    pub from: String,
+    /// `text`, `voice`, `image`, `file` or `call`.
+    pub kind: String,
+    /// The text of a text message, its first words.
+    pub text: String,
+}
+
+/// Where notices go.
+pub type Bell = Arc<dyn Fn(Notice) + Send + Sync>;
+
 #[derive(Default)]
 struct State {
     height: Option<u64>,
-    peers: u64,
+    /// The members whose phones this one is connected to now.
+    here: BTreeSet<String>,
     members: Vec<String>,
     shared: BTreeMap<u64, Shared>,
     /// Every record up to here was seen or asked for once.
@@ -341,6 +358,7 @@ pub struct Life {
     dir: PathBuf,
     state: Mutex<State>,
     events: broadcast::Sender<String>,
+    bell: Bell,
     stop: AtomicBool,
     work: Condvar,
     asked: Mutex<bool>,
@@ -348,13 +366,15 @@ pub struct Life {
 
 impl Life {
     /// Begin living in the garden whose node answers at `rpc` and `operator`.
-    /// `dir` is the garden's own directory; what changes goes to `events`.
+    /// `dir` is the garden's own directory; what changes goes to `events`, and
+    /// what the user should know while no page listens there to `bell`.
     pub fn begin(
         soil: Soil,
         rpc: Rpc,
         operator: Rpc,
         dir: PathBuf,
         events: broadcast::Sender<String>,
+        bell: Bell,
     ) -> Arc<Self> {
         let me = format!("0x{}", soil.me().to_hex());
         for name in ["pending", "uploads"] {
@@ -371,6 +391,7 @@ impl Life {
             }),
             dir,
             events,
+            bell,
             stop: AtomicBool::new(false),
             work: Condvar::new(),
             asked: Mutex::new(false),
@@ -444,10 +465,12 @@ impl Life {
     // Looking.
 
     fn look_on(&self) {
+        // What was said before this start is no news.
+        let mut news = false;
         while !self.ended() {
             self.look();
             self.read_new();
-            self.listen();
+            news = self.listen(news) || news;
             // Close by while someone looks or waits for something: a page is
             // open, the garden is only being entered, a share is growing.
             let close = self.events.receiver_count() > 0 || {
@@ -468,21 +491,22 @@ impl Life {
         else {
             return;
         };
-        let peers = self
-            .rpc
-            .call_sync("bud_netPeerCount", json!([]))
+        let connected: BTreeSet<String> = self
+            .operator
+            .call_sync("bud_nodeInfo", json!([]))
             .ok()
-            .as_ref()
-            .and_then(number)
-            .unwrap_or(0);
+            .and_then(|v| serde_json::from_value(v.get("peers")?.clone()).ok())
+            .unwrap_or_default();
         {
             let mut st = self.lock();
             let moved = st.height != Some(height);
-            if st.peers != peers || st.height.is_none() {
-                st.peers = peers;
+            let here = here(&st.members, &connected);
+            if st.here != here || st.height.is_none() {
+                st.here = here;
                 st.height = Some(height);
                 drop(st);
                 self.tell(&json!({ "type": "status" }));
+                self.tell(&json!({ "type": "members" }));
                 // Someone came: what they are still owed goes now.
                 self.wake();
             }
@@ -507,7 +531,9 @@ impl Life {
         st.height = Some(height);
         let mut told = Vec::new();
         if st.members != members {
+            st.here = here(&members, &connected);
             st.members = members;
+            told.push(json!({ "type": "status" }));
             told.push(json!({ "type": "members" }));
         }
         if st.lists != lists {
@@ -632,14 +658,19 @@ impl Life {
         }
     }
 
-    /// The chats and the calls: what was said since the last look.
-    fn listen(&self) {
-        let sessions: Vec<String> = self
+    /// The chats and the calls: what was said since the last look, which is
+    /// news for the user when `news` holds. False while the node does not
+    /// answer.
+    fn listen(&self, news: bool) -> bool {
+        let Some(listed) = self
             .operator
             .call_sync("bud_partyList", json!([]))
             .ok()
             .and_then(|v| v.get("sessions")?.as_array().cloned())
-            .unwrap_or_default()
+        else {
+            return false;
+        };
+        let sessions: Vec<String> = listed
             .iter()
             .filter_map(|s| s.get("session")?.as_str().map(str::to_string))
             .collect();
@@ -654,7 +685,7 @@ impl Life {
         }
         for session in sessions {
             if self.ended() {
-                return;
+                return true;
             }
             let Ok(status) = self.operator.call_sync("bud_partyStatus", json!([session])) else {
                 continue;
@@ -688,13 +719,35 @@ impl Life {
                     self.ring(&session, &chat);
                 }
             } else if said {
+                let had = chat.messages.len();
                 chat.messages = self.open_messages(&session);
+                if news {
+                    self.notice(&session, chat.messages.get(had..).unwrap_or_default());
+                }
             }
             let call = chat.call;
             self.lock().chats.insert(session.clone(), chat);
             if !call {
                 self.tell(&json!({ "type": "chat", "session": session }));
             }
+        }
+        true
+    }
+
+    /// Tell the user of the newest of `messages` that another member said,
+    /// unless a page is open and shows it.
+    fn notice(&self, session: &str, messages: &[Message]) {
+        if self.events.receiver_count() > 0 {
+            return;
+        }
+        if let Some(m) = messages.iter().rev().find(|m| m.sender != self.me) {
+            let from = called(&self.lock(), &m.sender);
+            (self.bell)(Notice {
+                session: session.to_string(),
+                from,
+                kind: m.kind.clone(),
+                text: m.text.chars().take(160).collect(),
+            });
         }
     }
 
@@ -735,6 +788,15 @@ impl Life {
                             "with": chat.parties,
                             "video": frame.control.get("video"),
                         }));
+                        if self.events.receiver_count() == 0 {
+                            let from = called(&self.lock(), &chat.opener);
+                            (self.bell)(Notice {
+                                session: session.to_string(),
+                                from,
+                                kind: "call".into(),
+                                text: String::new(),
+                            });
+                        }
                     }
                     return;
                 }
@@ -767,7 +829,7 @@ impl Life {
                     return;
                 }
                 let (at, tries) = due.get(&object).copied().unwrap_or((clock, 0));
-                if at > clock || self.lock().peers == 0 && tries > 0 {
+                if at > clock || self.lock().here.is_empty() && tries > 0 {
                     continue;
                 }
                 match self.soil.deliver(&object) {
@@ -997,7 +1059,7 @@ impl Life {
         json!({
             "state": state,
             "height": st.height,
-            "peers": st.peers,
+            "here": st.here.len(),
             "members": st.members.len(),
             "join_refused": st.join_refused,
             "me": profile_of(&st, &self.me),
@@ -1014,6 +1076,10 @@ impl Life {
                 let mut one = profile_of(&st, address);
                 if let Some(map) = one.as_object_mut() {
                     map.insert("you".into(), json!(*address == self.me));
+                    map.insert(
+                        "here".into(),
+                        json!(*address == self.me || st.here.contains(address)),
+                    );
                 }
                 one
             })
@@ -1280,7 +1346,7 @@ impl Life {
                     last.map_or(0, |m| m.at),
                     json!({
                         "session": id,
-                        "with": c.parties.iter().filter(|p| **p != self.me).map(|p| profile_of(&st, p)).collect::<Vec<_>>(),
+                        "with": others(&st, &c.parties, &self.me),
                         "last": last.map(|m| json!({ "at": m.at, "kind": m.kind, "text": m.text, "mine": m.sender == self.me })),
                         "unread": theirs.saturating_sub(read(id)),
                         "waiting": c.waiting,
@@ -1552,7 +1618,7 @@ impl Life {
         let st = self.lock();
         json!({
             "height": height,
-            "peers": st.peers,
+            "here": st.here.len(),
             "members": st.members.len(),
             "records": st.shared.len(),
             "blocks": blocks,
@@ -1659,6 +1725,43 @@ fn objects_of(doc: &Doc) -> impl Iterator<Item = &Media> {
 }
 
 /// The newest profile `address` shared, or the address alone.
+/// The members whose phones are among the `connected` peers: a member's node
+/// is the peer its address names.
+fn here(members: &[String], connected: &BTreeSet<String>) -> BTreeSet<String> {
+    members
+        .iter()
+        .filter(|address| {
+            crate::soil::parse32(address)
+                .and_then(|raw| crate::peers::peer_id(&raw))
+                .is_some_and(|peer| connected.contains(&peer))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The parties of a chat but this phone, each with whether it is here.
+fn others(st: &State, parties: &[String], me: &str) -> Vec<Value> {
+    parties
+        .iter()
+        .filter(|p| *p != me)
+        .map(|p| {
+            let mut one = profile_of(st, p);
+            if let Some(map) = one.as_object_mut() {
+                map.insert("here".into(), json!(st.here.contains(p)));
+            }
+            one
+        })
+        .collect()
+}
+
+/// What a member is called: the name they gave, or the start of the address.
+fn called(st: &State, address: &str) -> String {
+    match profile_of(st, address).get("name").and_then(Value::as_str) {
+        Some(name) => name.to_string(),
+        None => address.chars().take(8).collect(),
+    }
+}
+
 fn profile_of(st: &State, address: &str) -> Value {
     let newest = st
         .shared

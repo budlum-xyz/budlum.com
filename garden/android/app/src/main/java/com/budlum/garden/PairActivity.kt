@@ -1,6 +1,7 @@
 package com.budlum.garden
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -8,33 +9,69 @@ import android.os.Bundle
 import android.widget.Toast
 
 /**
- * Opened by the site's pairing link, an intent named for this package. The
- * one-time secret goes back only inside the fragment of the site's address,
- * which no server ever receives. Android's system chooser asks the user which
- * HTTPS app should receive it; no package is trusted just because it claims a
- * generic HTTPS intent filter.
+ * Opens the user's page, paired: from the switch, from a notification, and
+ * from the site's own "connect" link, an intent named for this package. The
+ * one-time secret travels only inside the fragment of the site's address,
+ * which no server ever receives.
+ *
+ * It goes straight to the browser the user made their default. When another
+ * browser asked, or there is no default, Android's own chooser asks which one
+ * should have it: no package is trusted because it claims an address.
  */
 class PairActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val app = Garden.app(this)
-        val hasHttpsHandler = canOpenHttps()
-        val url = if (app.isOn() && hasHttpsHandler) runCatching { app.pair() }.getOrNull() else null
-        if (url == null || !hasHttpsHandler || !url.startsWith(BuildConfig.SITE_ORIGIN + "/garden/#paired=")) {
-            Toast.makeText(this, if (!hasHttpsHandler) R.string.pair_no_browser else R.string.pair_off, Toast.LENGTH_LONG).show()
+        val browsers = browsers()
+        val asked = intent
+        Thread {
+            val app = Garden.app(this)
+            val url = if (browsers.isEmpty() || !app.isOn()) null else runCatching { app.pair() }.getOrNull()
+            runOnUiThread { answer(url, browsers, asked) }
+        }.start()
+    }
+
+    private fun answer(url: String?, browsers: Set<String>, asked: Intent) {
+        if (url == null || !url.startsWith(BuildConfig.SITE_ORIGIN + "/garden/#paired=")) {
+            Toast.makeText(this, if (browsers.isEmpty()) R.string.pair_no_browser else R.string.pair_off, Toast.LENGTH_LONG).show()
             startActivity(Intent(this, MainActivity::class.java))
         } else {
-            val pairingLink = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                .addCategory(Intent.CATEGORY_BROWSABLE)
-            startActivity(Intent.createChooser(pairingLink, null))
+            val link = Intent(Intent.ACTION_VIEW, Uri.parse(url + carried(asked))).addCategory(Intent.CATEGORY_BROWSABLE)
+            val browser = defaultBrowser(browsers)
+            val from = referrer?.takeIf { it.scheme == "android-app" }?.host
+            val theirs = from == null || from == packageName || from == browser || from !in browsers
+            if (browser != null && theirs) startActivity(link.setPackage(browser)) else startActivity(Intent.createChooser(link, null))
         }
         finish()
     }
 
-    /** Check that Android has a visible HTTPS handler; the chooser still lets the user choose. */
-    private fun canOpenHttps(): Boolean {
-        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://127.0.0.1/"))
-            .addCategory(Intent.CATEGORY_BROWSABLE)
-        return packageManager.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY).isNotEmpty()
+    /**
+     * What the page is to open with: a chat of a notification, or the invite
+     * the "connect" link was pressed on. Both are only names to the page: it
+     * shows the invite and the user decides there.
+     */
+    private fun carried(asked: Intent): String {
+        val chat = asked.getStringExtra(CHAT)?.takeIf { it.matches(Regex("(0x)?[0-9a-f]{64}")) }
+        if (chat != null) return "&chat=$chat"
+        val invite = asked.data?.takeIf { it.isHierarchical }?.getQueryParameter("invite")
+            ?.takeIf { it.length <= MAX_INVITE && it.matches(Regex("[A-Za-z0-9_-]+")) }
+        return if (invite != null) "&invite=$invite" else ""
+    }
+
+    /** Every app that opens any https address, not only this site's. */
+    private fun browsers(): Set<String> =
+        packageManager.queryIntentActivities(anyAddress(), PackageManager.MATCH_ALL).map { it.activityInfo.packageName }.toSet()
+
+    private fun defaultBrowser(browsers: Set<String>): String? =
+        packageManager.resolveActivity(anyAddress(), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName?.takeIf { it in browsers }
+
+    private fun anyAddress() = Intent(Intent.ACTION_VIEW, Uri.parse("https://127.0.0.1/")).addCategory(Intent.CATEGORY_BROWSABLE)
+
+    companion object {
+        private const val CHAT = "chat"
+        private const val MAX_INVITE = 16 * 1024
+
+        /** The page of this phone's user, at `chat` when one is named. */
+        fun own(context: Context, chat: String? = null): Intent =
+            Intent(context, PairActivity::class.java).setAction(Intent.ACTION_MAIN).putExtra(CHAT, chat)
     }
 }

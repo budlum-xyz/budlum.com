@@ -56,6 +56,7 @@ class Phone:
         self.n, self.name, self.program = n, name, program
         self.dir = os.path.join(home, name.lower())
         self.jobs = queue.Queue()
+        self.notices = []
         threading.Thread(target=self._stand_in_the_namespace, daemon=True).start()
         self.switch_on()
 
@@ -90,7 +91,13 @@ class Phone:
             self.log.write(line)
         else:
             raise SystemExit(f"{self.name}: the app did not start\n{self.tail()}")
-        threading.Thread(target=lambda: [self.log.write(line) for line in self.app.stdout], daemon=True).start()
+        threading.Thread(target=self._read, args=(self.app.stdout,), daemon=True).start()
+
+    def _read(self, lines):
+        for line in lines:
+            if line.startswith(b'{"notice"'):
+                self.notices.append(json.loads(line)["notice"])
+            self.log.write(line)
 
     def switch_off(self):
         self.app.stdin.close()
@@ -126,6 +133,9 @@ class Phone:
 
     def feed(self):
         return [post["text"] for post in self.ask("feed")["posts"]]
+
+    def here(self):
+        return sorted(str(member["name"]) for member in self.ask("members")["members"] if member["here"])
 
     def names(self):
         return sorted(str(member["name"]) for member in self.ask("members")["members"])
@@ -188,17 +198,21 @@ def main():
         ines.ask("profile.set", name="Ines")
         everyone = ["Ines", "Milo", "Rosa"]
         until("everyone knows everyone", lambda: all(p.names() == everyone for p in PHONES), 240)
+        until("and sees who is here", lambda: all(p.here() == everyone for p in PHONES), 60)
 
         address = milo.ask("status")["address"]
         chat = rosa.ask("chat.open", **{"with": [address]})["session"]
         rosa.ask("chat.send", session=chat, text="Hello Milo")
         until("Milo reads a message", lambda: any((c["last"] or {}).get("text") == "Hello Milo" for c in milo.ask("chats")["chats"]), 60)
+        # No page is open on his phone: the app itself tells him.
+        until("and his phone told him", lambda: any(n["from"] == "Rosa" and n["text"] == "Hello Milo" for n in milo.notices), 15)
         milo.ask("chat.send", session=chat, text="Hello Rosa")
         until("Rosa reads his answer", lambda: any((c["last"] or {}).get("text") == "Hello Rosa" for c in rosa.ask("chats")["chats"]), 60)
         assert not ines.ask("chats")["chats"], "a chat of two is on the third phone"
         call = rosa.ask("call.start", **{"with": [address], "video": False})["session"]
         until("Milo's phone knows of a call", lambda: milo.http("POST", "/v1/call", json.dumps(
             {"method": "call.say", "params": {"session": call, "word": "here"}}).encode())[0] == 200, 30)
+        until("which rings", lambda: any(n["kind"] == "call" for n in milo.notices), 20)
         until("he answers it", lambda: any(f.get("word") == "here" for f in rosa.ask("call.next", session=call)["frames"]), 30)
         sound = base64.urlsafe_b64encode(b"a piece of sound").decode().rstrip("=")
         rosa.ask("call.push", session=call, media=sound)
@@ -206,6 +220,7 @@ def main():
         rosa.ask("call.end", session=call)
 
         rosa.switch_off()
+        until("Milo sees that she left", lambda: milo.here() == ["Ines", "Milo"], 120)
         milo.ask("post", text="Rosa is away and the garden goes on")
         until("a post without the founder", lambda: all("Rosa is away and the garden goes on" in p.feed() for p in (milo, ines)), 300)
         assert ines.http("GET", "/v1/object/" + media["object"])[0] == 200, "her picture went with her"

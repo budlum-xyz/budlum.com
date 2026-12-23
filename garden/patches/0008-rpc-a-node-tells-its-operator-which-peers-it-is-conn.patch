@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 02:59:03 +0300
+Subject: [PATCH] rpc: a node tells its operator which peers it is connected to
+
+A Garden's page shows which members are here. bud_nodeInfo carried a count
+alone, and only the operator listener names the peers.
+---
+ src/network/node.rs | 36 ++++++++++++++++++++++++++++++++++++
+ src/rpc/server.rs   | 12 ++++++++++--
+ 2 files changed, 46 insertions(+), 2 deletions(-)
+
+diff --git a/src/network/node.rs b/src/network/node.rs
+index 84819dd..f191b53 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -859,6 +859,10 @@ pub enum NodeCommand {
+     AdminListBannedPeers {
+         response: oneshot::Sender<Result<Vec<String>, String>>,
+     },
++    /// Operator RPC (`bud_nodeInfo`): the peers connected now.
++    AdminListPeers {
++        response: oneshot::Sender<Result<Vec<String>, String>>,
++    },
+     /// Operator RPC (`bud_adminUpdateSentries`): live zero-downtime replacement
+     /// of sentry peers on a shielded validator without restarting or exporting
+     /// validator keys.
+@@ -1012,6 +1016,25 @@ impl NodeClient {
+             .map_err(|e| format!("failed to receive banned-peer list response: {e}"))?
+     }
+ 
++    /// The peers connected now, by id (`bud_nodeInfo`); operator listener
++    /// only: who a node talks to is not for everyone.
++    ///
++    /// # Errors
++    ///
++    /// Returns an error if the node task is gone or does not answer in time.
++    pub async fn admin_list_peers(&self) -> Result<Vec<String>, String> {
++        const ADMIN_LIST_TIMEOUT: Duration = Duration::from_secs(5);
++        let (tx, rx) = oneshot::channel();
++        self.sender
++            .send(NodeCommand::AdminListPeers { response: tx })
++            .await
++            .map_err(|e| format!("failed to send peer list request: {e}"))?;
++        tokio::time::timeout(ADMIN_LIST_TIMEOUT, rx)
++            .await
++            .map_err(|_| "peer list timed out".to_string())?
++            .map_err(|e| format!("failed to receive peer list response: {e}"))?
++    }
++
+     /// Replaces the sentry peer list on a shielded validator without
+     /// restarting (`bud_adminUpdateSentries`); operator listener only.
+     ///
+@@ -5148,6 +5171,19 @@ impl Node {
+                                     });
+                                 let _ = response.send(result);
+                             }
++                            NodeCommand::AdminListPeers { response } => {
++                                let result = self
++                                    .peer_manager
++                                    .lock()
++                                    .map_err(|_| "peer manager lock poisoned".to_string())
++                                    .map(|pm| {
++                                        pm.connected_peers()
++                                            .iter()
++                                            .map(ToString::to_string)
++                                            .collect::<Vec<String>>()
++                                    });
++                                let _ = response.send(result);
++                            }
+                             NodeCommand::AdminUpdateSentries { sentries, response } => {
+                                 let result = self
+                                     .sentry_policy
+diff --git a/src/rpc/server.rs b/src/rpc/server.rs
+index ca67533..d00f685 100644
+--- a/src/rpc/server.rs
++++ b/src/rpc/server.rs
+@@ -5002,7 +5002,7 @@ impl BudlumApiServer for RpcServer {
+             .node
+             .peer_count
+             .load(std::sync::atomic::Ordering::SeqCst);
+-        Ok(serde_json::json!({
++        let mut info = serde_json::json!({
+             "chainId": Self::to_hex(chain_id),
+             "blockHeight": Self::to_hex(height),
+             "validatorSetHash": validator_set_hash,
+@@ -5010,7 +5010,15 @@ impl BudlumApiServer for RpcServer {
+             "peerCount": peer_count,
+             "peerId": self.node.peer_id.to_string(),
+             "rpcMode": match self.mode { RpcMode::Public => "public", RpcMode::Operator => "operator" },
+-        }))
++        });
++        // Its own operator may know who the node is connected to: in a Garden
++        // that is which members are here.
++        if matches!(self.mode, RpcMode::Operator) {
++            if let Ok(peers) = self.node.admin_list_peers().await {
++                info["peers"] = serde_json::json!(peers);
++            }
++        }
++        Ok(info)
+     }
+ 
+     async fn admin_ban_peer(&self, peer_id: String) -> Result<serde_json::Value, ErrorObjectOwned> {

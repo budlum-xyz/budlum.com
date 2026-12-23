@@ -450,6 +450,7 @@ impl Inner {
                         node.operator.clone(),
                         dir,
                         self.events.clone(),
+                        bell(self.host.clone(), data_dir),
                     ));
                 }
                 self.garden = Some(node);
@@ -488,6 +489,20 @@ impl Inner {
             quota_bytes: self.device.quota_bytes,
         }
     }
+}
+
+/// What rings the phone: the app's own notification, unless the user muted
+/// that chat here.
+fn bell(host: Option<Arc<dyn AppHost>>, data_dir: PathBuf) -> life::Bell {
+    Arc::new(move |notice| {
+        let muted = Device::load(&data_dir)
+            .chats
+            .get(&notice.session)
+            .is_some_and(|marks| marks.muted_until > now());
+        if let (Some(host), false) = (&host, muted) {
+            host.notify(notice.session, notice.from, notice.kind, notice.text);
+        }
+    })
 }
 
 trait CloneKeys {
@@ -945,6 +960,7 @@ mod tests {
                 body: String::new(),
             }
         }
+        fn notify(&self, _session: String, _from: String, _kind: String, _text: String) {}
         fn post(&self, _url: String, _body: String) -> host::HttpAnswer {
             host::HttpAnswer {
                 status: 0,
