@@ -20,7 +20,10 @@ picture() {
   echo "::endgroup::"
 }
 
-# The app as a person meets it: closed, opening, open.
+# The app as a person meets it: closed, opening, open, on a screen of the size
+# most phones have.
+adb shell wm size 720x1600
+adb shell wm density 320
 adb install -r -g app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -W -n com.budlum.garden/.MainActivity
 sleep 4

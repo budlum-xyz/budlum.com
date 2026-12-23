@@ -10,6 +10,7 @@ import android.view.View
 import android.widget.CompoundButton
 import android.widget.Switch
 import android.widget.TextView
+import kotlin.math.roundToInt
 
 /**
  * One screen, one switch: the garden. Tapped, it grows, the phone's nodes
@@ -31,6 +32,29 @@ class MainActivity : Activity() {
         word = findViewById(R.id.garden_word)
         halo = findViewById(R.id.garden_halo)
         garden.setOnCheckedChangeListener(tapped)
+        fit()
+    }
+
+    /**
+     * The garden as large as this screen has room for beside its words, and
+     * the light behind its middle wherever that comes to stand.
+     */
+    private fun fit() {
+        val screen = resources.configuration
+        val width = minOf(LARGEST_DP, screen.screenWidthDp - 40f, (screen.screenHeightDp - WORDS_DP) / DEEP).coerceAtLeast(160f)
+        val dp = resources.displayMetrics.density
+        garden.layoutParams = garden.layoutParams.apply {
+            this.width = (width * dp).roundToInt()
+            height = (width * DEEP * dp).roundToInt()
+        }
+        val root = halo.parent as View
+        val at = IntArray(2)
+        root.viewTreeObserver.addOnGlobalLayoutListener {
+            root.getLocationInWindow(at)
+            val top = at[1]
+            garden.getLocationInWindow(at)
+            halo.translationY = at[1] - top + (garden.height - halo.height) / 2f
+        }
     }
 
     /** Read on every return: the service pauses by itself and says why. */
@@ -126,6 +150,11 @@ class MainActivity : Activity() {
 
     private companion object {
         const val ASKED = 1
+
+        /** The drawing's own size and shape, and what the words beside it need. */
+        const val LARGEST_DP = 356f
+        const val DEEP = 450f / 524f
+        const val WORDS_DP = 270f
         const val GROWN_MS = 1500L
     }
 }
