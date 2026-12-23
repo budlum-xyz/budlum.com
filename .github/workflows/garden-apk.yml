@@ -198,6 +198,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -255,6 +256,8 @@ jobs:
           if [ "$SIGNED" = true ]; then
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Garden $VERSION" \
               --notes "Budlum Garden $VERSION for Android 10 and later. The SHA-256 of the APK and of its signing certificate are attached." ./*
+            # A release made with this token starts no workflow by itself.
+            gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
           else
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Garden $VERSION" --draft \
               --notes "Unsigned. Sign it with garden/sign.sh, attach what that writes, remove this file and publish." ./*

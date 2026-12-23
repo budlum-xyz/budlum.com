@@ -8,6 +8,9 @@ on:
     # Nightly: the Garden scenarios against a fresh checkout, so a change in a
     # browser or a dependency that breaks them is seen within a day.
     - cron: '17 2 * * *'
+  # A published Garden release is served from the site: it is built again.
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -18,7 +21,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  release:
+    name: Build the site again with the Garden that was released
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # A release event stands on its tag; the site is deployed from main.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   gates:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -70,10 +87,12 @@ jobs:
       - run: npm run build
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
-      # Garden Android releases live in the protocol repository, not this
-      # website repository. Link the newest published APK asset directly.
-      - name: Publish the official Garden APK download link
-        run: node scripts/garden-release.mjs dist --github
+      # The newest garden-v release of this repository, once its digest, its
+      # certificate and its signature agree with garden/certificate.sha256.
+      - name: Put the released Garden APK into the site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/garden-release.mjs dist
       - run: npm run test:built
       - run: npx --no-install playwright install --with-deps chromium
       - run: npm run test:e2e
