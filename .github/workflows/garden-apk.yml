@@ -27,9 +27,12 @@ env:
 
 jobs:
   native:
-    name: Native half (fmt, clippy, tests, three phones)
+    name: Native half (fmt, clippy, tests, three phones, two homes)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,22 +41,67 @@ jobs:
         with:
           toolchain: '1.97.1'
           components: rustfmt, clippy
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
       - name: protoc for the node's build script
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
       - name: protocol/ with garden/patches/ on top
         run: garden/protocol.sh
+      - name: The QR videos everything travels as
+        working-directory: garden/qrv
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --release
       - working-directory: garden/ffi
         run: cargo fmt --check
       - working-directory: garden/ffi
         run: cargo clippy --locked --all-targets --features dev-origins -- -D warnings
       - working-directory: garden/ffi
         run: cargo test --locked --features dev-origins -- --test-threads=1
+      - name: The native half and a peer of the open network, for this computer
+        working-directory: garden/ffi
+        run: cargo build --locked --features dev-origins --bins
       # The same object the Android app drives, three times, each in a network
       # namespace of its own on one bridge: three phones on one Wi-Fi.
       - name: Three phones found, join, share, talk and go on without the founder
+        run: sudo env "PATH=$PATH" python3 garden/tests/phones.py garden/ffi/target/debug/garden-dev
+      # And two phones in two homes, with an internet of the test's own
+      # between them: apart at first, then each behind a router of its own.
+      - name: Two homes begin the testnet each for itself, and it is one
+        run: sudo python3 garden/tests/far.py garden/ffi/target/debug/garden-dev garden/ffi/target/debug/garden-public apart
+      - name: Two homes and a direct way between them
+        run: sudo python3 garden/tests/far.py garden/ffi/target/debug/garden-dev garden/ffi/target/debug/garden-public direct
+      - name: Two homes and no direct way between them
+        run: sudo python3 garden/tests/far.py garden/ffi/target/debug/garden-dev garden/ffi/target/debug/garden-public relay
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: garden-dev
+          path: garden/ffi/target/debug/garden-dev
+          retention-days: 1
+
+  # The open network the app really meets in. It belongs to nobody, so its
+  # bad day is not a fault of the app: this job says how it goes and stops
+  # nothing.
+  world:
+    name: Two homes in the open network itself
+    needs: native
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: garden-dev
+          path: ${{ runner.temp }}/dev
+      - name: Two phones meet with the addresses the app is delivered with
         run: |
-          (cd garden/ffi && cargo build --locked --features dev-origins --bin garden-dev)
-          sudo python3 garden/tests/phones.py garden/ffi/target/debug/garden-dev
+          chmod +x "$RUNNER_TEMP/dev/garden-dev"
+          sudo python3 garden/tests/far.py "$RUNNER_TEMP/dev/garden-dev" garden/android/app/src/main/assets/meeting.json world
 
   # The emulator is no ARM machine, and the released APK is for nothing else.
   processor:
@@ -67,6 +115,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: '1.97.1'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
       - name: protoc for the node's build script
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
       - name: protocol/ with garden/patches/ on top
@@ -74,7 +125,7 @@ jobs:
       - name: Three phones found, join, share, talk and go on without the founder
         run: |
           (cd garden/ffi && cargo build --locked --features dev-origins --bin garden-dev)
-          sudo python3 garden/tests/phones.py garden/ffi/target/debug/garden-dev
+          sudo env "PATH=$PATH" python3 garden/tests/phones.py garden/ffi/target/debug/garden-dev
 
   protocol:
     name: The protocol's own tests of a garden, with the patches on top
