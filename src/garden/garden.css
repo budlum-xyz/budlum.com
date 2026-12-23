@@ -9,18 +9,18 @@
   --ground: #060705; --card: #0e100c; --well: #161913; --ink: #fbfcfa; --soft: #a6ae9c; --sage: #98ae89; --sage-ink: #b4c7a6;
   --line: rgba(152, 174, 137, .28); --glow: 0 0 0 1px rgba(152, 174, 137, .24); --lift: 0 0 0 1px rgba(152, 174, 137, .34), 0 18px 60px rgba(0, 0, 0, .6);
   --main: #98ae89; --on-main: #060705; --danger: #eaa28c; --light: rgba(251, 252, 250, .34); --outline: #060705; --grid: .7;
-  position: relative; min-height: 100svh; overflow-x: clip; background: var(--ground); color: var(--ink);
+  position: relative; min-height: 100svh; overflow-x: clip; color-scheme: dark; background: var(--ground); color: var(--ink);
   font-family: 'Bricolage Grotesque', Arial, sans-serif; font-size: 16px; line-height: 1.5; -webkit-font-smoothing: antialiased;
 }
 .garden[data-theme='colored'] {
   --ground: #98ae89; --card: #a9bb9c; --well: #b9c8ae; --ink: #060705; --soft: #2f3b28; --sage: #060705; --sage-ink: #1d2817;
   --line: rgba(6, 7, 5, .22); --glow: 0 0 0 1px rgba(6, 7, 5, .16); --lift: 0 0 0 1px rgba(6, 7, 5, .22), 0 18px 60px rgba(6, 7, 5, .25);
-  --main: #060705; --on-main: #fbfcfa; --danger: #641607; --light: rgba(251, 252, 250, .6); --grid: .35;
+  --main: #060705; --on-main: #fbfcfa; --danger: #641607; --light: rgba(251, 252, 250, .6); --grid: .35; color-scheme: light;
 }
 .garden[data-theme='light'] {
   --ground: #fbfcfa; --card: #ffffff; --well: #f1f4ee; --ink: #060705; --soft: #5c6653; --sage: #98ae89; --sage-ink: #54664a;
   --line: rgba(152, 174, 137, .5); --glow: 0 0 3px rgba(125, 142, 113, .75); --lift: 0 0 4px rgba(125, 142, 113, .8), 0 18px 60px rgba(125, 142, 113, .28);
-  --main: #060705; --on-main: #fbfcfa; --danger: #a0371c; --light: rgba(152, 174, 137, .3); --grid: .28;
+  --main: #060705; --on-main: #fbfcfa; --danger: #a0371c; --light: rgba(152, 174, 137, .3); --grid: .28; color-scheme: light;
 }
 .garden *, .garden *::before, .garden *::after { box-sizing: border-box; }
 .garden :where(p, h1, h2, h3, ol, ul, dl, dd, figure) { margin: 0; }
@@ -169,7 +169,10 @@
 .pictures:not(.is-1) .shown :is(img, .shown-wait) { aspect-ratio: 1 !important; } .pictures.is-3 > :first-child :is(img, .shown-wait) { aspect-ratio: auto !important; }
 .shown-wait { display: grid; place-items: center; padding: 20px; color: var(--soft); font-size: 14px; text-align: center; }
 .shown-file { display: grid; gap: 2px; margin: 12px 18px 4px; padding: 12px 14px; border-radius: 8px; background: var(--well); overflow-wrap: anywhere; } .shown-file strong { font-weight: 500; } .shown-file span { color: var(--soft); font-size: 14px; }
-.shown-sound { display: block; width: 100%; min-width: 220px; height: 44px; }
+.sound { display: flex; align-items: center; gap: 12px; min-width: min(250px, 60vw); min-height: 44px; } .sound .round { flex: none; background: var(--main); color: var(--on-main); } .sound .icon { width: 20px; transform: rotate(90deg); } .sound .icon path { fill: currentColor; }
+.sound-pause { width: 14px; height: 15px; border: solid; border-width: 0 4px; } .sound-clock { flex: none; min-width: 34px; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
+.sound input { flex: 1; min-width: 0; height: 24px; margin: 0; appearance: none; background: linear-gradient(var(--sage-ink) 0 0) left / var(--part) 3px no-repeat, linear-gradient(var(--line) 0 0) center / 100% 3px no-repeat; cursor: pointer; }
+.sound input::-webkit-slider-thumb { width: 12px; height: 12px; border-radius: 50%; appearance: none; background: var(--sage-ink); } .sound input::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--sage-ink); }
 .post footer { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 72px; min-height: 40px; padding: 4px 18px 0; color: var(--sage-ink); font-size: 14px; }
 .seam { position: absolute; left: 50%; top: -28px; display: grid; place-items: center; width: 56px; height: 56px; margin-left: -28px; padding: 0; border: 0; background: none; color: var(--sage); cursor: pointer; }
 .seam .icon { width: 46px; height: 46px; overflow: visible; } .seam path { fill: var(--card); transition: fill .15s ease; } .seam:hover path { fill: var(--sage); }

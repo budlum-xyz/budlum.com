@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { call, content, LocalError, messagePath, objectPath } from './local';
 import { Drawing } from './Drawing';
 import { Icon } from './Icon';
@@ -38,6 +38,21 @@ export function Avatar({ who, big = false }: { who: Person; big?: boolean }) {
   return <span className={`avatar${big ? ' is-big' : ''}`} aria-hidden="true">{url ? <img src={url} alt="" /> : <span>{(who.name ?? who.address.slice(2)).trim().slice(0, 1).toUpperCase()}</span>}</span>;
 }
 
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+
+/** A voice: one button, and a line that fills while it is heard. */
+function Sound({ url }: { url: string }) {
+  const { t } = useWords(); const sound = useRef<HTMLAudioElement>(null);
+  const [on, setOn] = useState(false); const [at, setAt] = useState(0); const [long, setLong] = useState(0);
+  const look = () => { const now = sound.current; if (!now) return; setAt(now.currentTime); if (Number.isFinite(now.duration)) setLong(now.duration); };
+  return <span className={`sound${on ? ' is-on' : ''}`}>
+    <audio ref={sound} src={url} preload="metadata" onLoadedMetadata={look} onTimeUpdate={look} onPlay={() => setOn(true)} onPause={() => setOn(false)} onEnded={() => { if (sound.current) sound.current.currentTime = 0; }} />
+    <button type="button" className="round" aria-label={t(on ? 'sound.pause' : 'sound.play')} onClick={() => { const now = sound.current; if (now?.paused) void now.play().catch(() => undefined); else now?.pause(); }}>{on ? <span className="sound-pause" /> : <Icon name="up" />}</button>
+    <input type="range" min={0} max={long || 1} step={0.01} value={Math.min(at, long || 1)} aria-label={t('sound.place')} aria-valuetext={clock(at)} style={{ '--part': `${long ? (at / long) * 100 : 0}%` } as CSSProperties} onChange={(event) => { if (sound.current) sound.current.currentTime = Number(event.target.value); setAt(Number(event.target.value)); }} />
+    <span className="sound-clock">{clock(on || at ? at : long)}</span>
+  </span>;
+}
+
 /** A picture, a video, a sound or a file, wherever it stands. */
 export function Shown({ media, path, onOpen }: { media: Pick<Media, 'type' | 'width' | 'height' | 'name' | 'bytes'>; path: string; onOpen?: () => void }) {
   const { t, language } = useWords();
@@ -49,7 +64,7 @@ export function Shown({ media, path, onOpen }: { media: Pick<Media, 'type' | 'wi
     return onOpen && url ? <button type="button" className="shown" onClick={onOpen}>{picture}</button> : <span className="shown">{picture}</span>;
   }
   if (kind === 'video') return url ? <video className="shown" src={url} controls playsInline style={{ aspectRatio: ratio }} /> : <span className="shown"><span className="shown-wait" style={{ aspectRatio: ratio ?? '16 / 9' }}>{error ? t('media.away') : ''}</span></span>;
-  if (kind === 'audio') return url ? <audio className="shown-sound" src={url} controls /> : <span className="shown-sound is-away">{error ? t('media.away') : ''}</span>;
+  if (kind === 'audio') return url ? <Sound url={url} /> : <span className="sound is-away">{error ? t('media.away') : ''}</span>;
   return <a className="shown-file" href={url ?? undefined} download={media.name || 'file'} aria-disabled={!url}><strong>{media.name || t('media.file')}</strong><span>{error ? t('media.away') : size(media.bytes, language)}</span></a>;
 }
 export const objectOf = (media: Media) => objectPath(media.object);

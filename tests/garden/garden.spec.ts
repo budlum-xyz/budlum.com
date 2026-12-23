@@ -34,7 +34,8 @@ async function known(page: Page) {
   await page.waitForTimeout(200);
 }
 const open = (page: Page, path: string) => page.evaluate((to) => { location.hash = `/${to}`; }, path);
-const milo = async () => (await (await fetch(`${APP}/session`)).json() as { chat: string }).chat;
+const session = async () => await (await fetch(`${APP}/session`)).json() as { chat: string; milo: string; rosa: string };
+const milo = async () => (await session()).chat;
 const card = (page: Page, text: string) => page.locator('.post').filter({ hasText: text });
 
 const ROUTES: [string, string][] = [
@@ -187,6 +188,14 @@ test('garden_chat_goes_both_ways', async ({ page }) => {
   await page.getByLabel('Message', { exact: true }).fill('Coming');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.locator('.said.is-mine').last()).toContainText('Coming');
+  // A voice: recorded, sent, and heard again from the chat.
+  await page.getByRole('button', { name: 'Voice', exact: true }).click();
+  await expect(page.locator('.talk-voice')).toContainText('Recording'); await page.waitForTimeout(1500);
+  await page.getByRole('button', { name: 'Send voice' }).click();
+  const voice = page.locator('.said.is-mine .sound').last();
+  await expect(voice.locator('.sound-clock')).toHaveText(/0:0[1-9]/);
+  await voice.getByRole('button', { name: 'Play' }).click();
+  await expect.poll(() => voice.locator('input').evaluate((line: HTMLInputElement) => Number(line.value))).toBeGreaterThan(0.2);
   await control({ away: 'milo' });
   await expect(page.locator('.talk > header')).toContainText('Away');
 });
@@ -230,6 +239,32 @@ for (const theme of ['dark', 'colored', 'light']) {
     await open(page, 'chats'); await page.getByRole('link', { name: /Milo/ }).click(); await expect(page.locator('.said').first()).toBeVisible(); await look('chat');
   });
 }
+
+test('garden_call_carries_sound_and_picture', async ({ page }) => {
+  await page.addInitScript(() => {
+    const heard = window as unknown as { heard: number }; heard.heard = 0;
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, ...at: []) { heard.heard += 1; return start.apply(this, at); };
+  });
+  const goesOn = async () => {
+    // The stand-in sends back what it is sent, so what is heard and seen here went both ways.
+    await expect(page.locator('.calling-picture canvas')).toBeVisible(); await expect(page.locator('.calling-own canvas')).toBeVisible();
+    await expect(page.locator('.calling').getByRole('status')).toContainText(/0:0[2-9]/);
+    const before = await page.evaluate(() => (window as unknown as { heard: number }).heard);
+    expect(before).toBeGreaterThan(10);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { heard: number }).heard)).toBeGreaterThan(before + 20);
+    await page.getByRole('button', { name: 'Mute', exact: true }).click(); await expect(page.getByRole('button', { name: 'Unmute' })).toBeVisible();
+    await page.getByRole('button', { name: 'Hide picture' }).click(); await expect(page.locator('.calling-own')).toHaveCount(0);
+    await page.getByRole('button', { name: 'End', exact: true }).click(); await expect(page.locator('.calling')).toHaveCount(0);
+  };
+  await pair(page); const people = await session();
+  await open(page, `call/${people.milo}`); await page.getByRole('button', { name: 'With picture' }).click();
+  await goesOn();
+  // And the other way round: Milo calls.
+  await control({ event: { type: 'ring', session: 'a call of his', from: people.milo, with: [people.rosa, people.milo], video: true } });
+  await page.getByRole('button', { name: 'Answer' }).click();
+  await goesOn();
+});
 
 /**
  * The page beside its frame in the design file. Both are reduced to a coarse

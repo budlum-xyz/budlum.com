@@ -84,7 +84,7 @@ export function answer(g, method, params, tell = () => {}) {
     case 'chat.open': { const key = `0x${hex(params.with.join(' '))}`; let chat = g.chats.find((one) => one.with.map((who) => who.address).join(' ') === params.with.join(' ')); if (!chat) { chat = { session: key, with: params.with.map(find), unread: 0, muted_until: 0, marked: false, messages: [] }; g.chats.unshift(chat); tell({ type: 'chats' }); } return { session: chat.session }; }
     case 'chat.messages': { const chat = talk(params.session); if (chat.unread || chat.marked) { chat.unread = 0; chat.marked = false; tell({ type: 'chats' }); } return { session: chat.session, with: chat.with, messages: chat.messages }; }
     case 'chat.send': return say(talk(params.session), { text: params.text });
-    case 'chat.attach': { const [, bytes] = g.uploads.get(params.upload) ?? refuse('bad_request'); return say(talk(params.session), { kind: params.kind, text: params.name ?? '', type: params.type, bytes: bytes.length }); }
+    case 'chat.attach': { const [, bytes] = g.uploads.get(params.upload) ?? refuse('bad_request'); const chat = talk(params.session); say(chat, { kind: params.kind, text: params.name ?? '', type: params.type, bytes: bytes.length }); g.objects.set(`${chat.session}/${chat.messages.at(-1).id}`, [params.type, bytes]); return {}; }
     case 'chat.prefs': { const chat = talk(params.session); if (params.unread !== undefined) chat.marked = params.unread; if (params.muted_until !== undefined) chat.muted_until = params.muted_until; tell({ type: 'chats' }); return { session: chat.session, muted_until: chat.muted_until, unread: chat.marked }; }
     case 'chat.delete': g.chats = g.chats.filter((chat) => chat.session !== params.session); tell({ type: 'chats' }); return {};
     case 'garden.found': g.open = true; g.alone = true; g.name = params.name; g.posts = []; g.chats = []; g.lists = []; g.pinned = new Set(); tell({ type: 'status' }); return { chain_id: g.chain, name: g.name };
@@ -103,6 +103,12 @@ export function answer(g, method, params, tell = () => {}) {
     case 'testnet.set': g.settings.testnet = params.serve; return { serve: params.serve };
     case 'browser.remember': { const id = hex(params.key).slice(0, 16); g.browsers.set(id, { key: params.key, name: params.name }); return { browser: id }; }
     case 'browser.forget': g.browsers.delete(params.id); return {};
+    // A call with a mirror: what this phone sends is what it hears and sees.
+    case 'call.start': g.call = { session: `0x${hex(`call ${g.number += 1}`)}`, frames: [{ from: g.milo.address, word: 'here' }] }; return { session: g.call.session };
+    case 'call.say': g.call ??= { session: params.session, frames: [] }; return {};
+    case 'call.push': g.call?.frames.push({ from: g.milo.address, media: params.media }); return {};
+    case 'call.next': return { frames: g.call?.frames.splice(0, 32) ?? [] };
+    case 'call.end': g.call = null; return {};
     default: return refuse('unknown_method', method);
   }
 }
@@ -121,7 +127,7 @@ async function serve() {
     const send = (status, body, type = 'application/json') => { response.writeHead(status, { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Private-Network': 'true', Vary: 'Origin', 'Content-Type': type, 'Cache-Control': 'no-store' }); response.end(Buffer.isBuffer(body) ? body : body === undefined ? undefined : JSON.stringify(body)); };
     const body = await read(request);
     if (path === '/asked') { send(200, asked); return; }
-    if (path === '/session') { send(200, { chat: g.chat }); return; }
+    if (path === '/session') { send(200, { chat: g.chat, milo: g.milo.address, rosa: g.rosa.address }); return; }
     if (path === '/control') {
       const next = JSON.parse(body.toString() || '{}');
       if (next.reset) { g = garden(); mode = 'ready'; asked = []; for (const page of pages) page.close(); }
@@ -147,6 +153,7 @@ async function serve() {
     }
     if (request.headers.authorization !== `Bearer ${SECRET}`) { send(401, {}); return; }
     if (path.startsWith('/v1/object/')) { const found = g.objects.get(path.slice(11)); if (found) send(200, found[1], found[0]); else send(404, { error: { code: 'away', message: 'its holders are away' } }); return; }
+    if (path.startsWith('/v1/chat/')) { const found = g.objects.get(decodeURIComponent(path.slice(9))); if (found) send(200, found[1], found[0]); else send(404, { error: { code: 'gone', message: 'no such message' } }); return; }
     if (path === '/v1/upload') { const upload = hex(`upload ${g.uploads.size}`).slice(0, 32); g.uploads.set(upload, ['application/octet-stream', body]); send(200, { result: { upload, bytes: body.length } }); return; }
     if (path !== '/v1/call' || request.method !== 'POST') { send(404, {}); return; }
     const { method, params = {} } = JSON.parse(body.toString()); asked.push(method);

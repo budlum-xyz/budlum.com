@@ -112,7 +112,8 @@ export class Talk {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       this.streams.push(stream); void this.speak(stream.getAudioTracks()[0]);
-      if (this.video) await this.show(true);
+      // Showing lasts as long as the picture does: nothing here waits for it.
+      if (this.video) void this.show(true);
     } catch { void this.end('microphone'); }
   }
 
