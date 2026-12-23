@@ -55,7 +55,7 @@ garden/build-native.sh                               # the libraries and their K
 npm run test:garden                                  # the page against a stand-in app
 ```
 
-`garden-dev` is the native half on a computer and `garden-public` a peer of the open network: `cargo build --features dev-origins --bins` in `garden/ffi`. `far.py` puts two phones into two homes behind a router each, with a small internet of its own between them, or with the real one. The release APK carries `arm64-v8a` alone; debug builds add `x86_64` for the emulator, where the workflow opens the app, founds a garden and joins the garden of `garden-dev` on the computer beside it (`garden/tests/neighbour.py`). A debug build knows nobody in the open network, so that no test becomes a validator of the testnet people are in.
+`garden-dev` is the native half on a computer and `garden-public` a peer of the open network: `cargo build --release --features dev-origins --bins` in `garden/ffi`, since without `--release` they are ten times slower than a phone. `far.py` puts two phones into two homes behind a router each, with a small internet of its own between them, or with the real one. The release APK carries `arm64-v8a` alone; debug builds add `x86_64` for the emulator, where the workflow opens the app, founds a garden and joins the garden of `garden-dev` on the computer beside it (`garden/tests/neighbour.py`). A debug build knows nobody in the open network, so that no test becomes a validator of the testnet people are in.
 
 ### Releasing it
 
