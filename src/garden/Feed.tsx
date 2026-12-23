@@ -1,43 +1,56 @@
-/** What the garden shares: the garden itself on top, then its posts, newest first. */
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { call, LocalError } from './local';
-import { Avatar, called, Empty, go, objectOf, Reason, Sheet, Shown, Trouble, Up, useDoing, Waiting } from './bits';
+/** What the garden shares: the living garden on top, then its posts, newest first. */
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { call, objectPath } from './local';
+import { Add, called, Empty, Gear, Press, Reason, Shell, Shown, Someone, Trouble, useDoing, Waiting, type Choice, type Standing } from './bits';
+import { close, open } from './columns';
 import { Drawing } from './Drawing';
 import { Icon } from './Icon';
-import { plant, MAX_BYTES, type Seed } from './media';
 import { use, useSession } from './session';
+import { average, Quarters, Sparkle } from './Sparkle';
 import type { GrowingList, List, Member, Pending, Post, Posts } from './types';
 import { moment, useReason, useWords } from './words';
 
+/** The posts this page has shown, for a column that is opened over one of them. */
+const known = new Map<number, Post>();
+export const knownPost = (id: number) => known.get(id) ?? null;
+
 /** The garden as it is now: a flower for each member, open while their phone is here. */
-export function Island({ small = false }: { small?: boolean }) {
+export function Island({ whole = false }: { whole?: boolean }) {
   const { t } = useWords(); const { status, live } = useSession();
   const { data } = use<{ members: Member[] }>('members', {}, (event) => event.type === 'members' || event.type === 'posts');
   const garden = status?.gardens.find((one) => one.chain_id === status.current);
   const members = data?.members ?? []; const here = members.filter((member) => member.here).length;
-  return <header className={`island${small ? ' is-small' : ''}`}>
-    <a href="#/members" aria-label={t('island.members', { count: members.length })}><Drawing flowers={members.slice(0, 16).map((member) => ({ open: member.here && live, bud: true, label: called(member) }))} /></a>
-    <h1>{garden?.name ?? 'Garden'}</h1>
-    <p>{status?.paused ? t('island.paused') : !live ? t('island.away') : members.length < 2 ? t('island.alone') : here === members.length ? t('island.all') : t('island.here', { here, away: members.length - here })}</p>
-    {!small && live && <a className="button" href="#/invite">{t('invite')}</a>}
-  </header>;
+  return <button type="button" className={`island${whole ? ' is-whole' : ''}`} onClick={() => open('people')}>
+    <Drawing flowers={members.slice(0, 16).map((member) => ({ open: member.here && live, bud: true, label: called(member) }))} />
+    <span><strong>{garden?.name ?? 'Garden'}</strong><span>{status?.paused ? t('island.paused') : !live ? t('island.away') : members.length < 2 ? t('island.alone') : here === members.length ? t('island.all', { count: here }) : t('island.here', { here, count: members.length })}</span></span>
+  </button>;
 }
 
-export function Feed() {
+export function Feed({ column, one }: Standing) {
   const { t } = useWords();
-  return <div className="column"><Island /><Composer /><Stream method="feed" empty={<Empty text={t('feed.empty')} />} /></div>;
+  return <Shell {...{ column, one }} label={t('column.feed')} add={<Add label={t('write.new')} choices={useNew()} />}>
+    <Island />
+    <Stream method="feed" empty={<Empty text={t('feed.empty')} />} />
+  </Shell>;
+}
+
+/** What the green sparkle makes: the menu of the design's own-page screens. */
+export function useNew(): Choice[] {
+  const { t } = useWords();
+  return [{ label: t('write.post'), on: () => open('write') }, { label: t('write.album'), on: () => open('write', 'album') }, { label: t('write.file'), on: () => open('write', 'file') }];
 }
 
 /** Posts of one question to the app, older ones as they are wanted. */
-export function Stream({ method, params = {}, empty, head }: { method: string; params?: Record<string, unknown>; empty: React.ReactNode; head?: (answer: Posts) => React.ReactNode }) {
+export function Stream({ method, params = {}, empty, head }: { method: string; params?: Record<string, unknown>; empty: ReactNode; head?: (answer: Posts) => ReactNode }) {
   const { t } = useWords();
-  const { data, error, loading, again } = use<Posts>(method, params, (event) => event.type === 'posts' || event.type === 'lists' || (event.type === 'members' && method !== 'feed'));
+  const { data, error, loading, again } = use<Posts>(method, params, (event) => ['posts', 'marks', 'words', 'lists'].includes(event.type) || (event.type === 'members' && method !== 'feed'));
   const [older, setOlder] = useState<Post[]>([]); const [more, setMore] = useState<boolean | null>(null);
   const end = useRef<HTMLDivElement>(null); const busy = useRef(false);
   const key = JSON.stringify(params);
   useEffect(() => { setOlder([]); setMore(null); }, [method, key]);
-  const first = data?.posts ?? []; const known = new Set(first.map((post) => post.id));
-  const posts = [...first, ...older.filter((post) => !known.has(post.id))];
+  const first = data?.posts ?? []; const ids = new Set(first.map((post) => post.id));
+  const posts = [...first, ...older.filter((post) => !ids.has(post.id))];
+  posts.forEach((post) => known.set(post.id, post));
   const last = posts.at(-1)?.id; const left = more ?? data?.more ?? false;
   const fetchOlder = useCallback(async () => {
     if (busy.current || last === undefined) return;
@@ -65,136 +78,102 @@ export function Stream({ method, params = {}, empty, head }: { method: string; p
 function Text({ text }: { text: string }) {
   const { t } = useWords(); const [whole, setWhole] = useState(false);
   const long = text.length > 640;
-  return <div className="card-text"><p>{long && !whole ? `${text.slice(0, 560).trimEnd()}\u2026` : text}</p>{long && !whole && <button type="button" className="link" onClick={() => setWhole(true)}>{t('post.whole')}</button>}</div>;
+  return <p className="post-text">{long && !whole ? `${text.slice(0, 560).trimEnd()}\u2026 ` : text}{long && !whole && <button type="button" className="link" onClick={() => setWhole(true)}>{t('post.whole')}</button>}</p>;
 }
 
-/** A post: the words and pictures in the card, its author at the foot, the sparkle on the seam. */
+/** The list whose posts are being chosen: every post then has a corner to touch. */
+let choosing: number | null = null;
+const choosers = new Set<() => void>();
+const setChoosing = (list: number | null) => { choosing = list; choosers.forEach((watch) => watch()); };
+const useChoosing = () => useSyncExternalStore((watch) => { choosers.add(watch); return () => choosers.delete(watch); }, () => choosing, () => choosing);
+
+/** Pictures, a title over a hair, the words, and any files: what a post is made of wherever it stands. */
+export function Post({ title, text, pictures, files, children }: { title: string; text: string; pictures: ReactNode[]; files: ReactNode[]; children?: ReactNode }) {
+  return <>
+    {pictures.length > 0 && <div className={`pictures is-${Math.min(pictures.length, 4)}`}>{pictures}</div>}
+    {(title || text || files.length > 0 || pictures.length === 0) && <div className="post-words">{title && <h3>{title}</h3>}{text && <Text text={text} />}{files}{children}</div>}
+  </>;
+}
+
+/** A post: what it says, the sparkle on its seam, who said it and what the others think of it. */
 export function Card({ post }: { post: Post }) {
-  const { t, language } = useWords(); const [open, setOpen] = useState(false); const [large, setLarge] = useState<number | null>(null);
+  const { t, language } = useWords(); const [large, setLarge] = useState<number | null>(null); const list = useChoosing(); const { doing, run } = useDoing();
   const pictures = post.media.filter((media) => /^(?:image|video)\//.test(media.type)); const files = post.media.filter((media) => !pictures.includes(media));
-  return <article className="post" aria-label={t('post.by', { name: called(post.author) })}>
-    <div className={`card${pictures.length ? ' has-pictures' : ''}`}>
-      {pictures.length > 0 && <div className={`pictures is-${Math.min(pictures.length, 4)}`}>{pictures.map((media, i) => <Shown key={media.object} media={media} path={objectOf(media)} onOpen={() => setLarge(i)} />)}</div>}
-      {post.text && <Text text={post.text} />}
-      {files.map((media) => <Shown key={media.object} media={media} path={objectOf(media)} />)}
-      <a className="card-author" href={`#/profile/${post.author.address}`}>{called(post.author)}</a>
-    </div>
-    <footer><time dateTime={new Date(post.at).toISOString()}>{moment(post.at, language)}</time>
-      <button type="button" className="seam" aria-label={t('post.more')} aria-haspopup="dialog" onClick={() => setOpen(true)}><Icon name="feed" /></button>
-      {post.lists.length > 0 && <span>{t('post.inLists', { count: post.lists.length })}</span>}</footer>
-    {open && <Actions post={post} onClose={() => setOpen(false)} />}
-    {large !== null && <Sheet wide title={called(post.author)} onClose={() => setLarge(null)}><Shown media={pictures[large]} path={objectOf(pictures[large])} />
-      {pictures.length > 1 && <nav className="sheet-steps"><button type="button" className="button" disabled={large === 0} onClick={() => setLarge(large - 1)}>{t('before')}</button><button type="button" className="button" disabled={large === pictures.length - 1} onClick={() => setLarge(large + 1)}>{t('next')}</button></nav>}</Sheet>}
+  const chosen = list !== null && post.lists.includes(list);
+  return <article className={`post${pictures.length ? ' has-pictures' : ''}`} aria-label={t('post.by', { name: called(post.author) })}>
+    <Post title={post.title} text={post.text} pictures={pictures.map((media, i) => <Shown key={media.object} media={media} path={objectPath(media.object)} onOpen={() => setLarge(i)} />)} files={files.map((media) => <Shown key={media.object} media={media} path={objectPath(media.object)} />)} />
+    {list !== null && <button type="button" className="post-choose" aria-pressed={chosen} aria-label={t(chosen ? 'list.takeOut' : 'list.putIn')} disabled={doing} onClick={() => void run(() => call(chosen ? 'list.remove' : 'list.add', { post: post.id, list }))}><Icon name="sparkle" full={chosen} /></button>}
+    <footer><span className="post-by"><button type="button" onClick={() => (post.mine ? open('me') : open('member', post.author.address))}>{called(post.author)}</button><time dateTime={new Date(post.at).toISOString()}>{moment(post.at, language)}</time></span>
+      <Sparkle post={post} />
+      <button type="button" className="post-said" aria-label={t('post.words', { count: post.words })} onClick={() => open('words', String(post.id))}>{post.marks.count > 0 && <span title={t('spark.average')}>{average(post.marks, language)} ({post.marks.count})</span>}<span>{post.words || ''}<Icon name="word" /></span></button></footer>
+    {large !== null && <Large onClose={() => setLarge(null)} onStep={pictures.length > 1 ? (step) => setLarge((large + step + pictures.length) % pictures.length) : undefined}><Shown media={pictures[large]} path={objectPath(pictures[large].object)} /></Large>}
   </article>;
 }
 
-/** What can be done with a post, and who keeps it. */
-function Actions({ post, onClose }: { post: Post; onClose: () => void }) {
-  const { t } = useWords(); const { doing, error, run } = useDoing();
-  const kept = use<{ have: number; of: number }>('post.holders', { object: post.object });
-  const lists = use<{ lists: List[] }>('lists', {}, (event) => event.type === 'lists');
-  const [name, setName] = useState(''); const [sure, setSure] = useState(false);
-  return <Sheet title={t('post.title')} onClose={onClose}>
-    <p className="kept">{kept.data ? kept.data.of > 1 ? t('post.kept', { have: kept.data.have, of: kept.data.of }) : t('post.keptAlone') : t('post.keptAsking')}</p>
-    <section><h3>{t('lists')}</h3>
-      {lists.data?.lists.map((list) => { const inside = list.posts.includes(post.id);
-        return <label className="row" key={list.id}><span>{list.name}</span><input type="checkbox" checked={inside} disabled={doing} onChange={() => void run(async () => { await call(inside ? 'list.remove' : 'list.add', { post: post.id, list: list.id }); await lists.again(); })} /></label>; })}
-      <form className="line" onSubmit={(event) => { event.preventDefault(); if (name.trim()) void run(async () => { await call('list.create', { name: name.trim() }); setName(''); }); }}>
-        <input value={name} maxLength={48} onChange={(event) => setName(event.target.value)} placeholder={t('lists.new')} aria-label={t('lists.new')} /><button className="button" disabled={doing || !name.trim()}>{t('lists.make')}</button></form>
-    </section>
-    {post.mine && <section>{sure ? <><p>{t('post.removeSure')}</p><button type="button" className="button is-danger" disabled={doing} onClick={() => void run(async () => { await call('post.remove', { id: post.id }); onClose(); })}>{t(doing ? 'working' : 'post.remove')}</button></> : <button type="button" className="link is-danger" onClick={() => setSure(true)}>{t('post.remove')}</button>}</section>}
-    <Reason code={error} />
-  </Sheet>;
+/** A picture alone on the ground. */
+export function Large({ onClose, onStep, children }: { onClose: () => void; onStep?: (step: number) => void; children: ReactNode }) {
+  const { t } = useWords(); const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { const box = dialog.current; if (box && !box.open) box.showModal(); return () => box?.close(); }, []);
+  return <dialog ref={dialog} className="large" aria-label={t('media.picture')} onCancel={(event) => { event.preventDefault(); onClose(); }} onClick={(event) => { if (event.target === dialog.current) onClose(); }}
+    onKeyDown={(event) => { if (event.key === 'ArrowRight') onStep?.(1); if (event.key === 'ArrowLeft') onStep?.(-1); }}>
+    <Press icon="cross" label={t('close')} onClick={onClose} className="large-close" />{children}
+    {onStep && <><Press icon="fold" label={t('before')} className="large-step is-before" onClick={() => onStep(-1)} /><Press icon="fold" label={t('next')} className="large-step is-next" onClick={() => onStep(1)} /></>}
+  </dialog>;
 }
 
-/** A post on its way into the garden: a flower opens as its steps are done. */
+/** A post on its way into the garden: its sparkle fills as the steps are done. */
 function Growing({ post }: { post: Pending }) {
   const { t } = useWords(); const reason = useReason(); const { run, doing } = useDoing(); const garden = useSession().status?.garden;
   // The members keep a post together: with none of them here it waits on this phone.
   const alone = garden != null && garden.members > 1 && garden.here === 0;
-  const part = Math.min(1, (post.step + 0.4) / post.steps);
   return <article className={`post is-growing${post.failed ? ' has-failed' : ''}`} aria-label={t('post.growing')}>
-    <div className="card">{post.text && <Text text={post.text} />}{post.media.length > 0 && <p className="quiet">{t('post.files', { count: post.media.length })}</p>}<span className="card-author">{called(post.author)}</span></div>
-    <footer><span role="status">{post.failed ? reason(post.failed) : t(alone ? 'post.waiting' : 'post.growing')}</span>
-      {post.failed || alone ? <span className="line">{post.failed && <button type="button" className="link" disabled={doing} onClick={() => void run(() => call('post.again', { pending: post.pending }))}>{t('again')}</button>}<button type="button" className="link is-danger" disabled={doing} onClick={() => void run(() => call('post.drop', { pending: post.pending }))}>{t('post.drop')}</button></span>
-        : <span className="progress"><span style={{ width: `${Math.round(part * 100)}%` }} /></span>}</footer>
+    <Post title={post.title} text={post.text} pictures={[]} files={post.media.length ? [<p key="files" className="quiet">{t('post.files', { count: post.media.length })}</p>] : []} />
+    <footer><span className="post-by" role="status">{post.failed ? reason(post.failed) : t(alone ? 'post.waiting' : 'post.growing')}</span>
+      <span className="seam"><Quarters part={post.failed ? 0 : Math.max(1, Math.round((post.step / post.steps) * 4))} /></span>
+      <span className="post-said">{post.failed && <button type="button" className="link" disabled={doing} onClick={() => void run(() => call('post.again', { pending: post.pending }))}>{t('again')}</button>}{(post.failed || alone) && <button type="button" className="link is-danger" disabled={doing} onClick={() => void run(() => call('post.drop', { pending: post.pending }))}>{t('post.drop')}</button>}</span></footer>
   </article>;
 }
 
-type Chosen = { id: number; file: File; url: string | null; seed: Seed | null; failed: string | null };
-let numbered = 0;
-
-/** Where something new is written. Files go to the app while the user is still writing. */
-export function Composer({ whole = false }: { whole?: boolean }) {
-  const { t } = useWords(); const { status } = useSession(); const { doing, error, run, clear } = useDoing();
-  const [text, setText] = useState(''); const [chosen, setChosen] = useState<Chosen[]>([]); const [open, setOpen] = useState(whole);
-  const field = useRef<HTMLTextAreaElement>(null); const picker = useRef<HTMLInputElement>(null);
-  const change = (id: number, more: Partial<Chosen>) => setChosen((all) => all.map((one) => one.id === id ? { ...one, ...more } : one));
-  const take = (files: Iterable<File>) => {
-    clear(); setOpen(true);
-    for (const file of [...files].slice(0, 10 - chosen.length)) {
-      const id = ++numbered; const picture = /^(?:image|video)\//.test(file.type);
-      setChosen((all) => [...all, { id, file, url: picture ? URL.createObjectURL(file) : null, seed: null, failed: file.size > MAX_BYTES ? 'too_large' : null }]);
-      if (file.size <= MAX_BYTES) plant(file).then((seed) => change(id, { seed }), (reason) => change(id, { failed: reason instanceof LocalError ? reason.code : 'error' }));
-    }
-  };
-  useEffect(() => { const box = field.current; if (box) { box.style.height = 'auto'; box.style.height = `${Math.min(box.scrollHeight, 420)}px`; } }, [text, open]);
-  const ready = chosen.every((one) => one.seed) && (text.trim() !== '' || chosen.length > 0);
-  const send = () => void run(async () => {
-    await call('post', { text: text.trim(), media: chosen.map((one) => one.seed) });
-    chosen.forEach((one) => one.url && URL.revokeObjectURL(one.url)); setText(''); setChosen([]); setOpen(whole); if (whole) go('feed');
-  });
-  return <form className={`composer card${open ? ' is-open' : ''}`} onSubmit={(event) => { event.preventDefault(); if (ready && !doing) send(); }}
-    onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); take(event.dataTransfer.files); }}>
-    <div className="composer-line">{status?.garden && <Avatar who={status.garden.me} />}
-      <textarea ref={field} rows={1} value={text} placeholder={t('compose.placeholder')} aria-label={t('compose.placeholder')} onFocus={() => setOpen(true)} onChange={(event) => setText(event.target.value)}
-        onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); take(event.clipboardData.files); } }} onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && ready && !doing) send(); }} /></div>
-    {chosen.length > 0 && <ul className="chosen">{chosen.map((one) => <li key={one.id} className={one.seed ? '' : 'is-waiting'}>
-      {one.url ? one.file.type.startsWith('video/') ? <video src={one.url} muted /> : <img src={one.url} alt={one.file.name} /> : <span>{one.file.name}</span>}
-      {one.failed && <Reason code={one.failed} />}<button type="button" className="link" onClick={() => setChosen((all) => all.filter((other) => other.id !== one.id))}>{t('remove')}</button></li>)}</ul>}
-    {open && <div className="composer-foot"><button type="button" className="button is-quiet" onClick={() => picker.current?.click()}>{t('compose.add')}</button><input ref={picker} type="file" multiple hidden onChange={(event) => { if (event.target.files) take(event.target.files); event.target.value = ''; }} />
-      <button className="button is-main" disabled={!ready || doing}>{t('compose.share')}</button></div>}
-    <Reason code={error} />
-  </form>;
-}
-
-export function Share() {
-  const { t } = useWords();
-  return <div className="column"><Up /><h1 className="garden-sr">{t('rail.share')}</h1><Composer whole /><p className="quiet">{t('compose.note')}</p></div>;
-}
-
-export function Search() {
-  const { t } = useWords(); const [q, setQ] = useState(''); const [asked, setAsked] = useState('');
+const PARTS = ['all', 'video', 'picture', 'words'] as const;
+/** The search of the design: what kind of thing on the left, the others under it. */
+export function Search({ column, one }: Standing) {
+  const { t } = useWords(); const [q, setQ] = useState(''); const [asked, setAsked] = useState(''); const [part, setPart] = useState<(typeof PARTS)[number]>('all');
   useEffect(() => { const wait = window.setTimeout(() => setAsked(q.trim()), 250); return () => window.clearTimeout(wait); }, [q]);
-  return <div className="column"><Up /><h1 className="garden-sr">{t('rail.search')}</h1>
-    <form className="searching card" role="search" onSubmit={(event) => { event.preventDefault(); setAsked(q.trim()); }}><input type="search" value={q} autoFocus onChange={(event) => setQ(event.target.value)} placeholder={t('search.placeholder')} aria-label={t('search.placeholder')} /><button className="round" aria-label={t('rail.search')}><Icon name="send" /></button></form>
-    {asked ? <Stream method="search" params={{ q: asked }} empty={<Empty text={t('search.none', { q: asked })} />} head={(answer) => <>
-      <p className="quiet">{t('search.found', { count: `${answer.posts.length}${answer.more ? '+' : ''}` })}</p>
-      {(answer.members?.length ?? 0) > 0 && <ul className="rows">{answer.members?.map((member) => <Someone key={member.address} member={member} />)}</ul>}</>} /> : <Empty text={t('search.start')} />}
-  </div>;
+  return <Shell {...{ column, one }} label={t('column.search')}>
+    <form className="ask" role="search" onSubmit={(event) => { event.preventDefault(); setAsked(q.trim()); }}>
+      <div className="bar"><button type="button" className="chip" onClick={() => setPart('all')}>{t(`search.${part}`)}</button><input type="search" value={q} autoFocus={!one} onChange={(event) => setQ(event.target.value)} placeholder={t('search.placeholder')} aria-label={t('search.placeholder')} /><Press type="submit" icon="send" className="bar-send" label={t('column.search')} /></div>
+      <div className="parts" role="group" aria-label={t('search.kind')}>{PARTS.filter((other) => other !== part).map((other) => <button key={other} type="button" onClick={() => setPart(other)}>{t(`search.${other}`)}</button>)}</div>
+    </form>
+    {asked || part !== 'all' ? <Stream method="search" params={{ q: asked, ...(part === 'all' ? {} : { kind: part }) }} empty={<Empty text={asked ? t('search.none', { q: asked }) : t('search.noneOf')} />} head={(answer) => <>
+      <p className="found-count" role="status">{t('search.found', { count: `${answer.posts.length}${answer.more ? '+' : ''}` })}</p>
+      {(answer.members?.length ?? 0) > 0 && <div className="rows">{answer.members?.map((member) => <Someone key={member.address} who={member} line={member.about || t(member.here ? 'member.here' : 'member.away')} onClick={() => open('member', member.address)} />)}</div>}</>} /> : <p className="quiet is-middle">{t('search.start')}</p>}
+  </Shell>;
 }
 
-/** A member in a list. */
-export function Someone({ member }: { member: Member }) {
-  const { t } = useWords();
-  return <li><a className="row is-person" href={`#/profile/${member.address}`}><Avatar who={member} /><span><strong>{called(member)}</strong><span>{member.you ? t('member.you') : member.here ? t('member.here') : t('member.away')}</span></span></a></li>;
-}
-
-export function Pinned() {
-  const { t } = useWords();
-  return <div className="column"><Up /><h1 className="garden-sr">{t('rail.pinned')}</h1><Stream method="pinned" empty={<Empty text={t('pinned.empty')}><a className="button" href="#/members">{t('members')}</a></Empty>}
-    head={(answer) => (answer.members?.length ?? 0) > 0 && <ul className="faces">{answer.members?.map((member) => <li key={member.address}><a href={`#/profile/${member.address}`}><Avatar who={member} /><span>{called(member)}</span></a></li>)}</ul>} /></div>;
-}
-
-export function Lists({ id }: { id: string }) {
+/** The lists of this user, and a name for a new one. */
+export function Lists({ column, one }: Standing) {
   const { t } = useWords(); const reason = useReason(); const { data, error, again } = use<{ lists: List[]; growing: GrowingList[] }>('lists', {}, (event) => event.type === 'lists' || event.type === 'posts');
   const { doing, error: refused, run } = useDoing(); const [name, setName] = useState('');
-  const open = data?.lists.find((list) => String(list.id) === id);
-  if (id) return <div className="column"><Up to="lists" /><h1 className="screen-name">{open?.name ?? ''}</h1><Stream method="list" params={{ id: Number(id) }} empty={<Empty text={t('list.empty')} />} /></div>;
-  return <div className="column"><Up /><h1 className="garden-sr">{t('rail.lists')}</h1>
-    <form className="searching card" onSubmit={(event) => { event.preventDefault(); if (name.trim()) void run(async () => { await call('list.create', { name: name.trim() }); setName(''); }); }}><input value={name} maxLength={48} onChange={(event) => setName(event.target.value)} placeholder={t('lists.new')} aria-label={t('lists.new')} /><button className="round" disabled={doing || !name.trim()} aria-label={t('lists.make')}><Icon name="send" /></button></form>
+  return <Shell {...{ column, one }} label={t('column.lists')}>
+    <form className="ask" onSubmit={(event) => { event.preventDefault(); if (name.trim() && !doing) void run(async () => { await call('list.create', { name: name.trim() }); setName(''); }); }}><div className="bar"><input value={name} maxLength={48} onChange={(event) => setName(event.target.value)} placeholder={t('lists.new')} aria-label={t('lists.new')} /><Press type="submit" icon="send" className="bar-send" disabled={doing || !name.trim()} label={t('lists.make')} /></div></form>
     <Reason code={refused} />
-    {!data ? error ? <Trouble code={error} onAgain={() => void again()} /> : <Waiting label={t('feed.reading')} /> : data.lists.length + data.growing.length === 0 ? <Empty text={t('lists.empty')} />
-      : <ul className="boxes">{data.growing.map((list) => <li key={list.pending}><div className="card"><Drawing grass={false} /><strong>{list.name}</strong><span role="status">{list.failed ? reason(list.failed) : t('post.growing')}</span>{list.failed && <button type="button" className="link is-danger" disabled={doing} onClick={() => void run(() => call('post.drop', { pending: list.pending }))}>{t('post.drop')}</button>}</div></li>)}{data.lists.map((list) => <li key={list.id}><a className="card" href={`#/lists/${list.id}`}>{list.cover ? <Shown media={list.cover} path={objectOf(list.cover)} /> : <Drawing flowers={list.posts.slice(0, 9).map(() => ({ open: true }))} />}<strong>{list.name}</strong><span>{t('lists.count', { count: list.count })}</span></a></li>)}</ul>}
-  </div>;
+    {!data ? error ? <Trouble code={error} onAgain={() => void again()} /> : <Waiting label={t('feed.reading')} /> : data.lists.length + data.growing.length === 0 ? <p className="quiet is-middle">{t('lists.empty')}</p>
+      : <div className="rows">
+        {data.growing.map((list) => <div key={list.pending} className="row is-growing"><span className="cover"><Icon name="lists" /></span><span className="row-words"><strong>{list.name}</strong><span role="status">{list.failed ? reason(list.failed) : t('post.growing')}</span></span>{list.failed && <button type="button" className="link is-danger" disabled={doing} onClick={() => void run(() => call('post.drop', { pending: list.pending }))}>{t('post.drop')}</button>}</div>)}
+        {data.lists.map((list) => <button key={list.id} type="button" className="row" onClick={() => open('list', String(list.id), 'list')}><span className="cover">{list.cover ? <Shown media={list.cover} path={objectPath(list.cover.object)} /> : <Icon name="lists" />}</span><span className="row-words"><strong>{list.name}</strong><span>{t('lists.count', { count: list.count })}</span></span></button>)}
+      </div>}
+  </Shell>;
+}
+
+/** One list, and the way to fill it: with it open, the posts of the garden have a corner to touch. */
+export function OneList({ column, one }: Standing) {
+  const { t } = useWords(); const id = Number(column.rest); const list = useChoosing(); const { data } = use<{ lists: List[] }>('lists', {}, (event) => event.type === 'lists'); const { doing, error, run } = useDoing();
+  const mine = data?.lists.find((other) => other.id === id); const on = list === id;
+  useEffect(() => () => { if (choosing === id) setChoosing(null); }, [id]);
+  return <Shell {...{ column, one }} label={mine?.name ?? t('column.list')}>
+    <header className="head"><strong>{mine?.name}</strong><Gear label={t('list.more')} choices={[{ label: t('list.remove'), danger: true, on: () => void run(async () => { await call('post.remove', { id }); close('list', column.rest); }) }]} /></header>
+    <p className="actions is-middle"><button type="button" className="button" aria-pressed={on} disabled={doing} onClick={() => { setChoosing(on ? null : id); if (!on) open('feed'); }}>{t(on ? 'list.chosen' : 'list.choose')}</button></p>
+    <Reason code={error} />
+    <Stream method="list" params={{ id }} empty={<p className="quiet is-middle">{t('list.empty')}</p>} />
+  </Shell>;
 }

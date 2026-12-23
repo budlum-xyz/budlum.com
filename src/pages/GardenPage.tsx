@@ -1,3 +1,4 @@
+import '@fontsource/mako/400.css';
 import { GardenApp } from '../garden/GardenApp';
 import '../garden/garden.css';
 

@@ -2,6 +2,8 @@ import { hello, loopbackPermissionState, type LoopbackPermission } from './local
 
 /** The signed APK this site carries, as garden/release.json describes it. */
 export type Release = { published: boolean; version?: string; file?: string; bytes?: number; sha256?: string; certificate?: string };
+/** The app this page talks to: an older one does not know what it is asked. */
+export const NEEDS = '1.1.0';
 export type DownloadState = 'download' | 'unpublished' | 'installed' | 'update';
 
 /** A release is offered only when every part of it is there and the file is the site's own. */

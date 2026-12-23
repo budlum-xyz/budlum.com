@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { call, forget, hello, loopbackPermissionState, pairingIntent, pairWith, takeFragment } from '../../src/garden/local.ts';
+import { call, forget, hello, loopbackPermissionState, pairingIntent, symbolsOf, takeFragment } from '../../src/garden/local.ts';
 
 const releaseSource = await readFile(new URL('../../src/garden/release.ts', import.meta.url), 'utf8');
 const session = await readFile(new URL('../../src/garden/session.ts', import.meta.url), 'utf8');
@@ -53,7 +53,7 @@ test('garden_loopback_fetches_declare_loopback_target_space', async () => {
   };
   try {
     assert.equal((await hello())?.app, 'budlum-garden');
-    pairWith('A'.repeat(43));
+    takeFragment({ hash: `#paired=${'A'.repeat(43)}`, pathname: '/garden/', search: '' }, { replaceState: () => {} });
     assert.deepEqual(await call('status'), { ok: true });
     assert.equal(requests.length, 2);
     for (const request of requests) {
@@ -64,4 +64,15 @@ test('garden_loopback_fetches_declare_loopback_target_space', async () => {
     forget();
     globalThis.fetch = originalFetch;
   }
+});
+
+test('garden_symbols_are_read_as_the_app_packs_them', () => {
+  // garden/ffi/src/film.rs, packed(): a side, then a bit for each module, the first one highest.
+  const symbol = (side, first) => { const out = new Uint8Array(1 + Math.ceil((side * side) / 8)); out[0] = side; out[1] = first; return out; };
+  const both = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 2, ...symbol(21, 0b10100000), ...symbol(25, 0b01000000)]);
+  const found = symbolsOf(both, 8);
+  assert.deepEqual(found.map((one) => [one.side, one.bits.length, one.bits[0]]), [[21, 56, 0b10100000], [25, 79, 0b01000000]]);
+  // What is cut or is no symbol is not one.
+  assert.equal(symbolsOf(both.subarray(0, 40), 8).length, 0);
+  assert.equal(symbolsOf(new Uint8Array([5, 1, 2])).length, 0);
 });

@@ -1,14 +1,17 @@
 /**
  * A call between members. Sound and picture are coded here, on the phone, and
- * go to the other members' phones as frames of a party session: no server
- * carries, mixes or sees them. What a frame holds is this module's own:
+ * the app makes QR symbols of them: those go to the other members' phones as
+ * frames of a party session, and no server carries, mixes or sees them. What
+ * the symbols of one push say is this module's own:
  *
  *   kind (1 byte), time in ms (4), length (4), then the coded bytes
  *
  * Several of them travel in one push, so a call asks the node ten times a
- * second and not fifty.
+ * second and not fifty. The symbol that was last sent, and the last of each
+ * other member, is drawn as it goes by.
  */
-import { call } from './local';
+import { paint } from './Film';
+import { call, symbolsOf } from './local';
 
 const SOUND = 0; const KEY_PICTURE = 1; const PICTURE = 2;
 const PUSH_MS = 100; const PULL_MS = 80;
@@ -19,13 +22,19 @@ const PICTURES = 12;
 
 type Track = MediaStreamTrack;
 declare class MediaStreamTrackProcessor<T> { constructor(init: { track: Track }); readable: ReadableStream<T>; }
-type Frame = { from: string; media?: string; word?: 'ring' | 'here' | 'no' | 'mute' | 'unmute' | 'bye' };
+type Frame = { from: string; media?: string; scene?: string; word?: 'ring' | 'here' | 'no' | 'mute' | 'unmute' | 'bye' };
 
 /** Whether this browser can code sound by itself. */
 export const canTalk = () => typeof window !== 'undefined' && 'AudioEncoder' in window && 'MediaStreamTrackProcessor' in window && !!navigator.mediaDevices;
 
 const toBase64url = (bytes: Uint8Array) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 const fromBase64url = (text: string) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+/** Draw the symbol the app made or read. */
+function drawScene(canvas: HTMLCanvasElement, scene: string | undefined) {
+  const [symbol] = scene ? symbolsOf(fromBase64url(scene)) : [];
+  if (symbol) paint(canvas, symbol);
+}
 
 function pack(parts: { kind: number; at: number; bytes: Uint8Array }[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((n, part) => n + 9 + part.bytes.length, 0));
@@ -46,7 +55,7 @@ function* unpack(bytes: Uint8Array) {
 /** One other member in the call: what they say, and their picture when they show one. */
 class Other {
   private decoder: AudioDecoder | null = null; private pictures: VideoDecoder | null = null; private next = 0; private ready = false;
-  readonly canvas = document.createElement('canvas');
+  readonly canvas = document.createElement('canvas'); readonly scene = document.createElement('canvas');
   constructor(private readonly room: AudioContext, private readonly onPicture: () => void) {}
   hear(at: number, bytes: Uint8Array) {
     if (!this.decoder) {
@@ -73,8 +82,10 @@ class Other {
     if (kind === KEY_PICTURE) this.ready = true;
     if (this.ready) this.pictures.decode(new EncodedVideoChunk({ type: kind === KEY_PICTURE ? 'key' : 'delta', timestamp: at * 1000, data: bytes }));
   }
+  /** Whether they have shown a picture yet. */
+  pictured = false;
   private draw(frame: VideoFrame) {
-    if (this.canvas.width !== frame.displayWidth || this.canvas.height !== frame.displayHeight) { this.canvas.width = frame.displayWidth; this.canvas.height = frame.displayHeight; this.onPicture(); }
+    if (this.canvas.width !== frame.displayWidth || this.canvas.height !== frame.displayHeight) { this.canvas.width = frame.displayWidth; this.canvas.height = frame.displayHeight; this.pictured = true; this.onPicture(); }
     this.canvas.getContext('2d')?.drawImage(frame, 0, 0); frame.close();
   }
   end() { try { this.decoder?.close(); this.pictures?.close(); } catch { /* Closed by its error. */ } }
@@ -86,7 +97,7 @@ export type TalkState = { state: 'ringing' | 'talking' | 'over'; why: 'no' | 'by
 export class Talk {
   state: TalkState = { state: 'ringing', why: null, muted: false, picture: false, quiet: [] };
   readonly others = new Map<string, Other>();
-  readonly own = document.createElement('canvas');
+  readonly own = document.createElement('canvas'); readonly scene = document.createElement('canvas');
   private watchers = new Set<() => void>();
   private room: AudioContext | null = null; private streams: MediaStream[] = [];
   private queue: { kind: number; at: number; bytes: Uint8Array }[] = [];
@@ -166,7 +177,7 @@ export class Talk {
   private push() {
     if (!this.queue.length || this.state.state !== 'talking') return;
     const media = toBase64url(pack(this.queue)); this.queue = [];
-    void call('call.push', { session: this.session, media }).catch(() => undefined);
+    void call<{ scene?: string }>('call.push', { session: this.session, media }).then(({ scene }) => drawScene(this.scene, scene)).catch(() => undefined);
   }
 
   private async pull() {
@@ -179,10 +190,12 @@ export class Talk {
         else if (frame.word === 'no') { if (this.state.state === 'ringing') void this.end('no'); }
         else if (frame.word === 'bye') { this.others.get(frame.from)?.end(); this.others.delete(frame.from); if (this.others.size === 0) void this.end('bye'); else this.set({}); }
         else if (frame.word === 'mute' || frame.word === 'unmute') this.set({ quiet: frame.word === 'mute' ? [...new Set([...this.state.quiet, frame.from])] : this.state.quiet.filter((who) => who !== frame.from) });
-        else if (frame.media && this.room) {
+        else if (frame.scene && this.room) {
           let other = this.others.get(frame.from);
           if (!other) { other = new Other(this.room, () => this.set({})); this.others.set(frame.from, other); this.set({}); }
-          for (const part of unpack(fromBase64url(frame.media))) { if (part.kind === SOUND) other.hear(part.at, part.bytes); else other.see(part.kind, part.at, part.bytes); }
+          drawScene(other.scene, frame.scene);
+          // What did not fit in one symbol is there with its last.
+          for (const part of frame.media ? unpack(fromBase64url(frame.media)) : []) { if (part.kind === SOUND) other.hear(part.at, part.bytes); else other.see(part.kind, part.at, part.bytes); }
         }
       }
     } catch { /* The app is away for a moment; the call goes on when it answers. */ } finally { this.pulling = false; }

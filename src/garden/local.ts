@@ -4,8 +4,9 @@
  *
  * Pairing: the app opens `https://budlum.com/garden/#paired=<secret>`. The
  * page takes the secret from the fragment, removes it from the address bar
- * and the history, and keeps it in this module's memory alone. Closing the
- * tab forgets it; browser.ts is how the same browser comes back.
+ * and the history, and keeps it in this module's memory alone. Nothing is
+ * written to the browser: a tab that is closed or loaded again knows nothing,
+ * and the app opens the page once more.
  */
 export const LOCAL_PORT = 47613;
 export const LOCAL_ORIGIN = `http://127.0.0.1:${LOCAL_PORT}`;
@@ -63,8 +64,6 @@ export function takeFragment(location: Location, history: History): Opened {
 
 export function paired(): boolean { return secret !== null; }
 export function forget() { secret = null; }
-/** The secret a remembered browser was given again, or a test's. */
-export function pairWith(value: string) { if (SECRET.test(value)) secret = value; }
 
 export class LocalError extends Error {
   readonly code: string;
@@ -118,18 +117,6 @@ export async function upload(file: Blob): Promise<{ upload: string; bytes: numbe
   return ask('/v1/upload', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', Authorization: bearer() }, body: file });
 }
 
-/** The door of a known browser: it answers without a secret, so without the frame of a call. */
-async function door<T>(body: object): Promise<T> {
-  let response: Response;
-  try { response = await fetchLoopback(`${LOCAL_ORIGIN}/v1/resume`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
-  catch { throw new LocalError('offline', 'The app does not answer.'); }
-  if (!response.ok) throw new LocalError(response.status === 429 ? 'busy' : 'unpaired', 'The app does not know this browser.');
-  return await response.json() as T;
-}
-/** What a known browser signs to be let in again. */
-export const challenge = () => door<{ challenge: string }>({});
-export const resume = (answer: { browser: string; challenge: string; signature: string }) => door<{ secret: string }>(answer);
-
 /**
  * The bytes of an object or of a chat message, as an address this page can
  * show. The newest are kept while the page is open, and let go after that.
@@ -158,11 +145,49 @@ export function content(path: string): Promise<string> {
   }
   return wanted;
 }
+/** Let go of something that was taken back: no copy of it stays in the page. */
+export function letGo(path: string) {
+  const address = shown.get(path);
+  if (!address) return;
+  shown.delete(path);
+  void address.then((url) => URL.revokeObjectURL(url), () => undefined);
+}
+
+/** One QR symbol: its side in modules, and a bit for each, row by row. */
+export type Symbol = { side: number; bits: Uint8Array };
+
+/** Read symbols the way the app packs them: a side, then the modules. */
+export function symbolsOf(bytes: Uint8Array, from = 0): Symbol[] {
+  const found: Symbol[] = [];
+  for (let at = from; at < bytes.length;) {
+    const side = bytes[at]; const length = Math.ceil((side * side) / 8);
+    if (side < 21 || at + 1 + length > bytes.length) break;
+    found.push({ side, bits: bytes.subarray(at + 1, at + 1 + length) });
+    at += 1 + length;
+  }
+  return found;
+}
+
+/**
+ * The QR video something travels as: how many symbols it has, and those from
+ * `from` on. `of` is an object, or a chat's session and a message in it.
+ */
+export async function film(of: { object: string } | { session: string; message: string }, from: number): Promise<{ total: number; symbols: Symbol[] }> {
+  const path = 'object' in of ? `/v1/film/${of.object.replace(/^0x/, '')}/${from}` : `/v1/film/${of.session}/${of.message}:${from}`;
+  let response: Response;
+  try { response = await fetchLoopback(LOCAL_ORIGIN + path, { method: 'GET', headers: { Authorization: bearer() } }); }
+  catch { throw new LocalError('offline', 'The app does not answer.'); }
+  if (!response.ok) throw new LocalError('away', 'It cannot be read now.');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const total = Number(new DataView(bytes.buffer).getBigUint64(0));
+  return { total, symbols: symbolsOf(bytes, 8) };
+}
+
 export const objectPath = (object: string) => `/v1/object/${object.replace(/^0x/, '')}`;
 export const messagePath = (session: string, message: string) => `/v1/chat/${session}/${message}`;
 
 /** What the app tells of as it happens. */
-export type Event = { type: string; session?: string; object?: string; from?: string; with?: string[]; video?: boolean };
+export type Event = { type: string; session?: string; object?: string; from?: string; with?: string[]; video?: boolean; post?: number };
 
 /**
  * Listen to the app's events. The secret goes in the first message, never in

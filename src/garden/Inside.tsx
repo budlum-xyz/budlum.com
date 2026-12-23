@@ -1,79 +1,89 @@
-/** The page once it is with the user's app: the rail of the page "bud", and the screen it opens. */
-import { useCallback, useEffect, useRef, useState } from 'react';
+/** The page once it is with the user's app: the icons of the page "bud", and the columns they open. */
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { call } from './local';
-import { Avatar, go, Reason, useDoing, useRoute } from './bits';
-import { Calling, Chats } from './Chats';
+import { Folded, Reason, useDoing } from './bits';
+import { Calls } from './Call';
+import { Chats, OneChat } from './Chats';
+import { fold, home, open, toggle, useColumns, type Column, type Kind, type Seen } from './columns';
 import { Drawing } from './Drawing';
-import { Feed, Lists, Pinned, Search, Share } from './Feed';
+import { Feed, Island, Lists, OneList, Search } from './Feed';
 import { Icon, type IconName } from './Icon';
-import type { Language } from './l10n';
 import { gardenName } from './Outside';
-import { Edit, Invite, Members, Profile } from './People';
-import { Data, Found, Gardens, NodeScreen, Settings, Testnet, Wallet } from './Phone';
-import type { Theme } from './screens';
-import { forgetAnswers, refreshStatus, use, useEvents, useSession } from './session';
+import { Invite, Me, OneMember, People } from './People';
+import { Found, Gardens, NodeColumn, Settings, Wallet, type Looks } from './Phone';
+import { forgetAnswers, refreshStatus, use, useSession } from './session';
 import type { Chat } from './types';
+import { Said } from './Said';
+import { Look, Write } from './Write';
 import { useReason, useWords } from './words';
 
-const RAIL: IconName[] = ['feed', 'search', 'pinned', 'lists', 'share', 'chats'];
-type Props = { theme: Theme; setTheme: (theme: Theme) => void; language: Language; setLanguage: (language: Language) => void; invite: string | null; onInvite: () => void; chat: string | null };
+/** The five icons, in the two groups the design has them in: on a phone the first stand above and the others below. */
+const FIRST: { icon: IconName; kind: Kind }[] = [{ icon: 'sparkle', kind: 'wallet' }, { icon: 'search', kind: 'search' }];
+const SECOND: { icon: IconName; kind: Kind }[] = [{ icon: 'lists', kind: 'lists' }, { icon: 'share', kind: 'me' }, { icon: 'chats', kind: 'chats' }];
 
-export function Inside({ theme, setTheme, language, setLanguage, invite, onInvite, chat }: Props) {
-  const { status, live } = useSession(); const { t } = useWords(); const [screen, rest] = useRoute(); const garden = status?.garden;
-  const [ring, setRing] = useState<{ session: string; from: string; with: string[]; video: boolean } | null>(null);
-  const chats = use<{ chats: Chat[] }>(garden?.state === 'open' ? 'chats' : null, {}, (event) => event.type === 'chats' || event.type === 'chat');
+type Props = Looks & { invite: string | null; onInvite: () => void; chat: string | null };
+
+function Rail({ seen, waiting }: { seen: Seen; waiting: number }) {
+  const { t } = useWords();
+  const key = ({ icon, kind }: { icon: IconName; kind: Kind }) => {
+    const on = seen.columns.some((one) => one.kind === kind && !one.folded); const name = t(`column.${kind}`);
+    return <button key={kind} type="button" className={`rail-key is-${icon}${on ? ' is-on' : ''}`} aria-label={name} title={name} aria-expanded={on} onClick={() => toggle(kind, seen)}><Icon name={icon} full={SECOND.some((one) => one.icon === icon) && !on} />{kind === 'chats' && waiting > 0 && <b className="news" aria-label={t('chat.unread', { count: waiting })}>{waiting}</b>}</button>;
+  };
+  return <nav className="rail" aria-label={t('rail')}><div className="rail-first">{FIRST.map(key)}</div><div className="rail-second">{SECOND.map(key)}</div></nav>;
+}
+
+export function Inside({ invite, onInvite, chat, ...looks }: Props) {
+  const { status, live } = useSession(); const { t } = useWords(); const seen = useColumns(); const garden = status?.garden; const ready = garden?.state === 'open';
+  const chats = use<{ chats: Chat[] }>(ready ? 'chats' : null, {}, (event) => event.type === 'chats' || event.type === 'chat');
   const waiting = chats.data?.chats.reduce((sum, one) => sum + (one.unread > 0 || one.marked ? 1 : 0), 0) ?? 0;
-  useEvents((event) => { if (event.type === 'ring' && event.session && event.from) setRing({ session: event.session, from: event.from, with: event.with ?? [event.from], video: event.video === true }); });
   // A notification of the app opened the page at its chat.
   const opened = useRef(false);
-  useEffect(() => { if (chat && !opened.current && garden?.state === 'open') { opened.current = true; go(`chats/${chat}`); } }, [chat, garden?.state]);
-  useEffect(() => { window.scrollTo(0, 0); document.getElementById('main-content')?.focus({ preventScroll: true }); }, [screen, rest]);
-  const over = useCallback(() => { setRing(null); if (window.location.hash.startsWith('#/call/')) window.history.back(); }, []);
+  useEffect(() => { if (chat && !opened.current && ready) { opened.current = true; open('chat', chat); } }, [chat, ready]);
 
-  if (invite) return <main id="main-content" tabIndex={-1} className="inside"><Join invite={invite} onDone={onInvite} /></main>;
-  if (!status?.current) return <main id="main-content" tabIndex={-1} className="inside">{screen === 'settings' ? <Settings {...{ theme, setTheme, language, setLanguage }} /> : <Found first />}</main>;
-  if (garden && garden.state !== 'open') return <main id="main-content" tabIndex={-1} className="inside">{screen === 'gardens' ? <Gardens /> : <Entering />}</main>;
+  const notice = !live ? t('away') : status?.paused ? t(`paused.${status.paused}` as 'paused.battery') : null;
+  const alone = (children: ReactNode) => <main id="main-content" tabIndex={-1} className="alone">{children}</main>;
+  if (invite) return alone(<Join invite={invite} onDone={onInvite} />);
+  if (!status?.current) return alone(<Found first />);
+  if (garden && !ready) return alone(<Entering looks={looks} />);
 
-  const me = garden?.me;
-  const shown = screen === 'search' ? <Search /> : screen === 'pinned' ? <Pinned /> : screen === 'lists' ? <Lists id={rest} /> : screen === 'share' ? <Share />
-    : screen === 'chats' ? <Chats session={rest} /> : screen === 'members' ? <Members /> : screen === 'invite' ? <Invite /> : screen === 'profile' ? <Profile address={rest} />
-      : screen === 'gardens' ? <Gardens /> : screen === 'settings' ? <Settings {...{ theme, setTheme, language, setLanguage }} /> : screen === 'data' ? <Data /> : screen === 'node' ? <NodeScreen />
-        : screen === 'wallet' ? <Wallet /> : screen === 'testnet' ? <Testnet /> : screen === 'call' ? <Calling to={rest.split('+')} onOver={over} /> : <Feed />;
+  const show = (column: Column) => {
+    const at = { column, one: seen.one }; const key = `${column.kind} ${column.rest}`;
+    switch (column.kind) {
+      case 'wallet': return <Wallet key={key} {...at} />; case 'node': return <NodeColumn key={key} {...at} />; case 'member': return <OneMember key={key} {...at} />; case 'words': return <Said key={key} {...at} />;
+      case 'chat': return <OneChat key={key} {...at} />; case 'draft': return <Look key={key} {...at} />; case 'feed': return <Feed key={key} {...at} />; case 'search': return <Search key={key} {...at} />;
+      case 'lists': return <Lists key={key} {...at} />; case 'list': return <OneList key={key} {...at} />; case 'chats': return <Chats key={key} {...at} />; case 'me': return <Me key={key} {...at} />;
+      case 'people': return <People key={key} {...at} />; case 'invite': return <Invite key={key} {...at} />; case 'gardens': return <Gardens key={key} {...at} />; case 'settings': return <Settings key={key} {...at} {...looks} />; case 'write': return <Write key={key} {...at} />;
+    }
+  };
+  const standing = seen.columns.filter((column) => !column.folded); const newest = seen.newest;
   return <>
-    <nav className="rail" aria-label={t('rail')}>{RAIL.map((name) => { const here = screen === name; return <a key={name} href={`#/${name}`} aria-label={t(`rail.${name}` as 'rail.feed')} title={t(`rail.${name}` as 'rail.feed')} aria-current={here ? 'page' : undefined}><Icon name={name} open={here} />{name === 'chats' && waiting > 0 && <b aria-label={t('chat.unread', { count: waiting })}>{waiting}</b>}</a>; })}
-      {me && <a className="rail-me" href="#/profile" aria-label={t('profile')} title={t('profile')} aria-current={screen === 'profile' && !rest ? 'page' : undefined}><Avatar who={me} /></a>}</nav>
-    <main id="main-content" tabIndex={-1} className={`inside is-${screen}`}>
-      {!live && <p className="away" role="status">{t('away')}</p>}
-      {live && status.paused && <p className="away" role="status">{t(`paused.${status.paused}` as 'paused.battery')}</p>}
-      {me && me.name === null && screen === 'feed' && <NameFirst />}
-      {shown}
+    <Rail seen={seen} waiting={waiting} />
+    {seen.one && <div className="tabs">{seen.columns.map((column) => (column.folded ? <Folded key={`${column.kind} ${column.rest}`} column={column} /> : <button key={`${column.kind} ${column.rest}`} type="button" className="press fold" aria-label={t('column.fold', { name: t(`column.${column.kind}`) })} onClick={() => fold(column)}><Icon name="fold" /></button>))}</div>}
+    <main id="main-content" tabIndex={-1} className={`columns${seen.one ? ' is-one' : ''}`}>
+      {notice && <p className="away" role="status">{notice}</p>}
+      <h1 className="garden-sr">{status.gardens.find((one) => one.chain_id === status.current)?.name ?? 'Garden'}{newest ? `, ${t(`column.${newest.kind}`)}` : ''}</h1>
+      {seen.columns.map((column) => (column.folded ? (seen.one ? null : <Folded key={`${column.kind} ${column.rest}`} column={column} />) : show(column)))}
+      {standing.length === 0 && <div className="bare"><Island whole /><button type="button" className="button" onClick={home}>{t('column.feed')}</button></div>}
     </main>
-    {ring && <div className="over"><Calling to={ring.with.filter((one) => one !== status.address)} answer={ring} onOver={over} /></div>}
+    <Calls />
   </>;
 }
 
 /** The garden is on its way: the node starts, or the members' chain is being read and the invite taken. */
-function Entering() {
-  const { t } = useWords(); const { status } = useSession(); const reason = useReason(); const garden = status?.garden; const name = status?.gardens.find((one) => one.chain_id === status.current)?.name ?? '';
+function Entering({ looks }: { looks: Looks }) {
+  const { t } = useWords(); const { status } = useSession(); const reason = useReason(); const garden = status?.garden; const name = status?.gardens.find((one) => one.chain_id === status.current)?.name ?? ''; const [others, setOthers] = useState(false);
   const joining = garden?.state === 'joining';
-  return <div className="column entering"><Drawing grass={joining} flowers={[]} /><h1 className="screen-name">{name}</h1>
+  if (others) return <Settings column={{ kind: 'settings', rest: '', folded: false }} one {...looks} />;
+  return <div className="entering"><Drawing grass={joining} flowers={[]} /><h2>{name}</h2>
     {garden?.join_refused ? <p role="alert">{reason(garden.join_refused)}</p> : <p role="status">{t(joining ? 'enter.joining' : 'enter.starting')}</p>}
     {joining && !garden.join_refused && <p className="quiet">{t(garden.here ? 'enter.reading' : 'enter.looking')}</p>}
     {status?.trouble && <p className="trouble" role="alert">{t('enter.trouble')}<code>{status.trouble}</code></p>}
-    <p className="actions"><a className="link" href="#/gardens">{t('gardens')}</a></p></div>;
+    <p className="actions is-middle"><button type="button" className="link" onClick={() => setOthers(true)}>{t('column.settings')}</button></p></div>;
 }
 
 /** An invite that was opened: whose garden it is, and whether to go in. */
 function Join({ invite, onDone }: { invite: string; onDone: () => void }) {
   const { t } = useWords(); const { doing, error, run } = useDoing(); const name = gardenName(invite);
-  const done = () => { onDone(); go('feed'); };
-  return <div className="column entering"><Drawing flowers={[{ open: true }, { open: true }, { open: false, bud: true }]} /><h1 className="screen-name">{name ?? t('join.unreadable')}</h1><p>{t('join.text')}</p><Reason code={error} />
-    <p className="actions">{name && <button type="button" className="button is-main" disabled={doing} onClick={() => void run(async () => { await call('garden.join', { invite }); forgetAnswers(); await refreshStatus(); done(); })}>{t(doing ? 'join.joining' : 'join.join')}</button>}<button type="button" className="button is-quiet" onClick={done}>{t('join.not')}</button></p></div>;
-}
-
-/** A member without a name is asked for one where the others would see it. */
-function NameFirst() {
-  const { t } = useWords(); const { status } = useSession(); const [open, setOpen] = useState(false); const me = status?.garden?.me;
-  if (!me) return null;
-  return <p className="name-first card"><span>{t('name.first')}</span><button type="button" className="button" onClick={() => setOpen(true)}>{t('name.give')}</button>{open && <Edit member={me} onClose={() => setOpen(false)} />}</p>;
+  return <div className="entering"><Drawing flowers={[{ open: true }, { open: true }, { open: false, bud: true }]} /><h2>{name ?? t('join.unreadable')}</h2><p>{t('join.text')}</p><Reason code={error} />
+    <p className="actions is-middle">{name && <button type="button" className="button is-main" disabled={doing} onClick={() => void run(async () => { await call('garden.join', { invite }); forgetAnswers(); await refreshStatus(); onDone(); })}>{t(doing ? 'join.joining' : 'join.join')}</button>}<button type="button" className="button" onClick={onDone}>{t('join.not')}</button></p></div>;
 }

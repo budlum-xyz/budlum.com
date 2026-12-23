@@ -1,25 +1,42 @@
 /**
  * The Garden section: the page of the Garden app on this phone. Before it is
  * connected it says what a garden is and hands over the app; after that it is
- * the garden. It stores nothing of either.
+ * the garden. It stores nothing of either: how it looks and speaks is kept by
+ * the app, and before that it is the browser's own language and light.
  */
 import { useEffect, useState } from 'react';
-import { asset, pageHref } from '../metadata';
+import { Field } from './Field';
 import { Inside } from './Inside';
 import { LANGUAGES, type Language } from './l10n';
-import { takeFragment } from './local';
+import { call, takeFragment } from './local';
 import { Outside } from './Outside';
-import { loadLanguage, loadTheme, saveLanguage, saveTheme } from './preferences';
 import { THEMES, type Theme } from './screens';
-import { begin, enter, useSession } from './session';
-import { useWords, WordsProvider } from './words';
+import { begin, enter, refreshStatus, useSession } from './session';
+import { WordsProvider } from './words';
+
+const isTheme = (word: unknown): word is Theme => THEMES.includes(word as Theme);
+const isLanguage = (word: unknown): word is Language => LANGUAGES.includes(word as Language);
+
+/** What the browser asks for, until the user has asked for something else. */
+function useBrowser(): { dark: boolean; language: Language } {
+  const [found, setFound] = useState<{ dark: boolean; language: Language }>({ dark: true, language: 'en' });
+  useEffect(() => {
+    const dark = window.matchMedia('(prefers-color-scheme: dark)');
+    const look = () => setFound({ dark: dark.matches, language: navigator.language.toLowerCase().startsWith('tr') ? 'tr-TR' : 'en' });
+    look(); dark.addEventListener('change', look); return () => dark.removeEventListener('change', look);
+  }, []);
+  return found;
+}
 
 export function GardenApp() {
-  const { phase, status } = useSession();
-  const [theme, setTheme] = useState<Theme>('dark'); const [language, setLanguage] = useState<Language>('en');
+  const { phase, status } = useSession(); const browser = useBrowser();
+  // What was chosen just now counts before the app has said it back, and on the page before it.
+  const [chosen, setChosen] = useState<{ theme?: Theme; language?: Language }>({});
   const [opened, setOpened] = useState<{ invite: string | null; chat: string | null }>({ invite: null, chat: null });
+  const inside = phase === 'inside' && status !== null; const kept = status?.settings;
+  const language = chosen.language ?? (isLanguage(kept?.language) ? kept.language : browser.language);
+  const theme: Theme = !inside ? 'dark' : chosen.theme ?? (isTheme(kept?.theme) ? kept.theme : browser.dark ? 'dark' : 'light');
   useEffect(() => {
-    setTheme(loadTheme()); setLanguage(loadLanguage());
     const found = takeFragment(window.location, window.history); setOpened(found);
     void begin();
     // The app or an invite may open the page again in the tab it is in.
@@ -27,18 +44,10 @@ export function GardenApp() {
     window.addEventListener('hashchange', again); return () => window.removeEventListener('hashchange', again);
   }, []);
   useEffect(() => { document.documentElement.lang = language; }, [language]);
-  const chooseTheme = (next: Theme) => { setTheme(next); saveTheme(next); }; const chooseLanguage = (next: Language) => { setLanguage(next); saveLanguage(next); };
-  const inside = phase === 'inside' && status !== null;
+  const choose = (what: { theme?: Theme; language?: Language }) => { setChosen((now) => ({ ...now, ...what })); if (inside) void call('settings.set', what).then(refreshStatus).catch(() => undefined); };
   return <WordsProvider language={language}><div className={`garden${inside ? ' is-inside' : ''}`} data-theme={theme}>
-    {!inside && <Top theme={theme} setTheme={chooseTheme} language={language} setLanguage={chooseLanguage} />}
-    {inside ? <Inside theme={theme} setTheme={chooseTheme} language={language} setLanguage={chooseLanguage} invite={opened.invite} chat={opened.chat} onInvite={() => { window.history.replaceState(null, '', window.location.pathname); setOpened({ invite: null, chat: null }); }} /> : <Outside invite={opened.invite} />}
-    {!inside && <footer className="garden-foot"><a href={pageHref()}>budlum.com</a><a href={pageHref('docs/')}>Docs</a></footer>}
+    {inside && <Field look={theme} />}
+    {inside ? <Inside theme={theme} setTheme={(next) => choose({ theme: next })} language={language} setLanguage={(next) => choose({ language: next })} invite={opened.invite} chat={opened.chat} onInvite={() => { window.history.replaceState(null, '', window.location.pathname); setOpened({ invite: null, chat: null }); }} />
+      : <Outside invite={opened.invite} language={language} setLanguage={(next) => choose({ language: next })} />}
   </div></WordsProvider>;
-}
-
-function Top({ theme, setTheme, language, setLanguage }: { theme: Theme; setTheme: (theme: Theme) => void; language: Language; setLanguage: (language: Language) => void }) {
-  const { t } = useWords(); const other = LANGUAGES.find((one) => one !== language) ?? 'en';
-  return <header className="garden-top"><a className="top-mark" href={pageHref()} aria-label="Budlum"><img src={asset('emblem.webp')} width="260" height="106" alt="" /></a><a className="top-word" href={pageHref()} aria-label="Budlum"><img src={asset('wordmark.svg')} width="462" height="56" alt="" /></a>
-    <div className="top-end"><button type="button" className="link" lang={other} onClick={() => setLanguage(other)}>{t(`language.${other}`)}</button>
-      <span className="cubes" role="radiogroup" aria-label={t('settings.theme')}>{THEMES.map((one) => <button key={one} type="button" role="radio" aria-checked={theme === one} aria-label={t(`theme.${one}`)} title={t(`theme.${one}`)} className={`cube is-${one}`} onClick={() => setTheme(one)} />)}</span></div></header>;
 }

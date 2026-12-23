@@ -24,7 +24,7 @@ export function Wordmark({ size = 'site' }: { size?: 'site' | 'garden' }) {
  * boxes, the flower and the menu the flower opens. How many cells each takes
  * is set per width in styles.css; the cell itself is a 64th of the page.
  */
-export function Header({ landing = false, section }: { landing?: boolean; section?: 'docs' }) {
+export function Header({ landing = false, section }: { landing?: boolean; section?: 'docs' | 'garden' }) {
   const [open, setOpen] = useState(false);
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -57,7 +57,7 @@ export function Header({ landing = false, section }: { landing?: boolean; sectio
       <a className="brand-emblem" href={pageHref()} aria-label="Budlum home">
         <img src={asset('emblem.webp')} alt="" width="260" height="106" />
       </a>
-      <a className="cell-box garden-launch" href={pageHref('garden/')} aria-label="Open Garden"><span>Garden</span></a>
+      <a className="cell-box garden-launch" href={pageHref('garden/')} aria-label={section === 'garden' ? 'Garden' : 'Open Garden'} aria-current={section === 'garden' ? 'page' : undefined}><span>Garden</span></a>
       <a className="cell-box docs-link" href={pageHref('docs/')} aria-current={section === 'docs' ? 'page' : undefined}><span>Docs</span></a>
       <div className={`navigation-disclosure${open ? ' is-open' : ''}`} ref={wrapper}>
         <button ref={trigger} className="cell-box flower-button" aria-label={open ? 'Close navigation' : 'Open navigation'} aria-expanded={open} aria-controls="site-navigation" onClick={() => setOpen(!open)}><span><Flower /></span></button>

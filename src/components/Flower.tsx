@@ -3,7 +3,7 @@
  * grid, traced from the tile itself. It rests as a plus, the way the design
  * has it, and stands as the X of the cells while the menu is open.
  */
-const PETAL = 'M3 3A24.8 24.8 0 0 1 26.8 26.8A24.8 24.8 0 0 1 3 3Z';
+export const PETAL = 'M3 3A24.8 24.8 0 0 1 26.8 26.8A24.8 24.8 0 0 1 3 3Z';
 
 export function Flower() {
   return <svg className="flower" viewBox="0 0 60 60" fill="none" aria-hidden="true">
