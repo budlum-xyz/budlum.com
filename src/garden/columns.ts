@@ -59,7 +59,9 @@ const ROOM = 390;
 const RAIL = 96;
 /** Under this width it is a phone's page: one column, and the arrows of all beside each other above it. */
 const PHONE = 760;
-export const fits = (width: number) => (width < PHONE ? 1 : Math.max(1, Math.min(4, Math.floor((width - RAIL) / ROOM))));
+/** On a large screen everything is larger, as it is in the design, whose page is 3820 wide. */
+export const scale = (width: number) => (width >= 2300 ? 1.25 : width >= 1700 ? 1.1 : 1);
+export const fits = (width: number) => (width < PHONE ? 1 : Math.max(1, Math.min(4, Math.floor((width / scale(width) - RAIL) / ROOM))));
 
 /** What the page shows, from left to right, and whether that is a phone's page. */
 export type Seen = { columns: Column[]; one: boolean; newest: Column | null };
@@ -80,13 +82,19 @@ function moving(change: () => void) {
   for (const end of [move.ready, move.finished]) end.catch(() => undefined);
 }
 
+/** The width of the page, as it changes. */
+export function useWidth(): number {
+  const [width, setWidth] = useState(() => (typeof window === 'undefined' ? 0 : window.innerWidth));
+  useEffect(() => { const sized = () => setWidth(window.innerWidth); window.addEventListener('resize', sized); return () => window.removeEventListener('resize', sized); }, []);
+  return width;
+}
+
 export function useColumns(): Seen {
   const [columns, setColumns] = useState<Column[]>(() => (typeof window === 'undefined' ? [BASE] : now()));
-  const [width, setWidth] = useState(() => (typeof window === 'undefined' ? 0 : window.innerWidth));
+  const width = useWidth();
   useEffect(() => {
-    const moved = () => moving(() => setColumns(now())); const sized = () => setWidth(window.innerWidth);
-    window.addEventListener('hashchange', moved); window.addEventListener('resize', sized);
-    return () => { window.removeEventListener('hashchange', moved); window.removeEventListener('resize', sized); };
+    const moved = () => moving(() => setColumns(now()));
+    window.addEventListener('hashchange', moved); return () => window.removeEventListener('hashchange', moved);
   }, []);
   const room = fits(width); const phone = width < PHONE;
   return useMemo(() => arrange(columns, room, phone), [columns, room, phone]);

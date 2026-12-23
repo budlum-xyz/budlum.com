@@ -10,6 +10,7 @@
 import { useEffect, useRef } from 'react';
 import { PETAL } from '../components/Flower';
 import { gridGeometry } from '../lib/grid.mjs';
+import { scale } from './columns';
 
 const EVERY = 5000;
 const OPENING = 1500;
@@ -33,9 +34,11 @@ type Box = [left: number, top: number, right: number, bottom: number];
 /** What stands at the edges of the garden, where no flower opens behind it: the icons, and the sparkle of the last column. */
 function occupied(width: number, height: number): Box[] {
   if (width < 760) return [[0, 0, width, 54], [0, height - 66, width, height], [width - 84, height - 140, width, height]];
-  const column = Math.min(416, Math.max(300, width * 0.283)); const gap = Math.min(18, Math.max(12, width * 0.0125)); const icons = Math.max(24, height * 0.064);
-  const last = [1, 2, 3, 4].map((count): Box => { const right = (width + count * column + (count - 1) * gap) / 2; return [right - 64, height - 84, right, height]; });
-  return [[16, icons, 68, icons + 112], [16, height * 0.4, 68, height * 0.4 + 174], ...last];
+  // In the page's own pixels, which are larger on a large screen.
+  const by = scale(width); const own = width / by; const tall = height / by;
+  const gap = Math.min(18, Math.max(12, width * 0.0125)); const icons = Math.max(24, height * 0.064);
+  const last = [1, 2, 3, 4].map((count): Box => { const column = Math.min(416, Math.max(300, width * 0.283), (own - 168 - (count - 1) * gap) / count); const right = (own + count * column + (count - 1) * gap) / 2; return [right - 64, tall - 84, right, tall]; });
+  return [[16, icons, 68, icons + 112] as Box, [16, tall * 0.4, 68, tall * 0.4 + 174] as Box, ...last].map((box) => box.map((side) => side * by) as Box);
 }
 
 /** Where flowers stand along each edge: close together at it, and few further in. */

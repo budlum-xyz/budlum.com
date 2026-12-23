@@ -151,7 +151,7 @@
 
 /* The columns beside each other, each under its arrow. */
 .columns { --col: clamp(300px, 28.3vw, 416px); position: absolute; inset: 0; display: flex; justify-content: center; gap: clamp(12px, 1.25vw, 18px); padding: 0 84px; }
-.column { position: relative; flex: none; display: flex; flex-direction: column; width: var(--col); height: 100%; }
+.column { position: relative; flex: 0 1 auto; display: flex; flex-direction: column; width: var(--col); min-width: 0; height: 100%; }
 .garden .fold { z-index: 3; align-self: center; width: 52px; height: 40px; margin: 10px 0 2px; color: var(--sage); } .fold .icon { width: 25px; height: 25px; } .garden[data-theme='colored'] .fold { color: var(--ink); }
 .column-body { flex: 1; min-height: 0; padding: 8px 4px 104px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; mask-image: linear-gradient(transparent, #000 10px, #000 calc(100% - 56px), transparent); }
 .column-body::-webkit-scrollbar { display: none; }

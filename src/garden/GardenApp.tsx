@@ -5,6 +5,7 @@
  * the app, and before that it is the browser's own language and light.
  */
 import { useEffect, useState } from 'react';
+import { scale, useWidth } from './columns';
 import { Field } from './Field';
 import { Inside } from './Inside';
 import { LANGUAGES, type Language } from './l10n';
@@ -29,7 +30,7 @@ function useBrowser(): { dark: boolean; language: Language } {
 }
 
 export function GardenApp() {
-  const { phase, status } = useSession(); const browser = useBrowser();
+  const { phase, status } = useSession(); const browser = useBrowser(); const width = useWidth();
   // What was chosen just now counts before the app has said it back, and on the page before it.
   const [chosen, setChosen] = useState<{ theme?: Theme; language?: Language }>({});
   const [opened, setOpened] = useState<{ invite: string | null; chat: string | null }>({ invite: null, chat: null });
@@ -45,7 +46,7 @@ export function GardenApp() {
   }, []);
   useEffect(() => { document.documentElement.lang = language; }, [language]);
   const choose = (what: { theme?: Theme; language?: Language }) => { setChosen((now) => ({ ...now, ...what })); if (inside) void call('settings.set', what).then(refreshStatus).catch(() => undefined); };
-  return <WordsProvider language={language}><div className={`garden${inside ? ' is-inside' : ''}`} data-theme={theme}>
+  return <WordsProvider language={language}><div className={`garden${inside ? ' is-inside' : ''}`} data-theme={theme} style={inside ? { zoom: scale(width) } : undefined}>
     {inside && <Field look={theme} />}
     {inside ? <Inside theme={theme} setTheme={(next) => choose({ theme: next })} language={language} setLanguage={(next) => choose({ language: next })} invite={opened.invite} chat={opened.chat} onInvite={() => { window.history.replaceState(null, '', window.location.pathname); setOpened({ invite: null, chat: null }); }} />
       : <Outside invite={opened.invite} language={language} setLanguage={(next) => choose({ language: next })} />}

@@ -277,6 +277,22 @@ test('garden_chat_goes_both_ways', async ({ page, isMobile }) => {
   if (!isMobile) await expect(column(page, 'chats')).toBeVisible();
 });
 
+test('garden_columns_fit_at_every_width', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'a window that changes its size');
+  await pair(page); await open(page, 'wallet/me/lists/chats/feed');
+  for (const width of [340, 390, 600, 759, 760, 820, 875, 876, 1024, 1180, 1280, 1366, 1440, 1600, 1657, 1700, 1920, 2299, 2560, 3440]) {
+    await page.setViewportSize({ width, height: 1000 }); await page.waitForTimeout(120);
+    const seen = await page.evaluate(() => {
+      const box = (element: Element) => { const { left, right } = element.getBoundingClientRect(); return [Math.round(left), Math.round(right)]; };
+      return { columns: [...document.querySelectorAll('.columns > .column, .columns > .folded')].map(box), icons: [...document.querySelectorAll('.rail-key')].map(box), wide: document.documentElement.scrollWidth };
+    });
+    expect(seen.wide, `${width}`).toBeLessThanOrEqual(width); expect(seen.columns.length, `${width}`).toBeGreaterThan(0);
+    let end = width < 760 ? 0 : Math.max(...seen.icons.map(([, right]) => right));
+    for (const [left, right] of seen.columns) { expect(left, `${width}: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(end); expect(right - left, `${width}`).toBeGreaterThanOrEqual(30); end = right; }
+    expect(end, `${width}`).toBeLessThanOrEqual(width);
+  }
+});
+
 test('garden_chats_are_pinned_muted_named_and_blocked', async ({ page }) => {
   await pair(page); await open(page, 'chats'); const chats = column(page, 'chats');
   // The pinned one stands above the X, the rest below it.
