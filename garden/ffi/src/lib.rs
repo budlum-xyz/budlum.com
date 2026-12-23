@@ -877,9 +877,8 @@ impl Handler for Shared {
     fn call(&self, method: &str, params: Value) -> listener::CallFuture<'_> {
         let method = method.to_string();
         Box::pin(async move {
-            match method.as_str() {
-                "garden.leave" => return self.leave().await,
-                _ => {}
+            if method == "garden.leave" {
+                return self.leave().await;
             }
             // The app's own state is held only to read it: a call that waits
             // for a block or for another phone waits without it.

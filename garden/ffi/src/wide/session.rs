@@ -401,11 +401,9 @@ mod tests {
                     .await;
                 used += 1;
                 let _ = cut.await;
-                loop {
-                    match wanted.recv().await {
-                        Some(Need::Stream) => break,
-                        Some(Need::Over) | None => return used,
-                    }
+                match wanted.recv().await {
+                    Some(Need::Stream) => {}
+                    Some(Need::Over) | None => return used,
                 }
             }
         });

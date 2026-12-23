@@ -248,7 +248,7 @@ enum Inner {
         peer: PeerId,
         connection: ConnectionId,
         stream: Stream,
-        hello: Hello,
+        hello: Box<Hello>,
     },
     Greeted {
         chain_id: u64,
@@ -996,7 +996,7 @@ impl Host {
                 connection,
                 stream,
                 hello,
-            } => self.answer(peer, connection, stream, hello),
+            } => self.answer(peer, connection, stream, *hello),
             Inner::Greeted {
                 chain_id,
                 peer,
@@ -1435,7 +1435,7 @@ impl Host {
                             peer,
                             connection,
                             stream,
-                            hello,
+                            hello: Box::new(hello),
                         });
                     }
                 });

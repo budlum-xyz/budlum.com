@@ -1215,9 +1215,23 @@ mod tests {
         }
         assert!(theirs.join("pending-join.txt").exists());
 
-        for bad in ["not an invite", "", &link[..link.len() - 9]] {
+        for bad in ["not an invite", ""] {
             let refused = ask(&mut joiner, "garden.join", json!({ "invite": bad }));
             assert_eq!(refused.err().map(|r| r.0), Some("malformed".to_string()));
+        }
+        // One that was cut is no link any more, or, where a whole address is
+        // what is missing, not the one that was signed.
+        for cut in 1..40 {
+            let refused = ask(
+                &mut joiner,
+                "garden.join",
+                json!({ "invite": &link[..link.len() - cut] }),
+            );
+            let why = refused.err().map(|r| r.0).unwrap_or_default();
+            assert!(
+                ["malformed", "bad_signature"].contains(&why.as_str()),
+                "{cut}: {why}"
+            );
         }
         // An invite signed for another garden's genesis says so.
         let mut wrong = match Bundle::read(&link) {

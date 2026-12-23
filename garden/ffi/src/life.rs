@@ -1060,13 +1060,10 @@ impl Life {
         let mut came = Vec::new();
         for sender in chat.parties.clone() {
             let mut next = chat.next.get(&sender).copied().unwrap_or(0);
-            loop {
-                let Ok(answer) = self
-                    .operator
-                    .call_sync("bud_partyRead", json!([session, sender, next]))
-                else {
-                    break;
-                };
+            while let Ok(answer) = self
+                .operator
+                .call_sync("bud_partyRead", json!([session, sender, next]))
+            {
                 let gone: BTreeSet<u64> = answer
                     .get("withdrawn")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())

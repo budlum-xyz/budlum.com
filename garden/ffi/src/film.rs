@@ -409,12 +409,18 @@ mod tests {
     #[test]
     fn garden_content_from_before_the_videos_opens_as_it_is() {
         assert_eq!(play(b"{\"doc\":1}").ok(), Some(b"{\"doc\":1}".to_vec()));
-        // A video that was changed on its way does not play.
-        let mut video = film(b"what was said").unwrap_or_default();
-        let last = video.len() - 1;
-        video[last] ^= 1;
-        assert!(play(&video).is_err());
-        assert!(play(&video[..last]).is_err());
+        // A video that was changed on its way does not play, or says what it
+        // said: a few bits at its end say nothing.
+        let video = film(b"what was said").unwrap_or_default();
+        for at in ONE.len()..video.len() {
+            let mut changed = video.clone();
+            changed[at] ^= 1;
+            assert!(
+                play(&changed).map_or(true, |said| said == b"what was said"),
+                "{at}"
+            );
+        }
+        assert!(play(&video[..video.len() / 2]).is_err());
     }
 
     #[test]

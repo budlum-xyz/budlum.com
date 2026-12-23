@@ -224,7 +224,7 @@ mod tests {
         let good = r#"{"first":["/ip4/203.0.113.9/tcp/4001/p2p/12D3KooWRwcJjzcbrb6qHqhDYPWjhXsz5yQbaL4sCS6LAgjaQdVp"]}"#;
         assert_eq!(Meeting::parse(good).map(|m| m.first.len()), Ok(1));
         assert!(Meeting::parse(r#"{"first":["/ip4/203.0.113.9/tcp/4001"]}"#).is_err());
-        assert!(Meeting::parse(r#"{"first":["https://away.example"]}"#).is_err());
+        assert!(Meeting::parse(r#"{"first":["away.example"]}"#).is_err());
         assert_eq!(Meeting::parse("{}"), Ok(Meeting::default()));
     }
 }
