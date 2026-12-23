@@ -42,7 +42,7 @@ garden/build-native.sh                               # the libraries and their K
 npm run test:garden                                  # the page against a stand-in app
 ```
 
-`garden-dev` is the native half on a computer: `cargo build --features dev-origins --bin garden-dev` in `garden/ffi`. The release APK carries `arm64-v8a` alone; debug builds add `x86_64` for the emulator, where the workflow opens the app, founds a garden and shares a post.
+`garden-dev` is the native half on a computer: `cargo build --features dev-origins --bin garden-dev` in `garden/ffi`. The release APK carries `arm64-v8a` alone; debug builds add `x86_64` for the emulator, where the workflow opens the app, founds a garden and joins the garden of `garden-dev` on the computer beside it (`garden/tests/neighbour.py`).
 
 ### Releasing it
 

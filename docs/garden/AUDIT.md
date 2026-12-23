@@ -45,6 +45,8 @@ What an attacker can reach in Budlum Garden, what stops them, and the test that 
 | A forged, expired, used up or foreign invite | The protocol checks the signature, the inviter's membership, expiry, uses, the chain and the genesis, and says which rule failed. The app checks the signature before it writes anything | `garden_invalid_invite_says_why` (protocol), `garden_invite_carries_the_garden_and_its_refusals_say_why` (garden/ffi) |
 | A link that was cut or added to | The short form is read whole or not at all, and says what was signed | `garden_link_that_is_cut_or_longer_is_not_read`, `garden_link_reads_back_what_was_signed` (garden/ffi) |
 | The founder or any member removes or silences another | There is no transaction for it: a member leaves only themselves | `garden_founder_has_no_extra_power`, `garden_runs_after_founder_leaves` (protocol) |
+| A member who opened another garden, or had one before the invite came, is shut out as a stranger | A phone of another garden is let go and nothing is held against it. Whatever else counts against a member's phone lasts ten seconds | `garden_shuts_nobody_out` (protocol, garden/patches), `garden/tests/phones.py` |
+| A phone that walked out of the Wi-Fi counts as here, and is not found when it comes back | A connection whose pings stay unanswered is closed, and members who are away are dialed again | `garden/tests/phones.py` |
 | A member who is away stops the garden | Every member has a turn at every height, half a second apart | `garden_every_member_has_a_turn_at_every_height`, `garden_silent_member_does_not_stall` (protocol, garden/patches) |
 | A member sends what no block can carry, so that every pool holds it and every phone makes blocks for nothing | It is carried on a copy of the state where it comes in, and refused with the reason. What becomes impossible while it waits leaves the pool, and no block is made without something in it | `garden_impossible_is_refused_and_never_waits` (protocol, garden/patches) |
 | A garden nobody used for a month refuses everyone | A block is stamped with the time it is made | `garden_old_and_quiet_still_admits_someone` (protocol, garden/patches) |
@@ -66,7 +68,7 @@ Actions are pinned to commits, tokens have only the permissions a job needs, no 
 
 ## Open
 
-- Phones on two networks meet only when one of them can be reached from outside. A garden has no relay of its own yet, and many mobile networks let nobody in.
+- Members on different networks need one phone or computer among them that can be reached from outside, and it relays for the others. Many mobile networks let nobody in, and then a garden comes together on one Wi-Fi.
 - The emulator job runs with lenient Gradle dependency verification: the test platform artifacts it downloads are not in `garden/android/gradle/verification-metadata.xml`. The build, lint, JVM tests and release run strict.
 - The faucet client is proven only against the faucet's protocol in code, since the testnet has no endpoint yet.
 - The patches in `garden/patches/` are not in budlum-xyz/budlum yet. Two of them mend faults that any node has, not only a garden's: the order in which connection limits are applied, and waiting transactions that were offered before anyone listened.
