@@ -62,13 +62,7 @@ pub fn invite_peers(address: &[u8; 32], port: u16) -> Vec<String> {
     };
     addresses()
         .into_iter()
-        .flat_map(|ip| {
-            let family = if ip.is_ipv4() { "ip4" } else { "ip6" };
-            [
-                format!("/{family}/{ip}/tcp/{port}/p2p/{peer}"),
-                format!("/{family}/{ip}/udp/{port}/quic-v1/p2p/{peer}"),
-            ]
-        })
+        .flat_map(|ip| crate::link::both(ip, port, &peer))
         .filter(|a| a.len() <= MAX_PEER_BYTES)
         .take(MAX_PEERS)
         .collect()

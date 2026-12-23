@@ -434,7 +434,8 @@ impl Life {
         &self.me
     }
 
-    fn tell(&self, event: &Value) {
+    /// Say something to every page that listens.
+    pub fn tell(&self, event: &Value) {
         let _ = self.events.send(event.to_string());
     }
 
@@ -1089,17 +1090,7 @@ impl Life {
         let st = self.lock();
         st.members
             .iter()
-            .map(|address| {
-                let mut one = profile_of(&st, address);
-                if let Some(map) = one.as_object_mut() {
-                    map.insert("you".into(), json!(*address == self.me));
-                    map.insert(
-                        "here".into(),
-                        json!(*address == self.me || st.here.contains(address)),
-                    );
-                }
-                one
-            })
+            .map(|address| person_of(&st, address, &self.me))
             .collect()
     }
 
@@ -1211,9 +1202,8 @@ impl Life {
     #[must_use]
     pub fn profile(&self, address: &str) -> Value {
         let st = self.lock();
-        let mut one = profile_of(&st, address);
+        let mut one = person_of(&st, address, &self.me);
         if let Some(map) = one.as_object_mut() {
-            map.insert("you".into(), json!(address == self.me));
             map.insert(
                 "member".into(),
                 json!(st.members.iter().any(|m| m == address)),
@@ -1411,12 +1401,7 @@ impl Life {
                 })
             })
             .collect();
-        let with: Vec<Value> = chat
-            .parties
-            .iter()
-            .filter(|p| **p != self.me)
-            .map(|p| profile_of(&st, p))
-            .collect();
+        let with = others(&st, &chat.parties, &self.me);
         Ok((
             json!({ "session": session, "with": with, "messages": messages }),
             theirs,
@@ -1741,7 +1726,6 @@ fn objects_of(doc: &Doc) -> impl Iterator<Item = &Media> {
     many.iter().chain(one)
 }
 
-/// The newest profile `address` shared, or the address alone.
 /// The members whose phones are among the `connected` peers: a member's node
 /// is the peer its address names.
 fn here(members: &[String], connected: &BTreeSet<String>) -> BTreeSet<String> {
@@ -1756,19 +1740,27 @@ fn here(members: &[String], connected: &BTreeSet<String>) -> BTreeSet<String> {
         .collect()
 }
 
-/// The parties of a chat but this phone, each with whether it is here.
+/// The parties of a chat but this phone.
 fn others(st: &State, parties: &[String], me: &str) -> Vec<Value> {
     parties
         .iter()
         .filter(|p| *p != me)
-        .map(|p| {
-            let mut one = profile_of(st, p);
-            if let Some(map) = one.as_object_mut() {
-                map.insert("here".into(), json!(st.here.contains(p)));
-            }
-            one
-        })
+        .map(|p| person_of(st, p, me))
         .collect()
+}
+
+/// One person as the page meets them: their profile, and whether their phone
+/// is here now.
+fn person_of(st: &State, address: &str, me: &str) -> Value {
+    let mut one = profile_of(st, address);
+    if let Some(map) = one.as_object_mut() {
+        map.insert("you".into(), json!(address == me));
+        map.insert(
+            "here".into(),
+            json!(address == me || st.here.contains(address)),
+        );
+    }
+    one
 }
 
 /// What a member is called: the name they gave, or the start of the address.
@@ -1779,6 +1771,7 @@ fn called(st: &State, address: &str) -> String {
     }
 }
 
+/// The newest profile `address` shared, or the address alone.
 fn profile_of(st: &State, address: &str) -> Value {
     let newest = st
         .shared

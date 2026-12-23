@@ -16,13 +16,14 @@ use base64::Engine;
 use budlum_core::core::address::Address;
 use budlum_core::core::transaction::{Transaction, TransactionType};
 use budlum_core::crypto::primitives::KeyPair;
-use budlum_core::garden::invite::GardenInvite;
+use budlum_core::garden::invite::{GardenInvite, InviteContext, InviteRefusal};
 use budlum_core::garden::GardenGenesis;
 use budlum_core::socialfi::VaultTx;
 use serde_json::{json, Value};
 
 use crate::device::{ChatMarks, Device, GardenEntry};
 use crate::life::{now, Doc, Life, Media, Pick, Seed, MAX_MEDIA, MAX_TEXT_BYTES};
+use crate::link::Bundle;
 use crate::rpc::Rpc;
 use crate::soil::{number, parse32};
 
@@ -40,39 +41,6 @@ pub type Refusal = (String, String);
 #[must_use]
 pub fn refuse(code: &str, detail: impl std::fmt::Display) -> Refusal {
     (code.to_string(), detail.to_string())
-}
-
-/// What an invite link carries after its `#`: the signed invite, the genesis
-/// it names, so the joiner's phone can start the garden's node, and the key
-/// the garden's content is sealed under. The part after `#` reaches no
-/// server; whoever is handed the link is handed the garden.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub struct Bundle {
-    /// The invite record.
-    pub invite: String,
-    /// The garden's genesis.
-    pub genesis: GardenGenesis,
-    /// The garden's key, 32 bytes as hex.
-    pub key: String,
-}
-
-impl Bundle {
-    /// The link form.
-    #[must_use]
-    pub fn write(&self) -> String {
-        URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).unwrap_or_default())
-    }
-
-    /// Read the link form, bounded before it is decoded.
-    #[must_use]
-    pub fn read(text: &str) -> Option<Self> {
-        let text = text.trim();
-        if text.is_empty() || text.len() > 16 * 1024 {
-            return None;
-        }
-        let raw = URL_SAFE_NO_PAD.decode(text.trim_end_matches('=')).ok()?;
-        serde_json::from_slice(&raw).ok()
-    }
 }
 
 /// What a device call reads and changes.
@@ -351,21 +319,31 @@ fn found(ctx: &mut Ctx<'_>, params: &Value) -> Result<(Value, Effect), Refusal> 
 fn join(ctx: &mut Ctx<'_>, params: &Value) -> Result<(Value, Effect), Refusal> {
     let bundle = Bundle::read(&need(params, "invite")?)
         .ok_or_else(|| refuse("malformed", "the invite cannot be read"))?;
-    let named = |r: budlum_core::garden::invite::InviteRefusal| {
-        refuse(r.code().trim_start_matches("garden_invite_"), r.reason())
-    };
-    let invite = GardenInvite::from_record(&bundle.invite).map_err(named)?;
-    invite.check_genesis(&bundle.genesis).map_err(named)?;
+    let named =
+        |r: InviteRefusal| refuse(r.code().trim_start_matches("garden_invite_"), r.reason());
+    bundle
+        .invite
+        .check_genesis(&bundle.genesis)
+        .map_err(named)?;
     bundle.genesis.check().map_err(|e| refuse("malformed", e))?;
-    let key = parse32(&bundle.key).ok_or_else(|| refuse("malformed", "key"))?;
-    if now() > invite.expires_unix_secs {
-        return Err(refuse("expired", "the invite has expired"));
-    }
     let chain_id = bundle.genesis.chain_id;
+    // What the chain will refuse is refused before this phone keeps anything
+    // of it. Whether the inviter is a member, and how often the invite was
+    // used, only the chain knows.
+    bundle
+        .invite
+        .verify(&InviteContext {
+            chain_id,
+            now_unix_secs: now(),
+            inviter_is_member: true,
+            uses: 0,
+        })
+        .map_err(named)?;
+    let record = bundle.invite.to_record().map_err(named)?;
     let id = chain_name(chain_id);
     let known = ctx.device.gardens.contains_key(&id);
     if !known {
-        add_garden(ctx, &bundle.genesis, &key)?;
+        add_garden(ctx, &bundle.genesis, &bundle.key)?;
     }
     let dir = crate::nodes::garden_dir(ctx.data_dir, chain_id);
     let write = |name: &str, body: &[u8]| {
@@ -374,10 +352,10 @@ fn join(ctx: &mut Ctx<'_>, params: &Value) -> Result<(Value, Effect), Refusal> {
     // The addresses of the newest invite are the ones to try.
     write(
         "peers.json",
-        &serde_json::to_vec(&invite.peers).map_err(|e| refuse("storage", e))?,
+        &serde_json::to_vec(&bundle.invite.peers).map_err(|e| refuse("storage", e))?,
     )?;
     if !known {
-        write("pending-join.txt", bundle.invite.as_bytes())?;
+        write("pending-join.txt", record.as_bytes())?;
     }
     ctx.device.current = Some(id.clone());
     ctx.save()?;
@@ -917,16 +895,16 @@ fn invite(key: &KeyPair, view: &View) -> Result<(Value, Effect), Refusal> {
         nonce,
         crate::peers::invite_peers(&key.public_key_bytes(), crate::nodes::GARDEN_PORTS),
     );
-    let record = signed
-        .to_record()
+    signed
+        .check_shape()
         .map_err(|r| refuse(r.code(), r.reason()))?;
     let bundle = Bundle {
-        invite: record,
+        invite: signed,
         genesis,
-        key: hex::encode(garden_key),
+        key: garden_key,
     };
     Ok((
-        json!({ "invite": bundle.write(), "expires_at": signed.expires_unix_secs, "uses": INVITE_USES }),
+        json!({ "invite": bundle.write(), "expires_at": bundle.invite.expires_unix_secs, "uses": INVITE_USES }),
         Effect::None,
     ))
 }

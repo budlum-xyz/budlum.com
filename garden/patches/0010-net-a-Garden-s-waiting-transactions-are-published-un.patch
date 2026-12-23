@@ -10,8 +10,8 @@ other phone is away. Published once, such a transaction reached nobody and
 no block could carry it.
 ---
  src/chain/chain_actor.rs | 15 +++++++++++++++
- src/network/node.rs      | 30 ++++++++++++++++++++++++++++++
- 2 files changed, 45 insertions(+)
+ src/network/node.rs      | 25 +++++++++++++++++++++++++
+ 2 files changed, 40 insertions(+)
 
 diff --git a/src/chain/chain_actor.rs b/src/chain/chain_actor.rs
 index b7a59f8..68bd39d 100644
@@ -54,10 +54,10 @@ index b7a59f8..68bd39d 100644
                      let _ = tx.send(self.blockchain.mempool.get(&hash).is_some());
                  }
 diff --git a/src/network/node.rs b/src/network/node.rs
-index f191b53..465e337 100644
+index f191b53..3f8a1f9 100644
 --- a/src/network/node.rs
 +++ b/src/network/node.rs
-@@ -2099,6 +2099,33 @@ impl Node {
+@@ -2099,6 +2099,28 @@ impl Node {
          }
      }
  
@@ -77,12 +77,7 @@ index f191b53..465e337 100644
 +        for transaction in self.chain.get_pending_transactions(OFFERED).await {
 +            let topic = gossipsub::IdentTopic::new("transactions");
 +            let message = NetworkMessage::Transaction(transaction).to_bytes();
-+            if let Err(e) = self
-+                .swarm
-+                .behaviour_mut()
-+                .gossipsub
-+                .publish(topic, message)
-+            {
++            if let Err(e) = self.swarm.behaviour_mut().gossipsub.publish(topic, message) {
 +                tracing::debug!("Pending transaction not published again: {e}");
 +            }
 +        }
@@ -91,7 +86,7 @@ index f191b53..465e337 100644
      async fn handle_sync_reconcile_tick(&mut self) {
          self.expire_stuck_sync_round();
          let tip = self.chain.get_height().await;
-@@ -2110,6 +2137,9 @@ impl Node {
+@@ -2110,6 +2132,9 @@ impl Node {
              self.stale_tip_ticks = self.stale_tip_ticks.saturating_add(1);
          }
          let chain_id = self.chain.get_chain_id().await;

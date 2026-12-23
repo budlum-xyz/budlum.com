@@ -1,0 +1,594 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 03:52:04 +0300
+Subject: [PATCH] garden: every member has a turn at every height and waits for
+ it
+
+The leader of a round was drawn anew each round, seventeen times at most:
+with one phone of sixteen here, a third of all heights never named it, and
+the garden stood still until somebody else came. In a Garden the rounds now
+go round the members, one for each at the least, and a round costs half a
+second.
+
+A member leaves the height to those whose turn comes first instead of
+building it at the same instant as everybody who is here, and a phone that
+reaches nobody builds no chain of its own beside the others'.
+---
+ src/chain/blockchain.rs  |  11 +++
+ src/chain/chain_actor.rs |  13 +++
+ src/consensus/mod.rs     |  47 ++++++++---
+ src/consensus/poa.rs     | 169 ++++++++++++++++++++++++++++++---------
+ src/garden/mod.rs        |  37 +++++++++
+ src/node_entry.rs        |  46 ++++++++++-
+ src/tests/garden.rs      |  43 ++++++++++
+ 7 files changed, 318 insertions(+), 48 deletions(-)
+
+diff --git a/src/chain/blockchain.rs b/src/chain/blockchain.rs
+index d74194f..9ab026e 100644
+--- a/src/chain/blockchain.rs
++++ b/src/chain/blockchain.rs
+@@ -6830,6 +6830,17 @@ impl Blockchain {
+         }
+     }
+ 
++    /// The height that comes next, the first round of it that names this node
++    /// and may be claimed by now, and how many validators there are.
++    #[must_use]
++    pub fn leader_turn(&self) -> (u64, Option<u64>, usize) {
++        (
++            self.chain.len() as u64,
++            self.consensus.leader_turn(&self.state, &self.chain),
++            self.state.get_active_validators().len(),
++        )
++    }
++
+     pub fn produce_block(&mut self, producer_address: Address) -> Option<Block> {
+         let _consensus_timer = self
+             .metrics
+diff --git a/src/chain/chain_actor.rs b/src/chain/chain_actor.rs
+index 68bd39d..263ef55 100644
+--- a/src/chain/chain_actor.rs
++++ b/src/chain/chain_actor.rs
+@@ -106,6 +106,8 @@ pub enum ChainCommand {
+     GetRequiredFee(Box<Transaction>, oneshot::Sender<u64>),
+     GetValidatorSetHash(oneshot::Sender<String>),
+     GetMempoolSize(oneshot::Sender<usize>),
++    /// The next height, this node's first round of it, and the set's size.
++    GetLeaderTurn(oneshot::Sender<(u64, Option<u64>, usize)>),
+     /// The transactions the pool holds, best paid first, at most this many.
+     GetPendingTransactions(usize, oneshot::Sender<Vec<Transaction>>),
+     /// Whether the mempool still holds the transaction with this hash.
+@@ -953,6 +955,14 @@ impl ChainHandle {
+         rx.await.unwrap_or(0)
+     }
+ 
++    /// The next height, the first round of it that names this node and may be
++    /// claimed by now, and how many validators there are.
++    pub async fn leader_turn(&self) -> (u64, Option<u64>, usize) {
++        let (tx, rx) = oneshot::channel();
++        let _ = self.tx.send(ChainCommand::GetLeaderTurn(tx)).await;
++        rx.await.unwrap_or((0, None, 0))
++    }
++
+     /// The transactions the pool holds, best paid first, at most `limit`.
+     pub async fn get_pending_transactions(&self, limit: usize) -> Vec<Transaction> {
+         let (tx, rx) = oneshot::channel();
+@@ -3162,6 +3172,9 @@ impl ChainActor {
+                 ChainCommand::GetMempoolSize(tx) => {
+                     let _ = tx.send(self.blockchain.mempool.len());
+                 }
++                ChainCommand::GetLeaderTurn(tx) => {
++                    let _ = tx.send(self.blockchain.leader_turn());
++                }
+                 ChainCommand::GetPendingTransactions(limit, tx) => {
+                     let _ = tx.send(self.blockchain.mempool.all_pending_transactions(limit));
+                 }
+diff --git a/src/consensus/mod.rs b/src/consensus/mod.rs
+index 6843f03..1eadba4 100644
+--- a/src/consensus/mod.rs
++++ b/src/consensus/mod.rs
+@@ -205,11 +205,11 @@ impl RoundPriceBook {
+         // AND waits from when this node actually adopted the parent (`seen`), so
+         // the effective anchor is the later of the two timestamps.
+         let anchor_ms = seen.max(parent_timestamp_ms);
+-        let raw = round_affordable_from_anchor(anchor_ms, now_ms);
++        let raw = affordable_leader_round(anchor_ms, now_ms);
+         if raw == 0 {
+             return 0;
+         }
+-        round_affordable_from_anchor(anchor_ms, now_ms.saturating_sub(PRODUCER_ROUND_CUSHION_MS))
++        affordable_leader_round(anchor_ms, now_ms.saturating_sub(PRODUCER_ROUND_CUSHION_MS))
+             .min(validation_cap)
+     }
+ }
+@@ -252,19 +252,41 @@ impl RoundPriceBook {
+ /// a value only this node has.
+ #[must_use]
+ pub fn affordable_leader_round(parent_timestamp_ms: u128, now_ms: u128) -> u64 {
+-    round_affordable_from_anchor(parent_timestamp_ms, now_ms)
++    round_affordable_from_anchor(
++        parent_timestamp_ms,
++        now_ms,
++        ROUND_TIMEOUT_MS,
++        MAX_LEADER_ROUNDS,
++    )
+ }
+ 
+-/// The ladder walk itself: how many [`ROUND_TIMEOUT_MS`] fit between `anchor_ms`
+-/// and `now_ms` after the mandatory [`MIN_BLOCK_INTERVAL_MS`], capped at
+-/// [`MAX_LEADER_ROUNDS`].
+-fn round_affordable_from_anchor(anchor_ms: u128, now_ms: u128) -> u64 {
++/// [`affordable_leader_round`] on `chain_id`, whose set has `members`: a
++/// Garden has rounds of its own ([`crate::garden::leader_rounds`],
++/// [`crate::garden::round_timeout_ms`]).
++#[must_use]
++pub fn affordable_leader_round_on(
++    chain_id: u64,
++    members: usize,
++    parent_timestamp_ms: u128,
++    now_ms: u128,
++) -> u64 {
++    round_affordable_from_anchor(
++        parent_timestamp_ms,
++        now_ms,
++        crate::garden::round_timeout_ms(chain_id),
++        crate::garden::leader_rounds(chain_id, members),
++    )
++}
++
++/// The ladder walk itself: how many `timeout_ms` fit between `anchor_ms` and
++/// `now_ms` after the mandatory [`MIN_BLOCK_INTERVAL_MS`], at most `most`.
++fn round_affordable_from_anchor(anchor_ms: u128, now_ms: u128, timeout_ms: u128, most: u64) -> u64 {
+     let spaced = now_ms
+         .saturating_sub(anchor_ms)
+         .saturating_sub(MIN_BLOCK_INTERVAL_MS);
+-    u64::try_from(spaced / ROUND_TIMEOUT_MS)
++    u64::try_from(spaced / timeout_ms.max(1))
+         .unwrap_or(u64::MAX)
+-        .min(MAX_LEADER_ROUNDS)
++        .min(most)
+ }
+ /// Consensus block-size ceiling, measured over the **JSON** encoding.
+ ///
+@@ -325,6 +347,13 @@ pub trait ConsensusEngine: Send + Sync {
+     ) -> Result<(), ConsensusError> {
+         self.preview_block(block, state)
+     }
++    /// The first round of the next height that names this node and may be
++    /// claimed by now; `None` while there is none.
++    ///
++    /// An engine that does not take turns leads whenever it is asked.
++    fn leader_turn(&self, _state: &AccountState, _chain: &[Block]) -> Option<u64> {
++        Some(0)
++    }
+     fn prepare_block(&self, block: &mut Block, state: &AccountState) -> Result<(), ConsensusError>;
+     fn prepare_block_with_chain(
+         &self,
+diff --git a/src/consensus/poa.rs b/src/consensus/poa.rs
+index df3a7b5..b4f7bd0 100644
+--- a/src/consensus/poa.rs
++++ b/src/consensus/poa.rs
+@@ -1,10 +1,11 @@
+ use super::{
+-    affordable_leader_round, now_millis, ConsensusEngine, ConsensusError, RoundPriceBook,
+-    MAX_LEADER_ROUNDS, MIN_BLOCK_INTERVAL_MS, ROUND_TIMEOUT_MS,
++    affordable_leader_round_on, now_millis, ConsensusEngine, ConsensusError, RoundPriceBook,
++    MAX_LEADER_ROUNDS, MIN_BLOCK_INTERVAL_MS,
+ };
+ use crate::core::account::{AccountState, Validator};
+ use crate::core::address::Address;
+ use crate::core::block::Block;
++use crate::garden::{is_garden_chain_id, leader_rounds, round_timeout_ms};
+ 
+ use crate::consensus::split_resolver::{resolve_split_tie, SplitCandidate, SplitDecision};
+ use tracing::{info, warn};
+@@ -169,7 +170,7 @@ impl PoAEngine {
+                 || !block.domain_digest.is_empty()
+                 || !block.domain_witness.is_empty()
+                 || block.hcle_reveal != [0u8; 32]
+-                || block.nonce > MAX_LEADER_ROUNDS
++                || block.nonce > leader_rounds(block.chain_id, usize::MAX)
+             {
+                 return 0;
+             }
+@@ -287,6 +288,79 @@ impl PoAEngine {
+         active_validators.get(slot).copied()
+     }
+ 
++    /// Who leads `round` of a height on `chain_id`.
++    ///
++    /// In a Garden the members take turns after the first leader. Drawn anew
++    /// each round, a member who is here alone among many could go unnamed in
++    /// every round there is, and the garden would stand still until somebody
++    /// else came.
++    fn leader_of<'a>(
++        &self,
++        chain_id: u64,
++        block_index: u64,
++        active_validators: &'a [&Validator],
++        entropy: &[u8],
++        round: u64,
++    ) -> Option<&'a Validator> {
++        if !is_garden_chain_id(chain_id) {
++            return self.expected_proposer_with_entropy(
++                block_index,
++                active_validators,
++                entropy,
++                round,
++            );
++        }
++        let members = active_validators.len();
++        if round > leader_rounds(chain_id, members) {
++            return None;
++        }
++        let first = Self::leader_slot_with_entropy(block_index, active_validators, entropy, 0)?;
++        let turn = usize::try_from(round % members as u64).ok()?;
++        active_validators.get((first + turn) % members).copied()
++    }
++
++    /// The highest round this node claims for the height over `parent_hash`.
++    ///
++    /// Leader rounds are priced by wall time since the parent landed: round
++    /// `r` needs `MIN_BLOCK_INTERVAL_MS` and `r` round timeouts to have
++    /// elapsed, the same floor validation applies. A slot whose round-0
++    /// leader is offline therefore advances one round per timeout instead of
++    /// stalling forever.
++    /// Validation prices a claim from the shared parent stamp alone; this
++    /// cap is the producer's own, stricter schedule (it also counts how long
++    /// ago *this* node adopted the parent), so an authority never claims a
++    /// round it would refuse from a peer - while a peer that paces itself
++    /// differently is still judged on the shared stamp (RT-001).
++    /// A Garden's member paces itself by its turn before it builds anything
++    /// ([`crate::garden::TURN_MS`]), so there the shared stamp is the price.
++    fn round_cap(
++        &self,
++        chain_id: u64,
++        parent_hash: &str,
++        parent_timestamp: Option<u128>,
++        members: usize,
++    ) -> u64 {
++        match parent_timestamp {
++            None => leader_rounds(chain_id, members),
++            Some(at) if is_garden_chain_id(chain_id) => {
++                affordable_leader_round_on(chain_id, members, at, now_millis())
++            }
++            Some(at) => self
++                .round_prices
++                .claimable_round_for(parent_hash, at, now_millis()),
++        }
++    }
++
++    /// The addresses this node can sign as.
++    fn own_addresses(&self) -> Vec<Address> {
++        let signer = self.signer.as_ref().map(|s| s.address());
++        let key = self
++            .keypair
++            .as_ref()
++            .map(|kp| Address::from(kp.public_key_bytes()));
++        signer.into_iter().chain(key).collect()
++    }
++
+     /// VRF-like leader slot selection in `[0, n)`.
+     /// Added `previous_block_hash` as an
+     /// Entropy source. Previously the leader was fully deterministic from
+@@ -370,32 +444,17 @@ impl PoAEngine {
+         // hash is the previous producer's to grind (see [`leader_seed_hash`]).
+         let prev_hash_bytes = leader_entropy(leader_seed_hash(chain, &block.previous_hash));
+ 
+-        let mut our_addrs: Vec<Address> = Vec::new();
+-        if let Some(signer) = &self.signer {
+-            our_addrs.push(signer.address());
+-        }
+-        if let Some(kp) = &self.keypair {
+-            our_addrs.push(Address::from(kp.public_key_bytes()));
+-        }
+-
+-        // Leader rounds. The affordable rounds are priced by wall
+-        // time since the parent landed: round `r` needs
+-        // `MIN_BLOCK_INTERVAL_MS + r * ROUND_TIMEOUT_MS` to have elapsed, the
+-        // same floor validation applies. A slot whose round-0 leader is
+-        // offline therefore advances one round per timeout instead of
+-        // stalling forever.
+-        // Validation prices a claim from the shared parent stamp alone; this
+-        // cap is the producer's own, stricter schedule (it also counts how long
+-        // ago *this* node adopted the parent), so an authority never claims a
+-        // round it would refuse from a peer - while a peer that paces itself
+-        // differently is still judged on the shared stamp (RT-001).
+-        let round_cap = parent_timestamp.map_or(MAX_LEADER_ROUNDS, |prev_ts| {
+-            self.round_prices
+-                .claimable_round_for(&block.previous_hash, prev_ts, now_millis())
+-        });
++        let our_addrs = self.own_addresses();
++        let round_cap = self.round_cap(
++            block.chain_id,
++            &block.previous_hash,
++            parent_timestamp,
++            active_refs.len(),
++        );
+ 
+         for round in 0..=round_cap {
+-            let Some(expected) = self.expected_proposer_with_entropy(
++            let Some(expected) = self.leader_of(
++                block.chain_id,
+                 block.index,
+                 &active_refs,
+                 &prev_hash_bytes,
+@@ -415,7 +474,9 @@ impl PoAEngine {
+                 if let Some(prev_ts) = parent_timestamp {
+                     let floor = prev_ts
+                         .saturating_add(MIN_BLOCK_INTERVAL_MS)
+-                        .saturating_add(ROUND_TIMEOUT_MS.saturating_mul(u128::from(round)));
++                        .saturating_add(
++                            round_timeout_ms(block.chain_id).saturating_mul(u128::from(round)),
++                        );
+                     if block.timestamp < floor {
+                         block.timestamp = floor;
+                     }
+@@ -426,9 +487,13 @@ impl PoAEngine {
+ 
+         // No affordable round names us. Name the round-0 leader so callers
+         // that only display or route the slot still see who owns it.
+-        let expected_signer_addr = if let Some(expected) =
+-            self.expected_proposer_with_entropy(block.index, &active_refs, &prev_hash_bytes, 0)
+-        {
++        let expected_signer_addr = if let Some(expected) = self.leader_of(
++            block.chain_id,
++            block.index,
++            &active_refs,
++            &prev_hash_bytes,
++            0,
++        ) {
+             expected.address
+         } else if block.index == 0 {
+             Address::zero()
+@@ -504,6 +569,24 @@ impl ConsensusEngine for PoAEngine {
+         crate::domain::ConsensusKind::PoA
+     }
+ 
++    fn leader_turn(&self, state: &AccountState, chain: &[Block]) -> Option<u64> {
++        let parent = chain.last()?;
++        let index = parent.index.checked_add(1)?;
++        let active = self.active_authorities(state);
++        let seed = leader_entropy(leader_seed_hash(chain, &parent.hash));
++        let ours = self.own_addresses();
++        let cap = self.round_cap(
++            parent.chain_id,
++            &parent.hash,
++            Some(parent.timestamp),
++            active.len(),
++        );
++        (0..=cap).find(|round| {
++            self.leader_of(parent.chain_id, index, &active, &seed, *round)
++                .is_some_and(|leader| ours.contains(&leader.address))
++        })
++    }
++
+     fn preview_block(&self, block: &mut Block, state: &AccountState) -> Result<(), ConsensusError> {
+         let _ = self.prepare_common(block, state, None, &[])?;
+         Ok(())
+@@ -614,9 +697,10 @@ impl ConsensusEngine for PoAEngine {
+                 ));
+             }
+             let round = block.nonce;
+-            if round > MAX_LEADER_ROUNDS {
++            let most = leader_rounds(block.chain_id, active_refs.len());
++            if round > most {
+                 return Err(ConsensusError(format!(
+-                    "PoA leader round {round} exceeds the cap {MAX_LEADER_ROUNDS}"
++                    "PoA leader round {round} exceeds the cap {most}"
+                 )));
+             }
+             if round > 0 {
+@@ -624,7 +708,9 @@ impl ConsensusEngine for PoAEngine {
+                     let floor = prev
+                         .timestamp
+                         .saturating_add(MIN_BLOCK_INTERVAL_MS)
+-                        .saturating_add(ROUND_TIMEOUT_MS.saturating_mul(u128::from(round)));
++                        .saturating_add(
++                            round_timeout_ms(block.chain_id).saturating_mul(u128::from(round)),
++                        );
+                     if block.timestamp < floor {
+                         return Err(ConsensusError(format!(
+                             "PoA leader round {round} claimed too early: block timestamp {} < floor {}",
+@@ -641,7 +727,12 @@ impl ConsensusEngine for PoAEngine {
+                     // landed cannot decide another authority's block (RT-001,
+                     // where exactly that input forked a PoS network for good).
+                     let now_ms = now_millis();
+-                    let affordable = affordable_leader_round(prev.timestamp, now_ms);
++                    let affordable = affordable_leader_round_on(
++                        block.chain_id,
++                        active_refs.len(),
++                        prev.timestamp,
++                        now_ms,
++                    );
+                     if round > affordable {
+                         return Err(ConsensusError(format!(
+                             "PoA leader round {round} claimed before it elapsed: only round \
+@@ -658,7 +749,13 @@ impl ConsensusEngine for PoAEngine {
+             // previous producer's to grind.
+             let prev_hash_bytes = leader_entropy(leader_seed_hash(chain, &block.previous_hash));
+             let expected = self
+-                .expected_proposer_with_entropy(block.index, &active_refs, &prev_hash_bytes, round)
++                .leader_of(
++                    block.chain_id,
++                    block.index,
++                    &active_refs,
++                    &prev_hash_bytes,
++                    round,
++                )
+                 .ok_or_else(|| ConsensusError("No proposer for this slot".into()))?;
+ 
+             let producer = block
+diff --git a/src/garden/mod.rs b/src/garden/mod.rs
+index 86192d9..344c0fa 100644
+--- a/src/garden/mod.rs
++++ b/src/garden/mod.rs
+@@ -213,6 +213,43 @@ pub fn profile_for(chain_id: u64) -> Option<GardenProfile> {
+     is_garden_chain_id(chain_id).then_some(GARDEN_PROFILE)
+ }
+ 
++/// How often a Garden's member looks whether there is a block to make. A
++/// share is a handful of blocks one after the other, and its author waits
++/// for the last of them.
++pub const PRODUCER_TICK_MS: u64 = 250;
++
++/// How long a member leaves the height to each member whose turn comes
++/// before its own: what a leader round costs in a Garden.
++pub const TURN_MS: u64 = 500;
++
++/// The wall time one leader round costs on `chain_id`. A Garden's member who
++/// is away is waited for at every block of every share, and a turn there is
++/// taken by one member and by nobody else.
++#[must_use]
++pub fn round_timeout_ms(chain_id: u64) -> u128 {
++    if is_garden_chain_id(chain_id) {
++        u128::from(TURN_MS)
++    } else {
++        crate::consensus::ROUND_TIMEOUT_MS
++    }
++}
++
++/// The highest leader round a height may reach on `chain_id`, whose set has
++/// `members`. In a Garden it is one round for each member at the least, so
++/// that whoever is here is reached.
++#[must_use]
++pub fn leader_rounds(chain_id: u64, members: usize) -> u64 {
++    let most = crate::consensus::MAX_LEADER_ROUNDS;
++    if is_garden_chain_id(chain_id) {
++        u64::try_from(members)
++            .unwrap_or(u64::MAX)
++            .saturating_sub(1)
++            .max(most)
++    } else {
++        most
++    }
++}
++
+ /// Whether a block should be produced now. Under the Garden profile a node
+ /// waits for pending work and spends no battery on an empty chain; every
+ /// other chain keeps its own schedule.
+diff --git a/src/node_entry.rs b/src/node_entry.rs
+index 5cded5c..36673b7 100644
+--- a/src/node_entry.rs
++++ b/src/node_entry.rs
+@@ -2447,9 +2447,14 @@ pub async fn run(args: Vec<String>, shutdown: impl std::future::Future<Output =
+         if let Some(producer) = cli_producer_address {
+             let chain_p = chain.clone();
+             let client_p = client.clone();
+-            let interval_ms = network_params
+-                .slot_ms
+-                .max(u64::try_from(crate::consensus::MIN_BLOCK_INTERVAL_MS).unwrap_or(1_000));
++            let in_garden = crate::garden::is_garden_chain_id(chain_id);
++            let interval_ms = if in_garden {
++                crate::garden::PRODUCER_TICK_MS
++            } else {
++                network_params
++                    .slot_ms
++                    .max(u64::try_from(crate::consensus::MIN_BLOCK_INTERVAL_MS).unwrap_or(1_000))
++            };
+             tracing::info!("Daemon block producer aktif: {producer}");
+             tokio::spawn(async move {
+                 let mut tick = tokio::time::interval(std::time::Duration::from_millis(interval_ms));
+@@ -2459,6 +2464,9 @@ pub async fn run(args: Vec<String>, shutdown: impl std::future::Future<Output =
+                 // every tick that produces, so a fresh round starts a fresh
+                 // window and a stale one cannot accumulate.
+                 let mut hold_deadline: Option<tokio::time::Instant> = None;
++                // The height a Garden's member is waiting to make, and since
++                // when there has been something to put into it.
++                let mut waiting: Option<(u64, tokio::time::Instant)> = None;
+                 loop {
+                     tick.tick().await;
+                     // Under the Garden profile a node that has nothing to
+@@ -2499,6 +2507,38 @@ pub async fn run(args: Vec<String>, shutdown: impl std::future::Future<Output =
+                         );
+                     }
+                     hold_deadline = None;
++                    // After a quiet hour every round of a height may be
++                    // claimed, so every member who is here would make the
++                    // same height at the same instant. In a Garden each
++                    // leaves it to the members whose turn comes first.
++                    if in_garden {
++                        let (height, turn, members) = chain_p.leader_turn().await;
++                        let Some(turn) = turn else {
++                            continue;
++                        };
++                        // A phone that reaches nobody makes no blocks of its
++                        // own beside the others': what it has to say waits in
++                        // its pool until it meets one of them.
++                        if members > 1
++                            && client_p
++                                .peer_count
++                                .load(std::sync::atomic::Ordering::SeqCst)
++                                == 0
++                        {
++                            waiting = None;
++                            continue;
++                        }
++                        let now = tokio::time::Instant::now();
++                        let since = match waiting {
++                            Some((at, since)) if at == height => since,
++                            _ => now,
++                        };
++                        waiting = Some((height, since));
++                        let first = crate::garden::TURN_MS.saturating_mul(turn);
++                        if now - since < std::time::Duration::from_millis(first) {
++                            continue;
++                        }
++                    }
+                     if let Some(block) = chain_p.produce_block(producer).await {
+                         tracing::info!("Produced block #{}", block.index);
+                         client_p
+diff --git a/src/tests/garden.rs b/src/tests/garden.rs
+index 372f7a6..0dfc4d7 100644
+--- a/src/tests/garden.rs
++++ b/src/tests/garden.rs
+@@ -374,6 +374,49 @@ fn garden_silent_member_does_not_stall() {
+     );
+ }
+ 
++/// Whoever is here is reached: over any parent, each member is named by one
++/// round of its own among the first as many as there are members, and the
++/// block it makes there stands, however many the others are who are away.
++#[test]
++fn garden_every_member_has_a_turn_at_every_height() {
++    const MEMBERS: usize = 24;
++    let founder = key();
++    let mut g = found(&founder);
++    let with = invite(&g, &founder, 10_000, MEMBERS as u32);
++    let mut keys = vec![founder.clone()];
++    for _ in 1..MEMBERS {
++        let one = key();
++        join(&mut g, &one, &with).unwrap();
++        keys.push(one);
++    }
++    assert_eq!(g.state.get_active_validators().len(), MEMBERS);
++    let verifier = PoAEngine::new(PoAConfig::default(), None);
++    for offset in 0..8u128 {
++        let mut parent = parent_at(3_600_000 + offset);
++        parent.chain_id = g.genesis.chain_id;
++        parent.hash = parent.calculate_hash();
++        let mut turns = std::collections::BTreeSet::new();
++        for one in &keys {
++            let engine = PoAEngine::new(PoAConfig::default(), Some(one.clone()));
++            let turn = engine
++                .leader_turn(&g.state, std::slice::from_ref(&parent))
++                .expect("a member who is here has a turn");
++            turns.insert(turn);
++            let mut block =
++                Block::new_with_chain_id(1, parent.hash.clone(), vec![], g.genesis.chain_id);
++            block.timestamp = parent.timestamp + MIN_BLOCK_INTERVAL_MS;
++            engine
++                .prepare_block_with_chain(&mut block, &g.state, std::slice::from_ref(&parent))
++                .unwrap();
++            assert_eq!(block.nonce, turn);
++            verifier
++                .validate_block(&block, std::slice::from_ref(&parent), &g.state)
++                .unwrap();
++        }
++        assert!(turns.into_iter().eq(0..MEMBERS as u64));
++    }
++}
++
+ #[test]
+ fn garden_signature_is_bound_to_chain_id() {
+     let founder = key();

@@ -10,6 +10,7 @@
 pub mod device;
 pub mod host;
 pub mod life;
+pub mod link;
 pub mod listener;
 pub mod methods;
 pub mod nodes;
@@ -17,6 +18,7 @@ pub mod peers;
 pub mod rpc;
 pub mod soil;
 pub mod testnet;
+pub mod trouble;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -168,7 +170,11 @@ impl Shared {
                 inner
                     .device
                     .save(&inner.data_dir)
-                    .map_err(|e| methods::refuse("storage", e))
+                    .map_err(|e| methods::refuse("storage", e))?;
+                if let Some(life) = &inner.life {
+                    life.tell(&serde_json::json!({ "type": "chats" }));
+                }
+                Ok(())
             }
             effect => {
                 let Some(shared) = self.me.upgrade() else {
@@ -642,6 +648,11 @@ impl Handler for Shared {
                     if method == "status" {
                         if let Some(map) = answer.as_object_mut() {
                             map.insert("paused".into(), json!(inner.paused));
+                            let ended = inner.garden.as_ref().is_some_and(|n| !n.is_running());
+                            map.insert(
+                                "trouble".into(),
+                                json!(ended.then(trouble::last).flatten()),
+                            );
                         }
                     }
                     if method == "browser.forget" {
@@ -729,6 +740,7 @@ impl GardenApp {
         if device_secret.len() < 32 {
             return Err(storage("the device secret is too short"));
         }
+        trouble::listen();
         let data_dir = PathBuf::from(data_dir);
         std::fs::create_dir_all(&data_dir).map_err(storage)?;
         // A node names every file it keeps; whatever still names one without
