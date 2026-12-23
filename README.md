@@ -1,24 +1,54 @@
 # budlum.com
 
-The Budlum website, the Garden page and the Garden Android app. The site is built with React, TypeScript and Vite.
+The Budlum website, and Garden: its page on the site and its Android app. The site is built with React, TypeScript and Vite.
 
 ## Garden
 
-Budlum Garden is an Android app with one screen and one switch. Turning it on makes the phone a Budlum testnet validator and lets it found gardens: small chains of its own, where one phone is enough to make blocks. Anyone with an invite and a wallet joins; any member invites; nobody can remove, mute or freeze anyone, and the founder has no power the others lack. A member leaves only by leaving.
+Garden is an Android app and a page. The app is one screen with a garden drawn on it: tap the garden and it grows, which starts a whole Budlum node on the phone; tap it again and it rests. Everything else happens at [budlum.com/garden](https://budlum.com/garden/), the app's window in the browser of the same phone.
 
-The app runs a whole Budlum node in its own process (`garden/ffi`, through UniFFI). The node is the protocol's code at one pinned commit of [budlum-xyz/budlum](https://github.com/budlum-xyz/budlum); the glue holds no chain rule, encoding or cryptography of its own. Messages, voice messages and calls travel as party sessions, posts are B.U.D. objects with an NFT over them and their tags are NFT records, lists are vault folders, pins and blocks stay on the phone, and names come from BNS. In a garden of fewer than four members every validator holds a share of every object. The same wallet signs on the testnet and in every garden; each signature covers its chain id, and garden chain ids start with `0x4741`.
+A garden is a network of its own. One phone is enough to make blocks. Anyone with an invite joins, any member invites, every member is a validator and holds a part of everything that is shared, and nobody can remove, mute or freeze anyone. Whoever founded it has no power the others lack. It needs neither the testnet nor a server: phones on one Wi-Fi find each other by themselves, and phones elsewhere by the addresses an invite carries.
 
-[budlum.com/garden](https://budlum.com/garden/) is the app's window in a browser. The page talks only to the app on the same phone, on `127.0.0.1:47613`, after the app pairs it: the site opens the app with an intent named for its package, and the app opens the page again with a one-time secret in the address fragment, which the page removes and keeps in memory only. The page stores nothing but its theme and language, loads no third-party script, font or analytics, and may connect only to the site and the loopback address. The download button in a bottom corner serves the newest signed release, and only when its digest matches the published one.
+### Where things live
 
-The page follows the `garden` page of the Figma file, drawn in the look of the current budlum.com frames on the page `web`: a black ground with a fine 60 px grid and a white halo from the top, the floating garden in sage and lilac, Budlum lettering for every heading and Bricolage Grotesque for everything else. Every frame is built from one kit (`garden / kit / v3`): the floating garden, the grow and cultivate lettering, the sparkle mark and the wordmark taken from the page `web`, the ground, the top bars, the place pill, and button, chip, status and download corner variants. Colours are the `garden` variables in three modes: dark, colored and light. Every screen has a title in the Budlum face with one plain sentence under it, a main column and, on a wide screen, a side column. This phone's screens (gardens, wallet, testnet, node, settings) and, once a garden is open, its sections (feed, search, pinned, lists, share, chats, members) sit in a sidebar on a wide screen and in a tab bar on a phone; the place pill under the wordmark says where you are and leads back to the gardens. States the node reports are shown as status chips that claim nothing the chain has not shown. The download button stays in the bottom right corner. The frame `garden / kit / guide` sets out the colours in each mode, the type ramp, shapes, parts and motion; the ready dark frames are wired as a clickable prototype with one flow for a computer and one for a phone.
+| Path | What it is |
+| --- | --- |
+| `protocol/` | [budlum-xyz/budlum](https://github.com/budlum-xyz/budlum) at the commit `protocol/SOURCE` names. Never edited here; the gate `garden_protocol_pin` compares it file for file. |
+| `garden/patches/` | What a garden needs beyond that commit, one patch for each reason, meant to go upstream. `garden/protocol.sh` puts the two together as `garden/.protocol`, which the app is built from. |
+| `garden/ffi/` | The native half in Rust: the node in process, the wallet, and the door the page talks to on `127.0.0.1:47613`. It holds no chain rule, encoding or cryptography of its own. |
+| `garden/android/` | The app: one activity, a foreground service, the pairing and confirmation activities, a boot receiver and a Keystore wrapper. `assets/testnet.json` is the testnet as the app knows it, empty until the testnet opens. |
+| `src/garden/` | The page, which is interface alone. Its Turkish is in `src/garden/l10n/tr-TR/`. |
+| `docs/garden/` | [AUDIT.md](docs/garden/AUDIT.md) maps what an attacker can reach and names the test for each boundary. `figma-map.json` and the pictures beside it tie every screen to its frame in the Figma file. |
 
-- `protocol`: budlum-xyz/budlum at the commit `protocol/SOURCE` names, the same tree as budlum-xyz/budlum#271. `garden/ffi` builds the node from it by path, so the Garden and its protocol change in one pull request; `garden_protocol_pin` checks the tree file for file against that commit.
-- `garden/android`: the app (one activity, a foreground service, a Keystore wrapper, a boot receiver, the pairing activity and the confirmation activity that only opens Android's own window). `assets/testnet.json` is the testnet as the APK knows it.
-- `garden/ffi`: the native half; `garden/build-native.sh` builds it for `arm64-v8a` and `x86_64` and writes its Kotlin bindings.
-- `src/garden`: the page, UI only. Turkish strings live in `src/garden/l10n/tr-TR/`.
-- `docs/garden/figma-map.json` and `docs/garden/figma/`: every screen and state, with its Figma frame on the `garden` page and its exported image, and every function the designs draw with its node source or none.
+A post, a picture or a voice is a B.U.D. object with an NFT over it, sealed on the phone before it goes anywhere. Messages, voice messages and calls travel as party sessions between their parties alone. Lists are vault folders, names come from BNS, and pins and blocks stay on the phone. One wallet signs in every garden and on the testnet; each signature covers its chain id, and a garden's chain id starts with `0x4741`.
 
-Tests live in their layer: the protocol's in budlum, the app's in `garden/ffi` and `garden/android`, the page's in `tests/garden`. `node scripts/garden-gates.mjs` runs the repository gates; the Garden APK workflow builds both ABIs twice and compares their digests, runs the JVM tests, lint and the emulator tests, and on a `garden-v<version>` tag signs `budlum-garden.apk` with the key kept in the repository's secrets and publishes it with its `.sha256` and provenance. [docs/garden/AUDIT.md](docs/garden/AUDIT.md) maps the attack surface and names the test for each boundary.
+### How the page reaches the app
+
+The page opens the app with an intent named for its package. The app answers by opening the page with a secret in the address fragment, which no server receives and which the page removes at once. From then on the page talks only to `127.0.0.1:47613`. A browser keeps one P-256 key that nothing can read out of it, and signs the app's challenge with it the next time, so the app is asked once and not every day. Chrome asks before a public page may reach this phone's own address; the page never tries before a tap, and says what to do when the answer was no.
+
+Beyond that key, the page remembers its colours and its language and nothing else. It loads no third-party script, font or analytics, and its content policy allows connections to the site and the loopback address alone.
+
+### Design
+
+The page `garden` of the Figma file holds the components, the variables in three modes (dark, colored, light) and a frame for every screen on a computer and on a phone, with the app's four moments beside them. The drawing of the garden is Budlum's own artwork, layer by layer, and it carries meaning: the app grows it when the node starts, and in a garden every member is a flower, open while their phone is here. `garden_screens_match_figma` compares the page with those frames.
+
+### Building and testing it
+
+```bash
+garden/protocol.sh                                   # protocol/ with the patches on top
+(cd garden/ffi && cargo test -- --test-threads=1)    # the native half
+sudo python3 garden/tests/phones.py <garden-dev>     # three phones on one bridge
+garden/build-native.sh                               # the libraries and their Kotlin bindings
+(cd garden/android && ./gradlew assembleRelease testDebugUnitTest lintRelease)
+npm run test:garden                                  # the page against a stand-in app
+```
+
+`garden-dev` is the native half on a computer: `cargo build --features dev-origins --bin garden-dev` in `garden/ffi`. The release APK carries `arm64-v8a` alone; debug builds add `x86_64` for the emulator, where the workflow opens the app, founds a garden and shares a post.
+
+### Releasing it
+
+Start the Garden APK workflow with `release` on, or push the tag `garden-v<version>` for the version in `garden/android/gradle.properties`. It builds the app twice and compares the two, tests it on an emulator and signs that same file. With the key in the repository secrets (`GARDEN_KEYSTORE_BASE64`, `GARDEN_KEYSTORE_PASSWORD`, `GARDEN_KEY_ALIAS`, `GARDEN_KEY_PASSWORD`) it publishes the release. Without them it leaves a draft with the unsigned APK for the holder of the key: `garden/sign.sh` signs it and writes the two digests to attach.
+
+A published release starts the Website workflow, which puts the APK into the site after checking its digest, its signature and the certificate named in `garden/certificate.sha256`. A phone accepts an update only with the same key, so that key is the one thing here that cannot be made again.
 
 ## Development
 
