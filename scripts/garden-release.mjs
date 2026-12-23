@@ -1,91 +1,93 @@
 #!/usr/bin/env node
 /**
- * Publish metadata for the latest official Garden APK release into the site.
+ * Put the published Garden APK into the built site, so the page and the file
+ * come from one address.
  *
- *   node scripts/garden-release.mjs <dist> --github
+ *   node scripts/garden-release.mjs <dist>
  *
- * The APK itself stays on the budlum-xyz/budlum GitHub release. The page
- * links directly to that asset; its public release API record supplies the
- * immutable tag, asset URL, and SHA-256 digest. If no APK release exists,
- * the page reports that honestly.
+ * The newest garden-v<version> release of this repository carries the APK,
+ * its SHA-256 and the SHA-256 of the certificate it is signed with. The file
+ * is served only when all three agree, the certificate is the one named in
+ * garden/certificate.sha256, and Android's own verifier accepts the file.
+ * Without a release the page says that there is none yet.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const FILE = 'budlum-garden.apk';
+export const REPOSITORY = 'budlum-xyz/budlum.com';
+const APK = 'budlum-garden.apk';
+const TAG = /^garden-v(\d+)\.(\d+)\.(\d+)$/;
+const DIGEST = /^[0-9a-f]{64}$/;
 
-/** The release record for `apk`, or an error naming what does not match. */
-export function checkRelease({ apk, sha256File, version, fingerprint, expectedFingerprint }) {
+const parts = (tag) => TAG.exec(tag ?? '')?.slice(1).map(Number) ?? null;
+/** The first word of a digest file, as 64 lower case hex digits or nothing. */
+const digestIn = (text) => { const word = String(text).trim().split(/\s+/)[0]?.replace(/:/g, '').toLowerCase() ?? ''; return DIGEST.test(word) ? word : null; };
+
+/** The newest published release that carries the APK and both digests. */
+export function newest(releases) {
+  const whole = releases
+    .filter((release) => !release.draft && !release.prerelease && parts(release.tag_name))
+    .map((release) => {
+      const asset = (name) => release.assets?.find((one) => one.name === name && one.state === 'uploaded')?.browser_download_url;
+      return { version: release.tag_name.slice('garden-v'.length), order: parts(release.tag_name), apk: asset(APK), sha256: asset(`${APK}.sha256`), certificate: asset(`${APK}.cert-sha256`) };
+    })
+    .filter((release) => release.apk && release.sha256 && release.certificate)
+    .sort((a, b) => b.order[0] - a.order[0] || b.order[1] - a.order[1] || b.order[2] - a.order[2]);
+  return whole[0] ?? null;
+}
+
+/** What the page is told of `apk`, or an error naming what does not match. */
+export function checkRelease({ apk, version, sha256File, certificateFile, pinned, signer }) {
   const digest = createHash('sha256').update(apk).digest('hex');
-  const published = String(sha256File).trim().split(/\s+/)[0]?.toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(published ?? '') || published !== digest) throw new Error(`digest ${digest} is not the published ${published}`);
-  const normal = (value) => String(value ?? '').replace(/[^0-9a-f]/gi, '').toUpperCase();
-  if (normal(expectedFingerprint).length !== 64 || normal(fingerprint) !== normal(expectedFingerprint)) throw new Error('signing fingerprint is not the release key');
-  if (!/^\d+(?:\.\d+){1,2}$/.test(String(version))) throw new Error(`version ${version} is not a release version`);
-  return { published: true, version: String(version), sha256: digest, file: FILE, fingerprint: normal(fingerprint) };
+  const published = digestIn(sha256File);
+  if (published !== digest) throw new Error(`digest ${digest} is not the published ${published}`);
+  const release = digestIn(certificateFile); const ours = digestIn(pinned);
+  if (!ours || release !== ours) throw new Error(`certificate ${release} is not the pinned ${ours}`);
+  if (digestIn(signer) !== ours) throw new Error(`the file is signed with ${digestIn(signer)}, not with ${ours}`);
+  if (!parts(`garden-v${version}`)) throw new Error(`version ${version} is not a release version`);
+  return { published: true, version, file: `budlum-garden-${version}.apk`, bytes: apk.length, sha256: digest, certificate: ours };
 }
 
-/** Select a published Garden APK from the canonical Budlum repository release API. */
-export function externalRelease(releases) {
-  const tagPattern = /^garden-apk-v(\d+(?:\.\d+){1,2})$/;
-  const candidates = releases
-    .filter((release) => !release.draft && !release.prerelease && tagPattern.test(release.tag_name ?? ''))
-    .sort((a, b) => String(b.published_at).localeCompare(String(a.published_at)));
-  for (const release of candidates) {
-    const version = release.tag_name.match(tagPattern)?.[1];
-    const file = `garden-${version}.apk`;
-    const asset = release.assets?.find((item) => item.name === file && item.state === 'uploaded');
-    const digest = asset?.digest?.match(/^sha256:([0-9a-f]{64})$/i)?.[1]?.toLowerCase();
-    const url = asset?.browser_download_url;
-    const expectedUrl = `https://github.com/budlum-xyz/budlum/releases/download/${release.tag_name}/${file}`;
-    if (!version || !asset || !digest || url !== expectedUrl || release.html_url !== `https://github.com/budlum-xyz/budlum/releases/tag/${release.tag_name}`) continue;
-    return { published: true, version, sha256: digest, file, url, releaseUrl: release.html_url };
-  }
-  return { published: false };
+/** The certificate Android's verifier finds on the file, once it accepted it. */
+function signerOf(file) {
+  const tools = join(process.env.ANDROID_HOME ?? '', 'build-tools');
+  const found = process.env.APKSIGNER ?? (existsSync(tools) ? readdirSync(tools).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })).map((version) => join(tools, version, 'apksigner')).find((path) => existsSync(path)) : undefined);
+  if (!found) throw new Error('no apksigner: set ANDROID_HOME or APKSIGNER');
+  const said = execFileSync(found, ['verify', '--min-sdk-version', '29', '--print-certs', file], { encoding: 'utf8' });
+  return /certificate SHA-256 digest: ([0-9a-f]{64})/.exec(said)?.[1] ?? '';
 }
 
-async function publishLatest(dist) {
-  const response = await fetch('https://api.github.com/repos/budlum-xyz/budlum/releases?per_page=100', {
-    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'budlum.com-garden-release' },
-  });
-  if (!response.ok) throw new Error(`Garden releases API returned ${response.status}`);
-  const data = await response.json();
-  if (!Array.isArray(data)) throw new Error('Garden releases API returned an unexpected response');
-  const release = externalRelease(data);
+async function get(url, accept) {
+  const headers = { Accept: accept, 'User-Agent': 'budlum.com-garden-release' };
+  if (process.env.GITHUB_TOKEN && url.startsWith('https://api.github.com/')) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  const response = await fetch(url, { headers });
+  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  return response;
+}
+
+async function main([dist]) {
   const out = join(dist, 'garden');
-  writeFileSync(join(out, 'release.json'), JSON.stringify(release, null, 2) + '\n');
-  if (release.published) console.log(`Linked Garden ${release.version}: ${release.url} (${release.sha256})`);
-  else console.log('No published Garden APK release found.');
-}
-
-async function main([dist, mode]) {
-  if (mode === '--github') {
-    try { await publishLatest(dist); }
-    catch (error) { console.error(`Could not determine the published Garden APK: ${error.message}`); process.exitCode = 1; }
-    return;
-  }
-  const out = join(dist, 'garden');
-  const unpublished = () => { writeFileSync(join(out, 'release.json'), JSON.stringify({ published: false }, null, 2) + '\n'); console.log('No signed release: the button says not published yet.'); };
-  const assets = mode;
-  if (!assets || !existsSync(join(assets, FILE))) return unpublished();
+  const say = (release) => writeFileSync(join(out, 'release.json'), JSON.stringify(release, null, 2) + '\n');
+  const releases = await (await get(`https://api.github.com/repos/${REPOSITORY}/releases?per_page=50`, 'application/vnd.github+json')).json();
+  const found = newest(Array.isArray(releases) ? releases : []);
+  if (!found) { say({ published: false }); console.log('No signed release yet: the page says so.'); return; }
+  const [apk, sha256File, certificateFile] = await Promise.all([
+    get(found.apk, 'application/octet-stream').then(async (response) => Buffer.from(await response.arrayBuffer())),
+    get(found.sha256, 'text/plain').then((response) => response.text()), get(found.certificate, 'text/plain').then((response) => response.text()),
+  ]);
+  const room = mkdtempSync(join(tmpdir(), 'garden-release-'));
   try {
-    const release = checkRelease({
-      apk: readFileSync(join(assets, FILE)),
-      sha256File: readFileSync(join(assets, `${FILE}.sha256`), 'utf8'),
-      version: readFileSync(join(assets, 'version'), 'utf8').trim(),
-      fingerprint: readFileSync(join(assets, 'fingerprint'), 'utf8').trim(),
-      expectedFingerprint: process.env.GARDEN_SIGNING_FINGERPRINT,
-    });
-    copyFileSync(join(assets, FILE), join(out, FILE));
-    writeFileSync(join(out, `${FILE}.sha256`), `${release.sha256}  ${FILE}\n`);
-    writeFileSync(join(out, 'release.json'), JSON.stringify(release, null, 2) + '\n');
-    console.log(`Serving ${FILE} ${release.version} ${release.sha256}`);
-  } catch (error) {
-    console.error(`Refusing the release: ${error.message}`);
-    process.exitCode = 1;
-  }
+    const file = join(room, APK); writeFileSync(file, apk);
+    const pinned = readFileSync(fileURLToPath(new URL('../garden/certificate.sha256', import.meta.url)), 'utf8');
+    const release = checkRelease({ apk, version: found.version, sha256File, certificateFile, pinned, signer: signerOf(file) });
+    writeFileSync(join(out, release.file), apk);
+    say(release);
+    console.log(`Serving ${release.file}: ${release.bytes} bytes, ${release.sha256}`);
+  } finally { rmSync(room, { recursive: true, force: true }); }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main(process.argv.slice(2));

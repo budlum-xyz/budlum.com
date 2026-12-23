@@ -87,8 +87,10 @@ class ApkRulesTest {
         assertTrue(build.contains("minSdk = 29"))
         assertTrue(build.contains("targetSdk = 36"))
         assertTrue(build.contains("ndkVersion = \"27.2.12479018\""))
-        assertTrue(build.contains("abiFilters += listOf(\"arm64-v8a\", \"x86_64\")"))
-        assertTrue(build.contains("useLegacyPackaging = false"))
+        // The release carries a phone's library alone, compressed.
+        val release = build.substringAfter("release {").substringBefore("debug {")
+        assertTrue(release.contains("ndk { abiFilters += \"arm64-v8a\" }"))
+        assertTrue(build.contains("useLegacyPackaging = true"))
         assertTrue(build.contains("JavaVersion.VERSION_17"))
         // No analytics, crash or ad kit.
         val banned = listOf("firebase", "crashlytics", "sentry", "bugsnag", "admob", "play-services-ads", "appsflyer", "mixpanel", "amplitude", "segment")

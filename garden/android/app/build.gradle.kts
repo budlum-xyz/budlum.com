@@ -22,9 +22,6 @@ android {
         versionCode = gardenVersion.split(".").fold(0) { code, part -> code * 100 + part.toInt() }
         versionName = gardenVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
-        }
         buildConfigField("String", "SITE_ORIGIN", "\"https://budlum.com\"")
     }
 
@@ -38,13 +35,21 @@ android {
             isShrinkResources = false
             // Built unsigned. garden/sign.sh signs the file that was tested.
             signingConfig = null
+            // A phone's own library and no other: the emulator's would
+            // double what everybody downloads.
+            ndk { abiFilters += "arm64-v8a" }
+        }
+        debug {
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         }
     }
 
     packaging {
         jniLibs {
-            // Stored uncompressed and page aligned, loaded in place.
-            useLegacyPackaging = false
+            // Compressed: the APK comes from the site over whatever
+            // connection there is, and is a third of the size this way. The
+            // system unpacks the library when it installs the app.
+            useLegacyPackaging = true
         }
     }
 

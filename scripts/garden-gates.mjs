@@ -13,8 +13,9 @@
  *   garden_no_service      Garden code names no host but the site and the
  *                          loopback address. XML namespaces are not hosts.
  *   garden_headings        Garden headings carry no punctuation.
- *   garden_web_storage     The Garden page keeps nothing but its theme and
- *                          language.
+ *   garden_web_storage     The Garden page keeps its theme and language, and
+ *                          the key of this browser in browser.ts, which
+ *                          nothing can read out of it.
  *   garden_apk_manifest    The app's manifest and build follow the app rules.
  *   garden_protocol_pin    The native half builds the protocol tree under
  *                          protocol/ by path; protocol/SOURCE names the full
@@ -236,10 +237,15 @@ const gates = {
     const found = [];
     for (const file of files.filter((name) => name.startsWith('src/garden/') && /\.(ts|tsx)$/.test(name))) {
       lines(file).forEach((line, index) => {
+        // The key a browser signs with once the app let it in. It is made so
+        // that no script, the page's own included, can read it.
+        if (file === 'src/garden/browser.ts' && line.includes('indexedDB')) return;
         for (const api of ['indexedDB', 'sessionStorage', 'document.cookie', 'caches.open', 'serviceWorker', 'navigator.storage']) if (line.includes(api)) found.push(`${file}:${index + 1}: uses ${api}`);
         if (line.includes('localStorage') && file !== 'src/garden/preferences.ts') found.push(`${file}:${index + 1}: uses localStorage outside preferences.ts`);
       });
     }
+    const browser = text.get('src/garden/browser.ts');
+    if (browser !== undefined && !/generateKey\(\{ name: 'ECDSA', namedCurve: 'P-256' \}, false,/.test(browser)) found.push('src/garden/browser.ts: the key can be read out');
     const preferences = text.get('src/garden/preferences.ts') ?? '';
     for (const match of preferences.matchAll(/['"`](garden\.[\w.]+)['"`]/g)) if (!STORAGE_KEYS.has(match[1])) found.push(`src/garden/preferences.ts: stores ${match[1]}`);
     // One setItem, inside write(); every write names one of the two keys.
@@ -265,8 +271,8 @@ const gates = {
     need(domains.every((d) => d === '127.0.0.1'), `network_security_config.xml: cleartext to ${domains.join(', ')}`);
     for (const [rule, pattern] of [
       ['application id com.budlum.garden', /applicationId = "com\.budlum\.garden"/], ['minSdk 29', /minSdk = 29\b/], ['targetSdk 36', /targetSdk = 36\b/],
-      ['NDK 27.2.12479018', /ndkVersion = "27\.2\.12479018"/], ['ABIs arm64-v8a and x86_64', /abiFilters \+= listOf\("arm64-v8a", "x86_64"\)/],
-      ['native libraries stored uncompressed', /useLegacyPackaging = false/], ['JDK 17', /JavaVersion\.VERSION_17/],
+      ['NDK 27.2.12479018', /ndkVersion = "27\.2\.12479018"/], ['a release for arm64-v8a alone', /release \{(?:(?!debug \{)[\s\S])*ndk \{ abiFilters \+= "arm64-v8a" \}/],
+      ['native libraries compressed in the APK', /useLegacyPackaging = true/], ['JDK 17', /JavaVersion\.VERSION_17/],
     ]) need(pattern.test(build), `${APP_BUILD}: not ${rule}`);
     for (const kit of ['firebase', 'crashlytics', 'sentry', 'bugsnag', 'admob', 'play-services-ads', 'appsflyer', 'mixpanel', 'amplitude']) need(!build.toLowerCase().includes(kit), `${APP_BUILD}: brings ${kit}`);
     return found;
@@ -299,7 +305,7 @@ const gates = {
     const found = [];
     if (tracked.some((name) => name.startsWith('garden/.protocol/'))) found.push('garden/.protocol: made by garden/protocol.sh, not kept');
     const patches = files.filter((name) => name.startsWith('garden/patches/'));
-    for (const file of patches) if (!/^Subject: \[PATCH\] (garden|net): \S/m.test(text.get(file))) found.push(`${file}: says no reason`);
+    for (const file of patches) if (!/^Subject: \[PATCH\] (garden|net|poa|rpc): \S/m.test(text.get(file))) found.push(`${file}: says no reason`);
     const out = mkdtempSync(join(tmpdir(), 'garden-protocol-'));
     try { execFileSync('garden/protocol.sh', { env: { ...process.env, GARDEN_PROTOCOL_DIR: join(out, 'tree') }, stdio: 'pipe' }); }
     catch (error) { found.push(`garden/patches: ${String(error.stderr ?? '') || String(error.stdout ?? '') || error.message}`.trim()); }

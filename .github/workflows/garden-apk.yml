@@ -90,13 +90,19 @@ jobs:
       - name: Gradle build, JVM tests and lint (wrapper and dependencies checked by checksum)
         working-directory: garden/android
         run: ./gradlew --no-daemon --dependency-verification strict assembleRelease testDebugUnitTest lintRelease
-      - name: Native libraries are stored uncompressed and 16 KB aligned
+      - name: The APK carries a phone's library alone, for either page size
         working-directory: garden/android
         run: |
           apk="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
           test -n "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk" | tee /tmp/zipalign.log
-          if unzip -v "$apk" 'lib/*' | awk 'NR>3 && $2 != "Stored" && $8 ~ /^lib\// {bad=1} END {exit bad}'; then echo "stored"; else echo "a native library is compressed" >&2; exit 1; fi
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c 4 "$apk"
+          libraries="$(unzip -Z1 "$apk" 'lib/*')"
+          echo "$libraries"
+          if echo "$libraries" | grep -v '^lib/arm64-v8a/'; then echo "a library of another kind of machine" >&2; exit 1; fi
+          mkdir /tmp/libraries && unzip -q "$apk" 'lib/*' -d /tmp/libraries
+          # Every loaded part starts on a 16 KB page.
+          find /tmp/libraries -name '*.so' -print0 | xargs -0 -n1 readelf -lW | awk '/^ *LOAD/ { if ($NF != "0x4000" && $NF != "0x10000") bad = 1 } END { exit bad }'
+          ls -l "$apk"
       - name: Digest of this build
         id: digest
         working-directory: garden/android
@@ -128,7 +134,7 @@ jobs:
           arch: x86_64
           disable-animations: false
           working-directory: garden/android
-          script: ./gradlew --no-daemon --dependency-verification lenient connectedDebugAndroidTest
+          script: ../tests/emulator.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
