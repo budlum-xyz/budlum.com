@@ -641,20 +641,34 @@ impl Life {
                     shared.unread = Some(why);
                 }
             }
-            // What this user shared is in the garden now.
-            let done: Vec<String> = st
-                .pending
-                .iter()
-                .filter(|(_, p)| p.object.as_deref() == Some(object.as_str()) && p.minted)
-                .map(|(id, _)| id.clone())
-                .collect();
-            for id in done {
-                st.pending.remove(&id);
-                let _ = std::fs::remove_file(self.dir.join("pending").join(id));
-            }
+            self.settle_grown(&mut st);
         }
         if opened {
             self.tell(&json!({ "type": "posts" }));
+        }
+    }
+
+    /// Let go of what is no longer on its way: its record is in the garden
+    /// and opened here. The record is what counts and not this phone's own
+    /// step, since a block can carry it before the step hears of it. A list
+    /// has one step after its record.
+    fn settle_grown(&self, st: &mut State) {
+        let done: Vec<String> = st
+            .pending
+            .iter()
+            .filter(|(_, p)| p.minted || !matches!(p.doc, Doc::List { .. }))
+            .filter(|(_, p)| {
+                p.object.as_ref().is_some_and(|object| {
+                    st.shared
+                        .values()
+                        .any(|s| s.doc.is_some() && s.object == *object)
+                })
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in done {
+            st.pending.remove(&id);
+            let _ = std::fs::remove_file(self.dir.join("pending").join(id));
         }
     }
 
@@ -902,6 +916,7 @@ impl Life {
             pending.detail = Some(detail);
         }
         self.keep_pending(&pending);
+        self.settle_grown(&mut self.lock());
         self.tell(&json!({ "type": "posts" }));
     }
 
@@ -953,10 +968,11 @@ impl Life {
             },
         })
         .map_err(|e| refuse("coding", e))?;
-        self.soil.send(&TransactionType::NftMint, &data)?;
-        pending.minted = true;
+        // A share that is taken up again after a stop may have its record.
+        if self.minted_over(&object).is_none() {
+            self.soil.send(&TransactionType::NftMint, &data)?;
+        }
         if matches!(pending.doc, Doc::List { .. }) {
-            self.keep_pending(pending);
             let folder = self
                 .minted_over(&object)
                 .ok_or_else(|| refuse("slow", "the list's token"))?;
@@ -965,6 +981,7 @@ impl Life {
                 &[],
             )?;
         }
+        pending.minted = true;
         Ok(())
     }
 
