@@ -771,7 +771,7 @@ impl Host {
                     let now = Instant::now();
                     if missing && !network.missing {
                         // Somebody left: look for them soon, then less often.
-                        network.look_every = LOOK;
+                        network.look_every = LOOK * 4;
                         network.look_next = now + LOOK;
                     } else if watched && !network.watched {
                         let soon = network.looked.map_or(now, |at| at + LOOKED);
@@ -1020,6 +1020,7 @@ impl Host {
         });
         let seconds = unix();
         let mut keys = Vec::new();
+        let lost = self.lost();
         for (chain_id, network) in &mut self.networks {
             if network.look_next <= now {
                 let most = if network.watched {
@@ -1035,8 +1036,8 @@ impl Host {
                 continue;
             }
             network.look_now = false;
-            let wants = network.missing && network.linked.len() < network.meet.most;
-            if !wants {
+            let misses = network.missing && network.linked.len() < network.meet.most;
+            if !misses && !lost.contains(chain_id) {
                 continue;
             }
             network.looked = Some(now);
@@ -1086,10 +1087,20 @@ impl Host {
                 .find(|(_, linked)| linked.peer == *peer)
                 .map(|(member, _)| *member);
             match known {
-                Some(member) => !network.here.contains(&member),
-                None => network.missing && network.linked.len() < network.meet.most,
+                Some(member) if !network.here.contains(&member) => true,
+                None if network.missing => network.linked.len() < network.meet.most,
+                _ => self.lost().contains(&chain_id),
             }
         })
+    }
+
+    /// The networks in which something waits for a phone that no way leads to
+    /// any more. For its node the connection still stands, and it takes the
+    /// better part of a minute to miss anybody.
+    fn lost(&self) -> BTreeSet<u64> {
+        let waits = |kept: &&Kept| !self.ways.contains_key(&kept.peer);
+        let waiting = self.sessions.values().filter(waits);
+        waiting.map(|kept| kept.chain_id).collect()
     }
 
     fn dial(&mut self, peer: PeerId) {
@@ -1906,6 +1917,15 @@ impl Host {
             let wanted = self.wanted.entry(peer).or_default();
             wanted.next = Some(Instant::now() + Duration::from_millis(500));
             wanted.fails = 0;
+            // It may be elsewhere, and say so in a moment.
+            let lost = self.lost();
+            for (chain_id, network) in &mut self.networks {
+                if lost.contains(chain_id) {
+                    let looked = network.looked.map(|at| at + LOOKED);
+                    let soon = (Instant::now() + LOOK).max(looked.unwrap_or(self.began));
+                    network.look_next = network.look_next.min(soon);
+                }
+            }
         }
     }
 
@@ -2427,6 +2447,18 @@ mod tests {
         }
     }
 
+    /// What a node opens to a door of this phone's.
+    async fn node() -> TcpStream {
+        let Ok(door) = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await else {
+            panic!("loopback")
+        };
+        let at = door.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        let Ok(node) = TcpStream::connect(at).await else {
+            panic!("loopback")
+        };
+        node
+    }
+
     fn garden(chain_id: u64, known: Vec<String>) -> Command {
         Command::Meet(Box::new(Meet {
             chain_id,
@@ -2510,15 +2542,7 @@ mod tests {
                 mute: false,
             }
         };
-        let Ok(door) = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await else {
-            panic!("loopback")
-        };
-        let Ok(node) =
-            TcpStream::connect(door.local_addr().unwrap_or_else(|e| panic!("{e}"))).await
-        else {
-            panic!("loopback")
-        };
-        host.begin(1, her, [1; 16], true, node);
+        host.begin(1, her, [1; 16], true, node().await);
         let wanted = host.wanted.entry(her).or_default();
         wanted.known = relays.map(at).to_vec();
         let coming = |host: &Host| host.wanted.get(&her).map_or(0, |w| w.coming.len());
@@ -2677,6 +2701,52 @@ mod tests {
         wanted.says(Vec::new());
         wanted.says(vec![before]);
         assert_eq!(wanted.known.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn garden_friend_is_looked_for_before_the_node_misses_it() {
+        let mut host = host(quiet());
+        host.on_order(garden(1, Vec::new()));
+        let (her, stranger) = (PeerId::random(), PeerId::random());
+        host.link(1, her, [9; 32], None);
+        host.on_order(Command::Here {
+            chain_id: 1,
+            members: BTreeSet::from([[9; 32]]),
+            missing: false,
+            watched: false,
+        });
+        host.begin(1, her, [1; 16], true, node().await);
+        host.ways.insert(her, Vec::new());
+        host.ways.insert(stranger, Vec::new());
+        let hours = Instant::now() + LOOK_MOST;
+        let looks_at = |host: &mut Host, at: Instant| {
+            if let Some(network) = host.networks.get_mut(&1) {
+                network.look_next = at;
+            }
+        };
+        // There is a way to her, and nobody is looked for.
+        assert!(!host.wants(1, &her) && !host.wants(1, &stranger));
+        looks_at(&mut host, Instant::now());
+        host.look(Instant::now());
+        assert!(host.looks.is_empty());
+        // It ends. The node goes on as if she were there, and this phone looks
+        // for her, by the name it knows or by another.
+        looks_at(&mut host, hours);
+        host.ways.remove(&her);
+        host.no_way(her);
+        assert!(host.wants(1, &her) && host.wants(1, &stranger));
+        assert!(host.networks[&1].look_next <= Instant::now() + LOOK);
+        looks_at(&mut host, Instant::now());
+        host.look(Instant::now());
+        assert!(!host.looks.is_empty());
+        // Phones that come and go are not looked for more than once a minute.
+        looks_at(&mut host, hours);
+        host.no_way(her);
+        assert!(host.networks[&1].look_next > Instant::now() + LOOK);
+        assert!(host.networks[&1].look_next <= Instant::now() + LOOKED);
+        // Nothing waits for her any more, and the node knows by now.
+        host.sessions.clear();
+        assert!(!host.wants(1, &her));
     }
 
     #[tokio::test]
