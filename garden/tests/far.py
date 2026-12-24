@@ -340,13 +340,16 @@ def crowd(program, meeting, home):
     until("they know each other", lambda: rosa.names() == milo.names() == ["Milo", "Rosa"], 60)
     chat = rosa.ask("chat.open", **{"with": [milo.ask("status")["address"]]})["session"]
 
-    def elsewhere(homes, text, seconds, last=[101, 102, 200]):
+    def move(n, last=[101, 102, 200]):
+        sh("ip", "-n", f"gr{n}", "addr", "del", f"203.0.113.{last[n - 1]}/24", "dev", "wan")
+        last[n - 1], last[2] = last[2], last[2] + 1
+        sh("ip", "-n", f"gr{n}", "addr", "add", f"203.0.113.{last[n - 1]}/24", "dev", "wan")
+        sh("ip", "netns", "exec", f"gr{n}", "conntrack", "-F", check=False)
+        PHONES[n - 1].moves()
+
+    def elsewhere(homes, text, seconds):
         for n in homes:
-            sh("ip", "-n", f"gr{n}", "addr", "del", f"203.0.113.{last[n - 1]}/24", "dev", "wan")
-            last[n - 1], last[2] = last[2], last[2] + 1
-            sh("ip", "-n", f"gr{n}", "addr", "add", f"203.0.113.{last[n - 1]}/24", "dev", "wan")
-            sh("ip", "netns", "exec", f"gr{n}", "conntrack", "-F", check=False)
-            PHONES[n - 1].moves()
+            move(n)
         rosa.ask("chat.send", session=chat, text=text)
         until(text, lambda: milo.chat_ending_in(text), seconds)
 
@@ -356,6 +359,14 @@ def crowd(program, meeting, home):
         elsewhere((2,), text, 25)
         time.sleep(10)
     elsewhere((1, 2), "both are in other networks at once, and he reads on", 60)
+    # She moves while his phone is off. All that leads him to her is her word.
+    milo.switch_off()
+    move(1)
+    time.sleep(10)
+    text = "she moved while his phone was off, and he reads on"
+    rosa.ask("chat.send", session=chat, text=text)
+    milo.switch_on()
+    until(text, lambda: milo.chat_ending_in(text), 60)
     # Relays come and go out there. Here most of them go at once, and those
     # the phones began with are among them.
     time.sleep(15)
@@ -410,6 +421,22 @@ def world(program, meeting, home):
         chat = rosa.ask("chat.open", **{"with": [milo.ask("status")["address"]]})["session"]
         rosa.ask("chat.send", session=chat, text="Can you hear me")
         until("he reads a message", lambda: milo.chat_ending_in("Can you hear me"), 120)
+        # From here on neither knows where the other is, nor its name out
+        # there. All that is left is the word each leaves in the open network.
+        for text in ("both come back under other names at once, and he reads on", "and once more"):
+            time.sleep(20)
+            for phone in both:
+                phone.moves("1.1.1.1", "8.8.8.8")
+            rosa.ask("chat.send", session=chat, text=text)
+            until(text, lambda: milo.chat_ending_in(text), 300)
+        milo.switch_off()
+        rosa.moves("1.1.1.1", "8.8.8.8")
+        time.sleep(40)
+        text = "she did so while his phone was off, and he reads on"
+        rosa.ask("chat.send", session=chat, text=text)
+        milo.switch_on()
+        milo.moves("1.1.1.1", "8.8.8.8")
+        until(text, lambda: milo.chat_ending_in(text), 300)
         # Nobody made this network up: how it went is worth reading every time.
         for phone in both:
             told(phone, 150)
