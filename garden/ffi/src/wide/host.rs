@@ -1077,10 +1077,12 @@ impl Host {
             .map(|w| w.networks.iter().copied().collect())
             .unwrap_or_default();
         for chain_id in networks {
+            // Whoever has a name since it is not known when is greeted too.
+            let known = |l: &Linked| l.peer == peer && l.former.is_empty();
             let known = self
                 .networks
                 .get(&chain_id)
-                .is_none_or(|n| n.linked.values().any(|l| l.peer == peer));
+                .is_none_or(|n| n.linked.values().any(known));
             if !known {
                 self.open(peer, connection, Ticket::Greet { chain_id, peer });
             }
@@ -1363,6 +1365,9 @@ impl Host {
         let (kind, session, got) = (hello.kind, hello.session, hello.got);
         let member = hello.member;
         self.link(chain_id, peer, member, greets.then(|| Said::by(hello)));
+        if !greets {
+            self.greet(peer);
+        }
         let ways = self.ways.get(&peer);
         let way = ways.and_then(|ways| ways.iter().find(|w| w.id == connection));
         let load = way.map_or_else(Load::free, |w| w.load.clone());
