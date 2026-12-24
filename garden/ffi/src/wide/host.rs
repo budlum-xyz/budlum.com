@@ -107,9 +107,9 @@ const WATCH: u64 = 3 * 60 * 60;
 /// each costs what a picture does.
 const LOOK: Duration = Duration::from_secs(12);
 const LOOK_MOST: Duration = Duration::from_secs(WATCH);
-/// Somebody who has the page open wants to know who is there: it is looked
-/// at once, but not twice within a minute, and at least this often.
-const LOOK_WATCHED: Duration = Duration::from_secs(5 * 60);
+/// Somebody who opens the page wants to know who is there, and it is looked at
+/// once: but not twice within a minute. (Tabs stay open for days. That one is
+/// open is no reason to look more often.)
 const LOOKED: Duration = Duration::from_secs(60);
 /// How long into a watch the place of the one before is looked at too: some
 /// phones have not left word in this one yet, and some clocks are wrong.
@@ -798,7 +798,9 @@ impl Host {
         let pause = if alone {
             (now.duration_since(self.heard) / 20).clamp(ASK_AGAIN, ASK_AGAIN * 3)
         } else {
-            ASK_AGAIN * (1 << self.asks.min(6))
+            // One relay is enough to be reached, and the second can wait.
+            let most = if self.relays.held.is_empty() { 6 } else { 9 };
+            ASK_AGAIN * (1 << self.asks.min(most))
         };
         if (alone || self.wants_relays()) && now.duration_since(self.asked_first) > pause {
             self.ask_first();
@@ -1023,12 +1025,7 @@ impl Host {
         let lost = self.lost();
         for (chain_id, network) in &mut self.networks {
             if network.look_next <= now {
-                let most = if network.watched {
-                    LOOK_WATCHED
-                } else {
-                    LOOK_MOST
-                };
-                network.look_next = now + network.look_every.min(most);
+                network.look_next = now + network.look_every;
                 network.look_every = (network.look_every * 4).min(LOOK_MOST);
             } else if network.look_now {
                 network.look_next = network.look_next.max(now + LOOK);
