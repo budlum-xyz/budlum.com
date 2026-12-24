@@ -66,7 +66,8 @@ export function Outside({ invite, language, setLanguage }: { invite: string | nu
   // An app this page cannot talk to is not offered: what it needs is on its way.
   const fits = release?.published && release.version ? !newer(NEEDS, release.version) : false;
   const file = fits && release?.file ? pageHref(`garden/${release.file}`) : null;
-  const facts = fits ? t('get.facts', { version: release?.version ?? '', size: size(release?.bytes ?? 0, language) }) : t(release?.published ? 'way.soon' : 'get.none');
+  // Until the release file has been read, the page does not say whether there is an app.
+  const facts = !release ? '\u00a0' : fits ? t('get.facts', { version: release.version ?? '', size: size(release.bytes ?? 0, language) }) : t(release.published ? 'way.soon' : 'get.none');
   const app = <a className="button" href={pairingIntent(invite)}>{t(phase === 'closed' ? 'way.openApp' : invite ? 'way.joinWithApp' : 'way.haveApp')}</a>;
   const other = LANGUAGES.find((one) => one !== language) ?? 'en';
 
