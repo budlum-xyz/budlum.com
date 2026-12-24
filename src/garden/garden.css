@@ -66,6 +66,8 @@
 .d-base-slab { fill: #fbfcfa; } .d-base-line { fill: #98ae89; }
 .d-soil-slab { fill: #aea889; } .d-soil-line { fill: #948e75; }
 .d-grass-slab { fill: #98ae89; } .d-grass-line { fill: #7d8e71; }
+/* On the green ground the grass is a deeper green, or the garden would be nothing but its rim. */
+.garden[data-theme='colored'] .d-grass-slab { fill: #84977a; } .garden[data-theme='colored'] .d-grass-line { fill: #67785e; }
 .d-stem, .d-leaves { fill: #98ae89; } .d-heart { fill: #aeae8a; }
 .d-stem, .d-leaves, .d-petals path { stroke: #060705; stroke-width: 1.2; }
 .d-petals path { fill: #fbfcfa; }
