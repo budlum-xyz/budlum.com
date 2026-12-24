@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -17,8 +18,8 @@ use libp2p::multiaddr::Protocol;
 use libp2p::swarm::dial_opts::{DialOpts, PeerCondition};
 use libp2p::swarm::{ConnectionId, DialError, NetworkBehaviour, Stream, SwarmEvent};
 use libp2p::{
-    connection_limits, dcutr, identify, identity, noise, ping, relay, tcp, tls, upnp, yamux,
-    Multiaddr, PeerId, StreamProtocol, Swarm,
+    dcutr, identify, identity, noise, ping, relay, tcp, tls, upnp, yamux, Multiaddr, PeerId,
+    StreamProtocol, Swarm,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
@@ -26,13 +27,25 @@ use tracing::{debug, info};
 
 use super::greeting::{self, Hello, Kind};
 use super::session::{self, Id, Load, Need, Offer};
-use super::{streams, Anew, Bell, Command, Far, Meet, Seen};
+use super::{room, streams, Anew, Bell, Command, Far, Meet, Seen};
 use crate::link::Place;
 
 /// The table the open network's programs keep together.
 const TABLE: StreamProtocol = StreamProtocol::new("/ipfs/kad/1.0.0");
 /// What a peer that lends itself as a relay speaks.
 const RELAY: StreamProtocol = StreamProtocol::new("/libp2p/circuit/relay/0.2.0/hop");
+/// How many peers one walk through the table asks at a time: eight. Many of
+/// them are gone, and each of those is waited for.
+const WALKERS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(7);
+/// How long whoever is dialed may take to answer. In every table a third is
+/// gone without a word, and a walk waits for each of those.
+const SILENT: Duration = Duration::from_secs(6);
+/// How long a walk to the place where word is left goes on when enough have
+/// answered. What it still waits for then is mostly gone.
+const HURRY: Duration = Duration::from_secs(4);
+/// How long a connection stays with nothing on it. The next look at a place
+/// asks much the same peers as the one before.
+const IDLE: Duration = Duration::from_secs(15);
 /// How many relays keep a place for this phone.
 const RELAYS: usize = 2;
 /// What a relay lends itself for when it does not say.
@@ -62,10 +75,10 @@ const REFUSED: Duration = Duration::from_secs(5);
 /// beside it.
 const DIALING: Duration = Duration::from_secs(5);
 /// How many times the pause doubles before a phone that does not answer is
-/// dialed again. It begins with two seconds. One that this phone has met
+/// dialed again. It begins with half a second. One that this phone has met
 /// waits four minutes at the most, and a name that never answered an hour.
-const DOUBLED_MET: u32 = 8;
-const DOUBLED: u32 = 12;
+const DOUBLED_MET: u32 = 10;
+const DOUBLED: u32 = 14;
 /// How soon the place is looked at again while somebody is missing, half as
 /// long again every time, and at most.
 const LOOK: Duration = Duration::from_secs(6);
@@ -92,7 +105,7 @@ const KEPT: usize = 80;
 
 #[derive(NetworkBehaviour)]
 struct Net {
-    limits: connection_limits::Behaviour,
+    room: room::Behaviour,
     identify: identify::Behaviour,
     ping: ping::Behaviour,
     kad: kad::Behaviour<MemoryStore>,
@@ -110,7 +123,7 @@ pub(super) fn named(address: &Multiaddr) -> Option<PeerId> {
     }
 }
 
-fn relayed(address: &Multiaddr) -> bool {
+pub(super) fn relayed(address: &Multiaddr) -> bool {
     address.iter().any(|p| p == Protocol::P2pCircuit)
 }
 
@@ -546,7 +559,6 @@ impl Host {
                 debug!("{address} is not dialed: {e}");
             }
         }
-        let _ = self.swarm.behaviour_mut().kad.bootstrap();
     }
 
     fn save(&mut self) {
@@ -667,6 +679,7 @@ impl Host {
         }
         self.keep_relays(now);
         self.leave_word(now);
+        self.hurry();
         self.look(now);
         self.reach_out(now);
         let again: Vec<Id> = self
@@ -816,6 +829,25 @@ impl Host {
         }
     }
 
+    /// Leave the word with the nearest of those that answered so far. The
+    /// others look for it meanwhile, and ask the same ones.
+    fn hurry(&mut self) {
+        let enough = u32::try_from(kad::K_VALUE.get()).unwrap_or(u32::MAX);
+        for mut walk in self.swarm.behaviour_mut().kad.iter_queries_mut() {
+            let leaves_word = matches!(
+                walk.info(),
+                kad::QueryInfo::AddProvider {
+                    phase: kad::AddProviderPhase::GetClosestPeers,
+                    ..
+                }
+            );
+            let stats = walk.stats();
+            if leaves_word && stats.num_successes() >= enough && stats.duration() > Some(HURRY) {
+                walk.finish();
+            }
+        }
+    }
+
     /// Look under each network's name for the others.
     fn look(&mut self, now: Instant) {
         if self.ways.is_empty() {
@@ -925,6 +957,7 @@ impl Host {
             .extend_addresses_through_behaviour()
             .build();
         let id = opts.connection_id();
+        self.swarm.behaviour_mut().room.ours(id);
         match self.swarm.dial(opts) {
             Ok(()) => {
                 info!("Dialing the phone {peer}");
@@ -973,10 +1006,12 @@ impl Host {
         if let Some(wanted) = self.wanted.get_mut(&peer).filter(|w| !w.gone) {
             wanted.fails = (wanted.fails + 1).min(most);
             // Where it was reached before is not where it is.
-            if wanted.fails > 4 {
+            if wanted.fails > 6 {
                 wanted.known.clear();
             }
-            wanted.next = Some(Instant::now() + Duration::from_secs(1 << wanted.fails));
+            // The first times it is tried again at once: a relay that is just
+            // being dialed for something else carries nobody yet.
+            wanted.next = Some(Instant::now() + Duration::from_millis(250 << wanted.fails));
         }
     }
 
@@ -1010,7 +1045,10 @@ impl Host {
         if !wanted.known.contains(&address) {
             wanted.known.insert(0, address);
         }
-        if !self.ways.contains_key(&peer) {
+        // The two may have met in another network of theirs already.
+        if self.ways.contains_key(&peer) {
+            self.greet(peer);
+        } else {
             self.dial(peer);
         }
     }
@@ -1822,6 +1860,17 @@ impl Host {
                 info!("The router lets this phone be reached at {external_addr}");
                 self.moved = Some(Instant::now());
             }
+            // Of a walk that fills the table the first part is enough: who is
+            // near this phone. The rest asks hundreds for the sake of others.
+            NetEvent::Kad(kad::Event::OutboundQueryProgressed {
+                id,
+                result: QueryResult::Bootstrap(_),
+                ..
+            }) => {
+                if let Some(mut walk) = self.swarm.behaviour_mut().kad.query_mut(&id) {
+                    walk.finish();
+                }
+            }
             NetEvent::Kad(kad::Event::OutboundQueryProgressed {
                 id, result, step, ..
             }) => self.on_table(id, result, step.last),
@@ -1941,8 +1990,9 @@ impl Host {
             }
             QueryResult::StartProviding(Ok(_)) => {
                 info!(
-                    "Word is left of where this phone is, {:.1} s after the start",
-                    self.began.elapsed().as_secs_f32()
+                    "Word is left of where this phone is, {:.1} s after the start, {} strangers around",
+                    self.began.elapsed().as_secs_f32(),
+                    self.swarm.behaviour().room.walks()
                 );
             }
             QueryResult::StartProviding(Err(e)) => {
@@ -2064,16 +2114,14 @@ fn swarm(key: identity::Keypair, dns: Vec<IpAddr>) -> Result<Swarm<Net>, String>
             // of the table.
             .set_provider_publication_interval(None)
             .set_publication_interval(None)
-            .set_periodic_bootstrap_interval(Some(Duration::from_secs(15 * 60)));
+            // A phone looks for its own few names and for nothing else.
+            .set_periodic_bootstrap_interval(None)
+            .set_parallelism(WALKERS);
         let mut kad = kad::Behaviour::with_config(me, MemoryStore::new(me), table);
         // A phone asks the table and keeps no part of it.
         kad.set_mode(Some(kad::Mode::Client));
-        let limits = connection_limits::ConnectionLimits::default()
-            .with_max_established(Some(160))
-            .with_max_pending_incoming(Some(32))
-            .with_max_established_per_peer(Some(8));
         Net {
-            limits: connection_limits::Behaviour::new(limits),
+            room: room::Behaviour::default(),
             identify: identify::Behaviour::new(
                 identify::Config::new("ipfs/0.1.0".into(), key.public())
                     .with_agent_version("libp2p".into())
@@ -2103,7 +2151,7 @@ fn swarm(key: identity::Keypair, dns: Vec<IpAddr>) -> Result<Swarm<Net>, String>
         // Whoever opens a stream here says something on it at once, and need
         // not wait to hear that it is understood.
         config
-            .with_idle_connection_timeout(Duration::from_secs(40))
+            .with_idle_connection_timeout(IDLE)
             .with_substream_upgrade_protocol_override(upgrade::Version::V1Lazy)
     };
     macro_rules! finish {
@@ -2117,6 +2165,7 @@ fn swarm(key: identity::Keypair, dns: Vec<IpAddr>) -> Result<Swarm<Net>, String>
                 .with_behaviour(net)
                 .map_err(|e| format!("behaviour: {e}"))?
                 .with_swarm_config(idle)
+                .with_connection_timeout(SILENT)
                 .build())
         };
     }

@@ -1,15 +1,19 @@
 //! A peer of the open network, for the tests' own small internet.
 //!
 //!     garden-public --address <ip> --port <port> [--first <multiaddr> ...]
+//!                   [--many <peers>] [--gone <ip>/<peers>]
 //!
 //! It keeps a part of the table and lends itself as a relay for as long and
 //! for as much as the programs out there do: two minutes, 128 KiB. It prints
-//! its own address first.
+//! its own address first. With `--many` it is a crowd that knows itself, one
+//! peer to a port: a walk through the table meets hundreds out there. With
+//! `--gone` it also tells of so many that are there no more, as every table
+//! out there does.
 
 use std::time::Duration;
 
 use libp2p::futures::StreamExt;
-use libp2p::kad::{self, store::MemoryStore};
+use libp2p::kad::{self, store::MemoryStore, QueryResult};
 use libp2p::multiaddr::Protocol;
 use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
 use libp2p::{
@@ -28,6 +32,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut ip = "127.0.0.1".to_string();
     let mut port = 4001u16;
     let mut first: Vec<Multiaddr> = Vec::new();
+    let mut many = 1u16;
+    let mut gone: Vec<Multiaddr> = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let value = args.next().unwrap_or_default();
@@ -35,18 +41,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--address" => ip = value,
             "--port" => port = value.parse()?,
             "--first" => first.push(value.parse()?),
+            "--many" => many = value.parse()?,
+            "--gone" => {
+                let (ip, peers) = value.split_once('/').ok_or("--gone <ip>/<peers>")?;
+                for port in 0..peers.parse::<u16>()? {
+                    let (port, peer) = (5_000 + port, PeerId::random());
+                    gone.push(format!("/ip4/{ip}/tcp/{port}/p2p/{peer}").parse()?);
+                }
+            }
             other => return Err(format!("unknown argument {other}").into()),
         }
     }
-    tokio::runtime::Runtime::new()?.block_on(serve(&ip, port, first))
+    let keys: Vec<_> = (0..many)
+        .map(|n| (port + n, identity::Keypair::generate_ed25519()))
+        .collect();
+    let mut crowd: Vec<Multiaddr> = first;
+    for (port, key) in &keys {
+        let peer = key.public().to_peer_id();
+        crowd.push(format!("/ip4/{ip}/tcp/{port}/p2p/{peer}").parse()?);
+    }
+    println!("{}", crowd[crowd.len() - keys.len()]);
+    crowd.extend(gone);
+    let run = tokio::runtime::Runtime::new()?;
+    run.block_on(async {
+        let mut peers = tokio::task::JoinSet::new();
+        for (port, key) in keys {
+            let (ip, crowd) = (ip.clone(), crowd.clone());
+            peers.spawn(async move {
+                let end = serve(&ip, port, key, crowd, many > 1).await;
+                end.map_err(|e| e.to_string())
+            });
+        }
+        while let Some(end) = peers.join_next().await {
+            end??;
+        }
+        Ok(())
+    })
 }
 
 async fn serve(
     ip: &str,
     port: u16,
+    key: identity::Keypair,
     first: Vec<Multiaddr>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let key = identity::Keypair::generate_ed25519();
+    knows_all: bool,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let me = key.public().to_peer_id();
     let mut swarm = libp2p::SwarmBuilder::with_existing_identity(key)
         .with_tokio()
@@ -94,34 +133,50 @@ async fn serve(
         swarm.listen_on(address.clone())?;
         swarm.add_external_address(address);
     }
-    println!("/ip4/{ip}/tcp/{port}/p2p/{me}");
     for address in first {
         let named: Option<PeerId> = address.iter().find_map(|p| match p {
             Protocol::P2p(peer) => Some(peer),
             _ => None,
         });
-        if let Some(peer) = named {
+        if let Some(peer) = named.filter(|peer| *peer != me) {
             swarm.behaviour_mut().kad.add_address(&peer, address);
         }
     }
-    let _ = swarm.behaviour_mut().kad.bootstrap();
+    let begun = swarm.behaviour_mut().kad.bootstrap().ok();
+    // Whoever knows everybody has nobody to look for.
+    if let Some(id) = begun.filter(|_| knows_all) {
+        if let Some(mut query) = swarm.behaviour_mut().kad.query_mut(&id) {
+            query.finish();
+        }
+    }
     loop {
-        if let SwarmEvent::Behaviour(NetEvent::Identify(identify::Event::Received {
-            peer_id,
-            info,
-            ..
-        })) = swarm.select_next_some().await
-        {
-            // Whoever keeps a part of the table too is known from now on.
-            if info
-                .protocols
-                .iter()
-                .any(|p| p.as_ref() == "/ipfs/kad/1.0.0")
-            {
-                for address in info.listen_addrs {
-                    swarm.behaviour_mut().kad.add_address(&peer_id, address);
+        match swarm.select_next_some().await {
+            SwarmEvent::Behaviour(NetEvent::Identify(identify::Event::Received {
+                peer_id,
+                info,
+                ..
+            })) => {
+                // Whoever keeps a part of the table too is known from now on.
+                if info
+                    .protocols
+                    .iter()
+                    .any(|p| p.as_ref() == "/ipfs/kad/1.0.0")
+                {
+                    for address in info.listen_addrs {
+                        swarm.behaviour_mut().kad.add_address(&peer_id, address);
+                    }
                 }
             }
+            SwarmEvent::Behaviour(NetEvent::Kad(kad::Event::OutboundQueryProgressed {
+                id,
+                result: QueryResult::Bootstrap(_),
+                ..
+            })) if knows_all => {
+                if let Some(mut query) = swarm.behaviour_mut().kad.query_mut(&id) {
+                    query.finish();
+                }
+            }
+            _ => {}
         }
     }
 }

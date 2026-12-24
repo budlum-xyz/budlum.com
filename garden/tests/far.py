@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two phones that are not on one Wi-Fi, and nobody's server between them.
 
-    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart|leave|three|outage]
+    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart|leave|three|outage|crowd]
     sudo python3 garden/tests/far.py <garden-dev> <meeting.json> world
 
 A small internet of its own stands in network namespaces: a few peers of the
@@ -25,6 +25,10 @@ third phone knows nobody in the open network, and has only its invite.
 With `outage` the internet is gone at one home and then at both, and comes back.
 Nobody tells the phones, as in a lift or behind a router that lost its line.
 
+With `crowd` the open network is as full as the real one: three hundred peers,
+and more than a third of whom they tell are gone without a word. A phone that
+asks its way through them has room for the other phone all the same.
+
 With `world` nothing is made up but the homes: their routers go out through this
 computer into the open network itself, and the phones ask those the app is
 delivered with first. The testnet out there is real too, so they stay out of it.
@@ -45,7 +49,7 @@ from phones import PHONES, Phone, sh, until
 PEERS = 5
 
 
-def internet(program, home):
+def internet(program, home, crowd=False):
     """The open network: a bridge, and peers on it that know each other."""
     clear()
     sh("ip", "netns", "add", "gnet")
@@ -55,10 +59,15 @@ def internet(program, home):
     sh(*net, "link", "set", "wide", "up")
     for n in range(PEERS):
         sh(*net, "addr", "add", f"203.0.113.{10 + n}/24", "dev", "wide")
+        if crowd:
+            sh(*net, "addr", "add", f"203.0.113.{60 + n}/24", "dev", "wide")
+            sh("ip", "netns", "exec", "gnet", "iptables", "-A", "INPUT", "-d", f"203.0.113.{60 + n}", "-j", "DROP")
     time.sleep(1)
     first = []
     for n in range(PEERS):
         ask = [word for one in first[:2] for word in ("--first", one)]
+        if crowd:
+            ask += ["--many", "60", "--gone", f"203.0.113.{60 + n}/36"]
         log = open(os.path.join(home, f"peer{n}.log"), "ab")
         peer = subprocess.Popen(["ip", "netns", "exec", "gnet", program, "--address", f"203.0.113.{10 + n}", "--port", "4001", *ask],
                                 stdout=subprocess.PIPE, stderr=log)
@@ -308,6 +317,42 @@ def told(phone, last):
     print(f"--- {phone.name}\n" + "\n".join(lines[-last:]), flush=True)
 
 
+def crowd(program, meeting, home):
+    """Two phones in an open network of hundreds, which all have to be asked."""
+    for n in (1, 2):
+        home_of(n, True)
+    rosa, milo = (Phone(n, name, program, home, "--meeting", meeting) for n, name in ((1, "Rosa"), (2, "Milo")))
+    PHONES.extend((rosa, milo))
+    rosa.ask("garden.found", name="Far")
+    until("Rosa founds a garden", rosa.open, 60)
+    until("and others in the open network relay for her", lambda: (rosa.ask("status")["wide"] or {}).get("relays", 0) > 0, 60)
+    # By now the phones have asked their way through the crowd.
+    time.sleep(8)
+    milo.ask("garden.join", invite=rosa.ask("garden.invite")["invite"])
+    until("Milo joins from another home", milo.open, 40)
+    for phone in PHONES:
+        phone.ask("profile.set", name=phone.name)
+    until("they know each other", lambda: rosa.names() == milo.names() == ["Milo", "Rosa"], 60)
+    chat = rosa.ask("chat.open", **{"with": [milo.ask("status")["address"]]})["session"]
+
+    def elsewhere(homes, text, seconds, last=[101, 102, 200]):
+        for n in homes:
+            sh("ip", "-n", f"gr{n}", "addr", "del", f"203.0.113.{last[n - 1]}/24", "dev", "wan")
+            last[n - 1], last[2] = last[2], last[2] + 1
+            sh("ip", "-n", f"gr{n}", "addr", "add", f"203.0.113.{last[n - 1]}/24", "dev", "wan")
+            sh("ip", "netns", "exec", f"gr{n}", "conntrack", "-F", check=False)
+            PHONES[n - 1].moves()
+        rosa.ask("chat.send", session=chat, text=text)
+        until(text, lambda: milo.chat_ending_in(text), seconds)
+
+    rosa.ask("chat.send", session=chat, text="Here")
+    until("he reads a message", lambda: milo.chat_ending_in("Here"), 60)
+    for text in ("he is in another network and reads on", "and in the next one"):
+        elsewhere((2,), text, 25)
+        time.sleep(10)
+    elsewhere((1, 2), "both are in other networks at once, and he reads on", 60)
+
+
 def world(program, meeting, home):
     """Two phones in the open network itself: nobody in it knows of them."""
     through = json.loads(sh("ip", "-j", "route", "show", "default"))[0]["dev"]
@@ -368,8 +413,8 @@ def main():
         if kind == "world":
             world(program, public, home)
             return
-        meeting = internet(public, home)
-        alone = {"apart": apart, "leave": leave, "three": three, "outage": outage}
+        meeting = internet(public, home, kind == "crowd")
+        alone = {"apart": apart, "leave": leave, "three": three, "outage": outage, "crowd": crowd}
         if kind in alone:
             alone[kind](program, meeting, home)
             print(f"{'three' if kind == 'three' else 'two'} homes, {kind}: done")

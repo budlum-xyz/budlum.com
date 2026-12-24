@@ -7,12 +7,44 @@
 //! connected to, whom it still misses, and which door it should try.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::rpc::Rpc;
 use crate::wide::{Far, Seen, Wide};
+
+/// What wakes the thread that looks after the ways: somebody was met, or this
+/// phone moved. A thread that is unparked while it waits for a node's answer
+/// has used that up when it comes to its pause. This is heard there.
+#[derive(Default)]
+pub struct Ring {
+    rung: Mutex<bool>,
+    heard: Condvar,
+}
+
+impl Ring {
+    pub fn ring(&self) {
+        if let Ok(mut rung) = self.rung.lock() {
+            *rung = true;
+        }
+        self.heard.notify_all();
+    }
+
+    /// Wait until it rings, or for so long. That it rang since the last wait
+    /// counts.
+    pub fn wait(&self, long: Duration) {
+        let Ok(rung) = self.rung.lock() else {
+            std::thread::sleep(long);
+            return;
+        };
+        let waited = self.heard.wait_timeout_while(rung, long, |rung| !*rung);
+        if let Ok((mut rung, _)) = waited {
+            *rung = false;
+        }
+    }
+}
 
 /// How a member's phone is reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -168,5 +200,35 @@ pub fn tend(wide: Option<&Wide>, seen: &Seen, node: &Node<'_>) -> Tended {
         connected,
         ways,
         far,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn garden_ring_is_heard_at_the_next_pause() {
+        let ring = std::sync::Arc::new(Ring::default());
+        let long = Duration::from_secs(20);
+        let took = |ring: &Ring, long| {
+            let began = Instant::now();
+            ring.wait(long);
+            began.elapsed()
+        };
+        // It rang while the thread was busy elsewhere, and more than once.
+        ring.ring();
+        ring.ring();
+        assert!(took(&ring, long) < Duration::from_secs(5));
+        // Once is once.
+        let short = Duration::from_millis(30);
+        assert!(took(&ring, short) >= short);
+        let other = ring.clone();
+        let rings = std::thread::spawn(move || {
+            std::thread::sleep(short);
+            other.ring();
+        });
+        assert!(took(&ring, long) < Duration::from_secs(5));
+        assert!(rings.join().is_ok());
     }
 }

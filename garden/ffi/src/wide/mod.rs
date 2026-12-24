@@ -23,6 +23,7 @@
 
 mod greeting;
 mod host;
+mod room;
 mod session;
 mod streams;
 

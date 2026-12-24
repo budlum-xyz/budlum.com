@@ -27,7 +27,7 @@ pub mod wide;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use budlum_core::crypto::key_file;
@@ -111,9 +111,9 @@ struct Inner {
     met: BTreeMap<u64, u64>,
     meetings: u64,
     /// When this phone came into another network, until its ways are looked
-    /// after, and the thread that looks after them.
+    /// after, and what wakes the thread that looks after them.
     moved: Option<Instant>,
-    tender: Arc<OnceLock<std::thread::Thread>>,
+    ring: Arc<ways::Ring>,
     /// The app around this half: confirmation and HTTPS.
     host: Option<Arc<dyn AppHost>>,
     /// Until when the user's last system confirmation holds, in seconds.
@@ -264,15 +264,14 @@ struct Tending {
 
 impl Shared {
     /// Look after the ways of every node for as long as the app is there.
-    fn tend_on(shared: &std::sync::Weak<Self>) {
+    fn tend_on(shared: &std::sync::Weak<Self>, ring: &ways::Ring) {
         let mut tending = Tending::default();
         loop {
             let pause = match shared.upgrade() {
                 Some(shared) => shared.tend(&mut tending),
                 None => return,
             };
-            // Or until it is woken: somebody was met, or this phone moved.
-            std::thread::park_timeout(pause);
+            ring.wait(pause);
         }
     }
 
@@ -350,6 +349,12 @@ impl Shared {
                 moved,
             },
         );
+        // Somebody is met whom the node has not taken in yet.
+        close |= tended.connected.len() < commons::LINKS
+            && tended
+                .far
+                .iter()
+                .any(|f| f.open && !tended.connected.contains(&f.member));
         let part = match &mut tending.commons {
             Some(part) if part.season == season => part,
             other => other.insert(commons::Commons::new(season.clone())),
@@ -751,12 +756,8 @@ impl Inner {
         if self.wide.is_none() {
             let dir = self.data_dir.join("wide");
             // Whoever is met is let in at once, not at the next look.
-            let tender = self.tender.clone();
-            let bell = Box::new(move || {
-                if let Some(thread) = tender.get() {
-                    thread.unpark();
-                }
-            });
+            let ring = self.ring.clone();
+            let bell = Box::new(move || ring.ring());
             match Wide::start(dir, &self.meeting, self.dns.clone(), bell) {
                 Ok(wide) => self.wide = Some(Arc::new(wide)),
                 Err(e) => tracing::warn!("Not in the open network: {e}"),
@@ -1052,7 +1053,7 @@ fn empty_inner() -> Inner {
         met: BTreeMap::new(),
         meetings: 0,
         moved: None,
-        tender: Arc::default(),
+        ring: Arc::default(),
         host: None,
         auth_until: 0,
         no_lock: false,
@@ -1101,7 +1102,7 @@ impl GardenApp {
         inner.network = NetworkDefinition::parse(&network).map_err(storage)?;
         inner.meeting = Meeting::parse(&meeting).map_err(storage)?;
         inner.host = Some(Arc::from(host));
-        let tender = inner.tender.clone();
+        let ring = inner.ring.clone();
         let shared = Arc::new_cyclic(|me| Shared {
             inner: Mutex::new(inner),
             session: Arc::new(Mutex::new(Session::default())),
@@ -1110,11 +1111,10 @@ impl GardenApp {
             me: me.clone(),
         });
         let tended = Arc::downgrade(&shared);
-        let thread = std::thread::Builder::new()
+        std::thread::Builder::new()
             .name("garden-ways".into())
-            .spawn(move || Shared::tend_on(&tended))
+            .spawn(move || Shared::tend_on(&tended, &ring))
             .map_err(storage)?;
-        let _ = tender.set(thread.thread().clone());
         Ok(Arc::new(Self { shared, runtime }))
     }
 
@@ -1128,9 +1128,7 @@ impl GardenApp {
         inner.leave_wide(false);
         let _ = self.shared.reconcile(&mut inner);
         inner.moved = Some(moved);
-        if let Some(thread) = inner.tender.get() {
-            thread.unpark();
-        }
+        inner.ring.ring();
     }
 
     /// Turn everything on: the wallet (made on the first switch), the
