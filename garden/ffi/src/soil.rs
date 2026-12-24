@@ -14,11 +14,11 @@
 //! directory, so a garden reads the same with every other member away. Calls
 //! here block: they run on the garden's own threads, never on the page's.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, TryLockError};
+use std::sync::{Condvar, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use budlum_core::bud::client;
@@ -106,8 +106,34 @@ pub struct Soil {
     /// Held from a transaction's nonce to its block: this phone sends one
     /// transaction at a time.
     turn: Mutex<()>,
-    /// Numbers what is being opened.
-    reads: AtomicU64,
+    /// The objects that are being read now.
+    reading: Mutex<BTreeSet<String>>,
+    /// One of them is read.
+    read: Condvar,
+    /// What the holders took of a share they do not have whole yet.
+    given: Mutex<BTreeSet<Batch>>,
+}
+
+/// A part of a holder's share: the object, the segment, the holder, where the
+/// share begins and which part of it this is.
+type Batch = (String, u64, String, u32, usize);
+
+/// Symbols fetched beyond a segment's own, as the client has it.
+const SLACK: u64 = 4;
+
+/// An object being read by one thread. The others that want it wait.
+struct Reading<'a> {
+    soil: &'a Soil,
+    object: &'a str,
+}
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        let reading = self.soil.reading.lock();
+        let mut reading = reading.unwrap_or_else(PoisonError::into_inner);
+        reading.remove(self.object);
+        self.soil.read.notify_all();
+    }
 }
 
 impl Soil {
@@ -133,7 +159,9 @@ impl Soil {
             dir,
             content_key: ContentKey(hash_fields_bytes(&[TAG_CONTENT_KEY, garden_key])),
             turn: Mutex::new(()),
-            reads: AtomicU64::new(0),
+            reading: Mutex::default(),
+            read: Condvar::new(),
+            given: Mutex::default(),
         };
         // What was being opened when the phone went off is half a copy that
         // nothing would ever take away.
@@ -521,12 +549,25 @@ impl Soil {
                 {
                     continue;
                 }
+                // Over a relay a share takes a while. What the holder has of
+                // it already is not sent again.
                 let took = client::cut_share(&key, symbols, &path, share)
                     .ok()
                     .is_some_and(|batches| {
-                        batches
-                            .iter()
-                            .all(|items| self.hand_over(object, &holder, segment, items))
+                        batches.iter().enumerate().all(|(n, items)| {
+                            let batch: Batch =
+                                (object.into(), segment, holder.clone(), share.first_esi, n);
+                            let given =
+                                || self.given.lock().unwrap_or_else(PoisonError::into_inner);
+                            if given().contains(&batch) {
+                                return true;
+                            }
+                            let took = self.hand_over(object, &holder, segment, items);
+                            if took {
+                                given().insert(batch);
+                            }
+                            took
+                        })
                     });
                 if took {
                     owed.taken.entry(segment).or_default().insert(holder);
@@ -540,6 +581,7 @@ impl Soil {
             return Err(refuse("coding", format!("{e:?}")));
         }
         if whole {
+            self.settled(object);
             let _ = std::fs::remove_file(&path);
             let _ = std::fs::remove_file(self.dir.join("film").join(object));
         } else {
@@ -547,6 +589,13 @@ impl Soil {
                 .map_err(|e| refuse("storage", e))?;
         }
         Ok(whole)
+    }
+
+    /// Nothing of `object` is owed to anybody any more.
+    fn settled(&self, object: &str) {
+        let given = self.given.lock();
+        let mut given = given.unwrap_or_else(PoisonError::into_inner);
+        given.retain(|batch| batch.0 != object);
     }
 
     fn hand_over<T: Serialize>(&self, object: &str, holder: &str, segment: u64, items: &T) -> bool {
@@ -572,6 +621,12 @@ impl Soil {
         if path.exists() {
             return Ok(path);
         }
+        // The page and the phone itself may ask for it at once. It comes from
+        // the other phones once.
+        let _reading = self.alone(object);
+        if path.exists() {
+            return Ok(path);
+        }
         let key = parse32(object).ok_or(Unread::Gone)?;
         let answer = self
             .storage("bud_storageGetObject", json!({ "object": object }))
@@ -584,18 +639,17 @@ impl Soil {
             return Err(Unread::Closed);
         }
         let seg = Segmentation::new(record.object_len, &record.profile).ok_or(Unread::Closed)?;
-        // Two may ask for it at once: each opens it for itself, and the last
-        // one's stays.
-        let turn = self.reads.fetch_add(1, Ordering::Relaxed);
-        let part = path.with_extension(format!("{turn}.part"));
+        let part = path.with_extension("part");
         let opened = (|| -> Result<(), Unread> {
             let file = std::fs::File::create(&part).map_err(|_| Unread::Away)?;
             let mut out = std::io::BufWriter::new(file);
             let mut fetched = true;
             let opened =
                 client::open_view_stream(&record, Some(&self.content_key), &mut out, |segment| {
+                    let need = seg.source_symbols(segment).unwrap_or(0) + SLACK;
+                    let have = Cell::new(0);
                     client::fetch_segment_via(
-                        &|method, request| self.storage(method, request),
+                        &|method, request| self.fetch(method, request, need, &have),
                         &key,
                         &seg,
                         segment,
@@ -615,7 +669,7 @@ impl Soil {
             }
         })();
         // What was read is the video; the content is what it shows.
-        let played = path.with_extension(format!("{turn}.played"));
+        let played = path.with_extension("played");
         let opened = opened
             .and_then(|()| crate::film::play_file(&part, &played).map_err(|_| Unread::Closed));
         let _ = std::fs::remove_file(&part);
@@ -625,6 +679,42 @@ impl Soil {
         }
         std::fs::rename(&played, &path).map_err(|_| Unread::Away)?;
         Ok(path)
+    }
+
+    /// Wait until nobody else reads `object`.
+    fn alone<'a>(&'a self, object: &'a str) -> Reading<'a> {
+        let reading = self.reading.lock();
+        let mut reading = reading.unwrap_or_else(PoisonError::into_inner);
+        while !reading.insert(object.to_string()) {
+            let woken = self.read.wait(reading);
+            reading = woken.unwrap_or_else(PoisonError::into_inner);
+        }
+        Reading { soil: self, object }
+    }
+
+    /// Ask the storage on behalf of a reader that needs `need` symbols and has
+    /// `have`: of this phone's own share first, and of the others' no more
+    /// than are missing. By itself the client asks whoever holds the first
+    /// ones, and for whole batches.
+    fn fetch(
+        &self,
+        method: &str,
+        mut request: Value,
+        need: u64,
+        have: &Cell<u64>,
+    ) -> Result<Value, String> {
+        if let Some(count) = request.get("count").and_then(Value::as_u64) {
+            let missing = need.saturating_sub(have.get()).max(1);
+            request["count"] = json!(count.min(missing));
+        }
+        let mut answer = self.storage(method, request)?;
+        if let Some(symbols) = answer.get("symbols").and_then(Value::as_array) {
+            have.set(have.get() + symbols.len() as u64);
+        }
+        if let Some(shares) = answer.get_mut("shares").and_then(Value::as_array_mut) {
+            own_first(shares, &self.key.public_key_bytes());
+        }
+        Ok(answer)
     }
 
     /// Who holds `object` and has said so, and how many hold it in all.
@@ -653,6 +743,7 @@ impl Soil {
     /// Drop this phone's copy of `object` and what it owes of it. True when
     /// there was one.
     pub fn forget(&self, object: &str) -> bool {
+        self.settled(object);
         let _ = std::fs::remove_file(self.owed_path(object));
         let _ = std::fs::remove_file(self.dir.join("film").join(object));
         std::fs::remove_file(self.content_path(object)).is_ok()
@@ -732,9 +823,35 @@ impl Offer {
     }
 }
 
+/// The client asks the holders of the class "Full" before the others.
+fn own_first(shares: &mut [Value], me: &[u8; 32]) {
+    let me = hex::encode(me);
+    for share in shares {
+        let holder = share.get("validator").and_then(Value::as_str);
+        let own = holder.is_some_and(|h| h.trim_start_matches("0x") == me);
+        share["class"] = json!(if own { "Full" } else { "Other" });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn garden_reader_begins_with_what_is_on_this_phone() {
+        let share = |validator: String, first_esi: u32| json!({ "class": "Full", "validator": validator, "first_esi": first_esi, "symbols": 64 });
+        for prefix in ["", "0x"] {
+            let name = |n: u8| format!("{prefix}{}", hex::encode([n; 32]));
+            let mut answer =
+                json!({ "shares": [share(name(1), 0), share(name(2), 64), share(name(3), 128)] });
+            if let Some(shares) = answer["shares"].as_array_mut() {
+                own_first(shares, &[3; 32]);
+            }
+            let asked = client::shares_from_answer(0, &answer);
+            let first: Vec<u32> = asked.iter().map(|share| share.first_esi).collect();
+            assert_eq!(first, [128, 0, 64]);
+        }
+    }
 
     #[test]
     fn garden_reads_the_numbers_the_node_writes() {

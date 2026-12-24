@@ -121,10 +121,10 @@ test('garden_asks_for_a_newer_app', async ({ page }) => {
   await page.route('**/garden/release.json', (route) => route.fulfill(release('1.0.0')));
   await page.goto(`garden/#paired=${SECRET}`); const ask = page.getByRole('button', { name: 'Continue', exact: true }); const old = page.getByText('This page talks to version 1.1.0 of the app');
   await expect(old.or(ask).first()).toBeVisible(); if (await ask.isVisible()) await ask.click();
-  await expect(old).toBeVisible(); await expect(page.getByText('The new version will be here shortly.')).toBeVisible(); await expect(page.locator('.garden.is-inside')).toHaveCount(0);
+  await expect(old).toBeVisible(); await expect(page.getByText('The new version is on its way.')).toBeVisible(); await expect(page.locator('.garden.is-inside')).toHaveCount(0);
   expect(await (await fetch(`${APP}/asked`)).json()).toEqual([]);
   // Nobody is offered the older one either.
-  await page.goto('about:blank'); await page.goto('garden/'); await expect(page.locator('.way-facts')).toHaveText('The new version will be here shortly.'); await expect(page.locator('a[download]')).toHaveCount(0); await expect(page.locator('.digest')).toHaveCount(0);
+  await page.goto('about:blank'); await page.goto('garden/'); await expect(page.locator('.way-facts')).toHaveText('The new version is on its way.'); await expect(page.locator('a[download]')).toHaveCount(0); await expect(page.locator('.digest')).toHaveCount(0);
   // The site has it: one touch away.
   await page.unroute('**/garden/release.json'); await page.route('**/garden/release.json', (route) => route.fulfill(release('1.1.0')));
   await page.goto('about:blank'); await page.goto(`garden/#paired=${SECRET}`); await expect(old.or(ask).first()).toBeVisible(); if (await ask.isVisible()) await ask.click();
@@ -256,6 +256,9 @@ test('garden_chat_goes_both_ways', async ({ page, isMobile }) => {
   await rail(page, 'Chats').click();
   await column(page, 'chats').getByRole('button', { name: /Milo/ }).click(); const chat = column(page, 'chat');
   await expect(chat.locator('.talk-said')).toContainText('I am at the gate');
+  // Whoever wants no movement gets none, however short: what comes in from
+  // nothing was not painted on a busy phone when it did so in a moment.
+  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0); await expect(chat.locator('.said-line').last()).toHaveCSS('animation-name', 'none');
   await expect(badge).toHaveText('1');
   await chat.getByLabel('Message', { exact: true }).fill('Coming');
   await chat.getByRole('button', { name: 'Send', exact: true }).click();

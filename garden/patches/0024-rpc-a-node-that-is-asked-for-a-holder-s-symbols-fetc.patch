@@ -1,0 +1,244 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 00:21:14 +0300
+Subject: [PATCH] rpc: a node that is asked for a holder's symbols fetches
+ those
+
+A phone that read a picture fetched it from every member, whole, when two or
+three symbols were missing: whatever a node did not hold made it pull all the
+shares of the object. Between two phones on a relay that was half of all that
+passed. bud_storageGetSymbols names a holder, a segment and a range, and now
+that range is what is asked of that holder. A request that names no part of a
+live share pulls the object as before.
+---
+ src/rpc/server.rs |  55 +++++++++++++++++++++--
+ src/rpc/tests.rs  | 111 +++++++++++++++++++++++++++++++---------------
+ 2 files changed, 128 insertions(+), 38 deletions(-)
+
+diff --git a/src/rpc/server.rs b/src/rpc/server.rs
+index e17c872..4f2330a 100644
+--- a/src/rpc/server.rs
++++ b/src/rpc/server.rs
+@@ -2534,6 +2534,52 @@ fn parse_pollen_asset_id(hex_str: &str) -> Result<crate::data_market::AssetId, E
+ }
+ 
+ impl RpcServer {
++    /// Pull the range a symbol request names from the holder it names. False
++    /// when it names no part of a live share: then nobody was asked.
++    async fn hydrate_bud_range_from_holder(
++        &self,
++        object: [u8; 32],
++        request: &serde_json::Value,
++    ) -> bool {
++        let number = |name: &str| {
++            let value = request[name].as_u64()?;
++            u32::try_from(value).ok()
++        };
++        let segment = request["segment"].as_u64().unwrap_or(0);
++        let (Some(holder), Some(first), Some(count)) = (
++            request["holder"].as_str().and_then(parse_opt_hex32),
++            number("first_esi"),
++            number("count"),
++        ) else {
++            return false;
++        };
++        let Ok(page) = self
++            .chain
++            .bud(crate::bud::registry::BudQuery::Segment(object, segment))
++            .await
++        else {
++            return false;
++        };
++        let size = page["symbol_size"].as_u64();
++        let (Some(size), Some(roots)) = (
++            size.and_then(|v| u16::try_from(v).ok()),
++            crate::bud::registry::roots_from_json(&page["roots"]),
++        ) else {
++            return false;
++        };
++        let end = first.saturating_add(count);
++        let held = parse_segment_shares(&page)
++            .iter()
++            .any(|(_, from, symbols, who)| {
++                *who == holder && *from <= first && end <= from.saturating_add(*symbols)
++            });
++        if held {
++            self.hydrate_share_from_peer((object, segment), (holder, first, count), size, &roots)
++                .await;
++        }
++        held
++    }
++
+     async fn hydrate_bud_target_from_peers(&self, target_key: [u8; 32]) {
+         let Ok(placement) = self
+             .chain
+@@ -9319,15 +9365,18 @@ impl BudlumApiServer for RpcServer {
+         if !empty {
+             return Ok(first);
+         }
+-        // Nothing held here: pull the object from its holders over the
+-        // custody protocol, then answer from what arrived.
++        // Nothing held here: pull what was asked for from its holder over the
++        // custody protocol, then answer from what arrived. Where the request
++        // names no part of a live share, that is the object from all of them.
+         let object = request
+             .get("object")
+             .and_then(serde_json::Value::as_str)
+             .map(|hex| parse_hex32_field(hex, "object"))
+             .transpose()?;
+         if let Some(object) = object {
+-            self.hydrate_bud_object_from_peers(object).await;
++            if !self.hydrate_bud_range_from_holder(object, &request).await {
++                self.hydrate_bud_object_from_peers(object).await;
++            }
+             return self.forward_bud("bud_storageGetSymbols", request).await;
+         }
+         Ok(first)
+diff --git a/src/rpc/tests.rs b/src/rpc/tests.rs
+index 75c52f1..cb0047b 100644
+--- a/src/rpc/tests.rs
++++ b/src/rpc/tests.rs
+@@ -4674,6 +4674,18 @@ mod rpc_tests {
+         )
+         .unwrap();
+         let obj_key = up.record.commitment;
++        // One that no codec makes smaller, so that a share is several symbols.
++        let large: Vec<u8> = (0..50u64)
++            .flat_map(|n| crate::core::hash::hash_fields_bytes(&[&n.to_le_bytes()]))
++            .collect();
++        let large = prepare_public_upload(
++            &large,
++            &profile,
++            &BudLimits::default(),
++            crate::bud::pipeline::test_space(&profile),
++        )
++        .unwrap();
++        let large_key = large.record.commitment;
+         let owner = [0x17u8; 32];
+         let holder_a = [0x44u8; 32];
+         let holder_b = [0x45u8; 32];
+@@ -4726,10 +4738,12 @@ mod rpc_tests {
+                     .unwrap();
+             }
+             bc.state.install_bud_directory();
+-            bc.state
+-                .bud
+-                .register_placed(owner, up.record.clone(), 1, 50)
+-                .unwrap();
++            for record in [&up.record, &large.record] {
++                bc.state
++                    .bud
++                    .register_placed(owner, record.clone(), 1, 50)
++                    .unwrap();
++            }
+             bc.state
+                 .bns_registry
+                 .register("hydra.bud".to_string(), Address(owner), 1, 100)
+@@ -4754,37 +4768,42 @@ mod rpc_tests {
+         let mut remote_bc = Blockchain::new(Arc::new(PoWEngine::new(0)), None, 45262, None);
+         init_bc(&mut remote_bc);
+ 
+-        let leaves: Vec<(u32, [u8; 32])> = up.segments[0]
+-            .iter()
+-            .map(|s| (s.esi, symbol_leaf(&s.data)))
+-            .collect();
+-        // Holder A keeps the share the rule drew for it.
+-        let share_a = remote_bc
+-            .state
+-            .bud
+-            .holder_shares(&obj_key, &holder_a)
+-            .into_iter()
+-            .find(|s| s.segment == 0)
++        // Holder A keeps the shares the rule drew for it.
++        let mut shares = Vec::new();
++        for up in [&up, &large] {
++            let key = up.record.commitment;
++            let leaves: Vec<(u32, [u8; 32])> = up.segments[0]
++                .iter()
++                .map(|s| (s.esi, symbol_leaf(&s.data)))
++                .collect();
++            let share = remote_bc
++                .state
++                .bud
++                .holder_shares(&key, &holder_a)
++                .into_iter()
++                .find(|s| s.segment == 0)
++                .unwrap()
++                .share;
++            let first = share.first_esi;
++            let count = share.symbols.min(MAX_SYMBOLS_PER_REQUEST);
++            let items = build_symbol_range_response_with_path(
++                &SymbolRangeRequest {
++                    object: key,
++                    segment: 0,
++                    first_esi: first,
++                    count,
++                },
++                &leaves,
++                &up.segment_path(0).unwrap(),
++                &up.segments[0][first as usize..(first + count) as usize],
++            )
+             .unwrap()
+-            .share;
+-        let first_a = share_a.first_esi;
+-        let count_a = share_a.symbols.min(MAX_SYMBOLS_PER_REQUEST);
+-        let items_a = build_symbol_range_response_with_path(
+-            &SymbolRangeRequest {
+-                object: obj_key,
+-                segment: 0,
+-                first_esi: first_a,
+-                count: count_a,
+-            },
+-            &leaves,
+-            &up.segment_path(0).unwrap(),
+-            &up.segments[0][first_a as usize..(first_a + count_a) as usize],
+-        )
+-        .unwrap()
+-        .items;
+-        remote_bc
+-            .store_verified_bud_symbols(&holder_a, &obj_key, 0, &items_a)
+-            .unwrap();
++            .items;
++            remote_bc
++                .store_verified_bud_symbols(&holder_a, &key, 0, &items)
++                .unwrap();
++            shares.push((first, count));
++        }
+ 
+         let (local_actor, local_chain) = ChainActor::new(local_bc);
+         tokio::spawn(async move { local_actor.run().await });
+@@ -4821,11 +4840,33 @@ mod rpc_tests {
+         }
+ 
+         let server = RpcServer::with_security_and_mode(
+-            local_chain,
++            local_chain.clone(),
+             local_client,
+             RpcSecurityConfig::operator_default(),
+             RpcMode::Operator,
+         );
++        // Two of the symbols a holder has are asked for, and two come: whoever
++        // is on a phone pays for every byte.
++        let (first, count) = shares[1];
++        assert!(count > 2);
++        let two = server
++            .storage_get_symbols(serde_json::json!({
++                "holder": hex::encode(holder_a),
++                "object": hex::encode(large_key),
++                "segment": 0,
++                "first_esi": first,
++                "count": 2,
++            }))
++            .await
++            .expect("the holder is there");
++        assert_eq!(two["symbols"].as_array().map(Vec::len), Some(2));
++        let kept = local_chain
++            .bud_get_symbols(holder_a, large_key, 0, first, count)
++            .await
++            .unwrap()
++            .unwrap();
++        assert_eq!(kept.items.len(), 2);
++
+         let res = server
+             .bns_resolve_content("hydra.bud".to_string())
+             .await

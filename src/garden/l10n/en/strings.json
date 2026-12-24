@@ -326,7 +326,7 @@
   "testnet.exiting": "Testnet: leaving",
   "testnet.exiting.text": "Its place is being handed back.",
   "testnet.full": "Testnet: full this month",
-  "testnet.full.text": "All places among the validators are taken.",
+  "testnet.full.text": "The testnet has filled the space this phone keeps for it. It goes on next month.",
   "testnet.off": "Testnet: off",
   "testnet.off.text": "This phone does not serve the testnet.",
   "testnet.paused": "Testnet: resting",
@@ -382,7 +382,7 @@
   "error.closed": "It cannot be opened.",
   "error.unknown_method": "The app is older than this page. Update it.",
   "way.old": "This page talks to version {needs} of the app, and the one on this phone is older.",
-  "way.soon": "The new version will be here shortly.",
+  "way.soon": "The new version is on its way.",
   "error.testnet_off": "This phone does not serve the testnet now.",
   "error.no_post": "It is no longer in the garden.",
   "error.no_list": "This list is gone."

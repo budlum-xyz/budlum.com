@@ -2,14 +2,18 @@
 //! end-to-end tests: the same object the Android app drives, with a stand-in
 //! for the phone around it. Built only with the `dev-origins` feature.
 //!
-//!   garden-dev --dir <dir> [--meeting <file>]
+//!   garden-dev --dir <dir> [--meeting <file>] [--orders <file>]
 //!
-//! The file names whom to ask first in the open network; without one the
-//! phone stays on its own. It turns the switch on, prints one JSON line with the pairing address and
-//! steps the duty every two seconds until its input closes; a line
-//! `network <name server> ...` there moves it to another network. The ports are the
-//! phone's own, so two of them on one computer each need a network namespace,
-//! as two phones each have an address.
+//! The meeting file names whom to ask first in the open network; without one
+//! the phone stays on its own. It turns the switch on, prints one JSON line
+//! with the pairing address and steps the duty every two seconds until its
+//! input closes; a line `network <name server> ...` there moves it to another
+//! network. The nodes read their console from the same input, and stopping one
+//! waits for it. A phone has none: with `--orders` the lines come from that
+//! file, and the input can be empty as it is there. The ports are the phone's
+//! own, so two of them on one computer each need a network namespace, as two
+//! phones each have an address.
+use std::io::BufRead;
 use std::sync::{Arc, Mutex, Weak};
 
 use budlum_garden_ffi::host::{AppHost, HttpAnswer};
@@ -57,6 +61,14 @@ fn main() {
     let meeting = value("--meeting")
         .and_then(|file| std::fs::read_to_string(file).ok())
         .unwrap_or_else(|| "{}".into());
+    let orders: Box<dyn BufRead> = match value("--orders").map(std::fs::File::open) {
+        Some(Ok(file)) => Box::new(std::io::BufReader::new(file)),
+        Some(Err(e)) => {
+            eprintln!("--orders: {e}");
+            std::process::exit(1)
+        }
+        None => Box::new(std::io::stdin().lock()),
+    };
     let app = match GardenApp::new(
         dir,
         "a-development-device-secret-0123456789".into(),
@@ -88,7 +100,7 @@ fn main() {
         std::thread::sleep(std::time::Duration::from_secs(2));
     });
     // `network <name server> ...`: the phone is on another network now.
-    for line in std::io::stdin().lines().map_while(Result::ok) {
+    for line in orders.lines().map_while(Result::ok) {
         let mut words = line.split_whitespace().map(str::to_string);
         if words.next().as_deref() == Some("network") {
             app.network_changed(words.collect());

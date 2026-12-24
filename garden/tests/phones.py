@@ -53,6 +53,9 @@ class Phone:
     """One phone: its app, and a page that is paired with it. Phone 0 is this
     computer itself, in no namespace."""
 
+    # A version from before 1.1.0 takes its orders on its input.
+    before = False
+
     def __init__(self, n, name, program, home, *more):
         self.n, self.name, self.program, self.more = n, name, program, more
         self.dir = os.path.join(home, name.lower())
@@ -82,10 +85,15 @@ class Phone:
     def switch_on(self):
         os.makedirs(self.dir, exist_ok=True)
         self.log = open(self.dir + ".log", "ab")
+        # On its input the nodes have a console, and a phone has none.
+        orders, given = os.pipe()
+        more = ("--dir", self.dir, *(() if self.before else ("--orders", f"/dev/fd/{orders}")), *self.more)
         self.app = subprocess.Popen(
-            [*(["ip", "netns", "exec", f"g{self.n}"] if self.n else []), self.program, "--dir", self.dir, *self.more],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
+            [*(["ip", "netns", "exec", f"g{self.n}"] if self.n else []), self.program, *more],
+            stdin=orders if self.before else subprocess.DEVNULL, pass_fds=(orders,), stdout=subprocess.PIPE, stderr=self.log,
             env={"RUST_LOG": "info", **os.environ})
+        os.close(orders)
+        self.orders = os.fdopen(given, "wb", buffering=0)
         for line in self.app.stdout:
             if line.startswith(b'{"paired"'):
                 self.secret = json.loads(line)["paired"].split("=")[-1]
@@ -101,8 +109,12 @@ class Phone:
                 self.notices.append(json.loads(line)["notice"])
             self.log.write(line)
 
+    def moves(self, *name_servers):
+        """The phone is on another network now, and is told so."""
+        self.orders.write(" ".join(("network", *name_servers, "\n")).encode())
+
     def switch_off(self):
-        self.app.stdin.close()
+        self.orders.close()
         try:
             self.app.wait(40)
         except subprocess.TimeoutExpired:

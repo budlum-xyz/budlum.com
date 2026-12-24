@@ -25,10 +25,10 @@ back is known to it, and an archive is refused when a link of it is gone.
  9 files changed, 718 insertions(+), 89 deletions(-)
 
 diff --git a/docs/openrpc.json b/docs/openrpc.json
-index 12fc5a3..33065cd 100644
+index c5599e1..62d45dd 100644
 --- a/docs/openrpc.json
 +++ b/docs/openrpc.json
-@@ -2408,6 +2408,92 @@
+@@ -2437,6 +2437,92 @@
        "x-effect": "local-admin",
        "x-listener": "operator"
      },
@@ -842,10 +842,10 @@ index 85bace1..31804ab 100644
                  session_id: id,
                  sender,
 diff --git a/src/rpc/api.rs b/src/rpc/api.rs
-index 988c83c..20e639b 100644
+index 9a8ac01..612b254 100644
 --- a/src/rpc/api.rs
 +++ b/src/rpc/api.rs
-@@ -811,6 +811,33 @@ pub trait BudlumApi {
+@@ -821,6 +821,33 @@ pub trait BudlumApi {
      #[method(name = "bud_partyDelete")]
      async fn party_delete(&self, session: String) -> Result<serde_json::Value, ErrorObjectOwned>;
  
@@ -880,10 +880,10 @@ index 988c83c..20e639b 100644
      /// user to keep; with `sealed` true, the session's archive instead,
      /// every link byte for byte, as hex.
 diff --git a/src/rpc/method_class.rs b/src/rpc/method_class.rs
-index 68e2d1c..a9f2c38 100644
+index 6b28a48..9445992 100644
 --- a/src/rpc/method_class.rs
 +++ b/src/rpc/method_class.rs
-@@ -199,6 +199,9 @@ pub(crate) const METHOD_CLASSES: &[MethodClass] = &[
+@@ -200,6 +200,9 @@ pub(crate) const METHOD_CLASSES: &[MethodClass] = &[
      row("bud_partyClose", Operator, LocalAdmin),
      row("bud_partyList", Operator, Read),
      row("bud_partyDelete", Operator, LocalAdmin),
@@ -893,7 +893,7 @@ index 68e2d1c..a9f2c38 100644
      row("bud_partyExport", Operator, Read),
      row("bud_partyRefill", Operator, LocalAdmin),
      row("bud_partyCheckArchive", Operator, Read),
-@@ -236,9 +239,9 @@ pub(crate) const METHOD_CLASSES: &[MethodClass] = &[
+@@ -237,9 +240,9 @@ pub(crate) const METHOD_CLASSES: &[MethodClass] = &[
      row("bud_bnsPrepareTransfer", Public, TxSubmit),
      row("bud_socialGetPost", Public, Read),
      row("bud_socialGetProfile", Public, Read),
@@ -905,10 +905,10 @@ index 68e2d1c..a9f2c38 100644
      row("bud_gatewayFetchContent", Public, Read),
      row("bud_passportGetProfile", Public, Read),
 diff --git a/src/rpc/server.rs b/src/rpc/server.rs
-index 7bcbdf9..33bad4f 100644
+index 6ffcb05..e17c872 100644
 --- a/src/rpc/server.rs
 +++ b/src/rpc/server.rs
-@@ -5189,6 +5189,50 @@ impl BudlumApiServer for RpcServer {
+@@ -5206,6 +5206,50 @@ impl BudlumApiServer for RpcServer {
          Ok(serde_json::json!({ "deleted": session }))
      }
  
@@ -959,7 +959,7 @@ index 7bcbdf9..33bad4f 100644
      async fn party_export(
          &self,
          session: String,
-@@ -7111,7 +7155,9 @@ impl BudlumApiServer for RpcServer {
+@@ -7128,7 +7172,9 @@ impl BudlumApiServer for RpcServer {
          Ok(serde_json::Value::Array(
              folders
                  .into_iter()
@@ -1010,7 +1010,7 @@ index 1085eb7..064eb2f 100644
          .get_state_snapshot(Some(0))
          .await
 diff --git a/src/tests/rpc_party_and_upload_doors.rs b/src/tests/rpc_party_and_upload_doors.rs
-index fdc8f8e..4f4f0b1 100644
+index 5446f04..0b8c5d6 100644
 --- a/src/tests/rpc_party_and_upload_doors.rs
 +++ b/src/tests/rpc_party_and_upload_doors.rs
 @@ -37,6 +37,8 @@ async fn the_party_message_doors_answer_and_refuse() {

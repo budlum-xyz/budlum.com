@@ -67,23 +67,36 @@ jobs:
         run: cargo test --locked --features dev-origins -- --test-threads=1
       - name: The native half and a peer of the open network, for this computer
         working-directory: garden/ffi
-        run: cargo build --locked --features dev-origins --bins
+        env:
+          # As fast as on a phone, and not linked as one piece: the tests wait
+          # for what a phone does and not for a build nobody runs.
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+        run: cargo build --locked --release --features dev-origins --bins
       # The same object the Android app drives, three times, each in a network
       # namespace of its own on one bridge: three phones on one Wi-Fi.
       - name: Three phones found, join, share, talk and go on without the founder
-        run: sudo env "PATH=$PATH" python3 garden/tests/phones.py garden/ffi/target/debug/garden-dev
+        run: sudo env "PATH=$PATH" python3 garden/tests/phones.py garden/ffi/target/release/garden-dev
       # And two phones in two homes, with an internet of the test's own
       # between them: apart at first, then each behind a router of its own.
       - name: Two homes begin the testnet each for itself, and it is one
-        run: sudo python3 garden/tests/far.py garden/ffi/target/debug/garden-dev garden/ffi/target/debug/garden-public apart
+        run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public apart
+      - name: One Wi-Fi, and a phone that walks out of it and comes back
+        run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public leave
       - name: Two homes and a direct way between them
-        run: sudo python3 garden/tests/far.py garden/ffi/target/debug/garden-dev garden/ffi/target/debug/garden-public direct
+        run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public direct
       - name: Two homes and no direct way between them
-        run: sudo python3 garden/tests/far.py garden/ffi/target/debug/garden-dev garden/ffi/target/debug/garden-public relay
+        run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public relay
+      - name: Three homes, and relays between any two of them
+        run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public three
+      - name: The internet goes at one home and then at both, and comes back
+        run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public outage
+      - name: Two homes in an open network of hundreds
+        run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public crowd
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: garden-dev
-          path: garden/ffi/target/debug/garden-dev
+          path: garden/ffi/target/release/garden-dev
           retention-days: 1
 
   # The open network the app really meets in. It belongs to nobody, so its
@@ -128,10 +141,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
       - name: protocol/ with garden/patches/ on top
         run: garden/protocol.sh
+      - name: The native half for this processor
+        working-directory: garden/ffi
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+        run: cargo build --locked --release --features dev-origins --bin garden-dev
       - name: Three phones found, join, share, talk and go on without the founder
-        run: |
-          (cd garden/ffi && cargo build --locked --features dev-origins --bin garden-dev)
-          sudo env "PATH=$PATH" python3 garden/tests/phones.py garden/ffi/target/debug/garden-dev
+        run: sudo env "PATH=$PATH" python3 garden/tests/phones.py garden/ffi/target/release/garden-dev
 
   protocol:
     name: The protocol's own tests of a garden, with the patches on top
@@ -153,7 +170,7 @@ jobs:
         working-directory: garden/.protocol
         env:
           CARGO_PROFILE_TEST_DEBUG: '0'
-        run: cargo test --locked --features p2p-mdns --lib -- tests::garden consensus mempool
+        run: cargo test --locked --features p2p-mdns --lib -- tests::garden consensus mempool rpc::openrpc rpc::method_class the_doors hydrates
 
   # One job and not a chain of them: the libraries are built once and what
   # reads them, Gradle and the emulator, follows on the same machine.
@@ -228,12 +245,15 @@ jobs:
       - name: The app's native half for this computer, the phone beside the emulator
         if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         working-directory: garden/ffi
-        run: cargo build --locked --features dev-origins --bin garden-dev
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+        run: cargo build --locked --release --features dev-origins --bin garden-dev
       - name: The app on an emulator, its service, a garden of its own and the garden of the phone beside it
         if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         env:
-          GARDEN_DEV: ${{ github.workspace }}/garden/ffi/target/debug/garden-dev
+          GARDEN_DEV: ${{ github.workspace }}/garden/ffi/target/release/garden-dev
         with:
           api-level: 34
           target: google_apis

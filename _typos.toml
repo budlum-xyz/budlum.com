@@ -15,3 +15,5 @@ extend-exclude = [
 # A member of the gardens the tests tell of.
 Ines = "Ines"
 ines = "ines"
+# Alan W. Paeth, whose filter codes of pictures are packed with.
+paeth = "paeth"

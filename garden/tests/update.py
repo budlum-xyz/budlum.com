@@ -19,6 +19,7 @@ def main():
     before, now = (os.path.abspath(p) for p in sys.argv[1:3])
     home = tempfile.mkdtemp(prefix="garden-update-")
     wifi(2)
+    Phone.before = True
     try:
         rosa = Phone(1, "Rosa", before, home)
         PHONES.append(rosa)
@@ -48,7 +49,7 @@ def main():
         # The updates come one after another, as they do.
         for phone in (rosa, milo):
             phone.switch_off()
-            phone.program = now
+            phone.program, phone.before = now, False
             phone.switch_on()
             until(f"{phone.name}'s phone opens the garden with this one", phone.open, 90)
             assert phone.ask("status")["current"] == garden and phone.ask("status")["address"] == words[phone.name]

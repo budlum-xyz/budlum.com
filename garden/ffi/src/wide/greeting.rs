@@ -8,7 +8,7 @@
 //! encrypted from end to end and accepts nobody but the member it named.
 
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use budlum_core::core::hash::hash_fields_bytes;
 use budlum_core::crypto::primitives::{verify_signature, KeyPair};
@@ -32,6 +32,10 @@ pub enum Kind {
     Open = 2,
     /// To carry a session on.
     Resume = 3,
+    /// An answer to the last two: there is no such session, or no node for
+    /// it. Without it the other side would ask again and again, and use up
+    /// what the relays lend.
+    Gone = 4,
 }
 
 /// Who speaks, and what the stream is for.
@@ -44,11 +48,13 @@ pub struct Hello {
     /// The session, and how much of it the speaker has.
     pub session: Id,
     pub got: u64,
+    /// For how long the speaker has been where it is now, in milliseconds.
+    pub here: u32,
     /// What this phone lets everyone in the network know of itself.
     pub note: Vec<u8>,
 }
 
-const HELLO: usize = 1 + 32 + 32 + 64 + 16 + 8 + 2;
+const HELLO: usize = 1 + 32 + 32 + 64 + 16 + 8 + 4 + 2;
 /// The longest note.
 pub const MAX_NOTE: usize = 2048;
 
@@ -71,13 +77,16 @@ impl Hello {
             signature: signature.as_ref().try_into().unwrap_or([0; 64]),
             session: [0; 16],
             got: 0,
+            here: 0,
             note: Vec::new(),
         }
     }
 
-    /// With a note; one that is too long is left out.
+    /// Of a phone that came here at `since`, with its note; one that is too
+    /// long is left out.
     #[must_use]
-    pub fn with(mut self, note: &[u8]) -> Self {
+    pub fn with(mut self, since: Instant, note: &[u8]) -> Self {
+        self.here = u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX);
         if note.len() <= MAX_NOTE {
             self.note = note.to_vec();
         }
@@ -113,6 +122,7 @@ impl Hello {
         out.extend(self.signature);
         out.extend(self.session);
         out.extend(self.got.to_be_bytes());
+        out.extend(self.here.to_be_bytes());
         out.extend((self.note.len() as u16).to_be_bytes());
         out.extend(&self.note);
         out
@@ -124,9 +134,10 @@ impl Hello {
             1 => Kind::Greet,
             2 => Kind::Open,
             3 => Kind::Resume,
+            4 => Kind::Gone,
             _ => return None,
         };
-        let note = usize::from(u16::from_be_bytes([raw[153], raw[154]]));
+        let note = usize::from(u16::from_be_bytes([raw[157], raw[158]]));
         if note > MAX_NOTE {
             return None;
         }
@@ -138,6 +149,7 @@ impl Hello {
                 signature: raw[65..129].try_into().ok()?,
                 session: raw[129..145].try_into().ok()?,
                 got: u64::from_be_bytes(raw[145..153].try_into().ok()?),
+                here: u32::from_be_bytes(raw[153..157].try_into().ok()?),
                 note: Vec::new(),
             },
             note,
@@ -158,6 +170,17 @@ pub async fn say<S: AsyncWrite + Unpin>(stream: &mut S, hello: &Hello) -> io::Re
     tokio::time::timeout(PATIENCE, said)
         .await
         .map_err(|_| io::ErrorKind::TimedOut)?
+}
+
+/// Say on `stream` that what it was opened for is over here, and let that out.
+pub async fn refuse<S: AsyncWrite + Unpin>(mut stream: S, answer: Hello) {
+    let session = answer.session;
+    if say(&mut stream, &answer.about(Kind::Gone, session, 0))
+        .await
+        .is_ok()
+    {
+        let _ = tokio::time::timeout(PATIENCE, stream.close()).await;
+    }
 }
 
 /// Hear the other side's part on `stream`.
@@ -211,21 +234,30 @@ mod tests {
     async fn garden_greeting_reads_back() {
         let (a, b) = (PeerId::random(), PeerId::random());
         let hello = Hello::new(&[1; 32], &key(7), &a, &b).about(Kind::Open, [3; 16], 12);
-        for hello in [hello.clone(), hello.clone().with(b"two of us")] {
+        let since = Instant::now()
+            .checked_sub(Duration::from_secs(9))
+            .unwrap_or_else(Instant::now);
+        let full = hello.clone().with(since, b"two of us");
+        assert!((9_000..10_000).contains(&full.here));
+        for hello in [hello.clone(), full] {
             let mut said = libp2p::futures::io::Cursor::new(Vec::new());
             assert!(say(&mut said, &hello).await.is_ok());
             said.set_position(0);
             assert_eq!(hear(&mut said).await.ok(), Some(hello));
         }
         // A note nobody would read to its end is not said at all.
-        assert!(hello.clone().with(&[7; MAX_NOTE + 1]).note.is_empty());
+        assert!(hello
+            .clone()
+            .with(since, &[7; MAX_NOTE + 1])
+            .note
+            .is_empty());
         let mut bad = hello.write();
         bad[0] = 9;
         assert!(hear(&mut libp2p::futures::io::Cursor::new(bad))
             .await
             .is_err());
         let mut long = hello.write();
-        (long[153], long[154]) = (0xff, 0xff);
+        (long[157], long[158]) = (0xff, 0xff);
         assert!(hear(&mut libp2p::futures::io::Cursor::new(long))
             .await
             .is_err());

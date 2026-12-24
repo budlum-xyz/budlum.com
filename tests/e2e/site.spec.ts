@@ -47,7 +47,7 @@ test('the word in the corner opens the usable Garden application', async ({ page
   const release = await (await page.request.get(new URL('release.json', page.url()).href)).json() as { published: boolean; version?: string; file?: string };
   // A computer shows the code for a phone first, and the file beside it: one this page can talk to.
   if (release.published && !newer(NEEDS, release.version ?? '')) await expect(page.getByRole('link', { name: /^Download the (app|APK here)$/ }).first()).toHaveAttribute('href', `/garden/${release.file}`);
-  else await expect(page.getByText(release.published ? 'The new version will be here shortly.' : 'The app is not published yet.').first()).toBeVisible();
+  else await expect(page.getByText(release.published ? 'The new version is on its way.' : 'The app is not published yet.').first()).toBeVisible();
 });
 
 test('public pages contain product resources rather than internal status or deployment notes', async ({ page }) => {
