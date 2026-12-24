@@ -102,6 +102,7 @@ enum Command {
         chain_id: u64,
         members: BTreeSet<[u8; 32]>,
         missing: bool,
+        watched: bool,
     },
     Stop {
         farewell: bool,
@@ -211,12 +212,14 @@ impl Wide {
     }
 
     /// Who this phone's node of a network is connected to by now, by
-    /// whatever way, and whether it still misses somebody.
-    pub fn here(&self, chain_id: u64, members: BTreeSet<[u8; 32]>, missing: bool) {
+    /// whatever way, whether it still misses somebody, and whether anybody
+    /// has the page open to see them.
+    pub fn here(&self, chain_id: u64, members: BTreeSet<[u8; 32]>, missing: bool, watched: bool) {
         let _ = self.commands.send(Command::Here {
             chain_id,
             members,
             missing,
+            watched,
         });
     }
 

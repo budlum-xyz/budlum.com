@@ -27,7 +27,8 @@ Nobody tells the phones, as in a lift or behind a router that lost its line.
 
 With `crowd` the open network is as full as the real one: three hundred peers,
 and more than a third of whom they tell are gone without a word. A phone that
-asks its way through them has room for the other phone all the same.
+asks its way through them has room for the other phone all the same. In the end
+three in five of those that were there go at once.
 
 With `world` nothing is made up but the homes: their routers go out through this
 computer into the open network itself, and the phones ask those the app is
@@ -67,7 +68,11 @@ def internet(program, home, crowd=False):
     for n in range(PEERS):
         ask = [word for one in first[:2] for word in ("--first", one)]
         if crowd:
-            ask += ["--many", "60", "--gone", f"203.0.113.{60 + n}/36"]
+            ask += ["--many", "60"]
+            for other in range(PEERS):
+                ask += ["--gone", f"203.0.113.{60 + other}/36"]
+                if other != n:
+                    ask += ["--with", f"203.0.113.{10 + other}/60"]
         log = open(os.path.join(home, f"peer{n}.log"), "ab")
         peer = subprocess.Popen(["ip", "netns", "exec", "gnet", program, "--address", f"203.0.113.{10 + n}", "--port", "4001", *ask],
                                 stdout=subprocess.PIPE, stderr=log)
@@ -351,6 +356,14 @@ def crowd(program, meeting, home):
         elsewhere((2,), text, 25)
         time.sleep(10)
     elsewhere((1, 2), "both are in other networks at once, and he reads on", 60)
+    # Relays come and go out there. Here most of them go at once, and those
+    # the phones began with are among them.
+    time.sleep(15)
+    for peer in SERVED[:3]:
+        peer.kill()
+    text = "most of the others are gone, and he reads on"
+    rosa.ask("chat.send", session=chat, text=text)
+    until(text, lambda: milo.chat_ending_in(text), 150)
 
 
 def world(program, meeting, home):

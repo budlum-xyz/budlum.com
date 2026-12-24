@@ -318,6 +318,7 @@ impl Shared {
                     members: &members,
                     me: key.public_key_bytes(),
                     enough: usize::MAX,
+                    watched: open,
                     moved,
                 },
             );
@@ -346,6 +347,7 @@ impl Shared {
                 members: &members,
                 me: key.public_key_bytes(),
                 enough: commons::LINKS,
+                watched: false,
                 moved,
             },
         );

@@ -78,6 +78,8 @@ pub struct Node<'a> {
     pub me: [u8; 32],
     /// How many of the others it wants to be connected to.
     pub enough: usize,
+    /// Whether the page is open, and somebody sees who is there.
+    pub watched: bool,
     /// When this phone came into another network, if it has since the last
     /// look.
     pub moved: Option<Instant>,
@@ -165,7 +167,8 @@ pub fn tend(wide: Option<&Wide>, seen: &Seen, node: &Node<'_>) -> Tended {
     // Whoever is only being let in knows no member yet, and looks for one.
     let wanted = others.clamp(1, node.enough.max(1));
     if let Some(wide) = wide {
-        wide.here(node.chain_id, connected.clone(), connected.len() < wanted);
+        let missing = connected.len() < wanted;
+        wide.here(node.chain_id, connected.clone(), missing, node.watched);
     }
     for door in far
         .iter()
