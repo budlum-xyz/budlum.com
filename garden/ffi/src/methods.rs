@@ -20,7 +20,7 @@ use budlum_core::garden::invite::{GardenInvite, InviteContext, InviteRefusal};
 use budlum_core::garden::GardenGenesis;
 use serde_json::{json, Value};
 
-use crate::device::{ChatMarks, Device, GardenEntry};
+use crate::device::{ChatMarks, Device, GardenEntry, MOST_KEPT};
 use crate::life::{
     is_message_id, now, Doc, Kind, Life, Media, Pick, Seed, MAX_MEDIA, MAX_TEXT_BYTES,
 };
@@ -54,6 +54,8 @@ pub struct Ctx<'a> {
     pub key: &'a KeyPair,
     /// The open garden, if its node was started.
     pub life: Option<&'a Arc<Life>>,
+    /// What is known now of each garden whose node runs, by chain id.
+    pub kept: &'a BTreeMap<String, Value>,
     /// Whether the testnet node runs.
     pub testnet_runs: bool,
     /// The testnet step code, as the duty last saw it.
@@ -137,7 +139,14 @@ impl Ctx<'_> {
         self.device
             .gardens
             .values()
-            .map(|g| json!({ "chain_id": g.chain_id, "name": g.name }))
+            .map(|g| {
+                let mut one = json!({ "chain_id": g.chain_id, "name": g.name, "serve": g.serve });
+                let now = self.kept.get(&g.chain_id).and_then(Value::as_object);
+                if let (Some(map), Some(now)) = (one.as_object_mut(), now) {
+                    map.extend(now.clone());
+                }
+                one
+            })
             .collect()
     }
 }
@@ -181,6 +190,27 @@ pub fn device_call(
             ctx.device.current = Some(id.clone());
             ctx.save()?;
             Ok((json!({ "current": id }), Effect::Reconcile))
+        })(),
+        "garden.serve" => (|| {
+            // Whether this phone validates the garden: its node runs also
+            // while the page has another one open.
+            let id = need(params, "chain_id")?;
+            let serve = params
+                .get("serve")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| refuse("bad_request", "serve"))?;
+            let room = ctx.device.has_room();
+            let garden = ctx
+                .device
+                .gardens
+                .get_mut(&id)
+                .ok_or_else(|| refuse("no_garden", &id))?;
+            if serve && !garden.serve && !room {
+                return Err(refuse("too_many", MOST_KEPT));
+            }
+            garden.serve = serve;
+            ctx.save()?;
+            Ok((json!({ "chain_id": id, "serve": serve }), Effect::Reconcile))
         })(),
         "testnet" => Ok((ctx.testnet(), none)),
         "testnet.exit" => (|| {
@@ -433,6 +463,8 @@ fn add_garden(ctx: &mut Ctx<'_>, genesis: &GardenGenesis, key: &[u8; 32]) -> Res
             chain_id: id.clone(),
             name: genesis.name.clone(),
             dir: rel,
+            serve: ctx.device.has_room(),
+            seat: Some(ctx.device.free_seat()),
         },
     );
     ctx.device.current = Some(id);
@@ -456,6 +488,8 @@ pub struct View {
     pub data_dir: PathBuf,
     /// The open garden's own directory.
     pub garden_dir: PathBuf,
+    /// The block of ports its node has.
+    pub seat: u16,
     /// The space given to storage.
     pub quota_bytes: u64,
     /// The place a relay keeps for this phone now, for an invite to name.
@@ -930,7 +964,7 @@ fn invite(key: &KeyPair, view: &View) -> Result<(Value, Effect), Refusal> {
         nonce,
         crate::peers::invite_peers(
             &key.public_key_bytes(),
-            crate::nodes::GARDEN_PORTS,
+            crate::nodes::garden_ports(view.seat),
             view.place.clone(),
         ),
     );
@@ -1046,8 +1080,11 @@ mod tests {
         }
     }
 
+    static NONE: BTreeMap<String, Value> = BTreeMap::new();
+
     fn ctx<'a>(dir: &'a Path, device: &'a mut Device, key: &'a KeyPair, step: &'a str) -> Ctx<'a> {
         Ctx {
+            kept: &NONE,
             data_dir: dir,
             device,
             key,
@@ -1172,6 +1209,44 @@ mod tests {
         assert!(ctx.device.gardens.is_empty());
         assert_eq!(ctx.device.current, None);
         assert!(Device::load(&dir).gardens.is_empty());
+    }
+
+    #[test]
+    fn garden_the_user_says_which_gardens_this_phone_validates() {
+        let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
+        let (mut device, key) = (Device::fresh(), key());
+        let mut ctx = ctx(&dir, &mut device, &key, "looking");
+        let ids: Vec<String> = (0..=MOST_KEPT)
+            .filter_map(|n| {
+                let name = format!("Allotment {n}");
+                let (made, _) = ask(&mut ctx, "garden.found", json!({ "name": name })).ok()?;
+                text(&made, "chain_id")
+            })
+            .collect();
+        assert_eq!(ids.len(), MOST_KEPT + 1);
+        // One's own gardens are validated as long as the phone carries them.
+        let serves = |ctx: &Ctx<'_>, id: &str| ctx.device.gardens.get(id).map(|g| g.serve);
+        assert_eq!(serves(&ctx, &ids[0]), Some(true));
+        assert_eq!(serves(&ctx, &ids[MOST_KEPT]), Some(false));
+        let more = json!({ "chain_id": ids[MOST_KEPT], "serve": true });
+        let refused = ask(&mut ctx, "garden.serve", more.clone());
+        assert_eq!(refused.err().map(|r| r.0), Some("too_many".to_string()));
+        // Another one is let go for it, and stays this phone's garden.
+        let less = json!({ "chain_id": ids[0], "serve": false });
+        assert_eq!(
+            ask(&mut ctx, "garden.serve", less).map(|r| r.1).ok(),
+            Some(Effect::Reconcile)
+        );
+        assert!(ask(&mut ctx, "garden.serve", more).is_ok());
+        let after = Device::load(&dir);
+        assert_eq!(after.gardens.len(), MOST_KEPT + 1);
+        assert_eq!(after.gardens.get(&ids[0]).map(|g| g.serve), Some(false));
+        // No two of them have the same ports.
+        let seats: std::collections::BTreeSet<_> =
+            after.gardens.values().filter_map(|g| g.seat).collect();
+        assert_eq!(seats.len(), MOST_KEPT + 1);
+        let nowhere = json!({ "chain_id": "0x1", "serve": true });
+        assert!(ask(&mut ctx, "garden.serve", nowhere).is_err());
     }
 
     #[test]

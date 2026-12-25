@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::code::Given;
 
+/// How many gardens a phone validates at once.
+pub const MOST_KEPT: usize = 4;
+
 /// A garden this phone belongs to.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GardenEntry {
@@ -18,6 +21,13 @@ pub struct GardenEntry {
     pub name: String,
     /// Its own directory under the data directory.
     pub dir: String,
+    /// Whether this phone validates it, whichever garden the page has open.
+    #[serde(default)]
+    pub serve: bool,
+    /// Which block of ports its node has. It keeps that one, so the others
+    /// find it again where it was.
+    #[serde(default)]
+    pub seat: Option<u16>,
 }
 
 /// The device file.
@@ -116,7 +126,49 @@ impl Device {
             device.everywhere = true;
             device.wifi_only = false;
         }
+        device.take_seats();
         device
+    }
+
+    /// Until 1.2 one garden ran at a time, the open one, and every garden had
+    /// the same ports: the open one keeps them and is validated as before.
+    fn take_seats(&mut self) {
+        let mut waiting: Vec<String> = self.gardens.keys().cloned().collect();
+        waiting.sort_by_key(|id| Some(id) != self.current.as_ref());
+        for id in waiting {
+            let seat = self.free_seat();
+            let open = self.current.as_ref() == Some(&id);
+            if let Some(garden) = self.gardens.get_mut(&id).filter(|g| g.seat.is_none()) {
+                garden.seat = Some(seat);
+                garden.serve |= open;
+            }
+        }
+    }
+
+    /// The first block of ports no garden has.
+    #[must_use]
+    pub fn free_seat(&self) -> u16 {
+        (0..u16::MAX)
+            .find(|seat| self.gardens.values().all(|g| g.seat != Some(*seat)))
+            .unwrap_or_default()
+    }
+
+    /// Whether one more garden can be validated here.
+    #[must_use]
+    pub fn has_room(&self) -> bool {
+        self.gardens.values().filter(|g| g.serve).count() < MOST_KEPT
+    }
+
+    /// The gardens whose nodes run here: the open one, and those this phone
+    /// validates beside it.
+    #[must_use]
+    pub fn kept(&self) -> Vec<&GardenEntry> {
+        let open = self.current.as_ref().and_then(|id| self.gardens.get(id));
+        let others = self
+            .gardens
+            .values()
+            .filter(|g| g.serve && self.current.as_ref() != Some(&g.chain_id));
+        open.into_iter().chain(others.take(MOST_KEPT)).collect()
     }
 
     /// Write the file atomically: a temporary file, then a rename.
@@ -145,5 +197,60 @@ impl Device {
             self.current = None;
         }
         self.save(data_dir)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn garden(id: &str) -> GardenEntry {
+        GardenEntry {
+            chain_id: id.into(),
+            name: id.into(),
+            dir: format!("gardens/{id}"),
+            serve: false,
+            seat: None,
+        }
+    }
+
+    #[test]
+    fn garden_the_open_one_keeps_the_ports_every_garden_had() {
+        let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
+        let mut before = Device::fresh();
+        for id in ["0xa", "0xb", "0xc"] {
+            before.gardens.insert(id.into(), garden(id));
+        }
+        before.current = Some("0xb".into());
+        assert!(before.save(&dir).is_ok());
+        let now = Device::load(&dir);
+        let seat = |id: &str| now.gardens.get(id).and_then(|g| g.seat);
+        assert_eq!(seat("0xb"), Some(0));
+        assert_eq!((seat("0xa"), seat("0xc")), (Some(1), Some(2)));
+        // Only the one that ran goes on running.
+        let kept: Vec<&str> = now.kept().iter().map(|g| g.chain_id.as_str()).collect();
+        assert_eq!(kept, ["0xb"]);
+        assert_eq!(now.free_seat(), 3);
+    }
+
+    #[test]
+    fn garden_validates_as_many_as_a_phone_carries() {
+        let mut device = Device::fresh();
+        for id in ["0xa", "0xb", "0xc", "0xd", "0xe", "0xf"] {
+            device.gardens.insert(
+                id.into(),
+                GardenEntry {
+                    serve: device.has_room(),
+                    seat: Some(device.free_seat()),
+                    ..garden(id)
+                },
+            );
+        }
+        assert!(!device.has_room());
+        assert_eq!(device.kept().len(), MOST_KEPT);
+        // One that is only looked at runs as long as it is open.
+        device.current = Some("0xf".into());
+        let kept: Vec<&str> = device.kept().iter().map(|g| g.chain_id.as_str()).collect();
+        assert_eq!(kept, ["0xf", "0xa", "0xb", "0xc", "0xd"]);
     }
 }

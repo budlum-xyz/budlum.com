@@ -484,6 +484,8 @@ pub struct Life {
     dir: PathBuf,
     state: Mutex<State>,
     events: broadcast::Sender<String>,
+    /// Whether the page has this garden open.
+    shown: AtomicBool,
     bell: Bell,
     stop: AtomicBool,
     work: Condvar,
@@ -519,6 +521,7 @@ impl Life {
             }),
             dir,
             events,
+            shown: AtomicBool::new(false),
             bell,
             stop: AtomicBool::new(false),
             work: Condvar::new(),
@@ -563,9 +566,41 @@ impl Life {
         &self.me
     }
 
-    /// Say something to every page that listens.
+    /// Say something to every page that has this garden open. Of another
+    /// garden a page only learns that something is new there.
     pub fn tell(&self, event: &Value) {
-        let _ = self.events.send(event.to_string());
+        let kind = event.get("type").and_then(Value::as_str);
+        if self.shown.load(Ordering::SeqCst) {
+            let _ = self.events.send(event.to_string());
+        } else if matches!(kind, Some("status" | "chat" | "chats")) {
+            let _ = self.events.send(json!({ "type": "status" }).to_string());
+        }
+    }
+
+    /// Whether a page is open and has this garden before it.
+    fn watched(&self) -> bool {
+        self.shown.load(Ordering::SeqCst) && self.events.receiver_count() > 0
+    }
+
+    /// The page has this garden open, or another one.
+    pub fn set_shown(&self, shown: bool) {
+        self.shown.store(shown, Ordering::SeqCst);
+    }
+
+    /// Whether this phone is a party of `session`.
+    #[must_use]
+    pub fn has_chat(&self, session: &str) -> bool {
+        self.lock().chats.contains_key(session)
+    }
+
+    /// In how many chats something was said that was not `read` here yet.
+    pub fn news(&self, read: &dyn Fn(&str) -> u64) -> usize {
+        let st = self.lock();
+        let theirs = |c: &Chat| c.messages.iter().filter(|m| m.sender != self.me).count() as u64;
+        st.chats
+            .iter()
+            .filter(|(id, c)| !c.call && theirs(c) > read(id))
+            .count()
     }
 
     /// Wake the planting thread: there is something to do.
@@ -603,7 +638,7 @@ impl Life {
             news = self.listen(news) || news;
             // Close by while someone looks or waits for something: a page is
             // open, the garden is only being entered, a share is growing.
-            let close = self.events.receiver_count() > 0 || {
+            let close = self.watched() || {
                 let st = self.lock();
                 !st.members.contains(&self.me) || !st.pending.is_empty()
             };
@@ -1041,7 +1076,7 @@ impl Life {
     /// Tell the user of the newest of `messages` that another member said,
     /// unless a page is open and shows it.
     fn notice(&self, session: &str, messages: &[Message]) {
-        if self.events.receiver_count() > 0 {
+        if self.watched() {
             return;
         }
         if let Some(m) = messages.iter().rev().find(|m| m.sender != self.me) {
@@ -1133,7 +1168,7 @@ impl Life {
                             "with": chat.parties,
                             "video": frame.control.get("video"),
                         }));
-                        if self.events.receiver_count() == 0 {
+                        if !self.watched() {
                             let from = called(&self.lock(), &chat.opener);
                             (self.bell)(Notice {
                                 session: session.to_string(),
