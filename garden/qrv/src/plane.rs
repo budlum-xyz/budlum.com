@@ -4,15 +4,13 @@
 //! for everything else the machine tries a few on a sample and keeps the one
 //! that costs least. A wrong choice costs bytes and nothing else.
 
-use crate::fmd2::{encode, Blind, Geometry, Number};
+use crate::machine::{write, Blind, Geometry, Haste, Number, Setup};
 
 /// What the machine is told about a content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plane {
     /// The plane.
     pub geometry: Geometry,
-    /// Branch distances become places first.
-    pub branches: bool,
 }
 
 impl Plane {
@@ -21,34 +19,29 @@ impl Plane {
     /// needs its bytes compared, so they become records.
     #[must_use]
     pub fn beside(self) -> Self {
-        let Geometry::Number(n) = self.geometry else {
-            return self;
+        let n = match self.geometry {
+            Geometry::Number(n) => n,
+            Geometry::Index { .. } => {
+                let geometry = Geometry::Record { step: 1, band: 0 };
+                return Self { geometry };
+            }
+            _ => return self,
         };
         let pixel = u32::from(n.width) * u32::from(n.channels);
         let step = if n.row > 0 { n.row.min(65_535) } else { pixel };
         Self {
             geometry: Geometry::Record { step, band: pixel },
-            branches: false,
         }
     }
 }
 
-const fn line(sep: u8) -> Plane {
-    Plane {
-        geometry: Geometry::Line { sep },
-        branches: false,
-    }
-}
+const TEXT: Plane = Plane {
+    geometry: Geometry::Text,
+};
 
-/// The table size for `len` content bytes.
-#[must_use]
-pub const fn level_for(len: usize) -> u8 {
-    match len {
-        0..=32_768 => 2,
-        32_769..=65_536 => 3,
-        65_537..=1_048_576 => 4,
-        1_048_577..=4_194_304 => 5,
-        _ => 6,
+const fn table(sep: u8) -> Plane {
+    Plane {
+        geometry: Geometry::Table { sep },
     }
 }
 
@@ -198,64 +191,22 @@ fn steps(sample: &[u8]) -> Vec<u32> {
     out
 }
 
-/// Read a plane written as `line:SEPARATOR`, `record:STEP:BAND`,
-/// `number:ROW:CHANNELS:WIDTH:OFFSET` or `code`, for a file without a header
-/// whose layout is known.
-#[must_use]
-pub fn parse(text: &str) -> Option<Plane> {
-    let (name, rest) = text.split_once(':').unwrap_or((text, ""));
-    let mut numbers = rest.split(':').map(str::parse::<u32>);
-    let mut next = || numbers.next()?.ok();
-    let geometry = match name {
-        "line" => Geometry::Line {
-            sep: rest.bytes().next().unwrap_or(0),
-        },
-        "record" => Geometry::Record {
-            step: next()?,
-            band: next()?,
-        },
-        "number" => {
-            let row = next()?;
-            let channels = u8::try_from(next()?).ok()?;
-            let width = u8::try_from(next()?).ok()?;
-            Geometry::Number(Number {
-                row,
-                width,
-                channels,
-                swap: width > 1,
-                signed: width > 1,
-                offset: next()?,
-            })
-        }
-        "code" => Geometry::Code,
-        _ => return None,
-    };
-    geometry.check().is_ok().then_some(Plane {
-        geometry,
-        branches: geometry == Geometry::Code,
-    })
-}
-
 /// The planes worth trying, the likeliest first. One plane: the header
 /// settles it.
 #[must_use]
 pub fn candidates(content: &[u8]) -> Vec<Plane> {
     if let Some(geometry) = wave(content).or_else(|| pixels(content)) {
-        return vec![Plane {
-            geometry,
-            branches: false,
-        }];
+        return vec![Plane { geometry }];
     }
     if is_x86(content) {
         return vec![Plane {
             geometry: Geometry::Code,
-            branches: true,
         }];
     }
     let from = (content.len() / 3).min(content.len().saturating_sub(65_536));
     let sample = &content[from..content.len().min(from + 65_536)];
     if is_text(sample) {
-        let mut out = vec![line(b' ')];
+        let mut out = vec![TEXT];
         let lines: Vec<&[u8]> = sample.split(|&b| b == b'\n').take(400).collect();
         let mut best = (0usize, 0u8);
         for &sep in b",\t;|" {
@@ -268,51 +219,52 @@ pub fn candidates(content: &[u8]) -> Vec<Plane> {
             }
         }
         if best.0 * 5 > lines.len() || (best.0 > 0 && lines.len() < 5) {
-            out.insert(0, line(best.1));
+            out.push(table(best.1));
         }
-        out.push(line(0));
+        out.extend([table(0), table(b' ')]);
         return out;
     }
-    let mut out = vec![line(0)];
+    let mut out = vec![table(0), TEXT];
     for step in steps(sample) {
-        for band in if step % 4 == 0 {
-            vec![4, 0]
-        } else if step % 2 == 0 {
-            vec![2]
-        } else {
-            vec![0]
-        } {
-            out.push(Plane {
-                geometry: Geometry::Record { step, band },
-                branches: false,
-            });
-        }
+        let band = [4, 2].into_iter().find(|b| step % b == 0).unwrap_or(0);
+        out.push(Plane {
+            geometry: Geometry::Record { step, band },
+        });
     }
-    out.truncate(5);
     out
 }
 
-/// The plane that writes samples of `content` smallest, or none when no
-/// plane shortens them by a hundredth: compressed and encrypted bytes go
-/// whole.
+/// A gain smaller than this many hundredths is none: the content goes
+/// straight, without entering the machine.
+pub const NOTABLE: usize = 3;
+
+/// The plane that writes samples of `content` smallest and the hundredths it
+/// shortens them by, or none when that is not notable.
 #[must_use]
-pub fn find(content: &[u8]) -> Option<Plane> {
+pub fn find(content: &[u8]) -> Option<(Plane, usize)> {
     let taken = (content.len() / 16)
-        .clamp(8_192, 32_768)
+        .clamp(4_096, 16_384)
         .min(content.len().div_ceil(2));
     let last = content.len() - taken;
     let cost = |p: &Plane, from: usize| {
         let sample = content.get(from..from + taken).unwrap_or_default();
-        encode(sample, 1, p.geometry, &[], &mut Blind).map_or(taken, |d| d.bytes.len())
+        let setup = Setup {
+            geometry: p.geometry.from(from as u64),
+            haste: Haste::None,
+            near: &[],
+        };
+        write(sample, &[sample.len()], setup, &mut Blind).map_or(taken, |w| w.bytes.len())
     };
     let all = candidates(content);
     let costs = all.iter().map(|p| cost(p, last / 2));
     let (best, middle) = all.iter().zip(costs).min_by_key(|&(_, c)| c)?;
+    let gain = |cost: usize, of: usize| 100 * of.saturating_sub(cost) / of.max(1);
+    if gain(middle, taken) >= 3 * NOTABLE {
+        return Some((*best, gain(middle, taken)));
+    }
     // The middle may be a picture inside a document: ask four more places
     // before giving up.
-    let shrinks = middle + taken / 16 < taken || {
-        let others = [0, last / 4, last - last / 4, last].map(|from| cost(best, from));
-        (middle + others.iter().sum::<usize>()) * 100 < taken * 5 * 99
-    };
-    shrinks.then_some(*best)
+    let others = [0, last / 4, last - last / 4, last].map(|from| cost(best, from));
+    let gain = gain(middle + others.iter().sum::<usize>(), 5 * taken);
+    (gain >= NOTABLE).then_some((*best, gain))
 }

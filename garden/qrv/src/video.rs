@@ -5,9 +5,13 @@
 //!   | a packed format is opened first, so the video shows what is inside
 //!   | cut into scenes of 2 911 bytes, each drawn as one QR symbol
 //! content video      N symbols, version 40-L
-//!   | the machine expects each scene from the ones before it
-//! difference video   N symbols: the first scene, then what each next scene
-//!   |                has that the machine did not expect
+//!   | every scene is laid beside the ones both sides already hold: what
+//!   | stands there is an address and nothing else ([`map`](crate::map))
+//!   | the machine says which byte comes next; what it did not expect is
+//!   | written ([`machine`](crate::machine))
+//!   | where that gains nothing notable, the scenes go straight
+//! difference video   the reference scene, then what the next scenes add,
+//!   |                as many scenes to a symbol as fit
 //! object             the same bytes without the symbols' patterns: what the
 //!                    network stores
 //! ```
@@ -16,26 +20,36 @@
 //! draws every scene of the content video and takes the content from the
 //! symbols it reads: there is no way to the content that is not the video.
 
-use crate::fmd2::{self, Geometry, MachineError, Number, Scene, Watch, SCENE_BYTES};
-use crate::plane::{self, Plane};
+use crate::machine::{
+    self, Blind, Geometry, Haste, MachineError, Number, Scene, Setup, Watch, Written, SCENE_BYTES,
+};
+use crate::map::{Map, Shelves};
+use crate::plane::{self, Plane, NOTABLE};
 use crate::qr::{Layouts, QrError, Symbol};
-use crate::unpack::{self, Form};
+use crate::straight;
+use crate::unpack::{self, Original, Place, Section, Shown, Spot, Stands, Wish};
+use bud_codec::jpeg::copy::Look;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 
 /// The first byte of every frame.
 const FRAME: u8 = 0xBD;
 /// A scene of the content video.
 const WHOLE: u8 = b'V';
-/// The reference scene of a difference video: the cover and scene 1.
+/// The reference scene of a difference video: the cover and the first scenes.
 const REFERENCE: u8 = b'R';
-/// A later scene of a difference video.
+/// Later scenes of a difference video.
 const DIFFERENCE: u8 = b'F';
 /// The first bytes of an object.
-const MAGIC: [u8; 4] = *b"BQV1";
-/// Most bytes of one scene's difference that still fit a frame.
+const MAGIC: [u8; 4] = *b"BQV2";
+/// What an object of the first machine began with.
+const FIRST: [u8; 4] = *b"BQV1";
+/// Most bytes of differences in one frame.
 const MOST: usize = 2_940;
 /// The longest content one object carries.
 const MAX_CONTENT: u64 = 1 << 30;
+/// The most references one object names.
+pub const MOST_REFERENCES: usize = 16;
 
 /// Why a video or an object was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +62,8 @@ pub enum VideoError {
     Conflict(u64),
     /// The object ends early or its cover does not read.
     Cover,
+    /// The object was written by the first machine.
+    First,
     /// The content is longer than a gibibyte.
     TooLong(u64),
     /// A reference named by the cover was not given.
@@ -67,8 +83,9 @@ impl std::fmt::Display for VideoError {
             Self::Missing(i, n) => write!(f, "frame {i} of {n} is missing"),
             Self::Conflict(i) => write!(f, "two frames claim place {i}"),
             Self::Cover => write!(f, "the cover does not read"),
+            Self::First => write!(f, "the first machine wrote this video"),
             Self::TooLong(n) => write!(f, "{n} bytes are more than one object carries"),
-            Self::Reference(id) => write!(f, "a nearest scene is not here: {:02x?}", &id[..4]),
+            Self::Reference(id) => write!(f, "a nearest content is not here: {:02x?}", &id[..4]),
             Self::Mismatch => write!(f, "the video read back is not the one written"),
             Self::Qr(e) => write!(f, "{e}"),
             Self::Machine(e) => write!(f, "{e}"),
@@ -165,6 +182,13 @@ pub fn scene_frame(scene: &[u8], index: u64, count: u64) -> Vec<u8> {
     frame(WHOLE, index, count, scene)
 }
 
+/// The payload of symbol `index` of a difference video of `count`.
+#[must_use]
+pub fn difference_frame(body: &[u8], index: u64, count: u64) -> Vec<u8> {
+    let kind = if index == 0 { REFERENCE } else { DIFFERENCE };
+    frame(kind, index, count, body)
+}
+
 /// The scenes of a content.
 pub fn scenes(content: &[u8]) -> impl Iterator<Item = &[u8]> {
     content.chunks(SCENE_BYTES)
@@ -219,19 +243,38 @@ pub fn video_root(content: &[u8]) -> [u8; 32] {
     h.finalize().into()
 }
 
-/// How a content's scenes are written.
+/// One machine of an object: the plane it reads and how readily it asks for
+/// whole bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lane {
+    /// The plane of its bytes.
+    pub geometry: Geometry,
+    /// Its haste.
+    pub haste: Haste,
+}
+
+/// Scenes of an object that stand together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Part {
+    /// Their bytes.
+    pub len: usize,
+    /// The lane that reads them; none when they go straight.
+    pub lane: Option<u32>,
+    /// Bytes they take in the object.
+    pub stored: usize,
+}
+
+/// How the bytes no address covers are written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Writing {
-    /// Whole: no difference is smaller.
-    Whole,
+    /// As they are: no machine shortens them notably.
+    Straight,
     /// As differences.
     Difference {
-        /// The machine's table size.
-        level: u8,
-        /// The plane of the bytes.
-        geometry: Geometry,
-        /// Branch distances were turned into places first.
-        branches: bool,
+        /// The machines.
+        lanes: Vec<Lane>,
+        /// The scenes, in order.
+        parts: Vec<Part>,
     },
 }
 
@@ -240,27 +283,911 @@ pub enum Writing {
 pub struct Object {
     /// The content's length.
     pub len: u64,
-    /// What the video shows of the content.
-    pub form: Form,
+    /// The video shows what is inside the content.
+    pub opened: bool,
     /// The bytes the video shows: `len`, unless it was opened.
     pub shown: u64,
-    /// How the scenes are written.
-    pub writing: Writing,
-    /// The roots of the videos the machine reads first: the nearest scenes.
-    pub references: Vec<[u8; 32]>,
     /// The first eight bytes of the content's [`video_root`].
     pub check: [u8; 8],
-    /// Every scene's difference, one after another.
+    /// The roots of the contents that stand in B.U.D. already and that this
+    /// one leans on.
+    pub references: Vec<[u8; 32]>,
+    /// It leans on what is inside the references.
+    pub inside: bool,
+    /// Where the scenes already stand.
+    pub map: Map,
+    /// How the rest is written.
+    pub writing: Writing,
+    /// The differences, one scene after another.
     pub bytes: Vec<u8>,
     /// Where each scene's difference ends. Known to the writer; a reader
     /// finds it by opening the object.
     pub ends: Vec<usize>,
 }
 
+/// How far a writer goes for one content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Care {
+    /// Photographs are opened up to so many bytes together.
+    pub photos: usize,
+    /// The content stays packed.
+    pub closed: bool,
+    /// Every opened place is packed again at once, and stays closed when it
+    /// does not come back. A writer that opens the whole object before it
+    /// lets go of the content needs that only after the whole failed.
+    pub checked: bool,
+    /// The reference the machine reads whole and first, though nothing of it
+    /// stands in the content: a common scene.
+    pub common: Option<usize>,
+    /// Processors to use.
+    pub threads: usize,
+}
+
+impl Default for Care {
+    fn default() -> Self {
+        Self {
+            photos: 256 << 20,
+            closed: false,
+            checked: true,
+            common: None,
+            threads: 1,
+        }
+    }
+}
+
+/// Bytes one machine reads of a long lane.
+const PIECE: usize = 2 << 20;
+/// Longer than this, a lane is written in pieces.
+const ONE_PIECE: usize = 4 << 20;
+/// The most near bytes a machine reads first for a long content.
+const NEAR: usize = 1 << 20;
+/// The longest content that is written behind a common scene.
+pub const SHORT: usize = 64 << 10;
+/// So few new bytes are not worth opening a content for, when they are not
+/// one of 256 in it either.
+const LITTLE: u64 = 4_096;
+/// The fewest even scenes together that go straight.
+const TOGETHER: usize = 2;
+/// The most lanes of one object.
+const MOST_LANES: usize = 4_096;
+
+/// The haste for so many bytes.
+const fn haste_for(read: usize) -> Haste {
+    match read {
+        0..=262_144 => Haste::None,
+        262_145..=ONE_PIECE => Haste::Some,
+        _ => Haste::More,
+    }
+}
+
+/// A content whose packed places are found and not opened yet: every one is
+/// work of its own.
+#[derive(Debug)]
+pub struct Search {
+    even: Vec<bool>,
+    care: Care,
+    /// The content laid over the references as they are, and its new bytes.
+    plain: Option<(u64, Map)>,
+    /// The references, opened; none when the places lean on whole ones.
+    inside: Vec<Vec<u8>>,
+    /// The packed places worth opening.
+    pub spots: Vec<Spot>,
+    /// The originals of its photographs: their names, and their places among
+    /// the references.
+    originals: Vec<(u32, usize)>,
+}
+
+/// How an object calls a photograph's original.
+fn name_of(root: &[u8; 32]) -> u32 {
+    u32::from_le_bytes([root[0], root[1], root[2], root[3]])
+}
+
+impl Search {
+    /// Look at `content` beside `references`.
+    #[must_use]
+    pub fn new(content: &[u8], references: &[&[u8]], care: Care) -> Self {
+        Self::beside(content, references, None, care)
+    }
+
+    /// [`Self::new`] where it is known what the references that are pictures
+    /// look like ([`unpack::look`]).
+    #[must_use]
+    pub fn beside(
+        content: &[u8],
+        references: &[&[u8]],
+        looks: Option<&[Option<Look>]>,
+        care: Care,
+    ) -> Self {
+        let even = straight::scenes(content);
+        let mut found = Self {
+            even,
+            care,
+            plain: None,
+            inside: Vec::new(),
+            spots: Vec::new(),
+            originals: Vec::new(),
+        };
+        let whole = Shelves::new(references.to_vec());
+        if !references.is_empty() {
+            let map = whole.cut(content, true, &found.even);
+            let new = content.len() as u64 - map.copied();
+            found.plain = Some((new, map));
+            if new <= LITTLE && new * 256 <= content.len() as u64 {
+                found.care.closed = true;
+            }
+        }
+        if found.care.closed {
+            return found;
+        }
+        let mut wish = Wish {
+            photos: care.photos,
+            stands: None,
+            original: None,
+        };
+        if references.is_empty() {
+            found.spots = unpack::spots(content, wish).spots;
+            return found;
+        }
+        let opened: Vec<Vec<u8>> = references.iter().map(|r| unpack::shelf(r)).collect();
+        let inside = Shelves::new(opened.iter().map(Vec::as_slice).collect());
+        let stands = |b: &[u8]| Stands {
+            whole: whole.stands(b),
+            inside: inside.stands(b),
+        };
+        wish.stands = Some(&stands);
+        let seen = std::cell::OnceCell::new();
+        let whose = |held: &[u8]| {
+            let copy = Look::of(held)?;
+            let own = || {
+                references
+                    .iter()
+                    .map(|r| unpack::look(r))
+                    .collect::<Vec<_>>()
+            };
+            let looks = looks.unwrap_or_else(|| seen.get_or_init(own));
+            let (place, turn) = unpack::nearest_look(&copy, looks)?;
+            let name = name_of(&video_root(references.get(place)?));
+            Some(Original { place, name, turn })
+        };
+        if references.iter().any(|r| unpack::is_picture(r)) {
+            wish.original = Some(&whose);
+        }
+        let places = unpack::spots(content, wish);
+        found.spots = places.spots;
+        found
+            .spots
+            .iter()
+            .for_each(|s| s.leans(&mut found.originals));
+        if places.inside {
+            found.inside = opened;
+        }
+        found
+    }
+
+    /// The originals place `k` leans on.
+    fn beneath<'a>(&self, references: &[&'a [u8]], k: usize) -> Vec<(u32, &'a [u8])> {
+        let mut own = Vec::new();
+        self.spots
+            .iter()
+            .skip(k)
+            .take(1)
+            .for_each(|s| s.leans(&mut own));
+        let one = |o: (u32, usize)| Some((o.0, *references.get(o.1)?));
+        own.into_iter().filter_map(one).collect()
+    }
+
+    /// Open packed place `k`.
+    #[must_use]
+    pub fn open(&self, content: &[u8], references: &[&[u8]], k: usize) -> Option<Shown> {
+        let s = self.spots.get(k)?;
+        let held = s.held(content)?;
+        let originals = self.beneath(references, k);
+        if self.care.checked {
+            s.open(held, &originals)
+        } else {
+            s.show(held, &originals)
+        }
+    }
+
+    /// Lay the content out, its packed places opened into `shown`.
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::TooLong`].
+    pub fn plan(
+        self,
+        content: &[u8],
+        references: &[&[u8]],
+        shown: Vec<Option<Shown>>,
+    ) -> Result<Plan, VideoError> {
+        // Which originals the opened places do need.
+        let mut names = Vec::new();
+        for (s, o) in self.spots.iter().zip(&shown) {
+            if let Some(o) = o.as_ref().filter(|_| !self.originals.is_empty()) {
+                let place = Place {
+                    packed: s.packed,
+                    kind: s.kind,
+                    shown: &o.bytes,
+                    fix: &o.corrections,
+                    held: o.held,
+                    originals: &[],
+                };
+                place.names(&mut names);
+            }
+        }
+        let used = self.originals.iter().filter(|o| names.contains(&o.0));
+        let originals: Vec<usize> = used.map(|o| o.1).collect();
+        if let Some(o) = unpack::assemble(content, &self.spots, shown) {
+            let inside = !self.inside.is_empty();
+            let shelves = Shelves::new(if inside {
+                self.inside.iter().map(Vec::as_slice).collect()
+            } else {
+                references.to_vec()
+            });
+            let mut map = shelves.cut(&o.video, true, &straight::scenes(&o.video));
+            for s in &o.sections {
+                let (from, to) = (s.from as u64, (s.from + s.len) as u64);
+                let rows = s.plane.is_some_and(|p| ROWS(p.geometry));
+                if rows && map.leaning(from, to) * 2 < to - from {
+                    map.release(from, to);
+                }
+            }
+            Self::read_first(self.care.common, &mut map, &shelves.contents);
+            // New bytes of an opened content weigh what they weighed packed;
+            // where it got shorter, what they weigh.
+            let new = o.video.len() as u64 - map.copied();
+            let packed = new.min(new * content.len() as u64 / (o.video.len() as u64).max(1));
+            if self.plain.as_ref().is_none_or(|p| packed <= p.0) {
+                let video = View {
+                    bytes: &o.video,
+                    sections: &o.sections,
+                    opened: true,
+                    inside,
+                    originals,
+                };
+                return Plan::lay(content, video, map, references);
+            }
+        }
+        let common = self.care.common;
+        let mut map = match self.plain {
+            Some((_, map)) => map,
+            None => Shelves::new(Vec::new()).cut(content, true, &self.even),
+        };
+        Self::read_first(common, &mut map, references);
+        let video = View {
+            bytes: content,
+            sections: &[],
+            opened: false,
+            inside: false,
+            originals: Vec::new(),
+        };
+        Plan::lay(content, video, map, references)
+    }
+}
+
+impl Search {
+    fn read_first(common: Option<usize>, map: &mut Map, references: &[&[u8]]) {
+        if let Some((k, r)) = common.and_then(|k| Some((k, references.get(k)?))) {
+            map.read_first(k as u32 + 1, r.len() as u64);
+        }
+    }
+}
+
+/// The bytes a QR video shows, before they are laid out.
+struct View<'a> {
+    bytes: &'a [u8],
+    sections: &'a [Section],
+    opened: bool,
+    inside: bool,
+    /// The references its photographs are copies of.
+    originals: Vec<usize>,
+}
+
+/// What is left to write of a content once everything that stands somewhere
+/// is an address: scenes in lanes, each lane for a processor of its own.
+#[derive(Debug, Clone)]
+pub struct Plan {
+    object: Object,
+    /// The bytes no address covers.
+    stream: Vec<u8>,
+    near: Vec<u8>,
+    /// The machines; none when the stream goes straight.
+    pub lanes: Vec<Lane>,
+    parts: Vec<Part>,
+    /// The references its photographs are copies of, as a map calls them.
+    originals: Vec<u32>,
+}
+
+/// The scenes of a stream and who reads them.
+struct Owners {
+    /// Of every scene: the section it belongs to plus one, 0 for none.
+    section: Vec<usize>,
+    /// Of every scene: it goes straight.
+    straight: Vec<bool>,
+}
+
+impl Owners {
+    /// The scenes section `k` owns that a machine reads.
+    fn scenes(&self, k: usize) -> impl Iterator<Item = usize> + '_ {
+        let all = self.section.iter().zip(&self.straight).enumerate();
+        all.filter(move |(_, (s, straight))| **s == k && !**straight)
+            .map(|(i, _)| i)
+    }
+
+    /// Their bytes in `stream`.
+    fn bytes(&self, k: usize, stream: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for i in self.scenes(k) {
+            out.extend_from_slice(scene_of(stream, i));
+        }
+        out
+    }
+}
+
+fn scene_of(stream: &[u8], i: usize) -> &[u8] {
+    let from = (i * SCENE_BYTES).min(stream.len());
+    &stream[from..(from + SCENE_BYTES).min(stream.len())]
+}
+
+const NUMBERS: fn(Geometry) -> bool = |g| matches!(g, Geometry::Number(_));
+/// Planes whose bytes are read by their places in rows, which no address may
+/// tear apart.
+const ROWS: fn(Geometry) -> bool = |g| matches!(g, Geometry::Number(_) | Geometry::Index { .. });
+
+/// `plane` of a section that starts at `at`, for a lane that starts at
+/// `from`.
+fn moved(geometry: Geometry, at: usize, from: usize) -> Geometry {
+    match geometry {
+        Geometry::Number(n) if from < at => Geometry::Number(Number {
+            offset: n.offset.saturating_add((at - from) as u32),
+            ..n
+        }),
+        g => g.from(from.saturating_sub(at) as u64),
+    }
+}
+
+impl Plan {
+    /// Lay `content` out: open it when it is packed, find what already stands
+    /// in `references` and in itself, find the plane of every section of the
+    /// rest.
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::TooLong`].
+    pub fn new(content: &[u8], references: &[&[u8]], care: Care) -> Result<Self, VideoError> {
+        let references = &references[..references.len().min(MOST_REFERENCES)];
+        let search = Search::new(content, references, care);
+        let shown = crate::wide(search.spots.len(), care.threads, |k| {
+            search.open(content, references, k)
+        });
+        search.plan(content, references, shown)
+    }
+
+    fn lay(
+        content: &[u8],
+        video: View<'_>,
+        mut map: Map,
+        references: &[&[u8]],
+    ) -> Result<Self, VideoError> {
+        let (len, shown) = (content.len() as u64, video.bytes.len() as u64);
+        if len.max(shown) > MAX_CONTENT {
+            return Err(VideoError::TooLong(len.max(shown)));
+        }
+        let mut stream = map.fresh(video.bytes);
+        let mut planes = Self::planes(&stream, &video, &map);
+        if planes
+            .lanes
+            .first()
+            .is_some_and(|l| l.0 == 0 && NUMBERS(l.2))
+            && !map.is_empty()
+        {
+            // Numbers are read by arithmetic on their neighbours, which no
+            // address may tear apart: one or the other.
+            if map.copied() * 2 >= shown {
+                let plane = Plane {
+                    geometry: planes.lanes[0].2,
+                };
+                planes.lanes[0].2 = plane.beside().geometry;
+            } else {
+                map = Map::default();
+                stream = video.bytes.to_vec();
+                planes = Self::planes(&stream, &video, &map);
+            }
+        }
+        let (lanes, parts) = planes.lanes_and_parts(&stream);
+        let near_there = lanes.first().is_some_and(|l| !NUMBERS(l.geometry));
+        if !near_there {
+            map.near.clear();
+        }
+        if stream.len() > ONE_PIECE {
+            let mut left = NEAR as u64;
+            map.near.retain(|n| {
+                let fits = n.len <= left;
+                left -= if fits { n.len } else { 0 };
+                fits
+            });
+        }
+        // Only the references a row names are named by the cover.
+        let mut names: Vec<u32> = Vec::new();
+        let sources = map.copies.iter().map(|c| c.source);
+        let copies = video.originals.iter().map(|k| *k as u32 + 1);
+        for s in sources
+            .chain(map.near.iter().map(|n| n.source))
+            .chain(copies)
+        {
+            if s > 0 && !names.contains(&s) {
+                names.push(s);
+            }
+        }
+        let renamed = |s: u32| {
+            names
+                .iter()
+                .position(|n| *n == s)
+                .map_or(0, |k| k as u32 + 1)
+        };
+        map.copies
+            .iter_mut()
+            .for_each(|c| c.source = renamed(c.source));
+        map.near
+            .iter_mut()
+            .for_each(|n| n.source = renamed(n.source));
+        let originals = video
+            .originals
+            .iter()
+            .map(|k| renamed(*k as u32 + 1))
+            .collect();
+        let named = |k: &u32| *k as usize - 1;
+        let near = if map.near.is_empty() {
+            Vec::new()
+        } else {
+            let shelves: Vec<_> = names
+                .iter()
+                .map(|k| shelf(references[named(k)], video.inside))
+                .collect();
+            map.prime(&slices(&shelves)).ok_or(VideoError::Cover)?
+        };
+        let mut check = [0u8; 8];
+        check.copy_from_slice(&video_root(content)[..8]);
+        Ok(Self {
+            object: Object {
+                len,
+                opened: video.opened,
+                shown,
+                check,
+                references: names
+                    .iter()
+                    .map(|k| video_root(references[named(k)]))
+                    .collect(),
+                inside: video.inside && !names.is_empty(),
+                map,
+                writing: Writing::Straight,
+                bytes: Vec::new(),
+                ends: Vec::new(),
+            },
+            stream,
+            near,
+            lanes,
+            parts,
+            originals,
+        })
+    }
+
+    /// Who reads the scenes of `stream`, and on which plane.
+    fn planes(stream: &[u8], video: &View<'_>, map: &Map) -> Planes {
+        // Sections as they lie in the stream, where most of them is new.
+        let places = map.places(video.bytes.len() as u64);
+        let place = |v: usize| {
+            let k = places.partition_point(|p| p.1 as usize + p.2 as usize <= v);
+            places.get(k).map_or(stream.len(), |p| {
+                p.0 as usize + v.saturating_sub(p.1 as usize)
+            })
+        };
+        let mut sections: Vec<(usize, usize, Option<Plane>)> = Vec::new();
+        for s in video.sections {
+            let (from, to) = (place(s.from), place(s.from + s.len));
+            if to - from >= 2 * SCENE_BYTES {
+                let plane = if to - from == s.len {
+                    s.plane
+                } else {
+                    s.plane.map(Plane::beside)
+                };
+                sections.push((from, to, plane));
+            }
+        }
+        let count = stream.len().div_ceil(SCENE_BYTES);
+        let mut owners = Owners {
+            section: vec![0; count],
+            straight: straight::scenes(stream),
+        };
+        for (k, s) in sections.iter().enumerate() {
+            // A scene belongs to the section its middle lies in.
+            let scene = |at: usize| ((at + SCENE_BYTES / 2) / SCENE_BYTES).min(count);
+            let rows = s.2.is_some_and(|p| ROWS(p.geometry));
+            for i in scene(s.0)..scene(s.1) {
+                owners.section[i] = k + 1;
+                owners.straight[i] &= !rows;
+            }
+        }
+        let mut from = 0;
+        let runs: Vec<(usize, usize)> = owners
+            .straight
+            .chunk_by(|a, b| a == b)
+            .map(|r| (r.len(), usize::from(r[0])))
+            .collect();
+        for (n, even) in runs {
+            if even == 1 && n < TOGETHER {
+                owners.straight[from..from + n].fill(false);
+            }
+            from += n;
+        }
+        let mut lanes: Vec<(usize, usize, Geometry)> = Vec::new();
+        for k in 0..=sections.len() {
+            let Some(first) = owners.scenes(k).next() else {
+                continue;
+            };
+            let first = first * SCENE_BYTES;
+            let found = match k.checked_sub(1).map(|k| sections[k]) {
+                Some((at, _, Some(p))) => Some(moved(p.geometry, at, first)),
+                Some((at, to, None)) => {
+                    plane::find(&stream[at..to]).map(|f| moved(f.0.geometry, at, first))
+                }
+                None => {
+                    let read = owners.bytes(0, stream);
+                    let of = if video.opened {
+                        read.len()
+                    } else {
+                        stream.len()
+                    };
+                    let found = plane::find(&read).filter(|f| f.1 * read.len() >= NOTABLE * of);
+                    // A little text may gain only with the bytes nearest to it.
+                    let little = !map.near.is_empty() && stream.len() < NEAR;
+                    let least = little.then_some(Geometry::Table { sep: 0 });
+                    found.map(|f| f.0.geometry).or(least)
+                }
+            };
+            match found {
+                // One machine reads what lies on one plane.
+                Some(g) if !NUMBERS(g) => {
+                    if let Some(l) = lanes.iter().find(|l| l.2 == g) {
+                        let to = l.0;
+                        owners
+                            .section
+                            .iter_mut()
+                            .filter(|s| **s == k)
+                            .for_each(|s| *s = to);
+                    } else {
+                        lanes.push((k, first, g));
+                    }
+                }
+                Some(g) => lanes.push((k, first, g)),
+                None => {
+                    let all: Vec<usize> = owners.scenes(k).collect();
+                    all.into_iter().for_each(|i| owners.straight[i] = true);
+                }
+            }
+        }
+        Planes { owners, lanes }
+    }
+
+    /// Whether `lanes[k]` reads the near bytes first.
+    fn leans(lanes: &[Lane], k: usize) -> bool {
+        !NUMBERS(lanes[k].geometry) && lanes[k].geometry == lanes[0].geometry
+    }
+
+    /// The bytes of lane `k`, their parts, and the setup of its machine.
+    #[must_use]
+    pub fn lane(&self, k: usize) -> (Vec<u8>, Vec<usize>, Setup<'_>) {
+        let (mut bytes, mut parts, mut at) = (Vec::new(), Vec::new(), 0);
+        for p in &self.parts {
+            if p.lane == Some(k as u32) {
+                bytes.extend_from_slice(&self.stream[at..at + p.len]);
+                parts.push(p.len);
+            }
+            at += p.len;
+        }
+        if self.lanes[k].geometry == Geometry::Code {
+            crate::branch::to_places(&mut bytes);
+        }
+        let near = if Self::leans(&self.lanes, k) {
+            &self.near[..]
+        } else {
+            &[]
+        };
+        let setup = Setup {
+            geometry: self.lanes[k].geometry,
+            haste: self.lanes[k].haste,
+            near,
+        };
+        (bytes, parts, setup)
+    }
+
+    /// The scenes of the stream lane `k` reads, in order.
+    #[must_use]
+    pub fn scenes(&self, k: usize) -> Vec<usize> {
+        scenes_of(&self.parts, k)
+    }
+
+    /// Write lane `k`.
+    ///
+    /// # Errors
+    ///
+    /// What the machine refuses.
+    pub fn write(&self, k: usize, watch: &mut dyn Watch) -> Result<Written, VideoError> {
+        let (bytes, parts, setup) = self.lane(k);
+        let mut watch = Placed {
+            watch,
+            scenes: &self.scenes(k),
+        };
+        Ok(machine::write(&bytes, &parts, setup, &mut watch)?)
+    }
+
+    /// Put the written lanes together. Where one gains nothing notable, its
+    /// scenes go straight instead.
+    #[must_use]
+    pub fn finish(self, written: &[Written]) -> Object {
+        let mut object = self.object;
+        let mut names = vec![None; self.lanes.len()];
+        let mut lanes = Vec::new();
+        let mut gained = 0;
+        for (k, w) in written.iter().enumerate().take(self.lanes.len()) {
+            let of: usize = self
+                .parts
+                .iter()
+                .filter(|p| p.lane == Some(k as u32))
+                .map(|p| p.len)
+                .sum();
+            if w.bytes.len() * 100 <= of * (100 - NOTABLE) {
+                names[k] = Some(lanes.len() as u32);
+                lanes.push(self.lanes[k]);
+                gained += of - w.bytes.len();
+            }
+        }
+        // Nor does a machine for a hundredth of a film pay for its time.
+        if gained * 100 < self.stream.len() * NOTABLE {
+            lanes.clear();
+        }
+        // The near bytes go with the plane of the first lane.
+        let leaning = names.first().is_some_and(|n| n.is_some());
+        if !leaning && !object.map.near.is_empty() {
+            lanes.clear();
+            names.fill(None);
+        }
+        if lanes.is_empty() {
+            if !object.map.near.is_empty() {
+                object.map.near.clear();
+                object.forget(&self.originals);
+            }
+            object.ends = straight_ends(self.stream.len());
+            object.bytes = self.stream;
+            return object;
+        }
+        let mut parts: Vec<Part> = Vec::new();
+        // Of every lane: its next part, its next scene, its next byte.
+        let mut next = vec![(0, 0, 0); self.lanes.len()];
+        let mut at = 0;
+        for p in &self.parts {
+            let before = object.bytes.len();
+            let lane = p.lane.and_then(|k| Some((k as usize, names[k as usize]?)));
+            if let Some((k, name)) = lane {
+                let (part, scene, byte) = &mut next[k];
+                let stored = written[k].parts[*part];
+                let scenes = p.len.div_ceil(SCENE_BYTES);
+                let ends = &written[k].ends[*scene..*scene + scenes];
+                object.ends.extend(ends.iter().map(|e| before + e - *byte));
+                object
+                    .bytes
+                    .extend_from_slice(&written[k].bytes[*byte..*byte + stored]);
+                (*part, *scene, *byte) = (*part + 1, *scene + scenes, *byte + stored);
+                parts.push(Part {
+                    len: p.len,
+                    lane: Some(name),
+                    stored,
+                });
+            } else {
+                object
+                    .ends
+                    .extend(straight_ends(p.len).iter().map(|e| before + e));
+                object.bytes.extend_from_slice(&self.stream[at..at + p.len]);
+                match parts.last_mut() {
+                    Some(l) if l.lane.is_none() => {
+                        l.len += p.len;
+                        l.stored += p.len;
+                    }
+                    _ => parts.push(Part {
+                        len: p.len,
+                        lane: None,
+                        stored: p.len,
+                    }),
+                }
+            }
+            at += p.len;
+        }
+        object.writing = Writing::Difference { lanes, parts };
+        object
+    }
+}
+
+/// Which section every scene belongs to, and the lanes: section, first byte,
+/// plane.
+struct Planes {
+    owners: Owners,
+    lanes: Vec<(usize, usize, Geometry)>,
+}
+
+impl Planes {
+    /// Cut long lanes into pieces and name the lane of every run of scenes.
+    fn lanes_and_parts(&self, stream: &[u8]) -> (Vec<Lane>, Vec<Part>) {
+        let mut lanes = Vec::new();
+        // Of every section: its first lane, bytes a piece, bytes so far.
+        let mut pieces = vec![None; self.owners.section.iter().max().map_or(1, |m| m + 1)];
+        for &(k, _, geometry) in &self.lanes {
+            let read: usize = self
+                .owners
+                .scenes(k)
+                .map(|i| scene_of(stream, i).len())
+                .sum();
+            let count = if read > ONE_PIECE {
+                read.div_ceil(PIECE)
+            } else {
+                1
+            };
+            let each = read.div_ceil(count).div_ceil(SCENE_BYTES).max(1) * SCENE_BYTES;
+            if lanes.len() + count > MOST_LANES {
+                break;
+            }
+            pieces[k] = Some((lanes.len(), each, 0));
+            lanes.extend((0..count).map(|p| Lane {
+                geometry: geometry.from((p * each) as u64),
+                haste: haste_for(read),
+            }));
+        }
+        let mut parts: Vec<Part> = Vec::new();
+        for (i, (&k, &straight)) in self
+            .owners
+            .section
+            .iter()
+            .zip(&self.owners.straight)
+            .enumerate()
+        {
+            let len = scene_of(stream, i).len();
+            let lane = match &mut pieces[k] {
+                Some((first, each, so_far)) if !straight => {
+                    let lane = *first + *so_far / *each;
+                    *so_far += len;
+                    Some(lane as u32)
+                }
+                _ => None,
+            };
+            match parts.last_mut() {
+                Some(p) if p.lane == lane => p.len += len,
+                _ => parts.push(Part {
+                    len,
+                    lane,
+                    stored: 0,
+                }),
+            }
+        }
+        (lanes, parts)
+    }
+}
+
+fn scenes_of(parts: &[Part], k: usize) -> Vec<usize> {
+    let (mut out, mut at) = (Vec::new(), 0);
+    for p in parts {
+        let n = p.len.div_ceil(SCENE_BYTES);
+        if p.lane == Some(k as u32) {
+            out.extend(at..at + n);
+        }
+        at += n;
+    }
+    out
+}
+
+/// Tells a watcher where in the stream a lane's scenes stand.
+struct Placed<'a> {
+    watch: &'a mut dyn Watch,
+    scenes: &'a [usize],
+}
+
+impl Watch for Placed<'_> {
+    fn scene(&mut self, scene: Scene<'_>) {
+        let index = self.scenes.get(scene.index).copied().unwrap_or(scene.index);
+        self.watch.scene(Scene { index, ..scene });
+    }
+
+    fn passed(&mut self, bytes: usize) {
+        self.watch.passed(bytes);
+    }
+}
+
+/// A reference as the video of a content sees it.
+fn shelf(reference: &[u8], inside: bool) -> Cow<'_, [u8]> {
+    if inside {
+        unpack::shelf(reference).into()
+    } else {
+        reference.into()
+    }
+}
+
+fn slices<'a>(shelves: &'a [Cow<'_, [u8]>]) -> Vec<&'a [u8]> {
+    shelves.iter().map(|s| &**s).collect()
+}
+
+/// The haste and the plane, as the cover names them.
+fn put_plane(out: &mut Vec<u8>, lane: Lane) {
+    let plane = |id: u8| id | lane.haste.id() << 4;
+    match lane.geometry {
+        Geometry::Text => out.push(plane(0)),
+        Geometry::Table { sep } => out.extend([plane(1), sep]),
+        Geometry::Record { step, band } => {
+            out.push(plane(2));
+            put_varint(out, u64::from(step));
+            put_varint(out, u64::from(band));
+        }
+        Geometry::Number(n) => {
+            out.push(plane(3));
+            put_varint(out, u64::from(n.row));
+            out.push(
+                n.width | (n.channels << 3) | (u8::from(n.swap) << 6) | (u8::from(n.signed) << 7),
+            );
+            put_varint(out, u64::from(n.offset));
+        }
+        Geometry::Code => out.push(plane(4)),
+        Geometry::Index { row, back } => {
+            out.push(plane(5));
+            put_varint(out, u64::from(row));
+            put_varint(out, u64::from(back));
+        }
+    }
+}
+
+fn read_plane(rest: &mut &[u8]) -> Option<Lane> {
+    let small = |v: u64| u32::try_from(v).ok();
+    let id = take(rest, 1)?[0];
+    let geometry = match id & 15 {
+        0 => Geometry::Text,
+        1 => Geometry::Table {
+            sep: take(rest, 1)?[0],
+        },
+        2 => Geometry::Record {
+            step: small(take_varint(rest)?)?,
+            band: small(take_varint(rest)?)?,
+        },
+        3 => {
+            let row = small(take_varint(rest)?)?;
+            let shape = take(rest, 1)?[0];
+            Geometry::Number(Number {
+                row,
+                width: shape & 7,
+                channels: (shape >> 3) & 7,
+                swap: shape & 64 != 0,
+                signed: shape & 128 != 0,
+                offset: small(take_varint(rest)?)?,
+            })
+        }
+        4 => Geometry::Code,
+        5 => Geometry::Index {
+            row: small(take_varint(rest)?)?,
+            back: small(take_varint(rest)?)?,
+        },
+        _ => return None,
+    };
+    Some(Lane {
+        geometry,
+        haste: Haste::from_id(id >> 4)?,
+    })
+}
+
+fn straight_ends(len: usize) -> Vec<usize> {
+    (1..=len.div_ceil(SCENE_BYTES))
+        .map(|i| (i * SCENE_BYTES).min(len))
+        .collect()
+}
+
 impl Object {
-    /// Take the QR video of `content` and write it as differences: open it
-    /// when it is packed, find its plane, and keep whatever is smallest.
-    /// `references` are videos the reader also has, nearest last.
+    /// Take the QR video of `content` and write it as differences, or
+    /// straight where nothing notable is gained. `references` are contents
+    /// the reader also holds.
     ///
     /// # Errors
     ///
@@ -270,145 +1197,121 @@ impl Object {
         references: &[&[u8]],
         watch: &mut dyn Watch,
     ) -> Result<Self, VideoError> {
-        Self::make_at(content, usize::MAX, references, watch)
-    }
-
-    /// [`Self::make`], with a [`fmd2::QUICK`] machine for the lines of a
-    /// video longer than `patience` bytes.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::make`].
-    pub fn make_at(
-        content: &[u8],
-        patience: usize,
-        references: &[&[u8]],
-        watch: &mut dyn Watch,
-    ) -> Result<Self, VideoError> {
-        let known: usize = references.iter().map(|r| r.len()).sum();
-        let level = |video: &[u8], plane: Option<Plane>| {
-            let lines = plane.is_some_and(|p| matches!(p.geometry, Geometry::Line { .. }));
-            let quick = lines && video.len() > patience;
-            plane::level_for(video.len() + known) | if quick { fmd2::QUICK } else { 0 }
-        };
-        let beside = |p: Plane| if known > 0 { p.beside() } else { p };
-        if let Some(o) = unpack::open(content) {
-            // Codec 5 leaves a second machine only the photo's header.
-            let find = || match o.form {
-                Form::Photo if o.video.len() > 65_536 => None,
-                _ => plane::find(&o.video),
-            };
-            let plane = o.plane.or_else(find).map(beside);
-            let made = Self::film(
-                content,
-                o.form,
-                &o.video,
-                level(&o.video, plane),
-                plane,
-                references,
-                watch,
-            )?;
-            if made.bytes.len() < content.len() {
-                return Ok(made);
-            }
-        }
-        let plane = plane::find(content).map(beside);
-        Self::write(content, level(content, plane), plane, references, watch)
-    }
-
-    /// Write `content` as it is, as the differences of its QR video on
-    /// `plane`, or whole without one.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::make`].
-    pub fn write(
-        content: &[u8],
-        level: u8,
-        plane: Option<Plane>,
-        references: &[&[u8]],
-        watch: &mut dyn Watch,
-    ) -> Result<Self, VideoError> {
-        Self::film(
-            content,
-            Form::Plain,
-            content,
-            level,
-            plane,
-            references,
-            watch,
-        )
-    }
-
-    fn film(
-        content: &[u8],
-        form: Form,
-        video: &[u8],
-        level: u8,
-        plane: Option<Plane>,
-        references: &[&[u8]],
-        watch: &mut dyn Watch,
-    ) -> Result<Self, VideoError> {
-        let len = content.len() as u64;
-        let shown = video.len() as u64;
-        if len.max(shown) > MAX_CONTENT {
-            return Err(VideoError::TooLong(len.max(shown)));
-        }
-        let root = video_root(content);
-        let mut check = [0u8; 8];
-        check.copy_from_slice(&root[..8]);
-        let whole = Self {
-            len,
-            form,
-            shown,
-            writing: Writing::Whole,
-            references: Vec::new(),
-            check,
-            bytes: Vec::new(),
-            ends: Self::whole_ends(video.len()),
-        };
-        if let Some(Plane { geometry, branches }) = plane {
-            let mut placed;
-            let read = if branches {
-                placed = video.to_vec();
-                crate::branch::to_places(&mut placed);
-                placed.as_slice()
-            } else {
-                video
-            };
-            let d = fmd2::encode(read, level, geometry, references, watch)?;
-            let mut from = 0;
-            let fits = d.ends.iter().all(|&end| {
-                let ok = end - from <= MOST;
-                from = end;
-                ok
-            });
-            if d.bytes.len() < video.len() && fits {
-                return Ok(Self {
-                    writing: Writing::Difference {
-                        level,
-                        geometry,
-                        branches,
-                    },
-                    references: references.iter().map(|r| video_root(r)).collect(),
-                    bytes: d.bytes,
-                    ends: d.ends,
-                    ..whole
-                });
-            }
-        } else {
-            show_whole(video, watch);
-        }
-        Ok(Self {
-            bytes: video.to_vec(),
-            ..whole
+        Self::settle(content, references, Care::default(), &mut |plan| {
+            (0..plan.lanes.len())
+                .map(|k| plan.write(k, watch))
+                .collect()
         })
     }
 
-    fn whole_ends(len: usize) -> Vec<usize> {
-        (1..=len.div_ceil(SCENE_BYTES))
-            .map(|i| (i * SCENE_BYTES).min(len))
+    /// [`Self::make`] with `care`, on as many processors as it names, watched
+    /// by nobody.
+    ///
+    /// WIRING: a server and a desktop client write long contents with it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::make`].
+    pub fn make_wide(content: &[u8], references: &[&[u8]], care: Care) -> Result<Self, VideoError> {
+        Self::settle(content, references, care, &mut |plan| {
+            crate::wide(plan.lanes.len(), care.threads, |k| {
+                plan.write(k, &mut Blind)
+            })
+            .into_iter()
             .collect()
+        })
+    }
+
+    /// [`Self::make_wide`] for a short content: a message, a note, a record.
+    /// It is written once by itself and once behind each of the `common`
+    /// scenes, public contents everyone holds, and the shortest stays.
+    ///
+    /// WIRING: a client writes contents of up to [`SHORT`] bytes with it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::make`].
+    pub fn make_short(
+        content: &[u8],
+        references: &[&[u8]],
+        common: &[&[u8]],
+        care: Care,
+    ) -> Result<Self, VideoError> {
+        let mut best = Self::make_wide(content, references, care)?;
+        if content.len() > SHORT || references.len() >= MOST_REFERENCES {
+            return Ok(best);
+        }
+        for scene in common {
+            let beside: Vec<&[u8]> = references.iter().copied().chain([*scene]).collect();
+            let common = Some(references.len());
+            let made = Self::make_wide(content, &beside, Care { common, ..care })?;
+            if made.to_bytes().len() < best.to_bytes().len() {
+                best = made;
+            }
+        }
+        Ok(best)
+    }
+
+    fn settle(
+        content: &[u8],
+        references: &[&[u8]],
+        care: Care,
+        write: &mut dyn FnMut(&Plan) -> Result<Vec<Written>, VideoError>,
+    ) -> Result<Self, VideoError> {
+        let plan = Plan::new(content, references, care)?;
+        let written = write(&plan)?;
+        let made = plan.finish(&written);
+        if made.pays() {
+            return Ok(made);
+        }
+        // Opening it gained nothing notable: the content stays packed.
+        let closed = Care {
+            closed: true,
+            ..care
+        };
+        let plan = Plan::new(content, references, closed)?;
+        let written = write(&plan)?;
+        Ok(plan.finish(&written))
+    }
+
+    /// Name no reference that nothing leans on any more; `originals` are those
+    /// its photographs do.
+    fn forget(&mut self, originals: &[u32]) {
+        let map = &mut self.map;
+        let mut used: Vec<u32> = map.copies.iter().map(|c| c.source).collect();
+        used.extend(map.near.iter().map(|n| n.source));
+        used.extend(originals);
+        let kept: Vec<u32> = (1..=self.references.len() as u32)
+            .filter(|s| used.contains(s))
+            .collect();
+        let renamed = |s: u32| {
+            kept.iter()
+                .position(|k| *k == s)
+                .map_or(0, |k| k as u32 + 1)
+        };
+        map.copies
+            .iter_mut()
+            .for_each(|c| c.source = renamed(c.source));
+        map.near
+            .iter_mut()
+            .for_each(|n| n.source = renamed(n.source));
+        self.references = kept
+            .iter()
+            .map(|s| self.references[*s as usize - 1])
+            .collect();
+        self.inside &= !self.references.is_empty();
+    }
+
+    /// Whether opening the content was worth it.
+    #[must_use]
+    pub fn pays(&self) -> bool {
+        !self.opened || self.bytes.len() as u64 * 100 <= self.len * (100 - NOTABLE as u64)
+    }
+
+    /// Whether the content went to its QR video without the machine.
+    #[must_use]
+    pub fn is_straight(&self) -> bool {
+        self.writing == Writing::Straight && !self.opened
     }
 
     /// Scenes of the video.
@@ -417,51 +1320,68 @@ impl Object {
         self.shown.div_ceil(SCENE_BYTES as u64)
     }
 
-    /// The head of the reference scene: which machine, which plane, which
-    /// nearest contents, and what must come out.
+    /// Whether `content` is the one that was written.
+    #[must_use]
+    pub fn is(&self, content: &[u8]) -> bool {
+        content.len() as u64 == self.len && video_root(content)[..8] == self.check
+    }
+
+    /// Bytes no address covers.
+    #[must_use]
+    pub fn fresh(&self) -> u64 {
+        self.shown - self.map.copied()
+    }
+
+    /// The head of the reference scene: what the content leans on, how the
+    /// machines were set up, and what must come out.
     fn cover(&self) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
-        let form = self.form.id() << 2;
-        match &self.writing {
-            Writing::Whole => out.push(form),
-            Writing::Difference {
-                level,
-                geometry,
-                branches,
-            } => {
-                out.push(form | 2 | u8::from(*branches));
-                out.push(*level);
-                match *geometry {
-                    Geometry::Line { sep } => out.extend([0, sep]),
-                    Geometry::Record { step, band } => {
-                        out.push(1);
-                        put_varint(&mut out, u64::from(step));
-                        put_varint(&mut out, u64::from(band));
-                    }
-                    Geometry::Number(n) => {
-                        out.push(2);
-                        put_varint(&mut out, u64::from(n.row));
-                        out.push(
-                            n.width
-                                | (n.channels << 3)
-                                | (u8::from(n.swap) << 6)
-                                | (u8::from(n.signed) << 7),
-                        );
-                        put_varint(&mut out, u64::from(n.offset));
-                    }
-                    Geometry::Code => out.push(3),
-                }
-                put_varint(&mut out, self.references.len() as u64);
-                for r in &self.references {
-                    out.extend_from_slice(r);
-                }
-            }
-        }
+        let differs = matches!(self.writing, Writing::Difference { .. });
+        out.push(
+            u8::from(self.opened)
+                | u8::from(differs) << 1
+                | u8::from(!self.references.is_empty()) << 2
+                | u8::from(self.inside) << 3
+                | u8::from(!self.map.is_empty()) << 4,
+        );
         put_varint(&mut out, self.shown);
-        if self.form != Form::Plain {
+        if self.opened {
             put_varint(&mut out, self.len);
         }
         out.extend_from_slice(&self.check);
+        if !self.references.is_empty() {
+            put_varint(&mut out, self.references.len() as u64);
+            out.extend(self.references.iter().flatten());
+        }
+        if !self.map.is_empty() {
+            out.extend(self.map.to_bytes(self.references.len()));
+        }
+        let Writing::Difference { lanes, parts } = &self.writing else {
+            return out;
+        };
+        put_varint(&mut out, lanes.len() as u64);
+        for &l in lanes {
+            put_plane(&mut out, l);
+        }
+        put_varint(&mut out, parts.len() as u64);
+        let last = parts.len().saturating_sub(1);
+        for (k, p) in parts.iter().enumerate() {
+            // The last part takes what is left.
+            let scenes = if k < last {
+                p.len.div_ceil(SCENE_BYTES) as u64
+            } else {
+                0
+            };
+            put_varint(&mut out, scenes << 1 | u64::from(p.lane.is_none()));
+            if let Some(lane) = p.lane {
+                if lanes.len() > 1 {
+                    put_varint(&mut out, u64::from(lane));
+                }
+                if k < last {
+                    put_varint(&mut out, p.stored as u64);
+                }
+            }
+        }
         out
     }
 
@@ -478,17 +1398,24 @@ impl Object {
     ///
     /// # Errors
     ///
-    /// [`VideoError::Cover`] and [`VideoError::TooLong`].
+    /// [`VideoError::Cover`], [`VideoError::First`] and
+    /// [`VideoError::TooLong`].
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, VideoError> {
+        if bytes.starts_with(&FIRST) {
+            return Err(VideoError::First);
+        }
         let mut rest = bytes;
         let mut object = Self::read_cover(&mut rest).ok_or(VideoError::Cover)?;
-        if object.len.max(object.shown) > MAX_CONTENT {
-            return Err(VideoError::TooLong(object.len.max(object.shown)));
-        }
-        match object.writing {
-            Writing::Whole if rest.len() as u64 != object.shown => return Err(VideoError::Cover),
-            Writing::Whole => object.ends = Self::whole_ends(rest.len()),
-            Writing::Difference { geometry, .. } => geometry.check()?,
+        match &object.writing {
+            Writing::Straight if rest.len() as u64 != object.fresh() => {
+                return Err(VideoError::Cover)
+            }
+            Writing::Straight => object.ends = straight_ends(rest.len()),
+            Writing::Difference { lanes, .. } => {
+                for l in lanes {
+                    l.geometry.check()?;
+                }
+            }
         }
         object.bytes = rest.to_vec();
         Ok(object)
@@ -500,104 +1427,136 @@ impl Object {
             return None;
         }
         let kind = take(rest, 1)?[0];
-        let form = Form::from_id(kind >> 2)?;
-        let mut references = Vec::new();
-        let writing = match kind & 3 {
-            0 => Writing::Whole,
-            branches @ (2 | 3) => {
-                let level = take(rest, 1)?[0];
-                let geometry = Self::read_geometry(rest)?;
-                let n = take_varint(rest)?;
-                if n > 8 {
-                    return None;
-                }
-                for _ in 0..n {
-                    references.push(take(rest, 32)?.try_into().ok()?);
-                }
-                Writing::Difference {
-                    level,
-                    geometry,
-                    branches: branches == 3,
-                }
-            }
-            _ => return None,
-        };
+        let flag = |k: u8| kind >> k & 1 == 1;
+        if kind >> 5 != 0 {
+            return None;
+        }
         let shown = take_varint(rest)?;
-        let len = match form {
-            Form::Plain => shown,
-            _ => take_varint(rest)?,
+        let len = if flag(0) { take_varint(rest)? } else { shown };
+        if len.max(shown) > MAX_CONTENT {
+            return None;
+        }
+        let check = take(rest, 8)?.try_into().ok()?;
+        let mut references = Vec::new();
+        if flag(2) {
+            let n = take_varint(rest).filter(|n| (1..=MOST_REFERENCES as u64).contains(n))?;
+            for _ in 0..n {
+                references.push(take(rest, 32)?.try_into().ok()?);
+            }
+        }
+        let map = if flag(4) {
+            Map::from_bytes(rest, references.len(), shown).filter(|m| !m.is_empty())?
+        } else {
+            Map::default()
+        };
+        let writing = if flag(1) {
+            Self::read_writing(rest, shown - map.copied())?
+        } else {
+            Writing::Straight
         };
         Some(Self {
             len,
-            form,
+            opened: flag(0),
             shown,
-            writing,
+            check,
             references,
-            check: take(rest, 8)?.try_into().ok()?,
+            inside: flag(3),
+            map,
+            writing,
             bytes: Vec::new(),
             ends: Vec::new(),
         })
     }
 
-    fn read_geometry(rest: &mut &[u8]) -> Option<Geometry> {
-        let small = |v: u64| u32::try_from(v).ok();
-        Some(match take(rest, 1)?[0] {
-            0 => Geometry::Line {
-                sep: take(rest, 1)?[0],
-            },
-            1 => Geometry::Record {
-                step: small(take_varint(rest)?)?,
-                band: small(take_varint(rest)?)?,
-            },
-            2 => {
-                let row = small(take_varint(rest)?)?;
-                let shape = take(rest, 1)?[0];
-                Geometry::Number(Number {
-                    row,
-                    width: shape & 7,
-                    channels: (shape >> 3) & 7,
-                    swap: shape & 64 != 0,
-                    signed: shape & 128 != 0,
-                    offset: small(take_varint(rest)?)?,
-                })
+    fn read_writing(rest: &mut &[u8], fresh: u64) -> Option<Writing> {
+        let n = take_varint(rest).filter(|n| (1..=MOST_LANES as u64).contains(n))?;
+        let lanes = (0..n)
+            .map(|_| read_plane(rest))
+            .collect::<Option<Vec<_>>>()?;
+        let count = usize::try_from(take_varint(rest)?).ok()?;
+        let scenes = usize::try_from(fresh.div_ceil(SCENE_BYTES as u64)).ok()?;
+        if count == 0 || count > scenes {
+            return None;
+        }
+        let mut left = usize::try_from(fresh).ok()?;
+        let mut parts = Vec::with_capacity(count);
+        let mut before = 0usize;
+        for k in 0..count {
+            let last = k + 1 == count;
+            let v = take_varint(rest)?;
+            let len = match (last, v >> 1) {
+                (true, 0) => left,
+                (false, n) => usize::try_from(n).ok()?.checked_mul(SCENE_BYTES)?,
+                _ => return None,
+            };
+            left = left.checked_sub(len).filter(|_| len > 0)?;
+            let (mut lane, mut stored) = (None, len);
+            if v & 1 == 0 {
+                let id = if lanes.len() > 1 {
+                    take_varint(rest)?
+                } else {
+                    0
+                };
+                lane = Some(
+                    u32::try_from(id)
+                        .ok()
+                        .filter(|l| (*l as usize) < lanes.len())?,
+                );
+                // The last part's bytes are known once the cover is read.
+                stored = if last {
+                    0
+                } else {
+                    usize::try_from(take_varint(rest)?).ok()?
+                };
             }
-            3 => Geometry::Code,
-            _ => return None,
-        })
+            before = before.checked_add(stored)?;
+            parts.push(Part { len, lane, stored });
+        }
+        let end = rest.len().checked_sub(before)?;
+        let last = parts.last_mut()?;
+        if last.lane.is_some() {
+            last.stored = end;
+        } else if end != 0 {
+            return None;
+        }
+        Some(Writing::Difference { lanes, parts })
+    }
+
+    /// Where the symbols of the difference video begin and end in
+    /// [`Self::to_bytes`]: the first carries the cover and the first scenes,
+    /// every other one what the next scenes add, as many whole scenes as fit.
+    #[must_use]
+    pub fn cuts(&self) -> Vec<(usize, usize)> {
+        let cover = self.cover().len();
+        let len = cover + self.ends.last().copied().unwrap_or(0).max(self.bytes.len());
+        let mut ends = self.ends.iter().map(|e| cover + e).peekable();
+        let (mut cuts, mut from) = (Vec::new(), 0);
+        while from < len {
+            let most = (from + MOST).min(len);
+            let mut to = 0;
+            while let Some(e) = ends.next_if(|e| *e <= most) {
+                to = e;
+            }
+            // A scene longer than a symbol goes on in the next one.
+            let to = if to > from { to } else { most };
+            cuts.push((from, to));
+            from = to;
+        }
+        cuts
     }
 
     /// The symbols' payloads of the difference video. The first is the
-    /// reference: the cover and the first scene, which has nothing before
-    /// it. Every other one is a scene's difference. Together the payloads
-    /// carry exactly [`Self::to_bytes`].
-    ///
-    /// A first scene no machine shortens leaves no room for a long cover;
-    /// the cover then stands alone in front.
-    ///
-    /// # Errors
-    ///
-    /// [`VideoError::Cover`] when the object was read from bytes and not
-    /// opened yet, so the scenes' ends are not known.
-    pub fn frames(&self) -> Result<Vec<Vec<u8>>, VideoError> {
-        if self.ends.len() as u64 != self.count() {
-            return Err(VideoError::Cover);
-        }
-        let mut reference = self.cover();
-        let mut ends = self.ends.iter();
-        let mut from = 0;
-        if let Some(&first) = self.ends.first().filter(|&&n| reference.len() + n <= MOST) {
-            reference.extend_from_slice(self.bytes.get(..first).ok_or(VideoError::Cover)?);
-            ends.next();
-            from = first;
-        }
-        let count = ends.len() as u64 + 1;
-        let mut out = vec![frame(REFERENCE, 0, count, &reference)];
-        for (&end, i) in ends.zip(1..) {
-            let body = self.bytes.get(from..end).ok_or(VideoError::Cover)?;
-            out.push(frame(DIFFERENCE, i, count, body));
-            from = end;
-        }
-        Ok(out)
+    /// reference: the cover and the first scenes, which have nothing before
+    /// them. Together the payloads carry exactly [`Self::to_bytes`].
+    #[must_use]
+    pub fn frames(&self) -> Vec<Vec<u8>> {
+        let bytes = self.to_bytes();
+        let cuts = self.cuts();
+        let count = cuts.len() as u64;
+        cuts.iter()
+            .zip(0..)
+            .map(|(&(a, b), i)| difference_frame(&bytes[a..b], i, count))
+            .collect()
     }
 
     /// Put an object together from the frames of a difference video, in any
@@ -625,131 +1584,594 @@ impl Object {
             }
         }
         let mut bytes = Vec::new();
-        let mut ends = Vec::new();
         for i in 0..count.max(1) {
             let body = found.get(&i).ok_or(VideoError::Missing(i, count))?;
             bytes.extend_from_slice(body);
-            ends.push(bytes.len());
         }
-        let mut object = Self::from_bytes(&bytes)?;
-        if count == object.count() + 1 {
-            ends.remove(0);
-        } else if count != object.count() {
-            return Err(VideoError::Missing(count, object.count()));
-        }
-        let cover = bytes.len() - object.bytes.len();
-        for end in &mut ends {
-            *end = end.saturating_sub(cover);
-        }
-        object.ends = ends;
-        Ok(object)
+        Self::from_bytes(&bytes)
     }
 
-    /// Play the video and read the content from it: [`Self::play`], then
-    /// [`Self::finish`].
+    /// Play the video and read the content from it. `references` holds at
+    /// least the contents the cover names.
     ///
     /// # Errors
     ///
-    /// As those two.
+    /// [`VideoError::Reference`] when one is not there,
+    /// [`VideoError::Mismatch`] when the video is not the one that was
+    /// written, and what the machine refuses.
     pub fn open(
         &mut self,
         references: &[&[u8]],
         watch: &mut dyn Watch,
     ) -> Result<Vec<u8>, VideoError> {
-        let video = self.play(references, watch)?;
-        self.finish(&video)
+        let play = Play::new(self, references)?;
+        let lanes = (0..play.lanes.len())
+            .map(|k| play.read(k, watch))
+            .collect::<Result<Vec<_>, _>>()?;
+        play.finish(self, lanes, 1)
     }
 
-    /// Play the video.
+    /// [`Self::open`] on up to `threads` processors, watched by nobody.
     ///
-    /// The machine gives scene after scene; each is drawn as the symbol of
-    /// the content video and read back, and only what was read is returned.
+    /// WIRING: a server and a desktop client read long contents with it.
     ///
     /// # Errors
     ///
-    /// [`VideoError::Reference`] when `references` lacks one the cover
-    /// names, and what the machine refuses.
-    pub fn play(
+    /// As [`Self::open`].
+    pub fn open_wide(
         &mut self,
         references: &[&[u8]],
-        watch: &mut dyn Watch,
+        threads: usize,
     ) -> Result<Vec<u8>, VideoError> {
-        let shown = usize::try_from(self.shown).map_err(|_| VideoError::TooLong(self.shown))?;
-        let video = match &self.writing {
-            Writing::Whole => {
-                show_whole(&self.bytes, watch);
-                self.bytes.clone()
-            }
-            Writing::Difference {
-                level,
-                geometry,
-                branches,
-            } => {
-                let mut known = Vec::new();
-                for id in &self.references {
-                    let found = references.iter().find(|r| video_root(r) == *id);
-                    known.push(*found.ok_or(VideoError::Reference(*id))?);
-                }
-                let mut ends = Ends {
-                    watch,
-                    ends: Vec::new(),
-                };
-                let mut read =
-                    fmd2::decode(&self.bytes, shown, *level, *geometry, &known, &mut ends)?;
-                self.ends = ends.ends;
-                if *branches {
-                    crate::branch::to_distances(&mut read);
-                }
-                read
-            }
-        };
-        read_content_video(&video, &mut Layouts::default())
+        let play = Play::new(self, references)?;
+        let lanes = crate::wide(play.lanes.len(), threads, |k| play.read(k, &mut Blind));
+        let lanes = lanes.into_iter().collect::<Result<Vec<_>, _>>()?;
+        play.finish(self, lanes, threads)
     }
+}
 
-    /// The content of a played video, held to the root in the cover.
+/// A lane of an object being read.
+#[derive(Debug)]
+pub struct Taken {
+    /// Its machine.
+    pub lane: Lane,
+    /// It reads the near bytes first.
+    leans: bool,
+    /// Its parts: their bytes in the content, and in the object.
+    pub parts: Vec<(usize, usize)>,
+    /// Its differences.
+    pub bytes: Vec<u8>,
+    /// Its scenes in the stream.
+    pub scenes: Vec<usize>,
+}
+
+/// An object being read.
+#[derive(Debug)]
+pub struct Play {
+    /// What its photographs are copies of: the names, and the bytes.
+    pub originals: Vec<(u32, Vec<u8>)>,
+    shelves: Vec<Vec<u8>>,
+    near: Vec<u8>,
+    /// The lanes, each for a processor of its own.
+    pub lanes: Vec<Taken>,
+}
+
+/// A lane read back, and where each scene's difference ends.
+pub type Read = (Vec<u8>, Vec<usize>);
+
+impl Play {
+    /// Gather what `object` leans on.
     ///
     /// # Errors
     ///
-    /// [`VideoError::Mismatch`] when the video is not the one that was
+    /// [`VideoError::Reference`] and [`VideoError::Cover`].
+    pub fn new(object: &Object, references: &[&[u8]]) -> Result<Self, VideoError> {
+        let mut shelves = Vec::new();
+        let mut originals = Vec::new();
+        let roots: Vec<[u8; 32]> = if object.references.is_empty() {
+            Vec::new()
+        } else {
+            references.iter().map(|r| video_root(r)).collect()
+        };
+        for id in &object.references {
+            let at = roots.iter().position(|r| r == id);
+            let found = at.ok_or(VideoError::Reference(*id))?;
+            shelves.push(shelf(references[found], object.inside).into_owned());
+            if object.opened && unpack::is_picture(references[found]) {
+                originals.push((name_of(id), references[found].to_vec()));
+            }
+        }
+        let known: Vec<&[u8]> = shelves.iter().map(Vec::as_slice).collect();
+        let near = object.map.prime(&known).ok_or(VideoError::Cover)?;
+        let mut lanes = Vec::new();
+        if let Writing::Difference { lanes: all, parts } = &object.writing {
+            for (k, &lane) in all.iter().enumerate() {
+                lanes.push(Taken {
+                    lane,
+                    leans: Plan::leans(all, k),
+                    parts: Vec::new(),
+                    bytes: Vec::new(),
+                    scenes: scenes_of(parts, k),
+                });
+            }
+            let mut at = 0usize;
+            for p in parts {
+                let end = at.checked_add(p.stored).ok_or(VideoError::Cover)?;
+                let bytes = object.bytes.get(at..end).ok_or(VideoError::Cover)?;
+                if let Some(l) = p.lane.and_then(|k| lanes.get_mut(k as usize)) {
+                    l.parts.push((p.len, p.stored));
+                    l.bytes.extend_from_slice(bytes);
+                }
+                at = end;
+            }
+        }
+        Ok(Self {
+            originals,
+            shelves,
+            near,
+            lanes,
+        })
+    }
+
+    /// The setup of lane `k`'s machine.
+    #[must_use]
+    pub fn setup(&self, k: usize) -> Setup<'_> {
+        let l = &self.lanes[k];
+        Setup {
+            geometry: l.lane.geometry,
+            haste: l.lane.haste,
+            near: if l.leans { &self.near } else { &[] },
+        }
+    }
+
+    /// Read lane `k`.
+    ///
+    /// # Errors
+    ///
+    /// What the machine refuses.
+    pub fn read(&self, k: usize, watch: &mut dyn Watch) -> Result<Read, VideoError> {
+        let l = &self.lanes[k];
+        let mut watch = Placed {
+            watch,
+            scenes: &l.scenes,
+        };
+        Ok(machine::read(
+            &l.bytes,
+            &l.parts,
+            self.setup(k),
+            &mut watch,
+        )?)
+    }
+
+    /// Put the lanes together, lay down what stands elsewhere, draw every
+    /// scene of the content video and take the content from the symbols.
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::Mismatch`] when that is not the content that was
     /// written.
-    pub fn finish(&self, video: &[u8]) -> Result<Vec<u8>, VideoError> {
-        unpack::close(self.form, video, self.len)
-            .filter(|content| video_root(content)[..8] == self.check)
-            .ok_or(VideoError::Mismatch)
+    pub fn finish(
+        mut self,
+        object: &mut Object,
+        lanes: Vec<Read>,
+        threads: usize,
+    ) -> Result<Vec<u8>, VideoError> {
+        let originals = std::mem::take(&mut self.originals);
+        let originals: Vec<_> = originals.iter().map(|o| (o.0, o.1.as_slice())).collect();
+        let video = self.join(object, lanes)?;
+        let count = stacks(video.len());
+        let read = crate::wide(count, threads, |k| read_stack(&video, k));
+        let mut seen = Vec::with_capacity(video.len());
+        for stack in read {
+            seen.extend_from_slice(&stack?);
+        }
+        let content = if object.opened {
+            unpack::close(&seen, &originals, threads)
+        } else {
+            Some(seen)
+        };
+        content.filter(|c| object.is(c)).ok_or(VideoError::Mismatch)
+    }
+
+    /// The content video: the lanes together, and what stands elsewhere in
+    /// its places.
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::Cover`] when the object's numbers do not add up.
+    pub fn join(self, object: &mut Object, mut lanes: Vec<Read>) -> Result<Vec<u8>, VideoError> {
+        let mut stream = Vec::new();
+        if let Writing::Difference { parts, .. } = &object.writing {
+            stream.reserve(object.fresh() as usize);
+            object.ends.clear();
+            for (l, read) in self.lanes.iter().zip(&mut lanes) {
+                if l.lane.geometry == Geometry::Code {
+                    crate::branch::to_distances(&mut read.0);
+                }
+            }
+            // Of every lane: its next byte, its next scene, its next stored
+            // byte.
+            let mut next = vec![(0, 0, 0); lanes.len()];
+            let mut at = 0;
+            for p in parts {
+                let scenes = p.len.div_ceil(SCENE_BYTES);
+                if let Some(k) = p.lane {
+                    let (byte, scene, from) = &mut next[k as usize];
+                    let (bytes, ends) = &lanes[k as usize];
+                    let new = bytes.get(*byte..*byte + p.len).ok_or(VideoError::Cover)?;
+                    stream.extend_from_slice(new);
+                    let ends = ends.get(*scene..*scene + scenes).ok_or(VideoError::Cover)?;
+                    object.ends.extend(ends.iter().map(|e| at + e - *from));
+                    (*byte, *scene, *from) = (*byte + p.len, *scene + scenes, *from + p.stored);
+                } else {
+                    stream.extend_from_slice(&object.bytes[at..at + p.stored]);
+                    object
+                        .ends
+                        .extend(straight_ends(p.len).iter().map(|e| at + e));
+                }
+                at += p.stored;
+            }
+        } else {
+            stream.clone_from(&object.bytes);
+        }
+        if object.map.copies.is_empty() {
+            return Ok(stream);
+        }
+        let shelves: Vec<&[u8]> = self.shelves.iter().map(Vec::as_slice).collect();
+        let joined = object.map.join(&stream, &shelves, object.shown);
+        joined.ok_or(VideoError::Cover)
     }
 }
 
-/// A video no machine shortened: every scene is its own difference.
-fn show_whole(content: &[u8], watch: &mut dyn Watch) {
-    for (index, s) in scenes(content).enumerate() {
-        watch.scene(Scene {
-            index,
-            content: s,
-            difference: s,
-            missed: s,
-        });
+/// Work as a page hands it to another worker, which holds nothing else.
+pub mod job {
+    use super::{
+        put_plane, put_varint, read_plane, read_scenes, take, take_varint, Lane, Plan, Play,
+        Search, VideoError, SCENE_BYTES, STACK,
+    };
+    use crate::machine::{self, Setup, Watch};
+    use crate::plane::Plane;
+    use crate::unpack::{Kind, Original, Originals, Place, Section, Shown, Spot};
+
+    fn head(kind: u8, setup: &Setup<'_>, parts: &[(usize, usize)]) -> Vec<u8> {
+        let mut out = vec![kind];
+        let lane = Lane {
+            geometry: setup.geometry,
+            haste: setup.haste,
+        };
+        put_plane(&mut out, lane);
+        put_varint(&mut out, setup.near.len() as u64);
+        out.extend_from_slice(setup.near);
+        put_varint(&mut out, parts.len() as u64);
+        for (len, stored) in parts {
+            put_varint(&mut out, *len as u64);
+            put_varint(&mut out, *stored as u64);
+        }
+        out
+    }
+
+    /// Lane `k` of a plan, to be written.
+    #[must_use]
+    pub fn to_write(plan: &Plan, k: usize) -> Vec<u8> {
+        let (bytes, parts, setup) = plan.lane(k);
+        let parts: Vec<_> = parts.into_iter().map(|p| (p, 0)).collect();
+        let mut out = head(0, &setup, &parts);
+        out.extend_from_slice(&bytes);
+        out
+    }
+
+    /// Lane `k` of an object, to be read.
+    #[must_use]
+    pub fn to_read(play: &Play, k: usize) -> Vec<u8> {
+        let mut out = head(1, &play.setup(k), &play.lanes[k].parts);
+        out.extend_from_slice(&play.lanes[k].bytes);
+        out
+    }
+
+    fn put_originals(out: &mut Vec<u8>, originals: &Originals<'_>) {
+        put_varint(out, originals.len() as u64);
+        for (name, bytes) in originals {
+            put_varint(out, u64::from(*name));
+            put_varint(out, bytes.len() as u64);
+            out.extend_from_slice(bytes);
+        }
+    }
+
+    fn take_originals<'a>(rest: &mut &'a [u8]) -> Option<Vec<(u32, &'a [u8])>> {
+        let count = take_varint(rest).filter(|n| *n <= super::MOST_REFERENCES as u64)?;
+        let one = |_| {
+            let name = u32::try_from(take_varint(rest)?).ok()?;
+            let len = usize::try_from(take_varint(rest)?).ok()?;
+            Some((name, take(rest, len)?))
+        };
+        (0..count).map(one).collect()
+    }
+
+    /// Packed place `k` of `content`, to be opened beside `references`.
+    #[must_use]
+    pub fn to_open(search: &Search, content: &[u8], references: &[&[u8]], k: usize) -> Vec<u8> {
+        let Some(s) = search.spots.get(k) else {
+            return Vec::new();
+        };
+        let mut out = vec![2, u8::from(search.care.checked)];
+        put_spot(&mut out, s);
+        put_originals(&mut out, &search.beneath(references, k));
+        out.extend_from_slice(s.held(content).unwrap_or_default());
+        out
+    }
+
+    fn lane_of(plane: Plane) -> Lane {
+        Lane {
+            geometry: plane.geometry,
+            haste: machine::Haste::None,
+        }
+    }
+
+    fn put_spot(out: &mut Vec<u8>, s: &Spot) {
+        let more = u8::from(s.plane.is_some()) << 3 | u8::from(s.original.is_some()) << 4;
+        out.push(s.kind.mark(s.packed) as u8 | more);
+        if let Some(plane) = s.plane {
+            put_plane(out, lane_of(plane));
+        }
+        if let Some(o) = s.original {
+            put_varint(out, u64::from(o.name) << 3 | u64::from(o.turn));
+        }
+        put_varint(out, s.inner.len() as u64);
+        for i in &s.inner {
+            put_varint(out, i.from as u64);
+            put_varint(out, i.used as u64);
+            put_spot(out, i);
+        }
+    }
+
+    fn take_spot(rest: &mut &[u8], deep: u8) -> Option<Spot> {
+        let head = take(rest, 1)?[0];
+        let plane = if head & 8 == 0 {
+            None
+        } else {
+            let geometry = read_plane(rest)?.geometry;
+            Some(Plane { geometry })
+        };
+        let original = if head & 16 == 0 {
+            None
+        } else {
+            let v = take_varint(rest)?;
+            Some(Original {
+                place: 0,
+                name: u32::try_from(v >> 3).ok()?,
+                turn: (v & 7) as u8,
+            })
+        };
+        let mut inner = Vec::new();
+        for _ in 0..take_varint(rest).filter(|_| deep < 8)? {
+            let from = usize::try_from(take_varint(rest)?).ok()?;
+            let used = usize::try_from(take_varint(rest)?).ok()?;
+            let spot = take_spot(rest, deep + 1)?;
+            inner.push(Spot { from, used, ..spot });
+        }
+        Some(Spot {
+            from: 0,
+            used: 0,
+            packed: Kind::read(u64::from(head)).1,
+            kind: Kind::read(u64::from(head)).0,
+            inner,
+            plane,
+            original,
+        })
+    }
+
+    /// A place of an opened content, to be packed again.
+    #[must_use]
+    pub fn to_close(place: &Place<'_>) -> Vec<u8> {
+        let mut out = vec![3, place.kind.mark(place.packed) as u8];
+        put_varint(&mut out, place.held);
+        put_varint(&mut out, place.fix.len() as u64);
+        out.extend_from_slice(place.fix);
+        put_originals(&mut out, &place.needs());
+        out.extend_from_slice(place.shown);
+        out
+    }
+
+    /// Stack `k` of a content video, to be drawn and read.
+    #[must_use]
+    pub fn to_draw(video: &[u8], k: usize) -> Vec<u8> {
+        let mut out = vec![4];
+        put_varint(&mut out, (k * STACK) as u64);
+        put_varint(&mut out, video.len().div_ceil(SCENE_BYTES) as u64);
+        out.extend_from_slice(video.chunks(STACK * SCENE_BYTES).nth(k).unwrap_or_default());
+        out
+    }
+
+    fn open(mut rest: &[u8]) -> Option<Vec<u8>> {
+        let checked = take(&mut rest, 1)?[0] == 1;
+        let spot = take_spot(&mut rest, 0)?;
+        let of = take_originals(&mut rest)?;
+        let shown = if checked {
+            spot.open(rest, &of)
+        } else {
+            spot.show(rest, &of)
+        };
+        let Some(s) = shown else {
+            return Some(vec![0]);
+        };
+        let mut out = vec![1];
+        put_varint(&mut out, s.held);
+        put_varint(&mut out, s.sections.len() as u64);
+        for p in &s.sections {
+            put_varint(&mut out, p.from as u64);
+            put_varint(&mut out, (p.len as u64) << 1 | u64::from(p.plane.is_some()));
+            if let Some(plane) = p.plane {
+                put_plane(&mut out, lane_of(plane));
+            }
+        }
+        put_varint(&mut out, s.corrections.len() as u64);
+        out.extend_from_slice(&s.corrections);
+        out.extend_from_slice(&s.bytes);
+        Some(out)
+    }
+
+    /// Read the answer to [`to_open`]: `None` for a place that stays closed.
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::Cover`].
+    pub fn opened(answer: &[u8]) -> Result<Option<Shown>, VideoError> {
+        let mut rest = answer;
+        let parsed = (|| {
+            if take(&mut rest, 1)?[0] == 0 {
+                return Some(None);
+            }
+            let held = take_varint(&mut rest)?;
+            let mut sections = Vec::new();
+            for _ in 0..take_varint(&mut rest)? {
+                let from = usize::try_from(take_varint(&mut rest)?).ok()?;
+                let v = take_varint(&mut rest)?;
+                let geometry = if v & 1 == 1 {
+                    Some(read_plane(&mut rest)?.geometry)
+                } else {
+                    None
+                };
+                sections.push(Section {
+                    from,
+                    len: usize::try_from(v >> 1).ok()?,
+                    plane: geometry.map(|geometry| Plane { geometry }),
+                });
+            }
+            let fix = take_varint(&mut rest)?;
+            let corrections = take(&mut rest, usize::try_from(fix).ok()?)?.to_vec();
+            Some(Some(Shown {
+                bytes: rest.to_vec(),
+                corrections,
+                held,
+                sections,
+            }))
+        })();
+        parsed.ok_or(VideoError::Cover)
+    }
+
+    fn close(mut rest: &[u8]) -> Option<Vec<u8>> {
+        let kind = take(&mut rest, 1)?[0];
+        let held = take_varint(&mut rest)?;
+        let fix = usize::try_from(take_varint(&mut rest)?).ok()?;
+        let fix = take(&mut rest, fix)?;
+        let originals = take_originals(&mut rest)?;
+        let place = Place {
+            packed: Kind::read(u64::from(kind)).1,
+            kind: Kind::read(u64::from(kind)).0,
+            shown: rest,
+            fix,
+            held,
+            originals: &originals,
+        };
+        place.close()
+    }
+
+    /// Do the work. A lane's answer: where the scenes' differences end, the
+    /// bytes of each part, then the bytes themselves ([`answer`]). An opened
+    /// place answers for [`opened`]; a packed place and a stack of scenes
+    /// answer with their bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::Cover`] for a job that does not read, and what the
+    /// machine refuses.
+    pub fn work(job: &[u8], watch: &mut dyn Watch) -> Result<Vec<u8>, VideoError> {
+        let mut rest = job;
+        match job.first() {
+            Some(2) => return open(&job[1..]).ok_or(VideoError::Cover),
+            Some(3) => return close(&job[1..]).ok_or(VideoError::Mismatch),
+            Some(4) => {
+                rest = &job[1..];
+                let first = take_varint(&mut rest).ok_or(VideoError::Cover)?;
+                let count = take_varint(&mut rest).ok_or(VideoError::Cover)?;
+                return read_scenes(rest, first, count);
+            }
+            _ => {}
+        }
+        let parsed = (|| {
+            let reads = take(&mut rest, 1)?[0] == 1;
+            let lane = read_plane(&mut rest)?;
+            let near = usize::try_from(take_varint(&mut rest)?).ok()?;
+            let near = take(&mut rest, near)?;
+            let count = take_varint(&mut rest)?;
+            let mut parts = Vec::new();
+            for _ in 0..count {
+                let len = usize::try_from(take_varint(&mut rest)?).ok()?;
+                parts.push((len, usize::try_from(take_varint(&mut rest)?).ok()?));
+            }
+            let setup = Setup {
+                geometry: lane.geometry,
+                haste: lane.haste,
+                near,
+            };
+            Some((reads, setup, parts))
+        })();
+        let (reads, setup, parts) = parsed.ok_or(VideoError::Cover)?;
+        let (bytes, stored, ends) = if reads {
+            let (bytes, ends) = machine::read(rest, &parts, setup, watch)?;
+            (bytes, Vec::new(), ends)
+        } else {
+            let parts: Vec<usize> = parts.iter().map(|s| s.0).collect();
+            let w = machine::write(rest, &parts, setup, watch)?;
+            (w.bytes, w.parts, w.ends)
+        };
+        let mut out = Vec::with_capacity(bytes.len() + 3 * ends.len() + 16);
+        for list in [&ends, &stored] {
+            put_varint(&mut out, list.len() as u64);
+            list.iter().for_each(|&v| put_varint(&mut out, v as u64));
+        }
+        out.extend_from_slice(&bytes);
+        Ok(out)
+    }
+
+    /// Read an answer: a lane written, or a lane read back.
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::Cover`].
+    pub fn answer(mut rest: &[u8]) -> Result<machine::Written, VideoError> {
+        let mut list = || {
+            let n = take_varint(&mut rest)?;
+            (0..n)
+                .map(|_| usize::try_from(take_varint(&mut rest)?).ok())
+                .collect::<Option<Vec<usize>>>()
+        };
+        let ends = list().ok_or(VideoError::Cover)?;
+        let parts = list().ok_or(VideoError::Cover)?;
+        Ok(machine::Written {
+            bytes: rest.to_vec(),
+            parts,
+            ends,
+        })
     }
 }
 
-/// Notes where every scene's difference ends.
-struct Ends<'a> {
-    watch: &'a mut dyn Watch,
-    ends: Vec<usize>,
+/// Scenes of the content video that are drawn and read in one go: a
+/// processor builds the symbol's layout once.
+const STACK: usize = 256;
+
+/// The stacks of a content video of `len` bytes.
+#[must_use]
+pub const fn stacks(len: usize) -> usize {
+    len.div_ceil(STACK * SCENE_BYTES)
 }
 
-impl Watch for Ends<'_> {
-    fn scene(&mut self, scene: Scene<'_>) {
-        let before = self.ends.last().copied().unwrap_or(0);
-        self.ends.push(before + scene.difference.len());
-        self.watch.scene(scene);
-    }
-}
-
-/// Draw the content video symbol by symbol and return what the symbols say.
-fn read_content_video(video: &[u8], layouts: &mut Layouts) -> Result<Vec<u8>, VideoError> {
+/// Draw stack `k` of a content video symbol by symbol and return what the
+/// symbols say.
+///
+/// # Errors
+///
+/// [`VideoError::Missing`] for a symbol that names another place.
+pub fn read_stack(video: &[u8], k: usize) -> Result<Vec<u8>, VideoError> {
     let count = video.len().div_ceil(SCENE_BYTES) as u64;
-    let mut content = Vec::with_capacity(video.len());
-    for (scene, i) in scenes(video).zip(0..) {
+    let stack = video.chunks(STACK * SCENE_BYTES).nth(k).unwrap_or_default();
+    read_scenes(stack, (k * STACK) as u64, count)
+}
+
+fn read_scenes(stack: &[u8], first: u64, count: u64) -> Result<Vec<u8>, VideoError> {
+    let mut layouts = Layouts::default();
+    let mut content = Vec::with_capacity(stack.len());
+    for (scene, i) in scenes(stack).zip(first..) {
         let symbol = layouts.draw(&scene_frame(scene, i, count))?;
         let (seen, _) = layouts.read(&symbol)?;
         let f = parse_frame(&seen)?;

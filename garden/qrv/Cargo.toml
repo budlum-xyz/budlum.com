@@ -16,6 +16,8 @@ preflate-rs = "=0.7.6"
 # Codec 5, the lossless JPEG codec.
 bud-codec = { path = "../.protocol/crates/bud-codec" }
 sha2 = { version = "0.10", default-features = false }
+# Reads a deflate stream quickly, to see whether opening it can pay.
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -27,9 +29,13 @@ unused_import_braces = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 
+# The checks cost the machine nothing that can be measured.
 [profile.release]
-opt-level = 3
 overflow-checks = true
 panic = "abort"
 codegen-units = 1
 lto = true
+
+# The tests carry hundreds of scenes; unoptimised they take minutes.
+[profile.test]
+opt-level = 2
