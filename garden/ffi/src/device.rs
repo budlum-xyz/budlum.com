@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::code::Given;
+
 /// A garden this phone belongs to.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GardenEntry {
@@ -58,6 +60,9 @@ pub struct Device {
     /// What this user calls the others, by address. Local only.
     #[serde(default)]
     pub nicks: BTreeMap<String, String>,
+    /// The short code of each garden's newest invite, by chain id.
+    #[serde(default)]
+    pub codes: BTreeMap<String, Given>,
     /// How the page looks and speaks: it keeps nothing of its own.
     #[serde(default)]
     pub theme: Option<String>,
@@ -135,6 +140,7 @@ impl Device {
                 std::fs::remove_dir_all(dir)?;
             }
         }
+        self.codes.remove(chain_id);
         if self.current.as_deref() == Some(chain_id) {
             self.current = None;
         }

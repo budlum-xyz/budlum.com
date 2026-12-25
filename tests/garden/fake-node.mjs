@@ -6,8 +6,9 @@
  * `POST /control` moves it from outside, which the app has no path for:
  * {"mode"} is ready, empty, slow, broken or gone; {"event"} is told to every
  * page that listens; {"reset"} starts over, with {"turkish"} in the words of
- * the design file's frames. `GET /asked` names the methods
- * the page called. garden/tests/shapes.mjs holds the answers against those
+ * the design file's frames; {"asks"} has the phone ask its user first, and
+ * {"says"} is what they answer, yes or no. `GET /asked` names the methods the
+ * page called. garden/tests/shapes.mjs holds the answers against those
  * of the app itself, and runs without a package of its own.
  */
 import { createServer } from 'node:http';
@@ -26,21 +27,21 @@ const minute = 60_000;
 const picture = readFileSync(new URL('./picture.webp', import.meta.url));
 const media = (name, more = {}) => ({ object: hex(name), type: 'image/webp', width: 1200, height: 900, name, bytes: picture.length, ...more });
 
-/** The symbols something would travel as: readable ones, that name it and count. */
+/** The symbols something would travel as: as many as it takes, and no two alike, as those of something sealed are. */
 const packed = (modules) => { const side = modules.length; const out = Buffer.alloc(1 + Math.ceil((side * side) / 8)); out[0] = side; modules.flat().forEach((dark, i) => { if (dark) out[1 + (i >> 3)] |= 128 >> (i & 7); }); return out; };
 const symbol = (text) => packed(qr(text));
-const FILM = 24;
-const film = (of, from) => { const total = Buffer.alloc(8); total.writeBigUInt64BE(BigInt(FILM)); return Buffer.concat([total, ...Array.from({ length: Math.max(0, FILM - from) }, (_, i) => symbol(`${of.slice(0, 200)} ${from + i + 1} of ${FILM} ${'budlum '.repeat(20)}`))]); };
+const FILM = 27; const sealed = (of, long = 4) => Array.from({ length: long }, (_, i) => hex(`${of} ${i}`)).join('');
+const film = (of, from, total = FILM) => { const count = Buffer.alloc(8); count.writeBigUInt64BE(BigInt(total)); return Buffer.concat([count, ...Array.from({ length: Math.max(0, total - from) }, (_, i) => symbol(sealed(`${of} ${from + i}`)))]); };
 
 export function garden() {
   const person = (name, about, you = false, more = {}) => ({ address: `0x${hex(name)}`, name, nick: null, about, avatar: null, you, here: true, way: you ? null : 'near', ...more });
-  const rosa = person('Rosa', 'Tomatoes, mostly', true); const milo = person('Milo', 'Night shifts and bread', false, { way: 'relay' }); const ines = person('Ines', 'I fix bicycles in the yard');
+  const rosa = person('Rosa', 'Tomatoes, mostly', true); const milo = person('Milo', 'Night shifts and bread', false, { way: 'relay' }); const ines = person('Ines', 'I fix bicycles in the yard'); const theo = person('Theo', '', false, { here: false, way: null });
   const post = (id, author, title, text, ago, more = {}) => ({ id, object: hex(`post ${id}`), author, mine: author.you, at: at - ago * minute, title, text, media: [], lists: [], marks: { sum: 0, count: 0, mine: 0 }, words: 0, ...more });
   const word = (id, of, author, text, ago, to = null) => ({ id, of, author, mine: author.you, at: at - ago * minute, to, text });
   const chain = '0x4741a704d7446604'; const chat = `0x${hex('rosa and milo')}`; const other = `0x${hex('rosa and ines')}`;
   const message = (sender, seq, text, ago, more = {}) => ({ id: `${sender.address.slice(2)}-${seq}`, sender: sender.address, mine: sender.you, at: at - ago * minute, kind: 'text', text, type: '', bytes: 0, to: null, waiting: false, ...more });
   return {
-    rosa, milo, ines, chain, chat, other, name: 'Kiraz Street', open: true, number: 20,
+    rosa, milo, ines, theo, chain, chat, other, name: 'Kiraz Street', open: true, number: 20, asks: false, asked: null,
     posts: [
       post(5, ines, '', 'Who has the long ladder? I need it on Sunday morning and will bring it back before noon.', 12, { marks: { sum: 5, count: 2, mine: 0 } }),
       post(3, milo, 'The path', 'Stones for the path arrived. Two hours of carrying, if four of us come.', 95, { media: [media('stones.webp')], marks: { sum: 11, count: 3, mine: 3 }, words: 3 }),
@@ -59,7 +60,7 @@ export function garden() {
 
 /** The same garden for whoever reads Turkish, as the frames of the design file show it. */
 const TURKISH = {
-  'Kiraz Street': 'Kiraz Soka\u011f\u0131', Rosa: 'Elif', Milo: 'Kerem', Ines: 'Defne', 'Tomatoes, mostly': 'Daha \u00e7ok domates', 'Night shifts and bread': 'Gece vardiyas\u0131 ve ekmek', 'I fix bicycles in the yard': 'Avluda bisiklet tamir ederim',
+  'Kiraz Street': 'Kiraz Soka\u011f\u0131', Rosa: 'Elif', Milo: 'Kerem', Ines: 'Defne', Theo: 'Umut', 'Tomatoes, mostly': 'Daha \u00e7ok domates', 'Night shifts and bread': 'Gece vardiyas\u0131 ve ekmek', 'I fix bicycles in the yard': 'Avluda bisiklet tamir ederim',
   'Who has the long ladder? I need it on Sunday morning and will bring it back before noon.': 'Uzun merdiven kimde? Pazar sabah\u0131 laz\u0131m, \u00f6\u011fleden \u00f6nce geri getiririm.',
   'The path': 'Bah\u00e7e yolu', 'Stones for the path arrived. Two hours of carrying, if four of us come.': 'Yolun ta\u015flar\u0131 geldi. D\u00f6rt ki\u015fi gelirsek iki saatte ta\u015f\u0131r\u0131z.',
   'The first tomatoes are ripe': '\u0130lk domatesler oldu', 'Come and take some before Saturday, the basket is by the gate.': 'Cumartesiden \u00f6nce gelip biraz al\u0131n, sepet kap\u0131n\u0131n yan\u0131nda.',
@@ -76,9 +77,19 @@ function inTurkish(value, seen = new Set()) {
 const bare = ({ address, name, nick, about, avatar }) => ({ address, name, nick, about, avatar });
 const refuse = (code, message = code) => { throw Object.assign(new Error(message), { code }); };
 
+/** What only the user may do, while the test has the phone ask: one yes is good for one call, as garden/ffi/src/yes.rs has it. */
+const GUARDED = ['wallet.words', 'wallet.restore', 'wallet.send', 'testnet.exit'];
+function confirmed(g, method, params) {
+  if (!g.asks || !GUARDED.includes(method)) return;
+  const same = g.asked?.what === JSON.stringify([method, params]); const said = same ? g.asked.said : null;
+  if (said) g.asked = null; else if (!same) g.asked = { what: JSON.stringify([method, params]), said: null };
+  if (said === 'no') refuse('auth_refused'); if (said !== 'yes') refuse('auth_required');
+}
+
 /** What the app answers to `method`. `tell` sends an event to the pages. */
 export function answer(g, method, params, tell = () => {}) {
-  const people = () => [g.rosa, g.milo, g.ines].slice(0, g.alone ? 1 : 3);
+  confirmed(g, method, params);
+  const everybody = [g.rosa, g.milo, g.ines, g.theo]; const people = () => everybody.slice(0, g.alone ? 1 : everybody.length); const here = () => people().filter((who) => who.here).length;
   const member = (who) => ({ ...who, blocked: g.blocked.has(who.address) });
   const find = (address) => people().find((who) => who.address === address) ?? refuse('no_member');
   const page = (posts) => ({ posts: posts.map((post) => ({ ...post, author: bare(post.author) })), more: false, unread: 0 });
@@ -88,8 +99,8 @@ export function answer(g, method, params, tell = () => {}) {
   const say = (chat, more) => { chat.messages.push({ id: `${g.rosa.address.slice(2)}-${chat.messages.length + 100}`, sender: g.rosa.address, mine: true, at: at + chat.messages.length * minute, kind: 'text', text: '', type: '', bytes: 0, to: null, waiting: false, ...more }); tell({ type: 'chat', session: chat.session }); return {}; };
   switch (method) {
     case 'status': return {
-      version: '1.1.0', address: g.rosa.address, testnet: testnet(), settings: { ...g.settings }, wide: { around: 42, relays: 2, reachable: false }, gardens: g.open ? [{ chain_id: g.chain, name: g.name }] : [], current: g.open ? g.chain : null,
-      garden: g.open ? { state: 'open', height: 34, here: people().length - 1, members: people().length, join_refused: null, me: bare(g.rosa) } : null, paused: null, trouble: null,
+      version: '1.2.0', address: g.rosa.address, testnet: testnet(), settings: { ...g.settings }, wide: { around: 42, relays: 2, reachable: false }, gardens: g.open ? [{ chain_id: g.chain, name: g.name }] : [], current: g.open ? g.chain : null,
+      garden: g.open ? { state: 'open', height: 34, here: here() - 1, members: people().length, join_refused: null, me: bare(g.rosa) } : null, paused: null, trouble: null,
     };
     case 'feed': return { ...page(g.posts.filter((post) => !g.blocked.has(post.author.address))), pending: [] };
     case 'search': { const q = String(params.q ?? '').toLowerCase(); const of = { video: (post) => post.media.some((one) => one.type.startsWith('video/')), picture: (post) => post.media.some((one) => one.type.startsWith('image/')), words: (post) => post.media.length === 0 }[params.kind] ?? (() => true); return { q, ...page(g.posts.filter((post) => of(post) && `${post.title} ${post.text}`.toLowerCase().includes(q))), members: q ? people().filter((who) => `${who.name} ${who.nick}`.toLowerCase().includes(q)).map(member) : [] }; }
@@ -100,7 +111,7 @@ export function answer(g, method, params, tell = () => {}) {
     case 'profile': { const who = find(params.address ?? g.rosa.address); return { member: { ...member(who), member: true, growing: false }, ...page(g.posts.filter((post) => post.author.address === who.address)) }; }
     case 'members': return { members: people().map(member) };
     case 'post': g.posts.unshift({ id: g.number += 1, object: hex(`post ${g.number}`), author: g.rosa, mine: true, at, title: params.title ?? '', text: params.text ?? '', marks: { sum: 0, count: 0, mine: 0 }, words: 0, media: (params.media ?? []).map((one) => { const [type, bytes] = g.uploads.get(one.upload) ?? refuse('bad_request'); const object = hex(one.upload); g.objects.set(object, [one.type || type, bytes]); return { object, type: one.type, width: one.width, height: one.height, name: one.name ?? '', bytes: bytes.length }; }), lists: [] }); tell({ type: 'posts' }); return {};
-    case 'post.holders': return { have: people().length, of: people().length };
+    case 'post.holders': return { have: here(), of: people().length };
     case 'post.remove': {
       const post = g.posts.find((one) => one.id === params.id); const word = g.words.find((one) => one.id === params.id); if (word) { const under = g.posts.find((one) => one.id === word.of); if (under) under.words -= 1; }
       g.posts = g.posts.filter((one) => one.id !== params.id); g.words = g.words.filter((one) => one.id !== params.id); g.lists = g.lists.filter((one) => one.id !== params.id);
@@ -121,15 +132,16 @@ export function answer(g, method, params, tell = () => {}) {
     case 'chat.prefs': { const chat = talk(params.session); if (params.unread !== undefined) chat.marked = params.unread; if (params.muted_until !== undefined) chat.muted_until = params.muted_until; if (params.pinned !== undefined) chat.pinned = params.pinned; tell({ type: 'chats' }); return { session: chat.session, muted_until: chat.muted_until, unread: chat.marked, pinned: chat.pinned }; }
     case 'chat.delete': g.chats = g.chats.filter((chat) => chat.session !== params.session); tell({ type: 'chats' }); return {};
     case 'garden.found': g.open = true; g.alone = true; g.name = params.name; g.posts = []; g.chats = []; g.lists = []; g.words = []; tell({ type: 'status' }); return { chain_id: g.chain, name: g.name };
-    case 'garden.join': g.open = true; g.alone = false; tell({ type: 'status' }); return { chain_id: g.chain, name: g.name, joining: true };
+    case 'garden.join': if (params.invite === NOBODYS) refuse('code_unknown'); g.open = true; g.alone = false; tell({ type: 'status' }); return { chain_id: g.chain, name: g.name, joining: true };
     case 'garden.open': return { current: g.chain };
     case 'garden.leave': g.open = false; tell({ type: 'status' }); return {};
-    case 'garden.invite': return { invite: INVITE, expires_at: Math.floor(at / 1000) + 7 * 86_400, uses: 8 };
+    case 'garden.invite': return { invite: INVITE, code: CODE, expires_at: Math.floor(at / 1000) + 7 * 86_400, uses: 8 };
+    case 'confirm.stop': g.asked = null; return {};
     case 'settings.set': Object.assign(g.settings, params); return answer(g, 'settings', {});
     case 'settings': return { ...g.settings };
     case 'data': return { quota_bytes: g.settings.quota_bytes, used_bytes: 2_735_625 };
     case 'data.quota': g.settings.quota_bytes = params.bytes; return { quota_bytes: params.bytes };
-    case 'node': return { height: 34, here: people().length - 1, members: people().length, records: 7, blocks: [34, 33, 32].map((number, i) => ({ number, at: at - (12 + i) * minute, hash: `0x${hex(`block ${number}`)}`, producer: bare(people()[i % people().length]), transactions: 1 })) };
+    case 'node': return { height: 34, here: here() - 1, members: people().length, records: 7, blocks: [34, 33, 32].map((number, i) => ({ number, at: at - (12 + i) * minute, hash: `0x${hex(`block ${number}`)}`, producer: bare(people()[i % people().length]), transactions: 1 })) };
     case 'wallet': return { address: g.rosa.address, balance: g.settings.testnet ? 1_000_000_000 : null };
     case 'wallet.send': return { hash: `0x${hex('sent')}` };
     case 'wallet.words': return { words: Array.from({ length: 24 }, (_, i) => `word${i + 1}`), checked: true };
@@ -139,13 +151,15 @@ export function answer(g, method, params, tell = () => {}) {
     // A call with a mirror: what this phone sends is what it hears and sees.
     case 'call.start': g.call = { session: `0x${hex(`call ${g.number += 1}`)}`, frames: [{ from: g.milo.address, word: 'here' }] }; return { session: g.call.session };
     case 'call.say': g.call ??= { session: params.session, frames: [] }; return {};
-    case 'call.push': { const scene = symbol(params.media.slice(0, 400)).toString('base64url'); g.call?.frames.push({ from: g.milo.address, media: params.media, scene }); return { scene }; }
+    case 'call.push': { const scene = symbol(sealed(params.media, 2)).toString('base64url'); g.call?.frames.push({ from: g.milo.address, media: params.media, scene }); return { scene }; }
     case 'call.next': return { frames: g.call?.frames.splice(0, 32) ?? [] };
     case 'call.end': g.call = null; return {};
     default: return refuse('unknown_method', method);
   }
 }
 
+/** The twelve letters an invite can be said in, and twelve that nobody gave. */
+export const CODE = '7KQF-3MZX-9TPA'; export const NOBODYS = 'ZZZZ-ZZZZ-ZZZZ';
 /** The link form of an invite as far as the page reads it (garden/ffi/src/link.rs). */
 export const INVITE = (() => { const name = Buffer.from('Kiraz Street'); return Buffer.concat([Buffer.from([1, 0]), Buffer.alloc(8, 7), Buffer.from([0x80, 0x01]), Buffer.from([name.length]), name, Buffer.alloc(150, 9)]).toString('base64url'); })();
 
@@ -167,6 +181,8 @@ async function serve() {
       if (next.mode) mode = next.mode;
       if (next.closed) g.open = false;
       if (next.version) g.version = next.version;
+      if (next.asks !== undefined) g.asks = next.asks;
+      if (next.says && g.asked) { g.asked.said = next.says; tell({ type: 'answered' }); }
       if (next.message) { const chat = g.chats.find((one) => one.session === g.chat); chat.messages.push({ id: `${g.milo.address.slice(2)}-${chat.messages.length + 50}`, sender: g.milo.address, mine: false, at, kind: 'text', text: next.message, type: '', bytes: 0, to: null, waiting: false }); chat.unread += 1; tell({ type: 'chat', session: g.chat }); tell({ type: 'chats' }); }
       if (next.away) { g[next.away].here = false; tell({ type: 'members' }); }
       if (next.event) tell(next.event);
@@ -175,11 +191,11 @@ async function serve() {
     if (mode === 'gone') { request.socket.destroy(); return; }
     if (!allowed(origin) || request.headers.host !== `127.0.0.1:${PORT}`) { response.writeHead(403).end(); return; }
     if (request.method === 'OPTIONS') { send(204); return; }
-    if (path === '/v1/hello') { send(200, { app: 'budlum-garden', version: g.version ?? '1.1.0' }); return; }
+    if (path === '/v1/hello') { send(200, { app: 'budlum-garden', version: g.version ?? '1.2.0' }); return; }
     if (request.headers.authorization !== `Bearer ${SECRET}`) { send(401, {}); return; }
     if (path.startsWith('/v1/object/')) { const found = g.objects.get(path.slice(11)); if (found) send(200, found[1], found[0]); else send(404, { error: { code: 'away', message: 'its holders are away' } }); return; }
     if (path.startsWith('/v1/chat/')) { const found = g.objects.get(decodeURIComponent(path.slice(9))); if (found) send(200, found[1], found[0]); else send(404, { error: { code: 'gone', message: 'no such message' } }); return; }
-    if (path.startsWith('/v1/film/')) { const [of, which] = path.slice(9).split('/'); send(200, film(of, Number(which.split(':').at(-1))), 'application/octet-stream'); return; }
+    if (path.startsWith('/v1/film/')) { const [of, which] = path.slice(9).split('/'); const [message, from] = which.includes(':') ? which.split(':') : [null, which]; const text = message && g.chats.flatMap((chat) => chat.messages).find((one) => one.id === decodeURIComponent(message))?.kind === 'text'; send(200, film(message ?? of, Number(from), text ? 1 : FILM), 'application/octet-stream'); return; }
     if (path === '/v1/upload') { const upload = hex(`upload ${g.uploads.size}`).slice(0, 32); g.uploads.set(upload, ['application/octet-stream', body]); send(200, { result: { upload, bytes: body.length } }); return; }
     if (path !== '/v1/call' || request.method !== 'POST') { send(404, {}); return; }
     const { method, params = {} } = JSON.parse(body.toString()); asked.push(method);

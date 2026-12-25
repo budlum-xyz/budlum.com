@@ -433,7 +433,9 @@ struct Chat {
 pub struct Notice {
     /// The chat it belongs to.
     pub session: String,
-    /// Who it is from: a name, or the start of an address.
+    /// The address of whoever it is from.
+    pub who: String,
+    /// What they are called: a name, or the start of that address.
     pub from: String,
     /// `text`, `voice`, `image`, `file` or `call`.
     pub kind: String,
@@ -1046,6 +1048,7 @@ impl Life {
             let from = called(&self.lock(), &m.sender);
             (self.bell)(Notice {
                 session: session.to_string(),
+                who: m.sender.clone(),
                 from,
                 kind: m.kind.clone(),
                 text: m.text.chars().take(160).collect(),
@@ -1134,6 +1137,7 @@ impl Life {
                             let from = called(&self.lock(), &chat.opener);
                             (self.bell)(Notice {
                                 session: session.to_string(),
+                                who: chat.opener.clone(),
                                 from,
                                 kind: "call".into(),
                                 text: String::new(),
@@ -1548,6 +1552,25 @@ impl Life {
             .iter()
             .map(|address| person_of(&st, address, &self.me))
             .collect()
+    }
+
+    /// Everybody in the garden, the user first, and whether they are here now.
+    #[must_use]
+    pub fn people(&self) -> Vec<(String, bool)> {
+        let st = self.lock();
+        let others = st.members.iter().filter(|m| **m != self.me);
+        std::iter::once((self.me.clone(), true))
+            .chain(others.map(|m| (m.clone(), st.here.contains(m))))
+            .collect()
+    }
+
+    /// What the member with this address is called, if it is one.
+    #[must_use]
+    pub fn member_name(&self, address: &str) -> Option<String> {
+        let st = self.lock();
+        let address = address.to_ascii_lowercase();
+        let known = st.members.contains(&address);
+        known.then(|| called(&st, &address))
     }
 
     /// The posts of the garden, newest first: of `author` alone when one is

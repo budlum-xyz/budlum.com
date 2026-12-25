@@ -53,12 +53,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
       - name: protocol/ with garden/patches/ on top
         run: garden/protocol.sh
-      - name: The QR videos everything travels as
-        working-directory: garden/qrv
+      - name: The QR videos everything travels as, and those of the app before 1.2
         run: |
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked --release
+          for videos in qrv qrv1; do
+            (cd "garden/$videos" && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --release)
+          done
       - working-directory: garden/ffi
         run: cargo fmt --check
       - working-directory: garden/ffi
@@ -85,6 +84,8 @@ jobs:
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public leave
       - name: Two homes and a direct way between them
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public direct
+      - name: Two homes, and nothing handed over but twelve letters
+        run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public code
       - name: Two homes and no direct way between them
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public relay
       - name: Three homes, and relays between any two of them

@@ -129,7 +129,7 @@ class Phone:
             request = urllib.request.Request("http://127.0.0.1:47613" + path, data=body, method=method, headers={
                 "Origin": ORIGIN, "Authorization": "Bearer " + self.secret, "Content-Type": "application/json"})
             try:
-                with urllib.request.urlopen(request, timeout=90) as answer:
+                with urllib.request.urlopen(request, timeout=130) as answer:
                     return answer.status, answer.read()
             except urllib.error.HTTPError as error:
                 return error.code, error.read()
@@ -328,7 +328,8 @@ def main():
         rosa.ask("chat.send", session=chat, text="Hello Milo")
         until("Milo reads a message", lambda: milo.chat_ending_in("Hello Milo"), 60)
         # No page is open on his phone: the app itself tells him.
-        until("and his phone told him", lambda: any(n["from"] == "Rosa" and n["text"] == "Hello Milo" for n in milo.notices), 15)
+        until("and his phone told him", lambda: any(
+            n["from"] == "Rosa" and n["text"] == "Hello Milo" and n["who"] == rosa.ask("status")["address"] for n in milo.notices), 15)
         milo.ask("chat.send", session=chat, text="Hello Rosa")
         until("Rosa reads his answer", lambda: rosa.chat_ending_in("Hello Rosa"), 60)
         assert not ines.ask("chats")["chats"], "a chat of two is on the third phone"

@@ -7,6 +7,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod code;
 pub mod commons;
 pub mod device;
 pub mod film;
@@ -23,6 +24,7 @@ pub mod testnet;
 pub mod trouble;
 pub mod ways;
 pub mod wide;
+pub mod yes;
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -38,11 +40,12 @@ use tokio::sync::{broadcast, Mutex};
 use zeroize::Zeroizing;
 
 use crate::device::Device;
-use crate::host::{AppHost, NetworkDefinition};
+use crate::host::{AppHost, NetworkDefinition, Shown, Somebody};
 use crate::life::Life;
 use crate::listener::{Content, Handler, Listener, Session};
 use crate::nodes::{Network, Running, Spec};
 use crate::wide::{Meet, Meeting, Wide};
+use crate::yes::{Deed, Word, Yes};
 
 uniffi::setup_scaffolding!();
 
@@ -110,41 +113,37 @@ struct Inner {
     /// The networks it is met in, each with the number of that meeting.
     met: BTreeMap<u64, u64>,
     meetings: u64,
+    /// The place of every short code this phone has given, worked out once,
+    /// and the one it looks for an invite with now.
+    places: BTreeMap<String, code::Place>,
+    looking_for: Option<code::Place>,
     /// When this phone came into another network, until its ways are looked
     /// after, and what wakes the thread that looks after them.
     moved: Option<Instant>,
     ring: Arc<ways::Ring>,
     /// The app around this half: confirmation and HTTPS.
     host: Option<Arc<dyn AppHost>>,
-    /// Until when the user's last system confirmation holds, in seconds.
-    auth_until: u64,
-    /// Whether that confirmation was given without a screen lock to check.
-    no_lock: bool,
     /// Why the nodes are paused, when they are: `battery`, `heat`,
     /// `metered` or `user`. The listener stays so the page can say so.
     paused: Option<String>,
 }
-
-/// How long one system confirmation opens the guarded calls, in seconds.
-const AUTH_WINDOW_SECS: u64 = 60;
-
-/// Calls that move value, show the words or replace the wallet: each waits
-/// for Android's own confirmation window first.
-const GUARDED: &[&str] = &[
-    "wallet.words",
-    "wallet.restore",
-    "wallet.send",
-    "testnet.exit",
-];
 
 struct Shared {
     inner: Mutex<Inner>,
     session: Arc<Mutex<Session>>,
     /// The version, read by the door without the app's lock.
     version: String,
+    /// Where the device file is, for the same reason.
+    data_dir: PathBuf,
     /// The open garden, for the same reason: a page's pictures do not wait
     /// for a node that is starting.
     life: std::sync::RwLock<Option<Arc<Life>>>,
+    /// What the user is asked to confirm, and the app around this half that
+    /// asks: an answer waits for no node either.
+    yes: std::sync::Mutex<Yes>,
+    host: Arc<dyn AppHost>,
+    /// The same channel the garden tells the page of what changed.
+    events: broadcast::Sender<String>,
     me: std::sync::Weak<Shared>,
 }
 
@@ -166,6 +165,50 @@ impl Shared {
 
     fn open_life(&self) -> Option<Arc<Life>> {
         self.life.read().ok().and_then(|l| l.clone())
+    }
+
+    fn yes(&self) -> std::sync::MutexGuard<'_, Yes> {
+        self.yes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// What only the user may do waits for Android's own window on the
+    /// phone: the answer is whether it could check who confirmed it.
+    fn confirmed(&self, method: &str, params: &Value) -> Result<bool, methods::Refusal> {
+        let life = self.open_life();
+        let named = |to: &str| life.as_ref().and_then(|l| l.member_name(to));
+        let word = self.yes().about(method, params, now(), named);
+        match word {
+            Word::Free => Ok(true),
+            Word::Given(no_lock) => {
+                self.settled();
+                Ok(!no_lock)
+            }
+            Word::Refused => {
+                self.settled();
+                Err(methods::refuse("auth_refused", "not confirmed"))
+            }
+            Word::Ask(deed) => {
+                let host = self.host.clone();
+                std::thread::spawn(move || host.authenticate(deed));
+                Err(methods::refuse("auth_required", "confirm on your phone"))
+            }
+            Word::Wait => Err(methods::refuse("auth_required", "confirm on your phone")),
+        }
+    }
+
+    /// The user has said yes or no: the page may come for it.
+    fn answered(&self, whether: bool) {
+        if whether {
+            let _ = self.events.send(json!({ "type": "answered" }).to_string());
+        }
+    }
+
+    /// Nothing is asked any longer: the phone need not say so.
+    fn settled(&self) {
+        let host = self.host.clone();
+        std::thread::spawn(move || host.settled());
     }
 
     /// Do what an answered call asks of the app. The answer waits for it.
@@ -204,6 +247,61 @@ impl Shared {
                 .map_err(|e| methods::refuse("start", e))
             }
         }
+    }
+
+    /// The invite a short code stands for, from the phone that gave it. It
+    /// goes on by itself when the page does not wait for it.
+    async fn invite_of(&self, code: code::Code) -> Result<String, methods::Refusal> {
+        let shared = self
+            .me
+            .upgrade()
+            .ok_or_else(|| methods::refuse("node", "stopping"))?;
+        tokio::task::spawn_blocking(move || shared.look_for(&code))
+            .await
+            .map_err(lost)?
+    }
+
+    fn look_for(&self, code: &code::Code) -> Result<String, methods::Refusal> {
+        let place = code.place();
+        let enter = |place: Option<code::Place>| {
+            let mut inner = self.inner.blocking_lock();
+            // Again from the start: a new meeting looks at once.
+            if let Some(old) = inner.looking_for.take() {
+                inner.unmeet(old.number);
+            }
+            inner.looking_for = place;
+            if inner.device.switch_on {
+                let key = inner.keys().ok().map(|k| k.sig_key.clone());
+                if let Some(key) = key {
+                    inner.go_wide(&key);
+                }
+            }
+            inner.wide.is_some()
+        };
+        if !enter(Some(place)) {
+            enter(None);
+            return Err(methods::refuse("code_away", "no open network"));
+        }
+        let began = Instant::now();
+        let mut looks = 1;
+        let found = loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let wide = self.inner.blocking_lock().wide.clone();
+            let seen = wide.map(|w| w.seen()).unwrap_or_default();
+            let phones = seen.far.get(&place.number).into_iter().flatten();
+            let invite = phones
+                .filter_map(|far| code::invite_in(&far.note, &far.member))
+                .next();
+            if invite.is_some() || began.elapsed() > CODE_PATIENCE {
+                break invite;
+            }
+            if began.elapsed() > CODE_AGAIN * looks {
+                looks += 1;
+                enter(Some(place));
+            }
+        };
+        enter(None);
+        found.ok_or_else(|| methods::refuse("code_unknown", "no phone answers to it"))
     }
 
     /// Leave the open garden: the chain is told first, for as long as a block
@@ -246,6 +344,11 @@ impl Shared {
         .map_err(lost)?
     }
 }
+
+/// How long a phone is looked for that answers to a short code, and how soon
+/// its place is looked at again.
+const CODE_PATIENCE: Duration = Duration::from_secs(100);
+const CODE_AGAIN: Duration = Duration::from_secs(25);
 
 /// How often the ways are looked after: while a page is open or somebody is
 /// on the way in, and otherwise.
@@ -719,6 +822,70 @@ impl Inner {
         }
     }
 
+    /// The short code of the garden that is open, for the invite that was
+    /// just made: the one given before while it has a day left, so whoever
+    /// has it already comes in with it and is handed the newest invite. None
+    /// without an open network to meet in.
+    fn give_code(&mut self, invite: &str) -> Option<code::Given> {
+        if self.meeting.first.is_empty() {
+            return None;
+        }
+        let garden = self.device.current.clone()?;
+        let fresh = |given: &&code::Given| given.is_fresh(now());
+        let mut given = match self.device.codes.get(&garden).filter(fresh) {
+            Some(given) => given.clone(),
+            None => code::Given {
+                code: code::Code::new().ok()?.write(),
+                invite: String::new(),
+                until: now() + methods::INVITE_SECS,
+            },
+        };
+        given.invite = invite.to_string();
+        self.device.codes.insert(garden, given.clone());
+        self.device.save(&self.data_dir).ok()?;
+        let key = self.keys().ok()?.sig_key.clone();
+        self.go_wide(&key);
+        if let (Some(place), Some(wide)) = (self.places.get(&given.code), &self.wide) {
+            wide.note(place.number, given.invite.clone().into_bytes());
+        }
+        Some(given)
+    }
+
+    /// The meetings of the short codes: those this phone answers, and the
+    /// one it has come with itself.
+    fn code_meets(&mut self, key: &budlum_core::crypto::primitives::KeyPair) -> Vec<Meet> {
+        let meet = |place: code::Place, note: Vec<u8>| Meet {
+            chain_id: place.number,
+            secret: place.secret,
+            key: key.clone(),
+            // No node is behind it: what is to be said is said in the note.
+            port: 0,
+            most: methods::INVITE_USES as usize,
+            note,
+            known: Vec::new(),
+        };
+        let gardens = &self.device.gardens;
+        let given = self.device.codes.iter();
+        let given: Vec<_> = given
+            .filter(|(garden, given)| gardens.contains_key(*garden) && given.until > now())
+            .map(|(_, given)| given.clone())
+            .collect();
+        let mut meets = Vec::new();
+        for code::Given { code, invite, .. } in given {
+            let Some(read) = code::Code::read(&code) else {
+                continue;
+            };
+            let place = *self.places.entry(code).or_insert_with(|| read.place());
+            meets.push(meet(place, invite.into_bytes()));
+        }
+        if let Some(place) = self.looking_for {
+            if meets.iter().all(|m| m.chain_id != place.number) {
+                meets.push(meet(place, Vec::new()));
+            }
+        }
+        meets
+    }
+
     /// Be met by the phones of every chain this one keeps.
     fn go_wide(&mut self, key: &budlum_core::crypto::primitives::KeyPair) {
         let mut meets = Vec::new();
@@ -751,9 +918,17 @@ impl Inner {
                 });
             }
         }
+        meets.extend(self.code_meets(key));
         if meets.is_empty() || self.meeting.first.is_empty() {
             self.leave_wide(true);
             return;
+        }
+        // A code that is over is answered no more.
+        let over: Vec<u64> = self.met.keys().copied().collect();
+        for number in over {
+            if code::is_meeting(number) && meets.iter().all(|m| m.chain_id != number) {
+                self.unmeet(number);
+            }
         }
         if self.wide.is_none() {
             let dir = self.data_dir.join("wide");
@@ -815,7 +990,13 @@ fn bell(host: Option<Arc<dyn AppHost>>, data_dir: PathBuf) -> life::Bell {
             .get(&notice.session)
             .is_some_and(|marks| marks.muted_until > now());
         if let (Some(host), false) = (&host, muted) {
-            host.notify(notice.session, notice.from, notice.kind, notice.text);
+            host.notify(
+                notice.session,
+                notice.who,
+                notice.from,
+                notice.kind,
+                notice.text,
+            );
         }
     })
 }
@@ -894,30 +1075,37 @@ impl Handler for Shared {
 
     fn call(&self, method: &str, params: Value) -> listener::CallFuture<'_> {
         let method = method.to_string();
+        let mut params = params;
         Box::pin(async move {
             if method == "garden.leave" {
                 return self.leave().await;
             }
+            // The page waits for the user no longer.
+            if method == "confirm.stop" {
+                if self.yes().forget() {
+                    self.settled();
+                }
+                return Ok(json!({}));
+            }
+            let checked = self.confirmed(&method, &params)?;
+            // A short code first becomes the invite it stands for.
+            if method == "garden.join" {
+                let said = params.get("invite").and_then(Value::as_str);
+                if let Some(code) = said.and_then(code::Code::read) {
+                    params["invite"] = json!(self.invite_of(code).await?);
+                }
+            }
+            let invites = method == "garden.invite";
             // The app's own state is held only to read it: a call that waits
             // for a block or for another phone waits without it.
             let (life, key, view) = {
                 let mut guard = self.inner.lock().await;
                 let inner = &mut *guard;
-                if GUARDED.contains(&method.as_str()) && now() >= inner.auth_until {
-                    // Android's own window asks for the fingerprint or the
-                    // screen lock; the page asks again once the user has
-                    // answered.
-                    if let Some(host) = inner.host.clone() {
-                        std::thread::spawn(move || host.authenticate());
-                    }
-                    return Err(methods::refuse("auth_required", "confirm on your phone"));
-                }
                 if method == "wallet.words" {
                     let words = wallet_words(&inner.data_dir, &inner.secret)
                         .map_err(|e| methods::refuse("storage", e))?;
-                    inner.auth_until = 0;
                     return Ok(
-                        json!({ "words": words.split_whitespace().collect::<Vec<_>>(), "checked": !inner.no_lock }),
+                        json!({ "words": words.split_whitespace().collect::<Vec<_>>(), "checked": checked }),
                     );
                 }
                 if method == "wallet.restore" {
@@ -931,7 +1119,6 @@ impl Handler for Shared {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    inner.auth_until = 0;
                     restore_wallet(inner, &words).map_err(|e| methods::refuse("bad_words", e))?;
                     drop(guard);
                     self.restart_all().await?;
@@ -1003,18 +1190,42 @@ impl Handler for Shared {
                     .ok_or_else(|| methods::refuse("no_garden", "no garden is open"))?;
                 (life, key, inner.view())
             };
-            let (answer, effect) = tokio::task::spawn_blocking(move || {
+            let (mut answer, effect) = tokio::task::spawn_blocking(move || {
                 methods::garden_call(&life, &key, &view, &method, &params)
             })
             .await
             .map_err(lost)??;
             self.apply(effect).await?;
+            if invites {
+                self.with_code(&mut answer).await?;
+            }
             Ok(answer)
         })
     }
 }
 
 impl Shared {
+    /// Give the invite in `answer` its short code.
+    async fn with_code(&self, answer: &mut Value) -> Result<(), methods::Refusal> {
+        let invite = answer.get("invite").and_then(Value::as_str);
+        let (Some(invite), Some(shared)) = (invite.map(str::to_string), self.me.upgrade()) else {
+            return Ok(());
+        };
+        let given = tokio::task::spawn_blocking(move || {
+            let mut inner = shared.inner.blocking_lock();
+            inner.give_code(&invite)
+        })
+        .await
+        .map_err(lost)?;
+        // None where no open network is there to meet in.
+        answer["code"] = json!(given.as_ref().map(|given| &given.code));
+        if let Some(given) = given {
+            let until = answer.get("expires_at").and_then(Value::as_u64);
+            answer["expires_at"] = json!(until.unwrap_or(u64::MAX).min(given.until));
+        }
+        Ok(())
+    }
+
     /// The wallet changed: every node starts again with the new key.
     async fn restart_all(&self) -> Result<(), methods::Refusal> {
         let Some(shared) = self.me.upgrade() else {
@@ -1054,11 +1265,11 @@ fn empty_inner() -> Inner {
         wide: None,
         met: BTreeMap::new(),
         meetings: 0,
+        places: BTreeMap::new(),
+        looking_for: None,
         moved: None,
         ring: Arc::default(),
         host: None,
-        auth_until: 0,
-        no_lock: false,
         paused: None,
     }
 }
@@ -1097,19 +1308,25 @@ impl GardenApp {
             .build()
             .map_err(storage)?;
         let mut inner = empty_inner();
-        inner.data_dir = data_dir;
+        inner.data_dir.clone_from(&data_dir);
         inner.secret = Zeroizing::new(device_secret);
         inner.version.clone_from(&version);
         inner.device = device;
         inner.network = NetworkDefinition::parse(&network).map_err(storage)?;
         inner.meeting = Meeting::parse(&meeting).map_err(storage)?;
-        inner.host = Some(Arc::from(host));
+        let host: Arc<dyn AppHost> = Arc::from(host);
+        inner.host = Some(host.clone());
         let ring = inner.ring.clone();
+        let events = inner.events.clone();
         let shared = Arc::new_cyclic(|me| Shared {
             inner: Mutex::new(inner),
             session: Arc::new(Mutex::new(Session::default())),
             version,
+            data_dir,
             life: std::sync::RwLock::new(None),
+            yes: std::sync::Mutex::default(),
+            host,
+            events,
             me: me.clone(),
         });
         let tended = Arc::downgrade(&shared);
@@ -1173,13 +1390,23 @@ impl GardenApp {
         let _ = self.shared.reconcile(&mut inner);
     }
 
-    /// The user confirmed in Android's own window; `no_lock` when the phone
-    /// has no screen lock and nothing could be checked. The guarded calls
-    /// open for a minute.
+    /// What the user is asked to confirm now, if anything.
+    pub fn asked(&self) -> Option<Deed> {
+        self.shared.yes().asked(now())
+    }
+
+    /// The user confirmed it in Android's own window; `no_lock` when the
+    /// phone has no screen lock and nothing could be checked. The page that
+    /// waits is told, and has a minute to come back with its call.
     pub fn authenticated(&self, no_lock: bool) {
-        let mut inner = self.shared.inner.blocking_lock();
-        inner.auth_until = now() + AUTH_WINDOW_SECS;
-        inner.no_lock = no_lock;
+        let answered = self.shared.yes().give(no_lock, now());
+        self.shared.answered(answered);
+    }
+
+    /// The user does not want what was asked. The page that waits is told.
+    pub fn declined(&self) {
+        let answered = self.shared.yes().refuse(now());
+        self.shared.answered(answered);
     }
 
     /// Pause every node for `reason` (`battery`, `heat`, `metered`, `user`),
@@ -1196,6 +1423,24 @@ impl GardenApp {
     /// Why the nodes are paused, if they are.
     pub fn paused(&self) -> Option<String> {
         self.shared.inner.blocking_lock().paused.clone()
+    }
+
+    /// The garden that is open and whoever is in it, for the app's screen and
+    /// its notifications. It waits for no node.
+    pub fn shown(&self) -> Shown {
+        let life = self.shared.open_life();
+        let people = life.map(|life| life.people()).unwrap_or_default();
+        let device = Device::load(&self.shared.data_dir);
+        let current = device.current.as_ref();
+        let garden = current.and_then(|id| device.gardens.get(id));
+        Shown {
+            name: garden.map(|g| g.name.clone()).unwrap_or_default(),
+            look: device.theme.unwrap_or_default(),
+            people: people
+                .into_iter()
+                .map(|(address, here)| Somebody { address, here })
+                .collect(),
+        }
     }
 
     /// Whether storage should run only on an unmetered network.
@@ -1330,14 +1575,15 @@ mod tests {
 
     struct TestHost;
     impl AppHost for TestHost {
-        fn authenticate(&self) {}
+        fn authenticate(&self, _deed: Deed) {}
+        fn settled(&self) {}
         fn get(&self, _url: String) -> host::HttpAnswer {
             host::HttpAnswer {
                 status: 0,
                 body: String::new(),
             }
         }
-        fn notify(&self, _session: String, _from: String, _kind: String, _text: String) {}
+        fn notify(&self, _: String, _: String, _: String, _: String, _: String) {}
         fn post(&self, _url: String, _body: String) -> host::HttpAnswer {
             host::HttpAnswer {
                 status: 0,
@@ -1438,6 +1684,7 @@ mod tests {
         assert!(def.bootnodes.is_empty() && def.faucet.is_none() && def.rpc.is_empty());
         for source in [
             include_str!("lib.rs"),
+            include_str!("code.rs"),
             include_str!("commons.rs"),
             include_str!("ways.rs"),
             include_str!("wide/mod.rs"),
@@ -1454,6 +1701,7 @@ mod tests {
             include_str!("testnet.rs"),
             include_str!("device.rs"),
             include_str!("host.rs"),
+            include_str!("yes.rs"),
         ] {
             for (at, _) in source.match_indices("://") {
                 let tail = &source[at + 3..];

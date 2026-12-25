@@ -17,6 +17,7 @@ use std::io::BufRead;
 use std::sync::{Arc, Mutex, Weak};
 
 use budlum_garden_ffi::host::{AppHost, HttpAnswer};
+use budlum_garden_ffi::yes::Deed;
 use budlum_garden_ffi::GardenApp;
 
 /// The phone around the native half: every confirmation is given at once,
@@ -24,7 +25,8 @@ use budlum_garden_ffi::GardenApp;
 struct Desk(Arc<Mutex<Weak<GardenApp>>>);
 
 impl AppHost for Desk {
-    fn authenticate(&self) {
+    fn settled(&self) {}
+    fn authenticate(&self, _deed: Deed) {
         let app = self.0.lock().ok().and_then(|slot| slot.upgrade());
         std::thread::spawn(move || {
             if let Some(app) = app {
@@ -38,10 +40,10 @@ impl AppHost for Desk {
             body: String::new(),
         }
     }
-    fn notify(&self, session: String, from: String, kind: String, text: String) {
+    fn notify(&self, session: String, who: String, from: String, kind: String, text: String) {
         println!(
             "{}",
-            serde_json::json!({ "notice": { "session": session, "from": from, "kind": kind, "text": text } })
+            serde_json::json!({ "notice": { "session": session, "who": who, "from": from, "kind": kind, "text": text } })
         );
     }
     fn post(&self, _url: String, _body: String) -> HttpAnswer {
