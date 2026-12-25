@@ -70,7 +70,7 @@
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"
             android:taskAffinity=""
-            android:theme="@style/Over" />
+            android:theme="@style/Garden" />
 
         <service
             android:name=".GardenService"

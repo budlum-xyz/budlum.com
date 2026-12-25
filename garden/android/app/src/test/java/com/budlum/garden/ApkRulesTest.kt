@@ -38,15 +38,14 @@ class ApkRulesTest {
         assertTrue("and it is a switch", switch.contains("class GardenSwitch(context: Context, attributes: AttributeSet?) : Switch(context, attributes)"))
         val screen = File("src/main/java/com/budlum/garden/MainActivity.kt").readText()
         assertEquals("which nothing else on the screen is", 0, Regex("setOnClickListener|setOnTouchListener").findAll(screen + switch).count())
-        // One activity is the app; one only answers the site's links; one only
-        // opens Android's own confirmation window. The last two set no layout
-        // of their own.
+        // One activity is the app; one only answers the site's links and shows
+        // nothing; one says what is asked, under Android's own confirmation
+        // window, and has nothing to press either.
         val activities = xml("src/main/AndroidManifest.xml").all("activity")
         assertEquals(setOf(".MainActivity", ".PairActivity", ".AuthActivity"), activities.map { it.android("name") }.toSet())
-        for (name in listOf("PairActivity", "AuthActivity")) {
-            val source = File("src/main/java/com/budlum/garden/$name.kt").readText()
-            assertFalse("$name shows a screen", source.contains("setContentView"))
-        }
+        fun source(name: String) = File("src/main/java/com/budlum/garden/$name.kt").readText()
+        assertFalse("PairActivity shows a screen", source("PairActivity").contains("setContentView"))
+        assertFalse(Regex("setOnClickListener|setOnTouchListener|[^e]Button\\(").containsMatchIn(source("AuthActivity")))
     }
 
     @Test

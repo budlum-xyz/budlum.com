@@ -22,8 +22,8 @@
     <string name="message_call">Seni arıyor</string>
     <string name="deed_words">Yedek kelimeleri göster</string>
     <string name="deed_restore">Başka bir cüzdan yükle</string>
-    <string name="deed_send">%1$s test BUD gönder</string>
-    <string name="deed_exit">Testnetten ayrıl</string>
+    <string name="deed_send">%1$s BUD gönder</string>
+    <string name="deed_exit">Budlum’dan ayrıl</string>
     <string name="confirm_tap">Onaylamak için dokun</string>
     <string name="confirm">Onayla</string>
 </resources>

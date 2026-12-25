@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import com.budlum.garden.drawing.Look
-import com.budlum.garden.drawing.portrait
 import com.budlum.garden.ffi.AppHost
 import com.budlum.garden.ffi.Deed
 import com.budlum.garden.ffi.GardenApp
@@ -66,7 +65,7 @@ object Garden {
             val open = PendingIntent.getActivity(context, 0, AuthActivity.of(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val notification = Notification.Builder(context, CONFIRM)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setColor(Look.ring(hue()))
+                .setColor(look().main(6))
                 .setContentTitle(deedText(context, deed))
                 .setContentText(deed.to.ifEmpty { context.getString(R.string.confirm_tap) })
                 .setSubText(context.getString(R.string.confirm_tap).takeIf { deed.to.isNotEmpty() })
@@ -84,8 +83,8 @@ object Garden {
             AuthActivity.close()
         }
 
-        /** The hue the user chose on the page. */
-        private fun hue() = Look.read(runCatching { app(context).shown().look }.getOrNull(), false).hue
+        /** The look the user chose on the page. */
+        private fun look(): Look = context.look(runCatching { app(context).shown().look }.getOrNull())
 
         /** A message or a call while no page is open. A tap opens the page at that chat. */
         override fun notify(session: String, who: String, from: String, kind: String, text: String) {
@@ -105,18 +104,17 @@ object Garden {
                 "call" -> context.getString(R.string.message_call)
                 else -> context.getString(R.string.message_file)
             }
-            val hue = hue()
-            // Whoever it is from is here with their own flower, as on the page.
-            val flower = Icon.createWithBitmap(portrait(who, hue, (FLOWER_DP * context.resources.displayMetrics.density).toInt()))
-            val person = Person.Builder().setKey(who).setName(from).setIcon(flower).build()
+            val look = look()
+            val face = Icon.createWithBitmap(context.face(who, from, look, (FACE_DP * context.resources.displayMetrics.density).toInt()))
+            val person = Person.Builder().setKey(who).setName(from).setIcon(face).build()
             val me = Person.Builder().setName(context.getString(R.string.app_name)).build()
             manager.notify(
                 session,
                 MESSAGE_ID,
                 Notification.Builder(context, channel)
                     .setSmallIcon(R.drawable.ic_notification)
-                    .setColor(Look.ring(hue))
-                    .setLargeIcon(flower)
+                    .setColor(look.main(6))
+                    .setLargeIcon(face)
                     .setContentTitle(from)
                     .setContentText(body)
                     .setStyle(Notification.MessagingStyle(me).addMessage(body, System.currentTimeMillis(), person))
@@ -161,7 +159,7 @@ object Garden {
     private const val CONFIRM_ID = 3
     private const val CONFIRM = "confirm"
     private const val CONFIRM_MS = 300_000L
-    private const val FLOWER_DP = 48
+    private const val FACE_DP = 48
     private const val CALL_MS = 45_000L
     private const val TIMEOUT_MS = 15_000
     private const val MAX_BODY = 64 * 1024

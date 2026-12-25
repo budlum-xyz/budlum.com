@@ -2,137 +2,150 @@ package com.budlum.garden
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.os.SystemClock
+import android.provider.Settings
 import android.util.AttributeSet
 import android.view.View
+import com.budlum.garden.drawing.Box
+import com.budlum.garden.drawing.CELL
 import com.budlum.garden.drawing.Ground
-import com.budlum.garden.drawing.Hole
 import com.budlum.garden.drawing.Look
-import com.budlum.garden.drawing.Run
-import com.budlum.garden.drawing.Tone
-import com.budlum.garden.drawing.petals
+import com.budlum.garden.drawing.Spot
+import com.budlum.garden.drawing.rings
+import com.budlum.garden.drawing.settle
 import com.budlum.garden.drawing.spots
 import com.budlum.garden.drawing.thin
 import com.budlum.garden.drawing.trace
+import com.budlum.garden.drawing.turns
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * The ground of the app's screen: the grid of the page and the flowers of its
- * cells. Where the garden stands and its name is said, the cells are taken
- * away, to whole ones, and whatever stands there keeps to the same lines.
+ * The ground of the app's screen, as the page has it on a phone: the grid,
+ * and the flowers of its cells. A first round of them opens around the edges,
+ * and after it one more every five seconds. The cells fit the screen exactly.
  */
-class FieldView(context: Context, attributes: AttributeSet?) : View(context, attributes) {
-    var look: Look = Look(Ground.LIGHT, Look.GREEN)
+class FieldView(context: Context, attributes: AttributeSet? = null) : View(context, attributes) {
+    var look: Look = Look(Ground.LIGHT)
         set(value) {
             if (field == value) return
             field = value
+            light = emptyList()
             invalidate()
         }
 
-    /** The row of the wordmark: below the clock, wherever that ends. */
-    var mark = 1
+    /** Where something stands, in cells: no flower opens there. */
+    var taken: List<Box> = emptyList()
         set(value) {
-            if (field == value) return
             field = value
+            order = emptyList()
             invalidate()
         }
 
-    /** The side of a cell, how many there are across, and the row the garden begins in. */
-    class Plan(val cell: Float, val columns: Int, val row: Int)
-
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val path = Path()
+    /** How wide and how high a cell is, and how many there are each way. */
+    class Plan(val cell: Float, val row: Float, val columns: Int, val rows: Int)
 
     fun plan(): Plan {
-        val dp = resources.displayMetrics.density
-        // The garden fills the screen, with a cell or two on either side of it,
-        // and there are rows enough for it, its name and the wordmark.
-        val columns = (width / (CELL_DP * dp)).roundToInt().coerceIn(WIDE + 2, WIDE + 4).let { it + it % 2 }
-        val cell = minOf(width.toFloat() / columns, height / (HIGH + 4f))
-        val across = (width / cell).roundToInt().let { it + it % 2 }
-        return Plan(cell, across, ((height / cell - HIGH) / 2).toInt())
+        val columns = 2 * max(6, (width / (CELL_DP * 2 * resources.displayMetrics.density)).roundToInt())
+        val cell = width.toFloat() / columns
+        val rows = max(10, (height / cell).roundToInt())
+        return Plan(cell, height.toFloat() / rows, columns, rows)
+    }
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val figure = Path().apply { rings(CELL).forEach { trace(it) } }
+    private val opening = Path()
+    private val matrix = Matrix()
+    private var light = emptyList<Shader>()
+    private var order = emptyList<Spot>()
+    private var round = 0
+    private var began = 0L
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        light = emptyList()
+        order = emptyList()
+    }
+
+    /** The light from two corners, on the ground. */
+    private fun glow(colour: Int, x: Float, y: Float, across: Float, down: Float): Shader {
+        val shader = RadialGradient(0f, 0f, 1f, colour, colour.thin(0.0), Shader.TileMode.CLAMP)
+        matrix.setScale(across * width, down * height)
+        matrix.postTranslate(x * width, y * height)
+        shader.setLocalMatrix(matrix)
+        return shader
     }
 
     override fun onDraw(canvas: Canvas) {
         if (width == 0 || height == 0) return
-        canvas.drawColor(look.paper)
         val plan = plan()
-        val cell = plan.cell.toDouble()
-        val left = (width / cell - plan.columns) / 2
-        fun hole(wide: Int, row: Int, high: Int) = Hole((plan.columns - wide) / 2 * cell, row * cell, (plan.columns + wide) / 2 * cell, (row + high) * cell)
-        val holes = listOf(hole(MARK_WIDE, mark, 1), hole(WIDE, plan.row, HIGH))
-        canvas.save()
-        canvas.translate((left * cell).toFloat(), 0f)
-        val wide = plan.columns * cell
-        val white = look.ground == Ground.COLORED
-        val own = look.of(if (white) Tone('i', 9) else Tone('m', 6))
-        val dark = look.ground == Ground.DARK
-        val grid = own.thin(if (dark) 0.08 else 0.16)
-
+        if (light.isEmpty()) light = listOf(glow(look.glow, 0.02f, 1.04f, 0.46f, 0.64f), glow(look.afterglow, 1f, -0.04f, 0.42f, 0.56f), glow(look.glow, 0.88f, 1.06f, 0.34f, 0.44f))
+        if (order.isEmpty()) {
+            val (all, first) = turns(spots(plan.columns, plan.rows, taken))
+            order = all
+            round = first
+            if (began == 0L) began = SystemClock.uptimeMillis()
+        }
+        canvas.drawColor(look.paper)
+        paint.style = Paint.Style.FILL
+        paint.alpha = 255
+        for (one in light) {
+            paint.shader = one
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        }
+        paint.shader = null
+        paint.color = look.grid
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = max(1f, resources.displayMetrics.density / 2)
-        paint.color = grid
-        path.rewind()
-        for (i in 1 until plan.columns) {
-            val x = i * cell
-            val gaps = holes.filter { x > it.left + 1 && x < it.right - 1 }.map { it.top to it.bottom }
-            runs(height.toDouble(), gaps) { from, to -> path.rule(x, from, x, to) }
-        }
-        var y = cell
-        while (y < height) {
-            val gaps = holes.filter { y > it.top + 1 && y < it.bottom - 1 }.map { it.left to it.right }
-            runs(wide, gaps) { from, to -> path.rule(from, y, to, y) }
-            y += cell
-        }
-        canvas.drawPath(path, paint)
+        for (i in 1 until plan.columns) canvas.drawLine(i * plan.cell, 0f, i * plan.cell, height.toFloat(), paint)
+        for (i in 1 until plan.rows) canvas.drawLine(0f, i * plan.row, width.toFloat(), i * plan.row, paint)
+        flowers(canvas, plan)
+    }
 
+    private fun flowers(canvas: Canvas, plan: Plan) {
+        val quiet = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        val now = SystemClock.uptimeMillis() - began
+        // The colour of the middle stays where it is; the figure grows over it.
         paint.style = Paint.Style.FILL
-        val petal = own.thin(if (white) 0.34 else if (dark) 0.16 else 0.3)
-        val heart = look.of(Tone('s', 6)).thin(0.5)
-        val shapes = petals(cell).map { outline -> Path().apply { trace(Run(outline)) } }
-        val middle = (cell / 2).toFloat()
-        val half = (cell * 0.0475).toFloat()
-        for (spot in spots(wide, height.toDouble(), cell, holes)) {
-            val strong = 0.35 + 0.65 * spot.near
+        paint.shader = RadialGradient(0f, 0f, MIDDLE, intArrayOf(look.heart, look.heart, look.petal, look.petal), floatArrayOf(0f, 0.09f, 0.24f, 1f), Shader.TileMode.CLAMP)
+        var next = 0L
+        order.forEachIndexed { i, spot ->
+            val from = if (i < round) WAIT + i * ROUND_MS / max(1, round) else WAIT + ROUND_MS + (i - round + 1) * EVERY_MS
+            val open = if (quiet) 1f else (now - from).toFloat() / OPENING_MS
+            if (open <= 0) {
+                if (next == 0L) next = from - now
+                return@forEachIndexed
+            }
+            if (open < 1) next = 1
+            val part = settle(open.toDouble()).toFloat()
             canvas.save()
-            canvas.translate(spot.x.toFloat(), spot.y.toFloat())
-            paint.color = grid.fainter(0.5 * strong)
-            canvas.drawRect(0f, 0f, plan.cell, plan.cell, paint)
-            paint.color = petal.fainter(strong)
-            shapes.forEach { canvas.drawPath(it, paint) }
-            paint.color = heart.fainter(strong)
-            canvas.drawRect(middle - half, middle - half, middle + half, middle + half, paint)
+            canvas.translate((spot.column + 0.5f) * plan.cell, (spot.row + 0.5f) * plan.row)
+            canvas.scale(plan.cell / (2 * MIDDLE), plan.row / (2 * MIDDLE))
+            paint.alpha = (255 * (0.28 + 0.72 * spot.near) * min(1f, open * 5)).roundToInt()
+            matrix.setTranslate(-MIDDLE, -MIDDLE)
+            matrix.postScale(0.1f + 0.9f * part, 0.1f + 0.9f * part)
+            matrix.postRotate((1 - part) * -40)
+            figure.transform(matrix, opening)
+            canvas.drawPath(opening, paint)
             canvas.restore()
         }
-        canvas.restore()
+        paint.shader = null
+        if (next == 1L) postInvalidateOnAnimation() else if (next > 0) postInvalidateDelayed(next)
     }
 
-    /** What is left of a line between the gaps in it, which follow one another. */
-    private inline fun runs(long: Double, gaps: List<Pair<Double, Double>>, draw: (Double, Double) -> Unit) {
-        var from = 0.0
-        for ((begins, ends) in gaps) {
-            if (begins > from) draw(from, begins)
-            from = max(from, ends)
-        }
-        if (long > from) draw(from, long)
-    }
+    private companion object {
+        const val CELL_DP = 24f
 
-    private fun Path.rule(x: Double, y: Double, toX: Double, toY: Double) {
-        moveTo(x.toFloat(), y.toFloat())
-        lineTo(toX.toFloat(), toY.toFloat())
-    }
-
-    private fun Int.fainter(part: Double) = thin((this ushr 24) / 255.0 * part)
-
-    companion object {
-        private const val CELL_DP = 41f
-
-        /** The garden is eight cells wide and stands on seven; two more are its name's. */
-        const val WIDE = 8
-        const val DEEP = 7
-        const val HIGH = 9
-        const val MARK_WIDE = 4
+        /** Half of the paper the flower of a cell is drawn on. */
+        const val MIDDLE = 92f
+        const val WAIT = 350L
+        const val ROUND_MS = 2200L
+        const val OPENING_MS = 1300L
+        const val EVERY_MS = 5000L
     }
 }

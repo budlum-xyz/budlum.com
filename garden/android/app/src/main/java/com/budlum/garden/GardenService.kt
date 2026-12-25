@@ -17,7 +17,6 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import com.budlum.garden.drawing.Look
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -159,7 +158,7 @@ class GardenService : Service() {
         val shown = runCatching { Garden.app(this).shown() }.getOrNull()
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(Look.ring(Look.read(shown?.look, false).hue))
+            .setColor(look(shown?.look).main(6))
             .setContentTitle(shown?.name.orEmpty().ifEmpty { getString(R.string.switch_label) })
             .setContentText(paused?.let { getString(pausedText(it)) })
             .setContentIntent(open)

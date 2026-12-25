@@ -22,8 +22,8 @@
     <string name="message_call">Calling you</string>
     <string name="deed_words">Show the backup words</string>
     <string name="deed_restore">Restore another wallet</string>
-    <string name="deed_send">Send %1$s test BUD</string>
-    <string name="deed_exit">Leave the testnet</string>
+    <string name="deed_send">Send %1$s BUD</string>
+    <string name="deed_exit">Leave Budlum</string>
     <string name="confirm_tap">Tap to confirm</string>
     <string name="confirm">Confirm</string>
 </resources>
