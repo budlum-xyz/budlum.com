@@ -52,7 +52,7 @@ test('mouse input changes one aligned cell while touch leaves the texture quiet'
 test('the highlight visibly replaces the original cell, rather than only changing an attribute', async ({ page, isMobile }) => {
   await page.goto('./');
   await page.evaluate(() => document.fonts.ready);
-  await page.locator('img').evaluateAll((images) => Promise.all(images.map((image) => image instanceof HTMLImageElement ? image.decode() : Promise.resolve())));
+  await page.locator('img').evaluateAll((images) => Promise.all(images.map((image) => image instanceof HTMLImageElement && image.offsetParent !== null ? image.decode() : Promise.resolve())));
   if (isMobile) {
     await expect(page.locator('.interactive-grid')).toBeVisible();
     await expect(page.locator('.grid-highlight')).toHaveCSS('display', 'none');
@@ -100,7 +100,7 @@ test('leaving the background hides the active cell without blocking navigation',
     await page.locator('footer').hover();
     await expect(page.locator('.grid-highlight')).toHaveAttribute('data-active', 'false');
   }
-  await page.getByRole('link', { name: 'Docs', exact: true }).click();
+  await page.getByRole('banner').getByRole('link', { name: 'Docs', exact: true }).click();
   await expect(page).toHaveURL(/\/docs\/$/);
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Build with Budlum');
   await expect(page.locator('.interactive-grid')).toHaveCount(0);

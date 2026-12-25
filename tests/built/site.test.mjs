@@ -8,7 +8,7 @@ const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
 const text = (path) => readFile(dist + path, 'utf8');
 
 test('the deployable tree contains only website and Garden application files', async () => {
-  const allowed = new Set(['index.html', '404.html', 'docs', 'garden', 'assets', 'licenses', 'favicon.svg', 'fonts', 'robots.txt', 'sitemap.xml', 'CNAME', '.nojekyll']);
+  const allowed = new Set(['index.html', '404.html', 'docs', 'garden', 'g', 'assets', 'licenses', 'favicon.svg', 'fonts', 'robots.txt', 'sitemap.xml', 'CNAME', '.nojekyll']);
   for (const name of await readdir(dist)) assert.ok(allowed.has(name), `Unexpected public file: ${name}`);
   for (const name of ['verification', 'server', 'deploy', 'src', 'healthz.json', 'package.json']) await assert.rejects(access(dist + name));
 });
@@ -24,9 +24,11 @@ test('public documents are rendered as HTML and contain no operational explanati
   assert.doesNotMatch(home, /Explore Garden|spotlight|class="drawing/i);
   assert.ok(docs.includes('Build with Budlum'));
   assert.ok(docs.includes('Getting started'));
-  assert.match(garden, /<h1[^>]*class="garden-heading[^"]*"[^>]*>garden<\/h1>/i);
+  assert.match(garden, /<h1>Garden<\/h1>/);
   assert.ok(garden.includes('package=com.budlum.garden'), 'the connect link opens the app by its package');
-  for (const html of [home, docs, garden]) {
+  // The short address of an invite is the same page, and no search finds it.
+  const invited = await text('g/index.html'); assert.match(invited, /<h1>Garden<\/h1>/); assert.ok(invited.includes('name="robots" content="noindex, nofollow"'));
+  for (const html of [home, docs, garden, invited]) {
     assert.doesNotMatch(html, /Garden unavailable|No live result|No mainnet launch|sandbox|Vercel|Docker|local lab/i);
   }
 });
@@ -58,14 +60,14 @@ test('the grid tiles remain identical to the supplied designs', async () => {
 });
 
 test('artwork and social sharing assets are present', async () => {
-  for (const name of ['hero-art-1536.webp', 'hero-art-3072.webp', 'emblem.webp', 'wordmark.svg', 'headline.svg']) await access(dist + 'assets/' + name);
+  for (const name of ['hero-art-1536.webp', 'hero-art-3072.webp', 'hero-art-rest-1536.webp', 'hero-art-rest-3072.webp', 'hero-white-1536.webp', 'hero-white-3072.webp', 'hero-white-rest-1536.webp', 'hero-white-rest-3072.webp', 'emblem.webp', 'wordmark.svg', 'headline.svg']) await access(dist + 'assets/' + name);
   const png = await readFile(dist + 'assets/budlum-com-social.png');
   assert.equal(png.readUInt32BE(16), 1200);
   assert.equal(png.readUInt32BE(20), 630);
 });
 
 test('every built page carries a content security policy before any script or style', async () => {
-  const pages = ['index.html', '404.html', 'docs/index.html', 'garden/index.html'];
+  const pages = ['index.html', '404.html', 'docs/index.html', 'garden/index.html', 'g/index.html'];
   for (const page of pages) {
     const html = await text(page);
     const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/.exec(html);
@@ -86,7 +88,7 @@ test('every built page carries a content security policy before any script or st
 });
 
 test('every page connects only to the site and the loopback listener', async () => {
-  for (const page of ['index.html', 'docs/index.html', 'garden/index.html', '404.html']) {
+  for (const page of ['index.html', 'docs/index.html', 'garden/index.html', 'g/index.html', '404.html']) {
     const html = await text(page);
     const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/.exec(html)?.[1] ?? '';
     const connect = policy.split(';').map((part) => part.trim()).find((part) => part.startsWith('connect-src'));

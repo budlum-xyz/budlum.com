@@ -1,3 +1,5 @@
 export const SECRET: string;
 export const PORT: number;
 export const INVITE: string;
+export const CODE: string;
+export const NOBODYS: string;

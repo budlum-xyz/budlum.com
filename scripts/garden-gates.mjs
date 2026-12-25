@@ -75,7 +75,7 @@ const ACCEPTANCE = {
     'garden_web_stores_nothing', 'garden_web_connects_only_to_loopback', 'garden_download_is_one_click', 'garden_download_matches_published_digest',
     'garden_headings_have_no_punctuation', 'garden_fonts_follow_the_rule', 'garden_font_matches_the_archive', 'garden_every_screen_has_a_frame',
     'garden_screens_match_figma', 'garden_ui_has_only_functions_with_a_node_source', 'garden_everything_is_seen_as_qr_codes', 'garden_call_carries_sound_and_picture_as_qr_codes',
-    'garden_has_five_buttons_where_the_design_has_them', 'garden_arrows_fold_and_open_columns', 'garden_text_is_small_and_in_the_file_s_face', 'garden_is_a_validator_of_the_testnet',
+    'garden_has_five_buttons_where_the_design_has_them', 'garden_arrow_closes_and_a_button_closes_all_of_its_own', 'garden_text_is_small_and_in_the_brand_s_face', 'garden_is_its_layers_with_a_flower_for_everybody', 'garden_phone_validates_where_its_user_says', 'garden_is_a_validator_of_the_testnet',
     'garden_chats_are_pinned_muted_named_and_blocked', 'garden_share_goes_into_the_garden_and_back_out',
   ],
   ffi: [

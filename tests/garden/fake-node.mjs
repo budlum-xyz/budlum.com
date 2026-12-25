@@ -7,7 +7,9 @@
  * {"mode"} is ready, empty, slow, broken or gone; {"event"} is told to every
  * page that listens; {"reset"} starts over, with {"turkish"} in the words of
  * the design file's frames; {"asks"} has the phone ask its user first, and
- * {"says"} is what they answer, yes or no. `GET /asked` names the methods the
+ * {"says"} is what they answer, yes or no; {"crowd"} lets so many more in, and
+ * {"extreme"} makes everything as long and as much as the app allows it to
+ * be. `GET /asked` names the methods the
  * page called. garden/tests/shapes.mjs holds the answers against those
  * of the app itself, and runs without a package of its own.
  */
@@ -33,15 +35,17 @@ const symbol = (text) => packed(qr(text));
 const FILM = 27; const sealed = (of, long = 4) => Array.from({ length: long }, (_, i) => hex(`${of} ${i}`)).join('');
 const film = (of, from, total = FILM) => { const count = Buffer.alloc(8); count.writeBigUInt64BE(BigInt(total)); return Buffer.concat([count, ...Array.from({ length: Math.max(0, total - from) }, (_, i) => symbol(sealed(`${of} ${from + i}`)))]); };
 
+const person = (name, about, you = false, more = {}) => ({ address: `0x${hex(name)}`, name, nick: null, about, avatar: null, you, here: true, way: you ? null : 'near', ...more });
 export function garden() {
-  const person = (name, about, you = false, more = {}) => ({ address: `0x${hex(name)}`, name, nick: null, about, avatar: null, you, here: true, way: you ? null : 'near', ...more });
   const rosa = person('Rosa', 'Tomatoes, mostly', true); const milo = person('Milo', 'Night shifts and bread', false, { way: 'relay' }); const ines = person('Ines', 'I fix bicycles in the yard'); const theo = person('Theo', '', false, { here: false, way: null });
   const post = (id, author, title, text, ago, more = {}) => ({ id, object: hex(`post ${id}`), author, mine: author.you, at: at - ago * minute, title, text, media: [], lists: [], marks: { sum: 0, count: 0, mine: 0 }, words: 0, ...more });
   const word = (id, of, author, text, ago, to = null) => ({ id, of, author, mine: author.you, at: at - ago * minute, to, text });
-  const chain = '0x4741a704d7446604'; const chat = `0x${hex('rosa and milo')}`; const other = `0x${hex('rosa and ines')}`;
+  const chain = '0x4741a704d7446604'; const second = '0x4741b815e8557715'; const chat = `0x${hex('rosa and milo')}`; const other = `0x${hex('rosa and ines')}`;
   const message = (sender, seq, text, ago, more = {}) => ({ id: `${sender.address.slice(2)}-${seq}`, sender: sender.address, mine: sender.you, at: at - ago * minute, kind: 'text', text, type: '', bytes: 0, to: null, waiting: false, ...more });
   return {
-    rosa, milo, ines, theo, chain, chat, other, name: 'Kiraz Street', open: true, number: 20, asks: false, asked: null,
+    rosa, milo, ines, theo, crowd: [], chain, chat, other, name: 'Kiraz Street', open: true, serve: true,
+    // A second garden, kept only: this phone is no validator of it until its user says so.
+    second: { chain: second, name: 'The workshop', serve: false, open: true, posts: [post(2, milo, '', 'The saw is sharp again.', 700)] }, current: chain, number: 20, asks: false, asked: null,
     posts: [
       post(5, ines, '', 'Who has the long ladder? I need it on Sunday morning and will bring it back before noon.', 12, { marks: { sum: 5, count: 2, mine: 0 } }),
       post(3, milo, 'The path', 'Stones for the path arrived. Two hours of carrying, if four of us come.', 95, { media: [media('stones.webp')], marks: { sum: 11, count: 3, mine: 3 }, words: 3 }),
@@ -65,6 +69,7 @@ const TURKISH = {
   'The path': 'Bah\u00e7e yolu', 'Stones for the path arrived. Two hours of carrying, if four of us come.': 'Yolun ta\u015flar\u0131 geldi. D\u00f6rt ki\u015fi gelirsek iki saatte ta\u015f\u0131r\u0131z.',
   'The first tomatoes are ripe': '\u0130lk domatesler oldu', 'Come and take some before Saturday, the basket is by the gate.': 'Cumartesiden \u00f6nce gelip biraz al\u0131n, sepet kap\u0131n\u0131n yan\u0131nda.',
   'I can come at nine, and I bring the cart.': 'Dokuzda gelirim, el arabas\u0131n\u0131 da getiririm.', 'Then two hours are enough.': 'O zaman iki saat yeter.', 'Coffee is on me': 'Kahveler benden', 'May I have one?': 'Bir tane alabilir miyim?', Path: 'Bah\u00e7e yolu',
+  'The workshop': 'At\u00f6lye', 'The saw is sharp again.': 'Testere yine keskin.',
   'Found the ladder, never mind': 'Merdiveni buldum, sa\u011f olun', 'Are you coming tomorrow?': 'Yar\u0131n geliyor musun?', 'Yes, at nine. Shall I bring the wheelbarrow?': 'Evet, dokuzda. El arabas\u0131n\u0131 getireyim mi?', 'Please. And the gloves.': 'Getir. Eldivenleri de.', 'Done. Ines is coming too.': 'Tamam. Defne de geliyor.',
 };
 function inTurkish(value, seen = new Set()) {
@@ -72,6 +77,14 @@ function inTurkish(value, seen = new Set()) {
   if (!value || typeof value !== 'object' || value instanceof Map || value instanceof Set || Buffer.isBuffer(value) || seen.has(value)) return value;
   seen.add(value); for (const key of Object.keys(value)) value[key] = inTurkish(value[key], seen);
   return value;
+}
+
+/** Everything as long and as much as the app allows it to be, without a place to break a line at. */
+function extreme(g) {
+  const long = (letters, start = 'W') => (start + 'Mg\u0131\u011f\u0130W'.repeat(Math.ceil(letters / 6))).slice(0, letters); g.name = long(48); g.rosa.about = long(280, 'A'); g.rosa.name = long(48, 'R'); g.milo.name = long(48, 'M'); g.ines.name = 'I';
+  const [ladder, path_] = g.posts; ladder.text = long(5000, 'L'); path_.title = long(120, 'P'); path_.marks = { sum: 4_000_000, count: 1_000_000, mine: 4 }; path_.words = 123_456; g.lists[0].name = long(48, 'S'); g.words[0].text = long(4000, 'V');
+  for (const chat of g.chats) { chat.unread = 12_345; chat.messages.push({ ...chat.messages[0], id: `${chat.messages[0].id}9`, mine: false, sender: chat.with[0].address, text: long(4000, 'T') }, { ...chat.messages[0], id: `${chat.messages[0].id}8`, mine: true, sender: g.rosa.address, text: '\ud83c\udf3c' }); }
+  g.balance = 9_007_199_254_740_991; g.lists.push(...Array.from({ length: 40 }, (_, i) => ({ id: 600 + i, name: `${i}`, posts: [] })));
 }
 
 const bare = ({ address, name, nick, about, avatar }) => ({ address, name, nick, about, avatar });
@@ -89,7 +102,7 @@ function confirmed(g, method, params) {
 /** What the app answers to `method`. `tell` sends an event to the pages. */
 export function answer(g, method, params, tell = () => {}) {
   confirmed(g, method, params);
-  const everybody = [g.rosa, g.milo, g.ines, g.theo]; const people = () => everybody.slice(0, g.alone ? 1 : everybody.length); const here = () => people().filter((who) => who.here).length;
+  const everybody = [g.rosa, g.milo, g.ines, g.theo, ...g.crowd]; const away = g.current === g.second.chain; const of = (chain) => (chain === g.second.chain ? [g.rosa, g.milo] : everybody.slice(0, g.alone ? 1 : everybody.length)); const people = () => of(g.current); const posts = () => (away ? g.second.posts : g.posts); const here = () => people().filter((who) => who.here).length;
   const member = (who) => ({ ...who, blocked: g.blocked.has(who.address) });
   const find = (address) => people().find((who) => who.address === address) ?? refuse('no_member');
   const page = (posts) => ({ posts: posts.map((post) => ({ ...post, author: bare(post.author) })), more: false, unread: 0 });
@@ -99,10 +112,11 @@ export function answer(g, method, params, tell = () => {}) {
   const say = (chat, more) => { chat.messages.push({ id: `${g.rosa.address.slice(2)}-${chat.messages.length + 100}`, sender: g.rosa.address, mine: true, at: at + chat.messages.length * minute, kind: 'text', text: '', type: '', bytes: 0, to: null, waiting: false, ...more }); tell({ type: 'chat', session: chat.session }); return {}; };
   switch (method) {
     case 'status': return {
-      version: '1.2.0', address: g.rosa.address, testnet: testnet(), settings: { ...g.settings }, wide: { around: 42, relays: 2, reachable: false }, gardens: g.open ? [{ chain_id: g.chain, name: g.name }] : [], current: g.open ? g.chain : null,
+      version: '1.2.0', address: g.rosa.address, testnet: testnet(), settings: { ...g.settings }, wide: { around: 42, relays: 2, reachable: false }, current: g.open ? g.current : null,
+      gardens: [...(g.open ? [{ chain_id: g.chain, name: g.name, serve: g.serve, news: g.chats.filter((chat) => chat.unread && !g.muted).length }] : []), ...(g.open && g.second.open ? [{ chain_id: g.second.chain, name: g.second.name, serve: g.second.serve, news: 0 }] : [])].map((one) => { const who = of(one.chain_id); const runs = one.serve || one.chain_id === g.current; return { ...one, runs, state: runs ? 'open' : null, members: who.length, here: runs ? who.filter((each) => each.here).length : null, people: who.slice(0, 24).map(({ address, here }) => ({ address, here: runs && here })) }; }),
       garden: g.open ? { state: 'open', height: 34, here: here() - 1, members: people().length, join_refused: null, me: bare(g.rosa) } : null, paused: null, trouble: null,
     };
-    case 'feed': return { ...page(g.posts.filter((post) => !g.blocked.has(post.author.address))), pending: [] };
+    case 'feed': return { ...page(posts().filter((post) => !g.blocked.has(post.author.address))), pending: [] };
     case 'search': { const q = String(params.q ?? '').toLowerCase(); const of = { video: (post) => post.media.some((one) => one.type.startsWith('video/')), picture: (post) => post.media.some((one) => one.type.startsWith('image/')), words: (post) => post.media.length === 0 }[params.kind] ?? (() => true); return { q, ...page(g.posts.filter((post) => of(post) && `${post.title} ${post.text}`.toLowerCase().includes(q))), members: q ? people().filter((who) => `${who.name} ${who.nick}`.toLowerCase().includes(q)).map(member) : [] }; }
     case 'nick': find(params.address).nick = params.name || null; tell({ type: 'members' }); return { address: params.address, nick: params.name };
     case 'mark': { const post = g.posts.find((one) => one.id === params.post) ?? refuse('no_post'); const before = post.marks.mine; post.marks = { sum: post.marks.sum - before + params.step, count: post.marks.count - Number(before > 0) + Number(params.step > 0), mine: params.step }; tell({ type: 'marks', post: post.id }); return {}; }
@@ -131,10 +145,12 @@ export function answer(g, method, params, tell = () => {}) {
     case 'chat.attach': { const [, bytes] = g.uploads.get(params.upload) ?? refuse('bad_request'); const chat = talk(params.session); say(chat, { kind: params.kind, text: params.name ?? '', type: params.type, bytes: bytes.length, to: params.to ?? null }); g.objects.set(`${chat.session}/${chat.messages.at(-1).id}`, [params.type, bytes]); return {}; }
     case 'chat.prefs': { const chat = talk(params.session); if (params.unread !== undefined) chat.marked = params.unread; if (params.muted_until !== undefined) chat.muted_until = params.muted_until; if (params.pinned !== undefined) chat.pinned = params.pinned; tell({ type: 'chats' }); return { session: chat.session, muted_until: chat.muted_until, unread: chat.marked, pinned: chat.pinned }; }
     case 'chat.delete': g.chats = g.chats.filter((chat) => chat.session !== params.session); tell({ type: 'chats' }); return {};
-    case 'garden.found': g.open = true; g.alone = true; g.name = params.name; g.posts = []; g.chats = []; g.lists = []; g.words = []; tell({ type: 'status' }); return { chain_id: g.chain, name: g.name };
-    case 'garden.join': if (params.invite === NOBODYS) refuse('code_unknown'); g.open = true; g.alone = false; tell({ type: 'status' }); return { chain_id: g.chain, name: g.name, joining: true };
-    case 'garden.open': return { current: g.chain };
-    case 'garden.leave': g.open = false; tell({ type: 'status' }); return {};
+    case 'garden.found': g.open = true; g.alone = true; g.name = params.name; g.current = g.chain; g.second.open = false; g.posts = []; g.chats = []; g.lists = []; g.words = []; tell({ type: 'status' }); return { chain_id: g.chain, name: g.name };
+    case 'garden.join': if (params.invite === NOBODYS) refuse('code_unknown'); g.open = true; g.alone = false; g.current = g.chain; tell({ type: 'status' }); return { chain_id: g.chain, name: g.name, joining: true };
+    case 'garden.open': g.current = params.chain_id === g.second.chain ? g.second.chain : g.chain; tell({ type: 'status' }); tell({ type: 'posts' }); return { current: g.current };
+    case 'garden.serve': { if (params.chain_id === g.second.chain) g.second.serve = params.serve; else g.serve = params.serve; tell({ type: 'status' }); return { chain_id: params.chain_id, serve: params.serve }; }
+    case 'chat.where': talk(params.session); return { chain_id: g.chain };
+    case 'garden.leave': if ((params.chain_id ?? g.current) === g.second.chain) { g.second.open = false; g.current = g.chain; } else g.open = false; tell({ type: 'status' }); return {};
     case 'garden.invite': return { invite: INVITE, code: CODE, expires_at: Math.floor(at / 1000) + 7 * 86_400, uses: 8 };
     case 'confirm.stop': g.asked = null; return {};
     case 'settings.set': Object.assign(g.settings, params); return answer(g, 'settings', {});
@@ -142,7 +158,7 @@ export function answer(g, method, params, tell = () => {}) {
     case 'data': return { quota_bytes: g.settings.quota_bytes, used_bytes: 2_735_625 };
     case 'data.quota': g.settings.quota_bytes = params.bytes; return { quota_bytes: params.bytes };
     case 'node': return { height: 34, here: here() - 1, members: people().length, records: 7, blocks: [34, 33, 32].map((number, i) => ({ number, at: at - (12 + i) * minute, hash: `0x${hex(`block ${number}`)}`, producer: bare(people()[i % people().length]), transactions: 1 })) };
-    case 'wallet': return { address: g.rosa.address, balance: g.settings.testnet ? 1_000_000_000 : null };
+    case 'wallet': return { address: g.rosa.address, balance: g.settings.testnet ? g.balance ?? 1_000_000_000 : null };
     case 'wallet.send': return { hash: `0x${hex('sent')}` };
     case 'wallet.words': return { words: Array.from({ length: 24 }, (_, i) => `word${i + 1}`), checked: true };
     case 'testnet': return testnet();
@@ -181,6 +197,8 @@ async function serve() {
       if (next.mode) mode = next.mode;
       if (next.closed) g.open = false;
       if (next.version) g.version = next.version;
+      if (next.crowd) { g.crowd = Array.from({ length: next.crowd }, (_, i) => person(`Somebody ${i + 1}`, '', false, i % 3 ? {} : { here: false, way: null })); tell({ type: 'members' }); tell({ type: 'status' }); }
+      if (next.extreme) extreme(g);
       if (next.asks !== undefined) g.asks = next.asks;
       if (next.says && g.asked) { g.asked.said = next.says; tell({ type: 'answered' }); }
       if (next.message) { const chat = g.chats.find((one) => one.session === g.chat); chat.messages.push({ id: `${g.milo.address.slice(2)}-${chat.messages.length + 50}`, sender: g.milo.address, mine: false, at, kind: 'text', text: next.message, type: '', bytes: 0, to: null, waiting: false }); chat.unread += 1; tell({ type: 'chat', session: g.chat }); tell({ type: 'chats' }); }
