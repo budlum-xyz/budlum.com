@@ -30,14 +30,17 @@ class ApkRulesTest {
         val layouts = File("src/main/res/layout").listFiles()!!.filter { it.extension == "xml" }
         assertEquals("one screen", 1, layouts.size)
         val root = xml(layouts.single().path)
-        val controls = listOf("Switch", "Button", "EditText", "CheckBox", "RadioButton", "ImageButton", "SeekBar", "Spinner", "ToggleButton", "SwitchCompat")
+        val garden = "com.budlum.garden.GardenSwitch"
+        val controls = listOf(garden, "Switch", "Button", "EditText", "CheckBox", "RadioButton", "ImageButton", "SeekBar", "Spinner", "ToggleButton", "SwitchCompat")
         val found = controls.flatMap { root.all(it) } + root.all("*").filter { it.android("clickable") == "true" }
-        assertEquals("one control", 1, found.size)
-        assertEquals("Switch", found.single().tagName)
-        assertEquals("the control is the garden", "@drawable/garden", found.single().android("background"))
-        // One activity is the app; one only answers the site's pairing link;
-        // one only opens Android's own confirmation window. The last two set
-        // no layout of their own.
+        assertEquals("the one control is the garden", listOf(garden), found.map { it.tagName })
+        val switch = File("src/main/java/com/budlum/garden/GardenSwitch.kt").readText()
+        assertTrue("and it is a switch", switch.contains("class GardenSwitch(context: Context, attributes: AttributeSet?) : Switch(context, attributes)"))
+        val screen = File("src/main/java/com/budlum/garden/MainActivity.kt").readText()
+        assertEquals("which nothing else on the screen is", 0, Regex("setOnClickListener|setOnTouchListener").findAll(screen + switch).count())
+        // One activity is the app; one only answers the site's links; one only
+        // opens Android's own confirmation window. The last two set no layout
+        // of their own.
         val activities = xml("src/main/AndroidManifest.xml").all("activity")
         assertEquals(setOf(".MainActivity", ".PairActivity", ".AuthActivity"), activities.map { it.android("name") }.toSet())
         for (name in listOf("PairActivity", "AuthActivity")) {
@@ -63,12 +66,12 @@ class ApkRulesTest {
         assertEquals(setOf(".MainActivity", ".PairActivity"), exported.toSet())
         val service = manifest.all("service").single()
         assertEquals("specialUse", service.android("foregroundServiceType"))
-        // The pairing link names this package's own scheme only. The app's
+        // The site's two links name this package's own scheme only. The app's
         // browser-visibility query also contains HTTPS data, so inspect the
         // PairActivity filter rather than every data element in the manifest.
         val pair = manifest.all("activity").single { it.android("name") == ".PairActivity" }
-        val data = pair.all("data").single()
-        assertEquals("budlum-garden", data.android("scheme"))
+        assertEquals(listOf("budlum-garden"), pair.all("data").map { it.android("scheme") }.filter { it.isNotEmpty() })
+        assertEquals(setOf("pair", "yes"), pair.all("data").map { it.android("host") }.filter { it.isNotEmpty() }.toSet())
         // The secret goes to the user's own default browser, asked of Android
         // for any address and not for this site's, or to the chooser.
         val pairSource = File("src/main/java/com/budlum/garden/PairActivity.kt").readText()
@@ -95,5 +98,32 @@ class ApkRulesTest {
         // No analytics, crash or ad kit.
         val banned = listOf("firebase", "crashlytics", "sentry", "bugsnag", "admob", "play-services-ads", "appsflyer", "mixpanel", "amplitude", "segment")
         banned.forEach { assertFalse(it, build.lowercase().contains(it)) }
+    }
+
+    /**
+     * Android lets no app come to the front by itself, so the page's question
+     * comes as a notification, and a tap on it leads to the confirmation. That
+     * one stays while the system asks for the screen lock on a screen of its
+     * own: with noHistory the answer would come back to nobody.
+     */
+    @Test
+    fun garden_confirmation_begins_with_a_notification() {
+        val confirm = xml("src/main/AndroidManifest.xml").all("activity").single { it.android("name") == ".AuthActivity" }
+        assertEquals("false", confirm.android("exported"))
+        assertEquals("", confirm.android("noHistory"))
+        assertEquals("singleInstance", confirm.android("launchMode"))
+        val host = File("src/main/java/com/budlum/garden/Garden.kt").readText().substringAfter("override fun authenticate(deed: Deed)").substringBefore("override fun")
+        assertTrue(host.contains("NotificationManager.IMPORTANCE_HIGH"))
+        assertTrue(host.contains(".setContentIntent(open)") && host.contains("AuthActivity.of(context)"))
+        assertEquals("only a screen that is in front is followed by another", listOf("if (MainActivity.front) context.startActivity(AuthActivity.of(context))"), Regex(".*startActivity.*").findAll(host).map { it.value.trim() }.toList())
+    }
+
+    /** What the user reads is a word or two: the app explains nothing. */
+    @Test
+    fun garden_app_says_little() {
+        for (folder in listOf("values", "values-tr")) {
+            val words = xml("src/main/res/$folder/strings.xml").all("string")
+            words.forEach { assertTrue("$folder: ${it.textContent}", it.textContent.length <= 28 && !it.textContent.contains(Regex("[.!?;]"))) }
+        }
     }
 }

@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.budlum.garden.ffi.AppHost
+import com.budlum.garden.ffi.Deed
 import com.budlum.garden.ffi.GardenApp
 import com.budlum.garden.ffi.HttpAnswer
 import java.io.File
@@ -26,9 +27,10 @@ class OpenNetworkTest {
 
     /** A phone that shows nothing and confirms nothing. */
     private class Quiet : AppHost {
-        override fun authenticate() = Unit
+        override fun authenticate(deed: Deed) = Unit
+        override fun settled() = Unit
         override fun get(url: String) = HttpAnswer(0.toUShort(), "")
-        override fun notify(session: String, from: String, kind: String, text: String) = Unit
+        override fun notify(session: String, who: String, from: String, kind: String, text: String) = Unit
         override fun post(url: String, body: String) = HttpAnswer(0.toUShort(), "")
     }
 

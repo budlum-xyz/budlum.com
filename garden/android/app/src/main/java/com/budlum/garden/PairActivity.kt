@@ -12,7 +12,8 @@ import android.widget.Toast
  * Opens the user's page, paired: from the switch, from a notification, and
  * from the site's own "connect" link, an intent named for this package. The
  * one-time secret travels only inside the fragment of the site's address,
- * which no server ever receives.
+ * which no server ever receives. The page's "confirm" link comes here too,
+ * and goes on to what waits for the user, if anything does.
  *
  * It goes straight to the browser the user made their default. When another
  * browser asked, or there is no default, Android's own chooser asks which one
@@ -23,8 +24,17 @@ class PairActivity : Activity() {
         super.onCreate(savedInstanceState)
         val browsers = browsers()
         val asked = intent
+        val confirms = asked.data?.host == CONFIRM
         Thread {
             val app = Garden.app(this)
+            if (confirms) {
+                val waits = app.asked() != null
+                runOnUiThread {
+                    if (waits) startActivity(AuthActivity.of(this))
+                    finish()
+                }
+                return@Thread
+            }
             val url = if (browsers.isEmpty() || !app.isOn()) null else runCatching { app.pair() }.getOrNull()
             runOnUiThread { answer(url, browsers, asked) }
         }.start()
@@ -68,6 +78,7 @@ class PairActivity : Activity() {
 
     companion object {
         private const val CHAT = "chat"
+        private const val CONFIRM = "yes"
         private const val MAX_INVITE = 16 * 1024
 
         /** The page of this phone's user, at `chat` when one is named. */
