@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import { translate, type Key, type Language } from './l10n';
+import { translate, WRITTEN, type Key, type Language } from './l10n';
 
 type Values = Record<string, string | number>;
 export type Words = { language: Language; t: (key: Key, values?: Values) => string };
@@ -21,12 +21,12 @@ const DAY = 86_400_000;
 export function moment(at: number, language: Language, now = Date.now()): string {
   const date = new Date(at); const age = now - at;
   const today = new Date(now).toDateString() === date.toDateString();
-  const time = new Intl.DateTimeFormat(language, { hour: '2-digit', minute: '2-digit' });
+  const time = new Intl.DateTimeFormat(WRITTEN[language], { hour: '2-digit', minute: '2-digit' });
   if (today) return time.format(date);
-  if (age < 6 * DAY) return new Intl.DateTimeFormat(language, { weekday: 'short', hour: '2-digit', minute: '2-digit' }).format(date);
-  return new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short', ...(age > 300 * DAY ? { year: 'numeric' } : {}) }).format(date);
+  if (age < 6 * DAY) return new Intl.DateTimeFormat(WRITTEN[language], { weekday: 'short', hour: '2-digit', minute: '2-digit' }).format(date);
+  return new Intl.DateTimeFormat(WRITTEN[language], { day: 'numeric', month: 'short', ...(age > 300 * DAY ? { year: 'numeric' } : {}) }).format(date);
 }
-export const day = (at: number, language: Language) => new Intl.DateTimeFormat(language, { day: 'numeric', month: 'long' }).format(new Date(at));
+export const day = (at: number, language: Language) => new Intl.DateTimeFormat(WRITTEN[language], { day: 'numeric', month: 'long' }).format(new Date(at));
 
 /** The start and the end of an address, enough to tell two apart. */
 export const short = (address: string) => `${address.slice(0, 6)}\u2026${address.slice(-4)}`;

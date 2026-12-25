@@ -3,6 +3,7 @@
  * made as small as a screen needs before it leaves the page: every member's
  * phone keeps a part of it.
  */
+import { WRITTEN, type Language } from './l10n';
 import { upload } from './local';
 
 /** One file a post or a message carries, as the app takes it. */
@@ -81,5 +82,5 @@ export function size(bytes: number, language: string): string {
   const units = ['B', 'KB', 'MB', 'GB'];
   let value = bytes; let unit = 0;
   while (value >= 1000 && unit < units.length - 1) { value /= 1024; unit += 1; }
-  return `${new Intl.NumberFormat(language, { maximumFractionDigits: value < 10 && unit > 0 ? 1 : 0 }).format(value)} ${units[unit]}`;
+  return `${new Intl.NumberFormat(WRITTEN[language as Language], { maximumFractionDigits: value < 10 && unit > 0 ? 1 : 0 }).format(value)} ${units[unit]}`;
 }

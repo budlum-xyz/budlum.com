@@ -1,0 +1,45 @@
+/*
+ * What the site and the garden are both made of. A measure is a number of
+ * cells of the grid behind it: --c is how wide a cell is and --r how high,
+ * the same to a hundredth or so. Corners are square where something stands on
+ * the grid. There are two sizes of text, and one for a number that is the
+ * whole point of a tab.
+ */
+:root { --c: 24px; --r: 24px; --t1: max(12.5px, calc(var(--c) * .54)); --t2: max(15px, calc(var(--c) * .667)); --arc: calc(var(--c) * .53); --out: cubic-bezier(.23, 1, .32, 1); --drawer: cubic-bezier(.32, .72, 0, 1); --slow: cubic-bezier(.77, 0, .175, 1); }
+.garden-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.sign { display: block; flex: none; width: calc(var(--c) * var(--size)); height: calc(var(--c) * var(--size)); overflow: visible; }
+.sign-body { fill: var(--card); } .sign-line { stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; } .sign-line:not(.sign-body), .sign-line.is-open { fill: none; } .sign-full { fill: currentColor; } .sign.is-lit .sign-body, .is-lit > .sign .sign-body, .is-full > .sign .sign-body { fill: var(--lit); }
+.key { position: relative; display: block; width: calc(var(--c) * var(--size)); height: calc(var(--c) * var(--size)); } .key > .sign { position: absolute; inset: 0; transition: opacity .2s var(--out); } .key-on { opacity: 0; } .key.is-on .key-on { opacity: 1; } .key.is-on .key-rest { opacity: 0; }
+.key-on { filter: drop-shadow(0 calc(var(--c) * .07) calc(var(--c) * .1) var(--shade)); } .key-line { fill: none; stroke: var(--line); stroke-linecap: round; stroke-linejoin: round; } [data-ground='dark'] .key-line.is-stick { stroke: var(--m6); }
+.plane.is-1 { fill: var(--p1); } .plane.is-2 { fill: var(--p2); } .plane.is-3 { fill: var(--p3); } .plane.is-4 { fill: var(--p4); } .plane.is-5 { fill: var(--p5); }
+/* Something new was said: the ribbon in the book. */
+.ribbon { position: absolute; left: 60%; top: 3%; width: 15%; overflow: visible; fill: var(--danger); animation: ribbon .5s var(--drawer); } @keyframes ribbon { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
+.spark { display: block; width: calc(var(--c) * var(--size)); height: calc(var(--c) * var(--size)); } .wash-1 { stop-color: var(--p2); } .wash-2 { stop-color: var(--p3); } .wash-3 { stop-color: var(--deep); }
+
+/* His cube: one cell of the grid with the four petals in it. */
+.cube { position: relative; display: block; width: var(--c); height: var(--r); background: var(--card); box-shadow: inset 0 0 0 1px var(--hair); transition: background .24s var(--out); } .cube svg, .choose-cube svg { position: absolute; inset: 0; width: 100%; height: 100%; } .cube path { fill: none; stroke: var(--hair); stroke-width: 9; transition: fill .24s var(--out), stroke .24s; }
+.cube.is-on { background: var(--lit); box-shadow: 0 0 calc(var(--c) * .5) var(--shade); } .cube.is-on path { stroke: color-mix(in srgb, var(--on-lit) 34%, transparent); }
+
+/* The three cubes, and the ring beside them. */
+.choose { display: flex; align-items: center; gap: var(--c); } .choose-cubes { display: flex; box-shadow: 0 0 calc(var(--c) * .5) var(--shade); }
+.choose-cube { position: relative; width: var(--c); height: var(--r); background: var(--own); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent); transition: background .3s var(--out); } .choose-cube::after { content: ''; position: absolute; inset: -9px 0; } .choose-cube:first-child::after { left: -9px; } .choose-cube:last-child::after { right: -9px; } .choose-cube path { fill: none; stroke: color-mix(in srgb, var(--other) 26%, transparent); stroke-width: 8; }
+.choose-cube[data-of='light'] { --own: var(--white); --other: var(--black); } .choose-cube[data-of='dark'] { --own: var(--black); --other: var(--white); } .choose-cube[data-of='colored'] { --own: var(--m6); --other: var(--white); }
+.ring { position: relative; flex: none; width: calc(var(--c) * 3); height: calc(var(--r) * 3); border-radius: 50%; filter: drop-shadow(0 0 calc(var(--c) * .07) var(--shade)); touch-action: none; animation: ring .34s var(--drawer); } @keyframes ring { from { opacity: 0; transform: rotate(-60deg); } }
+.ring-colours { position: absolute; inset: 1.4%; border-radius: 50%; -webkit-mask: radial-gradient(closest-side, transparent calc(67.8% - .5px), #000 67.8%); mask: radial-gradient(closest-side, transparent calc(67.8% - .5px), #000 67.8%); }
+.ring-way { position: absolute; inset: 0; transform: rotate(var(--turn)); transition: transform .4s var(--slow); pointer-events: none; } .ring-way svg { position: absolute; left: 50%; top: 9.8%; width: 32%; aspect-ratio: 1; overflow: visible; transform: translateX(-50%) rotate(calc(var(--turn) * -1)); transition: transform .4s var(--slow); } .ring-way path { fill: none; stroke: var(--lit); stroke-width: 6; }
+
+/* His button: a line round one word, one cell high. */
+.button { position: relative; display: inline-flex; align-items: center; justify-content: center; height: calc(var(--r) * 1); min-height: 22px; padding: 0 calc(var(--c) * .5); border: 1.5px solid currentColor; background: none; color: var(--ink); font-size: var(--t1); line-height: 1; text-decoration: none; white-space: nowrap; transition: background .16s, color .16s, opacity .16s; } .button::after { content: ''; position: absolute; inset: -10px -4px; }
+.button.is-lit { border-color: var(--lit); background: var(--lit); color: var(--on-lit); } .button.is-danger { color: var(--danger); } .button:disabled { opacity: .4; } @media (hover: hover) { .button:not(.is-lit, :disabled):hover { background: var(--well); } }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--r) var(--c); } .link { position: relative; color: var(--soft); font-size: var(--t1); text-decoration: underline; text-decoration-color: var(--hair); text-underline-offset: 3px; } .link::after { content: ''; position: absolute; inset: -8px -4px; } .link.is-danger { color: var(--danger); } .link:disabled { opacity: .5; }
+
+/* A code for a camera is always dark on light, in the colour of the page. */
+.qr { display: block; width: calc(var(--c) * 9); height: calc(var(--r) * 9); background: var(--qr-light); } .qr path { fill: var(--qr-dark); }
+.copy { display: inline-flex; align-items: center; gap: calc(var(--c) * .5); max-width: 100%; min-height: calc(var(--r) * 2); font-size: var(--t2); } .copy > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .copy .sign-body { transition: fill .2s; } .copy.is-done .sign-body { fill: var(--lit); }
+.meadow-canvas { display: block; width: 100%; } .meadow-canvas.is-over { cursor: var(--cursor-press, pointer); }
+
+/* Something is under way: the petals of a cube light up one after another. */
+.thinking { display: block; width: var(--c); height: var(--r); } .thinking svg { display: block; width: 100%; height: 100%; } .thinking path { fill: var(--lit); animation: think .9s linear infinite; } .thinking path:nth-child(2) { animation-delay: -.675s; } .thinking path:nth-child(3) { animation-delay: -.45s; } .thinking path:nth-child(4) { animation-delay: -.225s; }
+@keyframes think { 0%, 100% { opacity: 1; } 50% { opacity: .16; } } @keyframes come { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } .thinking path:nth-child(3) { opacity: .3; } .thinking path:nth-child(even) { opacity: .6; } }

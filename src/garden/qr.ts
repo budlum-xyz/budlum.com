@@ -61,15 +61,15 @@ function alignmentPositions(version: number): number[] {
   return result;
 }
 
+/** The smallest version that holds `length` bytes. */
+export function versionFor(length: number): number {
+  for (let version = 1; version <= 40; version++) if (4 + (version < 10 ? 8 : 16) + length * 8 <= dataCodewords(version) * 8) return version;
+  throw new Error('too long for a QR code');
+}
 /** The modules of the code for `text`, `true` for dark. */
-export function qr(text: string): boolean[][] {
-  const bytes = Array.from(new TextEncoder().encode(text));
-  let version = 1;
-  for (; version <= 40; version++) {
-    const countBits = version < 10 ? 8 : 16;
-    if (4 + countBits + bytes.length * 8 <= dataCodewords(version) * 8) break;
-  }
-  if (version > 40) throw new Error('too long for a QR code');
+export const qr = (text: string): boolean[][] => { const bytes = new TextEncoder().encode(text); return qrOf(bytes, versionFor(bytes.length)); };
+/** The modules of the code for these bytes, in the version that is asked for. */
+export function qrOf(bytes: Uint8Array, version: number): boolean[][] {
   const countBits = version < 10 ? 8 : 16;
   const bits: number[] = [];
   const push = (value: number, length: number) => { for (let i = length - 1; i >= 0; i--) bits.push((value >>> i) & 1); };

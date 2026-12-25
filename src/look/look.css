@@ -1,0 +1,40 @@
+/*
+ * The colours of the site and of the garden. One number is the user's own:
+ * the hue, taken from the ring of the brand page, on which its green, its
+ * purple and its soil all stand. From it come the ramps, the darkest step
+ * first; tones.ts and own/colour.ts have the same numbers for what is
+ * painted, and a test compares them. Each ground, and what is written on it,
+ * says what a name is there.
+ */
+@property --hue { syntax: '<number>'; inherits: true; initial-value: 96; }
+
+:root {
+  --m1: hsl(calc(var(--hue) - 14) 26% 10%); --m2: hsl(calc(var(--hue) - 12) 20% 20.5%); --m3: hsl(calc(var(--hue) - 12) 15% 28.5%); --m4: hsl(calc(var(--hue) - 11) 11.7% 36.9%); --m5: hsl(calc(var(--hue) - 5) 14.5% 49%); --m6: hsl(var(--hue) 18.6% 61%); --m7: hsl(calc(var(--hue) + 2) 25% 74%); --m8: hsl(calc(var(--hue) + 4) 30% 86%); --m9: hsl(calc(var(--hue) + 4) 24% 95%);
+  --s2: hsl(calc(var(--hue) + 156.8) 20% 20.5%); --s4: hsl(calc(var(--hue) + 158.4) 11.7% 36.9%); --s5: hsl(calc(var(--hue) + 168) 14.5% 49%); --s6: hsl(calc(var(--hue) + 176) 18.6% 61%); --s7: hsl(calc(var(--hue) + 179.2) 25% 74%); --s8: hsl(calc(var(--hue) + 182.4) 30% 86%);
+  --white: #fbfcfa; --black: #060705; --main: var(--m6); --line: var(--black);
+  --qr-dark: var(--m2); --qr-light: #fff;
+
+  /* White, and black on it. */
+  color-scheme: light;
+  --ground: var(--white); --card: #fff; --ink: var(--black); --soft: var(--m4); --hair: color-mix(in srgb, var(--m6) 34%, transparent); --lip: color-mix(in srgb, var(--m6) 80%, transparent); --well: color-mix(in srgb, var(--m6) 13%, transparent);
+  --lit: var(--m6); --on-lit: var(--black); --danger: hsl(calc(var(--hue) + 168) 18% 39%); --shade: color-mix(in srgb, var(--m4) 26%, transparent);
+  --grid: color-mix(in srgb, var(--m6) 17%, transparent); --petal: color-mix(in srgb, var(--m6) 34%, transparent); --heart: color-mix(in srgb, var(--s6) 62%, transparent); --glow-1: color-mix(in srgb, var(--m6) 26%, transparent); --glow-2: color-mix(in srgb, var(--s6) 17%, transparent);
+  --p1: var(--m8); --p2: var(--m7); --p3: var(--m6); --p4: var(--m5); --p5: var(--m4); --deep: var(--s4);
+}
+[data-ground='light'][data-ink='colored'] { --ink: hsl(calc(var(--hue) - 10) 24% 28%); }
+
+[data-ground='dark'] {
+  color-scheme: dark;
+  --ground: var(--black); --card: #0b0d0a; --ink: var(--white); --soft: var(--m6); --hair: color-mix(in srgb, var(--m6) 26%, transparent); --lip: color-mix(in srgb, var(--m6) 52%, transparent); --well: color-mix(in srgb, var(--m6) 14%, transparent);
+  --danger: var(--s6); --shade: rgb(0 0 0 / .6); --grid: color-mix(in srgb, var(--m6) 12%, transparent); --petal: color-mix(in srgb, var(--m6) 26%, transparent); --heart: color-mix(in srgb, var(--s6) 58%, transparent); --glow-1: color-mix(in srgb, var(--m4) 34%, transparent); --glow-2: color-mix(in srgb, var(--s4) 30%, transparent);
+}
+[data-ground='dark'][data-ink='colored'] { --ink: var(--m7); }
+
+/* The colour itself is the ground: what is green elsewhere is white here. Words stand on a card dark enough for them at every place of the ring. */
+[data-ground='colored'] {
+  --ground: var(--m6); --card: hsl(calc(var(--hue) - 9) 14% 36%); --ink: var(--white); --soft: hsl(calc(var(--hue) + 4) 22% 90%); --hair: color-mix(in srgb, var(--white) 34%, transparent); --lip: color-mix(in srgb, var(--white) 60%, transparent); --well: color-mix(in srgb, var(--m1) 22%, transparent);
+  --lit: var(--white); --on-lit: var(--m1); --danger: hsl(calc(var(--hue) + 183) 40% 93%); --shade: color-mix(in srgb, var(--m2) 42%, transparent);
+  --grid: color-mix(in srgb, var(--white) 19%, transparent); --petal: color-mix(in srgb, var(--white) 38%, transparent); --heart: color-mix(in srgb, var(--s4) 60%, transparent); --glow-1: color-mix(in srgb, var(--white) 30%, transparent); --glow-2: color-mix(in srgb, var(--s6) 34%, transparent);
+  --p1: #fff; --p2: hsl(calc(var(--hue) + 2) 17% 94%); --p3: hsl(calc(var(--hue) + 2) 18% 87%); --p4: hsl(calc(var(--hue) + 2) 18% 77%); --p5: hsl(calc(var(--hue) + 2) 17% 66%); --deep: var(--m4);
+}
+[data-ground='colored'][data-ink='dark'] { --card: var(--m7); --ink: var(--black); --soft: var(--m2); --hair: color-mix(in srgb, var(--m2) 26%, transparent); --lip: color-mix(in srgb, var(--m2) 46%, transparent); --well: color-mix(in srgb, var(--m2) 12%, transparent); --danger: var(--s2); }

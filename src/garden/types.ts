@@ -27,10 +27,12 @@ export type Testnet = { state: string; retry_at: number | null; serve: boolean; 
 export type Wide = { around: number; relays: number; reachable: boolean };
 export type Settings = { start_on_boot: boolean; wifi_only: boolean; testnet: boolean; quota_bytes: number; theme: string | null; language: string | null };
 export type Garden = { state: 'starting' | 'joining' | 'open'; height: number | null; here: number; members: number; join_refused: string | null; me: Person };
+/** A garden of this phone. What comes after `serve` is known while its node runs here, whether it is open or not. */
+export type GardenLine = { chain_id: string; name: string; /** Whether this phone is one of its validators. */ serve: boolean; runs?: boolean; state?: Garden['state'] | null; members?: number | null; here?: number | null; people?: { address: string; here: boolean }[]; /** In how many chats something new was said. */ news?: number };
 export type Status = {
-  version: string; address: string; testnet: Testnet; gardens: { chain_id: string; name: string }[]; current: string | null; garden: Garden | null;
+  version: string; address: string; testnet: Testnet; gardens: GardenLine[]; current: string | null; garden: Garden | null;
   settings: Settings; wide: Wide | null; paused: string | null; trouble: string | null;
 };
-export type Invite = { invite: string; expires_at: number; uses: number };
+export type Invite = { invite: string; /** The short code by which another phone finds it: an app that knows none says none. */ code?: string | null; expires_at: number; uses: number };
 export type Block = { number: number; hash: string | null; producer: Person | null; at: number | null; transactions: number };
 export type NodeView = { height: number | null; here: number; members: number; records: number; blocks: Block[] };

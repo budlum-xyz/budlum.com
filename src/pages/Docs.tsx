@@ -1,35 +1,28 @@
 import { Header } from '../components/Header';
-import { PageFooter } from '../components/Footer';
+import { LandingFooter } from '../components/Footer';
+import { useSite } from '../lib/site';
 import { site } from '../metadata';
+import { Sign } from '../own/Sign';
 
 const reference = `${site.protocolRepository}/blob/${site.protocolBranch}/docs`;
-const resources = [
-  { title: 'Getting started', label: 'YOUR FIRST STEP', href: `${site.protocolRepository}#getting-started`, description: 'Set up your development environment and explore the protocol.' },
-  { title: 'Architecture', label: 'THE BIG PICTURE', href: `${reference}/ARCHITECTURE.md`, description: 'Discover how independent networks share a common settlement layer.' },
-  { title: 'Protocol reference', label: 'THE DETAILS', href: `${reference}/SPECIFICATION.md`, description: 'Explore interfaces, data structures and protocol specifications.' },
-  { title: 'Security', label: 'THE FOUNDATIONS', href: `${reference}/SECURITY.md`, description: 'Understand the security model and its trust boundaries.' },
-  { title: 'Contributing', label: 'BUILD TOGETHER', href: `${reference}/CONTRIBUTING.md`, description: 'Help shape Budlum through code, ideas and collaboration.' },
-  { title: 'Source code', label: 'EXPLORE THE CODE', href: site.protocolRepository, description: 'Browse the implementation and follow the project on GitHub.' },
-];
 
+/** Six ways in, a line for each, in a piece cut out of the grid. */
 export function Docs() {
+  const { t } = useSite();
+  const ways = [
+    { name: t('docs.start'), text: t('docs.start.text'), href: `${site.protocolRepository}#getting-started` },
+    { name: t('site.architecture'), text: t('docs.architecture.text'), href: `${reference}/ARCHITECTURE.md` },
+    { name: t('site.specification'), text: t('docs.specification.text'), href: `${reference}/SPECIFICATION.md` },
+    { name: t('docs.security'), text: t('docs.security.text'), href: `${reference}/SECURITY.md` },
+    { name: t('docs.contributing'), text: t('docs.contributing.text'), href: `${reference}/CONTRIBUTING.md` },
+    { name: t('docs.source'), text: t('docs.source.text'), href: site.protocolRepository },
+  ];
   return <div className="inner-page">
     <Header section="docs" />
-    <main id="main-content" tabIndex={-1} className="page-content docs-content">
-      <div className="page-intro">
-        <p className="eyebrow">BUDLUM / DEVELOPERS</p>
-        <h1>Build with Budlum<br /><em>Start here</em></h1>
-        <p className="intro-copy">Developer guides and protocol references.<br />Find your next step.</p>
-      </div>
-      <section id="start" className="resource-grid" aria-label="Developer resources">
-        {resources.map((resource) => <a className="resource-card" key={resource.title} href={resource.href} target="_blank" rel="noopener noreferrer">
-          <span className="eyebrow">{resource.label}</span>
-          <h2>{resource.title}</h2>
-          <p>{resource.description}</p>
-          <span className="resource-action">Explore <span aria-hidden="true">↗</span></span>
-        </a>)}
-      </section>
-      <PageFooter />
-    </main>
+    <main id="main-content" tabIndex={-1} className="paper-place"><div className="paper">
+      <h1>{t('heading.docs')}</h1>
+      <ul id="start" className="ways-in">{ways.map((way) => <li key={way.href}><a href={way.href} target="_blank" rel="noopener noreferrer"><span><strong>{way.name}</strong><span>{way.text}</span></span><Sign name="next" size={0.8} /></a></li>)}</ul>
+    </div></main>
+    <LandingFooter />
   </div>;
 }

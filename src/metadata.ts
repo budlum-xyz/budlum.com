@@ -2,7 +2,8 @@ import site from '../site.config.json';
 
 export { site };
 export const publicPaths = ['/', '/docs/', '/garden/'];
-export const renderPaths = [...publicPaths, '/404'];
+/** An invite is `/g#` and its twelve letters: the garden's own page, at an address that can be read aloud. */
+export const renderPaths = [...publicPaths, '/g/', '/404'];
 export const basePath = import.meta.env.BASE_URL;
 
 export function pageHref(path = '') {
@@ -31,7 +32,8 @@ export function getPageMetadata(path: string): PageMetadata {
       description: 'Developer guides, architecture and protocol references for Budlum.',
       canonicalPath: '/docs/', indexable: true,
     },
-    '/garden': { title: 'Garden · Budlum', description: 'Run a Garden on your phones: a small Budlum network where every member is a validator. This page keeps nothing.', canonicalPath: '/garden/', indexable: true },
+    '/garden': { title: 'Garden · Budlum', description: 'A garden for you and your friends, kept on your own phones. This page keeps nothing.', canonicalPath: '/garden/', indexable: true },
+    '/g': { title: 'Garden · Budlum', description: 'You are invited.', canonicalPath: '/g/', indexable: false },
     '/404': { title: 'Page not found · Budlum', description: 'Find your way back to Budlum.', canonicalPath: '/404', indexable: false },
   };
   const route = Object.hasOwn(pages, normalized) ? normalized : '/404';
