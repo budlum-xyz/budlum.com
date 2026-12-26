@@ -248,7 +248,8 @@ test('garden_arrow_closes_and_a_button_closes_all_of_its_own', async ({ page, is
   // Two at most are seen, the newest on the right. Nothing says how many wait behind them.
   await tab(page, 'chat').locator('.bar-words').click(); await expect(tab(page, 'person')).toBeVisible(); await expect(seen(page)).toHaveCount(most); await expect(page.locator('.tab')).toHaveCount(3);
   await key(page, 'Wallet').click(); await expect(tab(page, 'wallet')).toHaveAttribute('data-slot', 'r'); await expect(seen(page)).toHaveCount(most);
-  if (!isMobile) { const [a, b] = await seen(page).evaluateAll((all) => all.map((one) => { const { left, right } = one.getBoundingClientRect(); return [left, right]; })); expect(Math.min(a[1], b[1])).toBeLessThan(Math.max(a[0], b[0])); }
+  // They slide to their places: what is measured on the way there is not where they stand.
+  if (!isMobile) await expect(async () => { const [a, b] = await seen(page).evaluateAll((all) => all.map((one) => { const { left, right } = one.getBoundingClientRect(); return [left, right]; })); expect(Math.min(a[1], b[1])).toBeLessThan(Math.max(a[0], b[0])); }).toPass({ timeout: 5000 });
   // The arrow stands in the middle of its tab, with nothing round it, and closes it; what was on the left is on the right again, and the one behind it on the left.
   const fold = tab(page, 'wallet').getByRole('button', { name: 'Close Wallet' }); const [arrow, place] = [await fold.locator('svg').boundingBox(), await tab(page, 'wallet').boundingBox()]; if (!arrow || !place) throw new Error('no arrow'); expect(arrow.x + arrow.width / 2).toBeCloseTo(place.x + place.width / 2, 0); expect(arrow.y + arrow.height).toBeLessThan((await tab(page, 'wallet').locator('.figure').boundingBox())?.y ?? 0);
   expect(await fold.evaluate((one) => { const { backgroundColor, boxShadow, borderTopWidth } = getComputedStyle(one); return [backgroundColor, boxShadow, borderTopWidth]; })).toEqual(['rgba(0, 0, 0, 0)', 'none', '0px']);
