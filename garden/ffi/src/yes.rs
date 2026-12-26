@@ -33,6 +33,10 @@ pub struct Deed {
     pub amount: String,
     /// To whom: the name, when it is a member's, and both ends of the address.
     pub to: String,
+    /// The name alone; where it does not say who is meant, as `to`.
+    pub name: String,
+    /// The whole address, from which their flower follows.
+    pub who: String,
 }
 
 /// What the user said.
@@ -72,13 +76,14 @@ pub enum Word {
 pub struct Yes(Option<Asked>);
 
 impl Yes {
-    /// Whether `method` may go on. `named` knows the members' names.
+    /// Whether `method` may go on. `named` knows what a member is called, and
+    /// whether that is enough to tell who is meant.
     pub fn about(
         &mut self,
         method: &str,
         params: &Value,
         now: u64,
-        named: impl FnOnce(&str) -> Option<String>,
+        named: impl FnOnce(&str) -> Option<(String, bool)>,
     ) -> Word {
         if !GUARDED.contains(&method) {
             return Word::Free;
@@ -137,17 +142,22 @@ impl Yes {
     }
 }
 
-fn deed(method: &str, params: &Value, named: impl FnOnce(&str) -> Option<String>) -> Deed {
+fn deed(method: &str, params: &Value, named: impl FnOnce(&str) -> Option<(String, bool)>) -> Deed {
     let send = method == "wallet.send";
     let to = params.get("to").and_then(Value::as_str).filter(|_| send);
     let amount = params.get("amount").and_then(Value::as_u64);
+    let ends = to.map(ends).unwrap_or_default();
+    let (to_whom, name) = match to.and_then(named) {
+        Some((name, true)) => (format!("{name}, {ends}"), name),
+        Some((name, false)) => (format!("{name}, {ends}"), format!("{name}, {ends}")),
+        None => (ends.clone(), ends),
+    };
     Deed {
         kind: method.rsplit('.').next().unwrap_or_default().to_string(),
         amount: amount.filter(|_| send).map(bud).unwrap_or_default(),
-        to: to.map_or_else(String::new, |to| match named(to) {
-            Some(name) => format!("{name}, {}", ends(to)),
-            None => ends(to),
-        }),
+        to: to_whom,
+        name,
+        who: to.unwrap_or_default().to_ascii_lowercase(),
     }
 }
 
@@ -183,7 +193,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn nobody(_: &str) -> Option<String> {
+    fn nobody(_: &str) -> Option<(String, bool)> {
         None
     }
 
@@ -193,11 +203,19 @@ mod tests {
         let send = json!({ "to": format!("0x{}", "ab".repeat(32)), "amount": 5_000_000 });
         // What is no secret and moves nothing waits for nobody.
         assert_eq!(yes.about("wallet", &json!({}), 100, nobody), Word::Free);
-        let Word::Ask(deed) = yes.about("wallet.send", &send, 100, |_| Some("Milo".into())) else {
+        let milo = |sure: bool| move |_: &str| Some(("Milo".to_string(), sure));
+        let Word::Ask(deed) = yes.about("wallet.send", &send, 100, milo(true)) else {
             panic!("the user is asked")
         };
         assert_eq!((deed.kind.as_str(), deed.amount.as_str()), ("send", "5"));
         assert_eq!(deed.to, "Milo, 0xababab...ababab");
+        assert_eq!(deed.name, "Milo");
+        assert_eq!(deed.who, format!("0x{}", "ab".repeat(32)));
+        // Where two are called Milo, the address says which of them it is.
+        let Word::Ask(two) = Yes::default().about("wallet.send", &send, 100, milo(false)) else {
+            panic!("the user is asked")
+        };
+        assert_eq!((&two.name, &two.to), (&deed.to, &deed.to));
         assert_eq!(yes.asked(101), Some(deed));
         // The page comes back, and the user is not asked twice.
         assert_eq!(yes.about("wallet.send", &send, 101, nobody), Word::Wait);

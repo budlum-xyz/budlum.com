@@ -36,25 +36,33 @@ pub trait AppHost: Send + Sync {
     fn notify(&self, session: String, who: String, from: String, kind: String, text: String);
 }
 
-/// The garden as the app shows it.
+/// What the app shows of itself.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Shown {
-    /// What it is called; empty while no garden is open.
-    pub name: String,
     /// The look the user chose on the page, `light-96`; empty when none is.
     pub look: String,
-    /// Everybody in it, the user first.
-    pub people: Vec<Somebody>,
+    /// The user's own address, from which their flower follows; empty while
+    /// no garden runs.
+    pub me: String,
+    /// How many people are here now, the user among them and each once.
+    pub here: u32,
+    /// The groups this phone is in, and Budlum itself behind them.
+    pub groups: Vec<Group>,
 }
 
-/// One of the people in the garden the app shows.
+/// One of the groups the app shows.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct Somebody {
-    /// Their address, from which their flower follows.
-    pub address: String,
-    /// Whether their phone is here now.
-    pub here: bool,
+pub struct Group {
+    /// Its chain id, or [`BUDLUM`].
+    pub id: String,
+    /// What it is called.
+    pub name: String,
+    /// Whether this phone is one of its validators.
+    pub validates: bool,
 }
+
+/// What the app calls Budlum's own network among the groups.
+pub const BUDLUM: &str = "budlum";
 
 /// The testnet as the APK describes it. No value is written in code: an
 /// empty list of peers means the public testnet has not opened, and the app

@@ -160,12 +160,15 @@ class Phone:
     def feed(self):
         return [post["text"] for post in self.ask("feed")["posts"]]
 
-    def share_picture(self, text, picture):
+    def upload(self, picture):
+        """A picture as the page hands it over: what a share says of it."""
         status, body = self.http("POST", "/v1/upload", picture)
         assert status == 200, body
         upload = json.loads(body)["result"]
-        self.ask("post", text=text, media=[{
-            "upload": upload["upload"], "type": "image/webp", "width": 100, "height": 80, "bytes": upload["bytes"]}])
+        return {"upload": upload["upload"], "type": "image/webp", "width": 100, "height": 80, "name": "bed.webp", "bytes": upload["bytes"]}
+
+    def share_picture(self, text, picture):
+        self.ask("post", text=text, media=[self.upload(picture)])
 
     def post(self, text):
         """The post that says `text`, if it is here."""
@@ -178,6 +181,14 @@ class Phone:
     def said(self, session):
         """The texts of a chat."""
         return [message["text"] for message in self.ask("chat.messages", session=session)["messages"]]
+
+    def talk(self):
+        """The texts of what the whole garden says."""
+        return [message["text"] for message in self.ask("talk")["messages"]]
+
+    def line(self, garden):
+        """A garden as it stands in the list of them."""
+        return next(line for line in self.ask("status")["gardens"] if line["chain_id"] == garden)
 
     def has_in_the_open(self, piece):
         """The files of this phone that hold `piece` as it was written."""
@@ -360,10 +371,62 @@ def main():
         assert "Not for you" not in rosa.said(chat) and "Not for you" in milo.said(chat)
         sh("ip", "link", "set", "gv2", "up")
         until("and what she took back meanwhile goes when he is back", lambda: "Not for you" not in milo.said(chat), 120)
+
+        # What is said to the whole garden: it is read on every phone, rings
+        # under the garden's own name, and is no chat of anybody's.
+        hers = rosa.ask("status")["current"]
+        ines.ask("chat.send", group=True, text="Who has the long ladder?")
+        until("Ines asks everybody something", lambda: all(p.line(hers)["unread"] == 1 for p in (rosa, milo)), 60)
+        until("and their phones told them", lambda: all(any(
+            n["session"] == hers and n["from"] == "Ines \u00b7 The garden" and n["text"] == "Who has the long ladder?" for n in p.notices) for p in (rosa, milo)), 15)
+        asked = rosa.ask("talk")["messages"][0]
+        assert asked["text"] == "Who has the long ladder?" and rosa.line(hers)["unread"] == 0 and milo.line(hers)["unread"] == 1
+        assert rosa.line(hers)["said"]["from"]["name"] == "Ines" and ines.line(hers)["said"]["mine"]
+        rosa.ask("chat.send", group=True, text="I do", to=asked["id"])
+        until("and Rosa answers her before everybody", lambda: all([m["to"] for m in p.ask("talk")["messages"]] == [None, asked["id"]] for p in PHONES), 60)
+        assert all("ladder" not in str(p.ask("chats")) and "I do" not in str(p.ask("chats")) for p in PHONES), "what all say stands among the chats"
+        assert [m["message"]["text"] for m in milo.ask("search", q="LADDER")["messages"]] == ["Who has the long ladder?"]
+        assert milo.ask("chat.where", session=hers) == {"chain_id": hers, "group": True, "ring": None}
+        mine = rosa.ask("talk")["messages"][1]
+        rosa.ask("chat.unsay", session=mine["session"], id=mine["id"])
+        until("and takes it back from all of them", lambda: all(p.talk() == ["Who has the long ladder?"] for p in PHONES), 60)
+        milo.ask("talk.prefs", muted_until=int(time.time()) + 600)
+        ines.ask("chat.send", group=True, text="Found one")
+        until("one who wants to hear nothing is not rung", lambda: any(n["text"] == "Found one" for n in rosa.notices) and milo.talk()[-1] == "Found one", 60)
+        assert not any(n["text"] == "Found one" for n in milo.notices)
+
+        # Milo's phone lives in his own garden as well, whichever was opened
+        # last: each is asked by its name.
+        milo.ask("post", garden=his, text="Only for me")
+        until("Milo writes in his own garden beside it", lambda: [p["text"] for p in milo.ask("feed", garden=his)["posts"]] == ["Only for me"], 120)
+        assert "Only for me" not in milo.feed() and milo.ask("status")["current"] == hers
+        # One face for both: each garden has its own copy, and keeps it when
+        # only his name changes. What the page handed over is left nowhere.
+        look = os.urandom(40_000)
+        seed = milo.upload(look)
+        milo.ask("profile.set", garden=his, name="Milo", media=[seed], shared=True)
+        milo.ask("profile.set", garden=hers, name="Milo", media=[seed])
+        def faces():
+            all = [milo.ask("profile", garden=garden, address=address)["member"] for garden in (his, hers)]
+            return [(one["name"], one["avatar"]["object"]) for one in all] if all[0]["avatar"] and all[1]["avatar"] else None
+        both = until("he shows his face in both", faces, 120)
+        assert both[0][1] != both[1][1], both
+        assert not [file for file in milo.has_in_the_open(look[1000:1040]) if "uploads" in file]
+        for garden in (his, hers):
+            milo.ask("profile.set", garden=garden, name="Milo B", keep_avatar=True)
+        until("and keeps it under another name", lambda: faces() == [("Milo B", both[0][1]), ("Milo B", both[1][1])] and not milo.ask("profile", garden=his, address=address)["member"]["growing"], 120)
+        milo.ask("profile.set", garden=hers, name="Milo")
+        until("which he takes back", lambda: rosa.names() == ["Ines", "Milo", "Rosa"], 120)
+        milo.ask("garden.leave", chain_id=his)
+        assert [g["chain_id"] for g in milo.ask("status")["gardens"]] == [hers] and milo.ask("status")["current"] == hers
+        until("and leaves it without leaving hers", milo.open, 30)
+
         call = rosa.ask("call.start", **{"with": [address], "video": False})["session"]
         until("Milo's phone knows of a call", lambda: milo.http("POST", "/v1/call", json.dumps(
             {"method": "call.say", "params": {"session": call, "word": "here"}}).encode())[0] == 200, 30)
         until("which rings", lambda: any(n["kind"] == "call" for n in milo.notices), 20)
+        rings = milo.ask("chat.where", session=call)["ring"]
+        assert rings["from"] == rosa.ask("status")["address"] and address in rings["with"], rings
         until("he answers it", lambda: any(f.get("word") == "here" for f in rosa.ask("call.next", session=call)["frames"]), 30)
         sound = base64.urlsafe_b64encode(b"a piece of sound").decode().rstrip("=")
         shown = rosa.ask("call.push", session=call, media=sound)["scene"]

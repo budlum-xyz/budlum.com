@@ -193,6 +193,7 @@ impl Device {
             }
         }
         self.codes.remove(chain_id);
+        self.chats.remove(chain_id);
         if self.current.as_deref() == Some(chain_id) {
             self.current = None;
         }

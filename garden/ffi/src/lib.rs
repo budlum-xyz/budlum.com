@@ -7,6 +7,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod blocks;
 pub mod code;
 pub mod commons;
 pub mod device;
@@ -26,7 +27,7 @@ pub mod ways;
 pub mod wide;
 pub mod yes;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,8 +41,8 @@ use tokio::sync::{broadcast, Mutex};
 use zeroize::Zeroizing;
 
 use crate::device::Device;
-use crate::host::{AppHost, NetworkDefinition, Shown, Somebody};
-use crate::life::Life;
+use crate::host::{AppHost, Group, NetworkDefinition, Shown, BUDLUM};
+use crate::life::{Life, Place};
 use crate::listener::{Content, Handler, Listener, Session};
 use crate::nodes::{Network, Running, Spec};
 use crate::wide::{Meet, Meeting, Wide};
@@ -114,6 +115,8 @@ struct Inner {
     network: NetworkDefinition,
     /// What the page is shown of that one.
     commons: commons::View,
+    /// The newest blocks of the testnet that were read.
+    blocks: Arc<blocks::Blocks>,
     /// It is being begun: another node of it runs until that is done.
     beginning: bool,
     /// Whom to ask first in the open network, and the name servers of the
@@ -147,9 +150,10 @@ struct Shared {
     version: String,
     /// Where the device file is, for the same reason.
     data_dir: PathBuf,
-    /// The open garden, for the same reason: a page's pictures do not wait
-    /// for a node that is starting.
-    life: std::sync::RwLock<Option<Arc<Life>>>,
+    /// The gardens this phone lives in, for the same reason: a page's
+    /// pictures do not wait for a node that is starting. The one opened last
+    /// is the first.
+    lives: std::sync::RwLock<Vec<Arc<Life>>>,
     /// What the user is asked to confirm, and the app around this half that
     /// asks: an answer waits for no node either.
     yes: std::sync::Mutex<Yes>,
@@ -166,17 +170,19 @@ fn lost(e: impl std::fmt::Display) -> methods::Refusal {
 
 impl Shared {
     /// Bring the nodes in line with the device file, then let the door see
-    /// the garden that is open now. Blocks: it stops and starts nodes.
+    /// the gardens that run now. Blocks: it stops and starts nodes.
     fn reconcile(&self, inner: &mut Inner) -> Result<(), GardenError> {
         let done = inner.reconcile();
-        if let Ok(mut life) = self.life.write() {
-            *life = inner.life().cloned();
+        if let Ok(mut lives) = self.lives.write() {
+            let mut all = inner.lived();
+            all.sort_by_key(|(.., open)| !open);
+            *lives = all.into_iter().map(|(_, life, ..)| life).collect();
         }
         done
     }
 
-    fn open_life(&self) -> Option<Arc<Life>> {
-        self.life.read().ok().and_then(|l| l.clone())
+    fn lives(&self) -> Vec<Arc<Life>> {
+        self.lives.read().map(|l| l.clone()).unwrap_or_default()
     }
 
     fn yes(&self) -> std::sync::MutexGuard<'_, Yes> {
@@ -188,8 +194,13 @@ impl Shared {
     /// What only the user may do waits for Android's own window on the
     /// phone: the answer is whether it could check who confirmed it.
     fn confirmed(&self, method: &str, params: &Value) -> Result<bool, methods::Refusal> {
-        let life = self.open_life();
-        let named = |to: &str| life.as_ref().and_then(|l| l.member_name(to));
+        let lives = self.lives();
+        let named = |to: &str| {
+            let to = to.to_ascii_lowercase();
+            let name = lives.iter().find_map(|l| l.member_name(&to))?;
+            let twin = lives.iter().any(|l| l.has_twin(&to, &name));
+            Some((name, !twin))
+        };
         let word = self.yes().about(method, params, now(), named);
         match word {
             Word::Free => Ok(true),
@@ -223,8 +234,9 @@ impl Shared {
         std::thread::spawn(move || host.settled());
     }
 
-    /// Do what an answered call asks of the app. The answer waits for it.
-    async fn apply(&self, effect: methods::Effect) -> Result<(), methods::Refusal> {
+    /// Do what an answered call about `garden` asks of the app. The answer
+    /// waits for it.
+    async fn apply(&self, effect: methods::Effect, garden: &str) -> Result<(), methods::Refusal> {
         match effect {
             methods::Effect::None => Ok(()),
             methods::Effect::Read(session, count) => {
@@ -237,7 +249,7 @@ impl Shared {
                     .device
                     .save(&inner.data_dir)
                     .map_err(|e| methods::refuse("storage", e))?;
-                if let Some(life) = inner.life() {
+                if let Some(life) = inner.life(garden) {
                     life.tell(&serde_json::json!({ "type": "chats" }));
                 }
                 Ok(())
@@ -316,10 +328,20 @@ impl Shared {
         found.ok_or_else(|| methods::refuse("code_unknown", "no phone answers to it"))
     }
 
-    /// Leave the open garden: the chain is told first, for as long as a block
-    /// takes, then everything of the garden leaves this phone.
-    async fn leave(&self) -> Result<Value, methods::Refusal> {
-        if let Some(life) = self.open_life() {
+    /// Leave a garden, the one opened last where none is named: the chain is
+    /// told first, for as long as a block takes, then everything of the garden
+    /// leaves this phone.
+    async fn leave(&self, named: Option<String>) -> Result<Value, methods::Refusal> {
+        let (id, life) = {
+            let inner = self.inner.lock().await;
+            let id = named
+                .or_else(|| inner.device.current.clone())
+                .filter(|id| inner.device.gardens.contains_key(id))
+                .ok_or_else(|| methods::refuse("no_garden", "no such garden"))?;
+            let life = inner.life(&id).cloned();
+            (id, life)
+        };
+        if let Some(life) = life {
             tokio::task::spawn_blocking(move || life.leave())
                 .await
                 .map_err(lost)?;
@@ -330,11 +352,6 @@ impl Shared {
             .ok_or_else(|| methods::refuse("node", "stopping"))?;
         tokio::task::spawn_blocking(move || {
             let mut inner = shared.inner.blocking_lock();
-            let id = inner
-                .device
-                .current
-                .clone()
-                .ok_or_else(|| methods::refuse("no_garden", "no garden is open"))?;
             if let Some(chain_id) = chain_number(&id) {
                 inner.close_garden(chain_id);
             }
@@ -344,7 +361,9 @@ impl Shared {
                 .wipe_garden(&data_dir, &id)
                 .map_err(|e| methods::refuse("storage", e))?;
             // The next garden this phone is in opens in its place.
-            inner.device.current = inner.device.gardens.keys().next().cloned();
+            if inner.device.current.is_none() {
+                inner.device.current = inner.device.gardens.keys().next().cloned();
+            }
             inner
                 .device
                 .save(&data_dir)
@@ -760,7 +779,11 @@ impl Inner {
             soil,
             node.rpc.clone(),
             node.operator.clone(),
-            dir,
+            Place {
+                garden: format!("0x{chain_id:016x}"),
+                dir,
+                uploads: self.data_dir.join(UPLOADS),
+            },
             self.events.clone(),
             bell(self.host.clone(), self.data_dir.clone()),
         );
@@ -832,14 +855,14 @@ impl Inner {
         }
     }
 
-    /// The garden the page has open.
+    /// The garden that was opened last.
     fn open_id(&self) -> Option<u64> {
         self.device.current.as_deref().and_then(chain_number)
     }
 
-    /// The open garden as this phone lives in it, while its node runs.
-    fn life(&self) -> Option<&Arc<Life>> {
-        self.gardens.get(&self.open_id()?)?.life.as_ref()
+    /// A garden as this phone lives in it, while its node runs.
+    fn life(&self, id: &str) -> Option<&Arc<Life>> {
+        self.gardens.get(&chain_number(id)?)?.life.as_ref()
     }
 
     /// Every garden lived in: its number, its life, its node, and whether it
@@ -859,6 +882,7 @@ impl Inner {
     fn kept_now(&self) -> BTreeMap<String, Value> {
         let marks = &self.device.chats;
         let read = |id: &str| marks.get(id).map_or(0, |m| m.read);
+        let blocked: Vec<String> = self.device.blocked.iter().cloned().collect();
         self.gardens
             .iter()
             .map(|(id, kept)| {
@@ -871,7 +895,8 @@ impl Inner {
                     .into_iter()
                     .map(|(address, here)| json!({ "address": address, "here": here }))
                     .collect();
-                let one = json!({
+                let id = format!("0x{id:016x}");
+                let mut one = json!({
                     "runs": runs,
                     "state": now.get("state"),
                     "members": now.get("members"),
@@ -879,7 +904,11 @@ impl Inner {
                     "people": people,
                     "news": life.map_or(0, |l| l.news(&read)),
                 });
-                (format!("0x{id:016x}"), one)
+                let line = life.map(|l| l.line(read(&id), &blocked));
+                if let (Some(map), Some(Value::Object(line))) = (one.as_object_mut(), line) {
+                    map.extend(line);
+                }
+                (id, one)
             })
             .collect()
     }
@@ -926,17 +955,16 @@ impl Inner {
         }
     }
 
-    /// The short code of the garden that is open, for the invite that was
-    /// just made: the one given before while it has a day left, so whoever
-    /// has it already comes in with it and is handed the newest invite. None
-    /// without an open network to meet in.
-    fn give_code(&mut self, invite: &str) -> Option<code::Given> {
+    /// The short code of `garden`, for the invite that was just made: the one
+    /// given before while it has a day left, so whoever has it already comes
+    /// in with it and is handed the newest invite. None without an open
+    /// network to meet in.
+    fn give_code(&mut self, garden: &str, invite: &str) -> Option<code::Given> {
         if self.meeting.first.is_empty() {
             return None;
         }
-        let garden = self.device.current.clone()?;
         let fresh = |given: &&code::Given| given.is_fresh(now());
-        let mut given = match self.device.codes.get(&garden).filter(fresh) {
+        let mut given = match self.device.codes.get(garden).filter(fresh) {
             Some(given) => given.clone(),
             None => code::Given {
                 code: code::Code::new().ok()?.write(),
@@ -945,7 +973,7 @@ impl Inner {
             },
         };
         given.invite = invite.to_string();
-        self.device.codes.insert(garden, given.clone());
+        self.device.codes.insert(garden.to_string(), given.clone());
         self.device.save(&self.data_dir).ok()?;
         let key = self.keys().ok()?.sig_key.clone();
         self.go_wide(&key);
@@ -1065,14 +1093,11 @@ impl Inner {
         }
     }
 
-    /// This phone's own choices, as a garden call reads them.
-    fn view(&self) -> methods::View {
-        let entry = self
-            .device
-            .current
-            .as_ref()
-            .and_then(|id| self.device.gardens.get(id));
+    /// This phone's own choices, as a call about `garden` reads them.
+    fn view(&self, garden: &str) -> methods::View {
+        let entry = self.device.gardens.get(garden);
         methods::View {
+            garden: garden.to_string(),
             blocked: self.device.blocked.iter().cloned().collect(),
             chats: self.device.chats.clone(),
             data_dir: self.data_dir.clone(),
@@ -1086,22 +1111,37 @@ impl Inner {
     }
 }
 
+/// Where a page's uploads arrive, before it says which garden they are for,
+/// and how long one waits there.
+const UPLOADS: &str = "uploads";
+const UPLOAD_WAITS: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// The uploads nobody came for are gone.
+fn sweep_uploads(dir: &std::path::Path) {
+    let old = |entry: &std::fs::DirEntry| {
+        let came = entry.metadata().and_then(|m| m.modified()).ok();
+        came.and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age > UPLOAD_WAITS)
+    };
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    for entry in entries.filter(old) {
+        let _ = std::fs::remove_file(entry.path());
+    }
+}
+
 /// What rings the phone: the app's own notification, unless the user muted
-/// that chat here.
+/// that chat here, or that garden when everybody in it was told.
 fn bell(host: Option<Arc<dyn AppHost>>, data_dir: PathBuf) -> life::Bell {
     Arc::new(move |notice| {
-        let muted = Device::load(&data_dir)
-            .chats
-            .get(&notice.session)
-            .is_some_and(|marks| marks.muted_until > now());
+        let device = Device::load(&data_dir);
+        let marks = device.chats.get(&notice.session);
+        let muted = marks.is_some_and(|marks| marks.muted_until > now());
+        let from = match device.gardens.get(&notice.session) {
+            Some(garden) => format!("{} \u{b7} {}", notice.from, garden.name),
+            None => notice.from,
+        };
         if let (Some(host), false) = (&host, muted) {
-            host.notify(
-                notice.session,
-                notice.who,
-                notice.from,
-                notice.kind,
-                notice.text,
-            );
+            host.notify(notice.session, notice.who, from, notice.kind, notice.text);
         }
     })
 }
@@ -1134,6 +1174,29 @@ fn film_of(life: &Life, of: &str, which: &str) -> Option<Content> {
     Some(Content::Bytes(film::strip(total, &symbols)))
 }
 
+/// What the page asks for by a path, of one garden.
+fn content_of(life: &Life, path: &str) -> Result<Content, String> {
+    let gone = || "gone".to_string();
+    let mut parts = path.split('/');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some("object"), Some(object), None, None)
+            if object.len() == 64 && soil::parse32(object).is_some() =>
+        {
+            life.open_object(object)
+                .map(Content::File)
+                .map_err(|e| e.code().to_string())
+        }
+        (Some("chat"), Some(session), Some(message), None) => life
+            .message_body(session, message)
+            .map(|(_, body)| Content::Bytes(body))
+            .ok_or_else(gone),
+        // The QR symbols something travels as: `film/<object>/<from>` and
+        // `film/<session>/<message>:<from>`.
+        (Some("film"), Some(of), Some(which), None) => film_of(life, of, which).ok_or_else(gone),
+        _ => Err(gone()),
+    }
+}
+
 impl Handler for Shared {
     fn version(&self) -> String {
         self.version.clone()
@@ -1141,30 +1204,24 @@ impl Handler for Shared {
 
     fn content(&self, path: &str) -> listener::ContentFuture<'_> {
         let path = path.to_string();
-        let life = self.open_life();
+        let lives = self.lives();
         Box::pin(async move {
-            let life = life.ok_or_else(|| "no_garden".to_string())?;
+            // A name says what it is and not where: whichever garden has it
+            // answers, and one that has not says so at once.
             tokio::task::spawn_blocking(move || {
-                let mut parts = path.split('/');
-                match (parts.next(), parts.next(), parts.next(), parts.next()) {
-                    (Some("object"), Some(object), None, None)
-                        if object.len() == 64 && soil::parse32(object).is_some() =>
-                    {
-                        life.open_object(object)
-                            .map(Content::File)
-                            .map_err(|e| e.code().to_string())
+                let mut why = "gone".to_string();
+                for life in &lives {
+                    match content_of(life, &path) {
+                        Err(code) if code == "gone" => {}
+                        Err(code) => why = code,
+                        found => return found,
                     }
-                    (Some("chat"), Some(session), Some(message), None) => life
-                        .message_body(session, message)
-                        .map(|(_, body)| Content::Bytes(body))
-                        .ok_or_else(|| "gone".to_string()),
-                    // The QR symbols something travels as: `film/<object>/<from>`
-                    // and `film/<session>/<message>:<from>`.
-                    (Some("film"), Some(of), Some(which), None) => {
-                        film_of(&life, of, which).ok_or_else(|| "gone".to_string())
-                    }
-                    _ => Err("gone".to_string()),
                 }
+                Err(if lives.is_empty() {
+                    "no_garden".to_string()
+                } else {
+                    why
+                })
             })
             .await
             .unwrap_or_else(|_| Err("away".to_string()))
@@ -1172,19 +1229,20 @@ impl Handler for Shared {
     }
 
     fn upload(&self) -> Option<(String, PathBuf)> {
-        let life = self.open_life()?;
+        if self.lives().is_empty() {
+            return None;
+        }
+        let dir = self.data_dir.join(UPLOADS);
+        std::fs::create_dir_all(&dir).ok()?;
+        sweep_uploads(&dir);
         let name: String = nodes::fresh_key().ok()?.chars().take(32).collect();
-        let path = life.upload_path(&name).ok()?;
+        let path = dir.join(&name);
         Some((name, path))
     }
 
     fn call(&self, method: &str, params: Value) -> listener::CallFuture<'_> {
         let method = method.to_string();
-        let mut params = params;
         Box::pin(async move {
-            if method == "garden.leave" {
-                return self.leave().await;
-            }
             // The page waits for the user no longer.
             if method == "confirm.stop" {
                 if self.yes().forget() {
@@ -1193,6 +1251,23 @@ impl Handler for Shared {
                 return Ok(json!({}));
             }
             let checked = self.confirmed(&method, &params)?;
+            self.answer(method, params, checked).await
+        })
+    }
+}
+
+impl Shared {
+    /// Answer what the page asks, or the app itself. `checked` is whether the
+    /// phone could check who confirmed it, where that was needed.
+    fn answer(&self, method: String, mut params: Value, checked: bool) -> listener::CallFuture<'_> {
+        Box::pin(async move {
+            // Which garden it is about: the one it names, or the last opened.
+            let named = params.get("garden").and_then(Value::as_str);
+            let named = named.map(str::to_string);
+            if method == "garden.leave" {
+                let id = params.get("chain_id").and_then(Value::as_str);
+                return self.leave(id.map(str::to_string)).await;
+            }
             // A short code first becomes the invite it stands for.
             if method == "garden.join" {
                 let said = params.get("invite").and_then(Value::as_str);
@@ -1203,7 +1278,7 @@ impl Handler for Shared {
             let invites = method == "garden.invite";
             // The app's own state is held only to read it: a call that waits
             // for a block or for another phone waits without it.
-            let (life, key, view) = {
+            let (life, key, view, garden) = {
                 let mut guard = self.inner.lock().await;
                 let inner = &mut *guard;
                 if method == "wallet.words" {
@@ -1240,18 +1315,41 @@ impl Handler for Shared {
                     drop(guard);
                     return methods::wallet_call(node, &key, chain_id, &method, &params).await;
                 }
-                // Which garden a chat is in: a notification may open the page
-                // at one of another garden than the one that is open.
-                if method == "chat.where" {
-                    let session = params.get("session").and_then(Value::as_str);
-                    let found = inner.lived().into_iter().find(|(_, life, _, _)| {
-                        session.is_some_and(|session| life.has_chat(session))
-                    });
-                    let id = found.map(|(id, _, _, _)| format!("0x{id:016x}"));
-                    return Ok(json!({ "chain_id": id }));
+                // The testnet is no garden: its blocks are all there is of it.
+                if method == "node" && named.as_deref() == Some("budlum") {
+                    let node = inner.testnet.as_ref().map(|n| n.rpc.clone());
+                    let kept = inner.blocks.clone();
+                    drop(guard);
+                    return Ok(blocks::of_testnet(node, kept).await);
                 }
+                // Which garden a chat is in: a notification opens the page at
+                // one of any garden, at what everybody in one says, or while
+                // somebody calls.
+                if method == "chat.where" {
+                    let what = params.get("session").and_then(Value::as_str);
+                    let what = what.unwrap_or_default();
+                    if inner.device.gardens.contains_key(what) {
+                        return Ok(json!({ "chain_id": what, "group": true, "ring": null }));
+                    }
+                    let found = inner.lived().into_iter().find_map(|(_, life, ..)| {
+                        let (talk, ring) = life.has_chat(what)?;
+                        Some((life.garden().to_string(), talk, ring))
+                    });
+                    let (id, talk, ring) = found.map_or((None, false, None), |(id, talk, ring)| {
+                        (Some(id), talk, ring)
+                    });
+                    return Ok(json!({ "chain_id": id, "group": talk, "ring": ring }));
+                }
+                let garden = named
+                    .or_else(|| inner.device.current.clone())
+                    .unwrap_or_default();
                 let kept = inner.kept_now();
-                let life = inner.life().cloned();
+                let life = inner.life(&garden).cloned();
+                let lives: Vec<Arc<Life>> = inner
+                    .lived()
+                    .into_iter()
+                    .map(|(_, life, ..)| life)
+                    .collect();
                 let ended = inner
                     .open_id()
                     .and_then(|id| inner.gardens.get(&id))
@@ -1273,6 +1371,7 @@ impl Handler for Shared {
                     device: &mut inner.device,
                     key: &key,
                     life: life.as_ref(),
+                    lives: &lives,
                     kept: &kept,
                     testnet_runs: inner.testnet.is_some(),
                     testnet_step: &step,
@@ -1302,20 +1401,22 @@ impl Handler for Shared {
                         }
                     }
                     drop(guard);
-                    self.apply(effect).await?;
+                    self.apply(effect, &garden).await?;
                     return Ok(answer);
                 }
-                let life = life.ok_or_else(|| methods::refuse("no_garden", "no garden is open"))?;
-                (life, key, inner.view())
+                let life = life.ok_or_else(|| methods::refuse("no_garden", "it does not run"))?;
+                life.asked();
+                let view = inner.view(&garden);
+                (life, key, view, garden)
             };
             let (mut answer, effect) = tokio::task::spawn_blocking(move || {
                 methods::garden_call(&life, &key, &view, &method, &params)
             })
             .await
             .map_err(lost)??;
-            self.apply(effect).await?;
+            self.apply(effect, &garden).await?;
             if invites {
-                self.with_code(&mut answer).await?;
+                self.with_code(&garden, &mut answer).await?;
             }
             Ok(answer)
         })
@@ -1323,15 +1424,16 @@ impl Handler for Shared {
 }
 
 impl Shared {
-    /// Give the invite in `answer` its short code.
-    async fn with_code(&self, answer: &mut Value) -> Result<(), methods::Refusal> {
+    /// Give the invite to `garden` in `answer` its short code.
+    async fn with_code(&self, garden: &str, answer: &mut Value) -> Result<(), methods::Refusal> {
+        let garden = garden.to_string();
         let invite = answer.get("invite").and_then(Value::as_str);
         let (Some(invite), Some(shared)) = (invite.map(str::to_string), self.me.upgrade()) else {
             return Ok(());
         };
         let given = tokio::task::spawn_blocking(move || {
             let mut inner = shared.inner.blocking_lock();
-            inner.give_code(&invite)
+            inner.give_code(&garden, &invite)
         })
         .await
         .map_err(lost)?;
@@ -1376,6 +1478,7 @@ fn empty_inner() -> Inner {
         step: TestnetStep::NotOpen,
         network: NetworkDefinition::default(),
         commons: commons::View::default(),
+        blocks: Arc::default(),
         beginning: false,
         meeting: Meeting::default(),
         dns: Vec::new(),
@@ -1418,6 +1521,7 @@ impl GardenApp {
         // A node names every file it keeps; whatever still names one without
         // a directory lands here and not in the system's root.
         std::env::set_current_dir(&data_dir).map_err(storage)?;
+        sweep_uploads(&data_dir.join(UPLOADS));
         let device = Device::load(&data_dir);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -1440,7 +1544,7 @@ impl GardenApp {
             session: Arc::new(Mutex::new(Session::default())),
             version,
             data_dir,
-            life: std::sync::RwLock::new(None),
+            lives: std::sync::RwLock::default(),
             yes: std::sync::Mutex::default(),
             host,
             events,
@@ -1545,19 +1649,54 @@ impl GardenApp {
     /// The garden that is open and whoever is in it, for the app's screen and
     /// its notifications. It waits for no node.
     pub fn shown(&self) -> Shown {
-        let life = self.shared.open_life();
-        let people = life.map(|life| life.people()).unwrap_or_default();
+        let people: Vec<(String, bool)> = self
+            .shared
+            .lives()
+            .iter()
+            .flat_map(|life| life.people())
+            .collect();
+        let here: BTreeSet<&String> = people
+            .iter()
+            .filter_map(|(address, here)| here.then_some(address))
+            .collect();
         let device = Device::load(&self.shared.data_dir);
-        let current = device.current.as_ref();
-        let garden = current.and_then(|id| device.gardens.get(id));
+        let budlum = Group {
+            id: BUDLUM.to_string(),
+            name: "Budlum".to_string(),
+            validates: device.testnet,
+        };
         Shown {
-            name: garden.map(|g| g.name.clone()).unwrap_or_default(),
             look: device.theme.unwrap_or_default(),
-            people: people
-                .into_iter()
-                .map(|(address, here)| Somebody { address, here })
+            // Each life names its own user first.
+            me: people.first().map(|one| one.0.clone()).unwrap_or_default(),
+            here: u32::try_from(here.len()).unwrap_or(u32::MAX),
+            groups: device
+                .gardens
+                .into_values()
+                .map(|g| Group {
+                    id: g.chain_id,
+                    name: g.name,
+                    validates: g.serve,
+                })
+                .chain(std::iter::once(budlum))
                 .collect(),
         }
+    }
+
+    /// Make this phone a validator of a group, or of Budlum itself, or none
+    /// of it any longer. Whoever holds the phone says so, and is not asked
+    /// again. Blocks while nodes start and stop. Says in a word why it is not
+    /// so, when it is not: `too_many`, `exiting`, or what else went wrong.
+    pub fn validate(&self, id: String, on: bool) -> Option<String> {
+        let (method, params) = match (id == BUDLUM, on) {
+            (true, true) => ("testnet.set", json!({ "serve": true })),
+            (true, false) => ("testnet.exit", json!({})),
+            (false, on) => ("garden.serve", json!({ "chain_id": id, "serve": on })),
+        };
+        self.runtime
+            .block_on(self.shared.answer(method.to_string(), params, true))
+            .err()
+            .map(|(code, _)| code)
     }
 
     /// Whether storage should run only on an unmetered network.
@@ -1790,6 +1929,51 @@ mod tests {
             !app.start_on_boot(),
             "a phone switched off stays off after a reboot"
         );
+    }
+
+    /// The app shows every group the phone is in, and Budlum behind them, and
+    /// whoever holds the phone says there what it validates.
+    #[test]
+    fn garden_app_shows_every_group_and_switches_each() {
+        let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
+        let Ok(app) = GardenApp::new(
+            dir.display().to_string(),
+            SECRET.into(),
+            "1.0.0".into(),
+            NO_TESTNET.into(),
+            "{}".into(),
+            Box::new(TestHost),
+        ) else {
+            panic!("app")
+        };
+        for name in ["Kiraz Soka\u{11f}\u{131}", "At\u{f6}lye"] {
+            let found = app.shared.answer(
+                "garden.found".into(),
+                json!({ "name": name, "language": "tr" }),
+                true,
+            );
+            assert!(app.runtime.block_on(found).is_ok(), "{name}");
+        }
+        let names = |app: &GardenApp| -> Vec<(String, bool)> {
+            let groups = app.shown().groups.into_iter();
+            groups.map(|g| (g.name, g.validates)).collect()
+        };
+        let all = names(&app);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[2].0, "Budlum");
+        let first = app.shown().groups[0].clone();
+        assert!(first.validates, "a garden of one's own is validated");
+        assert_eq!(app.validate(first.id.clone(), false), None);
+        assert_eq!(names(&app)[0], (first.name.clone(), false));
+        assert_eq!(app.validate(first.id, true), None);
+        assert_eq!(names(&app)[0], (first.name, true));
+        for on in [false, true] {
+            assert_eq!(app.validate(BUDLUM.into(), on), None);
+            assert_eq!(names(&app)[2], ("Budlum".to_string(), on));
+        }
+        let nowhere = app.validate("0x1".into(), true);
+        assert_eq!(nowhere.as_deref(), Some("no_garden"));
+        assert_eq!(app.shown().here, 0, "nobody is here while it is off");
     }
 
     #[test]
