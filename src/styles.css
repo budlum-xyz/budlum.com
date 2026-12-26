@@ -51,6 +51,8 @@ button { color: inherit; font: inherit; border: 0; cursor: var(--cursor-press, p
 @media (min-width: 700px) and (max-width: 819px) { .top-name { left: calc((var(--columns) / 2 - 4) * var(--c)); width: calc(var(--c) * 8); } .top-garden, .top-docs { width: calc(var(--c) * 3); } .top-garden { left: calc((var(--columns) - 12) * var(--c)); } .top-docs { left: calc((var(--columns) - 8) * var(--c)); } }
 /* Where the page is not wide enough for two rings the place to ask stands at the edge, and what lies under the open menu is not seen. */
 @media (min-width: 700px) and (max-width: 1179px) { .docs-find { left: auto; right: calc(var(--c) * 1.4); width: calc(var(--c) * 15); margin: 0; } } @media (max-width: 1363px) { .has-menu .docs { visibility: hidden; } }
+/* An iPhone draws nearer to whatever is written in smaller letters, and does not go back. */
+@supports (-webkit-touch-callout: none) { .docs-find input { font-size: 16px !important; } }
 /* Without scripts it is a list. */
 @media (scripting: none) { .is-docs main { position: relative; inset: auto; padding-bottom: calc(var(--r) * 7); } .docs { position: relative; bottom: auto; padding: calc(var(--r) * 5) calc(var(--c) * 1.16) calc(var(--r) * 2); } .docs-find, .map-ties, .map-spark { display: none; } .map { position: static; container-type: normal; } .map-list .map-list { margin: 0 0 14px 28px; } .map-list > li[hidden] { display: block; } .map > .map-list { columns: 260px; } .map > .map-list > li { break-inside: avoid; } .slip { position: static; display: inline-flex; margin: 5px 0; translate: none; animation: none !important; } .slip > .sign { display: none; } }
 @media (max-width: 699px) {
