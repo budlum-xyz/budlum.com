@@ -24,7 +24,7 @@ export function GardenApp() {
   const [chosen, setChosen] = useState<Language | null>(null); const language = chosen ?? (inside && isLanguage(language_) ? language_ : spoken);
   useEffect(() => { const look = readLook(theme); if (inside && look) putOn(look); }, [inside, theme]);
   useEffect(() => {
-    const found = takeFragment(window.location, window.history); setOpened(found);
+    const found = takeFragment(window.location, window.history); if (found.invite || found.chat) setOpened(found);
     void begin();
     // The app or an invite may open the page again in the tab it is in.
     const again = () => { const next = takeFragment(window.location, window.history); if (next.paired || next.invite) { setOpened(next); if (next.paired) void enter(); } };
@@ -35,8 +35,8 @@ export function GardenApp() {
     putOn: (next: Partial<Look>) => { const look = putOn(next); void call('settings.set', { theme: writeLook(look) }).catch(() => undefined); },
     language, setLanguage: (next: Language) => { setChosen(next); speak(next); void call('settings.set', { language: next }).then(refreshStatus).catch(() => undefined); },
   }), [language, speak]);
-  return <WordsProvider language={language}><div className={`garden${inside ? ' is-inside' : ''}`} data-bare="">
-    {inside ? <Inside {...looks} invite={opened.invite} chat={opened.chat} onInvite={() => { window.history.replaceState(null, '', window.location.pathname + window.location.search); setOpened({ invite: null, chat: null }); }} />
+  return <WordsProvider language={language}><div className={`garden${inside ? ' is-inside' : ''}`}>
+    {inside ? <Inside {...looks} invite={opened.invite} chat={opened.chat} onInvite={() => setOpened({ invite: null, chat: null })} />
       : <Outside invite={opened.invite} />}
   </div></WordsProvider>;
 }

@@ -5,9 +5,10 @@
  * way there too: it is on the same phone.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Sign } from '../own/Sign';
+import { Bloom } from '../own/Sign.tsx';
 import { approvalIntent, call, LocalError } from './local';
 import { useEvents } from './session';
+import { Press, useHere } from './Tab';
 import { useWords } from './words';
 
 /** How long the page waits for the answer. The app tells when it is there; the page also asks for it. */
@@ -39,9 +40,8 @@ export function useConfirmed(): { asking: string | null; confirmed: <T>(method: 
   return { asking, confirmed, stop: () => { over.current = true; void call('confirm.stop').catch(() => undefined); wake.current(); } };
 }
 
-/** Over the foot of the tab that asks: what is waited for, and the way to the app that has it. */
-export function Asking({ what, onStop }: { what: string; onStop: () => void }) {
-  const { t } = useWords();
-  return <div className="asking" role="alertdialog" aria-label={t('yes.title')}><span className="asking-bell"><Sign name="bell" size={1.6} /></span><p><strong>{what}</strong><span>{t('yes.touch')}</span></p>
-    <p className="actions"><a className="button is-lit" href={approvalIntent()}>{t('yes.confirm')}</a><button type="button" className="button" onClick={onStop}>{t('cancel')}</button></p></div>;
+/** The page waits, and can stop waiting. On the phone itself the app is one touch away. */
+export function Asks({ onStop }: { onStop: () => void }) {
+  const { t } = useWords(); const { plan } = useHere();
+  return <p className="pay-state is-asks" role="status"><Bloom on={false} size={28} /><span>{t('yes.touch')}</span>{plan.phone && <a className="link" href={approvalIntent()}>{t('yes.confirm')}</a>}<Press sign="cross" label={t('cancel')} size={18} onClick={onStop} /></p>;
 }

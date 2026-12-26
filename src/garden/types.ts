@@ -17,9 +17,15 @@ export type List = { id: number; name: string; count: number; posts: number[]; c
 export type GrowingList = { pending: string; name: string; failed: string | null };
 
 export type Last = { at: number; kind: 'text' | 'voice' | 'image' | 'file'; text: string; mine: boolean };
+/** The last word of a group, and whose it is. */
+export type Said = Last & { from: Person | null };
 export type Chat = { session: string; with: Person[]; last: Last | null; unread: number; waiting: number; muted_until: number; marked: boolean; pinned: boolean };
-export type Message = { id: string; sender: string; mine: boolean; at: number; kind: Last['kind']; text: string; type: string; bytes: number; to?: string | null; waiting: boolean };
-export type Conversation = { session: string; with: Person[]; messages: Message[] };
+export type Message = { id: string; sender: string; mine: boolean; at: number; kind: Last['kind']; text: string; type: string; bytes: number; to?: string | null; waiting: boolean; /** In which session it stands: a group has had another one for everybody who came or went. */ session: string };
+export type Conversation = { session?: string; with: Person[]; messages: Message[]; muted_until?: number };
+/** Somebody rings, as the app tells it. */
+export type Ringing = { session: string; from: string; with: string[]; video: boolean; at: number };
+/** Something that was said, found by its words. */
+export type Heard = { session: string; group: boolean; with: Person[]; message: Message };
 /** A person in a call. */
 export type Party = Pick<Person, 'address'> & Partial<Person>;
 
@@ -28,7 +34,7 @@ export type Wide = { around: number; relays: number; reachable: boolean };
 export type Settings = { start_on_boot: boolean; wifi_only: boolean; testnet: boolean; quota_bytes: number; theme: string | null; language: string | null };
 export type Garden = { state: 'starting' | 'joining' | 'open'; height: number | null; here: number; members: number; join_refused: string | null; me: Person };
 /** A garden of this phone. What comes after `serve` is known while its node runs here, whether it is open or not. */
-export type GardenLine = { chain_id: string; name: string; /** Whether this phone is one of its validators. */ serve: boolean; runs?: boolean; state?: Garden['state'] | null; members?: number | null; here?: number | null; people?: { address: string; here: boolean }[]; /** In how many chats something new was said. */ news?: number };
+export type GardenLine = { chain_id: string; name: string; /** Whether this phone is one of its validators. */ serve: boolean; runs?: boolean; state?: Garden['state'] | null; members?: number | null; here?: number | null; people?: { address: string; here: boolean }[]; /** In how many chats something new was said. */ news?: number; /** What was said last to everybody, how much of it is new, and until when it says nothing. */ said?: Said | null; unread?: number; muted_until?: number; /** How much was shared in it. */ posts?: number };
 export type Status = {
   version: string; address: string; testnet: Testnet; gardens: GardenLine[]; current: string | null; garden: Garden | null;
   settings: Settings; wide: Wide | null; paused: string | null; trouble: string | null;

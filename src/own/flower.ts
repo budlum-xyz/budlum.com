@@ -1,97 +1,116 @@
 /**
- * The flower of the brand page, so that it can open, close, turn and speak.
- * Its outlines are those of the drawing: seen from the front and open it is
- * the drawing, to a third of a line. All measures are parts of one petal.
+ * His flower, so that it can open, look about and speak. Every petal is his
+ * petal, the quarter of the figure on a cell; it hangs in a hinge at the
+ * middle, and four, eight or sixteen of them stand round it in rings, as his
+ * last drawings have them. Seen from the front and open it is the drawing.
+ * The design file builds it the same way: the numbers are the same.
  */
-import { clamp, curves, ease, settle, type P, type Shape } from './shapes.ts';
+import { points, RAD, type P } from './shapes.ts';
 
-type V = readonly [number, number, number];
-const RAD = Math.PI / 180;
-/** Half a petal, from where it leaves the next one to its tip: along it, and out from its middle. */
-export const PETAL: readonly P[] = [[0.1992, 0.1992], [0.268, 0.2377], [0.3392, 0.2718], [0.4191, 0.28], [0.6039, 0.299], [0.7967, 0.2299], [0.9325, 0.1052], [0.9626, 0.0776], [1, 0.0437], [1, 0]];
-/** The left leaf, from the stem over its upper edge to the tip and back below; the right one mirrors it. */
-export const LEAF: readonly P[] = [[-0.036, 0.36], [-0.2, 0.235], [-0.42, 0.2], [-0.594, 0.272], [-0.69, 0.312], [-0.79, 0.412], [-0.932, 0.415], [-0.965, 0.416], [-0.99, 0.432], [-0.974, 0.471], [-0.905, 0.638], [-0.745, 0.73], [-0.606, 0.725], [-0.47, 0.722], [-0.355, 0.655], [-0.284, 0.579], [-0.2, 0.49], [-0.1, 0.46], [-0.036, 0.5]];
-/** The middle: a sparkle whose arms grow wider inwards. How far it reaches, and an eighth of it, from its upper tip to between two arms. */
-const HEART = 0.3316;
-const ARM: readonly P[] = [[0, -1], [0.0434, -1], [0.0785, -0.965], [0.0785, -0.925], [0.083, -0.89], [0.093, -0.866], [0.1019, -0.8325], [0.1492, -0.6553], [0.2464, -0.5052], [0.3688, -0.3688]];
-export const MIDDLE: readonly P[] = (() => {
-  const quarter = [...ARM.slice(1), ...ARM.slice(0, -1).reverse().map(([x, y]): P => [-y, -x])]; const out: P[] = [ARM[0]];
-  for (let i = 0; i < 4; i++) for (const [x, y] of quarter) out.push(([[x, y], [-y, x], [-x, -y], [y, -x]] as const)[i]);
-  return out;
-})();
-export const LINE = 0.0139;
-const STEM = 0.0834;
-/** How long the stem of the drawing is, from the middle of the flower to its foot. */
-export const TALL = 1.42;
-
-export type Pose = {
-  /** Where it stands. */ x: number; y: number; /** How long a petal is. */ size: number;
-  /** The stem, in petals. */ tall?: number; /** How far the head has gone aside, in petals. */ lean?: number;
-  /** Where it looks, in degrees: to a side, upwards, and round itself. */ side?: number; nod?: number; turn?: number;
-  /** 0 is closed into itself, 1 is open. */ open?: number;
-  /** 0 is not there yet, 1 is whole: first the stem, then the middle, then the petals open. */ grown?: number;
-};
-
-const K = 0.5522847498;
-/** The outline of the brand's sparkle, a tip at each side; its reach is 1. */
-export const SPARKLE: readonly P[] = (() => {
-  const t = 1 / 12; const e = 1 - t; const r = e - t; const out: P[] = [[-t, -e]];
-  const quarter: P[] = [[-t, -e - t * K], [-t * K, -1], [0, -1], [t * K, -1], [t, -e - t * K], [t, -e], [t, -e + r * K], [e - r * K, -t], [e, -t]];
-  for (let i = 0; i < 4; i++) { const a = i * 90 * RAD; const [c, s] = [Math.cos(a), Math.sin(a)]; for (const [x, y] of quarter) out.push([x * c - y * s, x * s + y * c]); }
-  return out;
-})();
-
-export function flower(pose: Pose): Shape[] {
-  const { x, y, size: R, tall = TALL, lean = 0 } = pose; const grown = clamp(pose.grown ?? 1); const open = clamp(pose.open ?? 1);
-  if (grown <= 0) return [];
-  const up = settle(grown / 0.42); const middle = settle((grown - 0.34) / 0.2); const out = ease((grown - 0.46) / 0.54);
-  // Closing, the head lifts, and the petals stand up round the middle and wind a little.
-  const shut = 1 - open; const turn = (pose.turn ?? 0) + 45 * ease(shut); const side = (pose.side ?? 0) * RAD; const nod = ((pose.nod ?? 0) + 64 * ease(shut)) * RAD;
-  const head: P = [x + lean * R, y - tall * R * up]; const a: V = [Math.sin(side) * Math.cos(nod), Math.sin(nod), Math.cos(side) * Math.cos(nod)];
-  const u: V = [-Math.sin(side) * Math.sin(nod), Math.cos(nod), -Math.cos(side) * Math.sin(nod)]; const r: V = [Math.cos(side), 0, -Math.sin(side)];
-  const put = (px: number, py: number, pz: number): P => [head[0] + R * (r[0] * px + u[0] * py + a[0] * pz), head[1] - R * (r[1] * px + u[1] * py + a[1] * pz)];
-  const line = 2 * LINE * R; const under: Shape[] = []; const shapes: Shape[] = [];
-
-  // The stem goes up from its foot and comes to the head from behind.
-  const half = (STEM * R) / 2; const foot = half * 0.7; const back = 0.42 * R * up; const top: P = [head[0], head[1]];
-  const bend: P = [top[0] - a[0] * back * 0.8, top[1] + Math.max(back * 0.6, back - a[1] * 0)]; const low: P = [x, y - 0.4 * (y - top[1])];
-  const rod = [[x - half, y - foot], [low[0] - half, low[1]], [bend[0] - half, bend[1]], [top[0] - half, top[1]], [top[0] - half, top[1] - 1], [top[0] + half, top[1] - 1], [top[0] + half, top[1]], [bend[0] + half, bend[1]], [low[0] + half, low[1]], [x + half, y - foot], [x + half, y - foot * 0.3], [x + half - foot * 0.7, y], [x + half - foot, y], [x + half - foot * 2, y], [x - half + foot * 2, y], [x - half + foot, y], [x - half + foot * 0.3, y], [x - half, y - foot * 0.3], [x - half, y - foot]] as P[];
-  const stem = curves(rod); under.push({ name: 'stem line', d: stem, line: 'line', wide: line }); shapes.push({ name: 'stem', d: stem, fill: 'leaf' });
-  // The leaves hold on to the stem, whatever the head does.
-  const leaf = settle((grown - 0.16) / 0.4);
-  if (leaf > 0) for (const s of [1, -1]) {
-    const narrow = Math.cos(side * 0.55); const d = curves(LEAF.map(([px, py]): P => { const far = (px + 0.036) * leaf * narrow - 0.036; const drop = 0.43 + (py - 0.43) * leaf; const down = Math.min(1, drop / tall); return [x + (lean * (1 - down) ** 0.8 + s * far) * R, y - (tall - drop) * R * up]; }));
-    under.push({ name: 'leaf line', d, line: 'line', wide: line }); shapes.push({ name: 'leaf', d, fill: 'leaf' });
-  }
-
-  // The petals, those further from the eye first.
-  const e0 = (shut * 82 + (1 - out) * 58) * RAD; const e1 = (shut * 108 + (1 - out) * 74) * RAD; const de = e1 - e0; const cup = 0.4 * Math.max(shut, 1 - out);
-  const along = (t: number): P => (Math.abs(de) < 1e-4 ? [t * Math.cos(e0), t * Math.sin(e0)] : [(Math.sin(e0 + de * t) - Math.sin(e0)) / de, (Math.cos(e0) - Math.cos(e0 + de * t)) / de]);
-  const petals = [0, 1, 2, 3].map((i) => {
-    const w = (turn + i * 90) * RAD; const d: P = [Math.sin(w), Math.cos(w)]; const t: P = [Math.cos(w), -Math.sin(w)];
-    const at = (s: number, [px, py]: P): P => {
-      const [far, high] = along(px); const e = e0 + de * px; const c = (cup * py * py) / 0.28; const radius = (far - Math.sin(e) * c) * out; const rise = (high + Math.cos(e) * c) * out; const wide = s * py * out;
-      return put(d[0] * radius + t[0] * wide, d[1] * radius + t[1] * wide, rise);
-    };
-    const edge = [...PETAL.map((p) => at(-1, p)), ...PETAL.slice(0, -1).reverse().map((p) => at(1, p))]; const [far, high] = along(0.62);
-    const deep = r[2] * d[0] * far + u[2] * d[1] * far + a[2] * high; const root = put(0, 0, 0);
-    // Whether one looks into the petal or at its back.
-    const e = e0 + de * 0.5; const inner = -Math.sin(e) * (r[2] * d[0] + u[2] * d[1]) + Math.cos(e) * a[2]; const tip = at(1, [1, 0]);
-    return { deep: deep * out, edge, root, inner, tip };
-  }).sort((one, two) => Number(one.inner <= 0) - Number(two.inner <= 0) || one.deep - two.deep);
-  // Where one looks into the flower its middle lies on the petals; those that stand up before it hide it.
-  const small = HEART * middle * (1 - 0.7 * ease(shut * 1.4)); const heart: Shape | null = middle > 0 ? { name: 'heart', d: curves(MIDDLE.map(([px, py]) => put(px * small, -py * small, 0.015))), fill: 'heart' } : null;
-  // The line goes round the whole figure, never between a petal and what it lies on; only closing petals are told apart by it.
-  const apart = ease((shut - 0.08) / 0.3); let shown = false; const p1 = (v: number) => Math.round(v * 10) / 10;
-  for (const petal of petals) {
-    const before = petal.inner <= 0; if (before && !shown && heart) { shapes.push(heart); shown = true; }
-    const rim = curves(petal.edge, true); const closed = `${rim}L${p1(petal.root[0])} ${p1(petal.root[1])}Z`;
-    const edge: Shape = { name: 'petal line', d: before ? closed : rim, line: 'line', wide: line };
-    const paint: Shape = { name: 'petal', d: closed, fill: { from: petal.root, to: petal.tip, stops: before ? [[0, 'petal-back'], [0.7, 'petal'], [1, 'petal']] : [[0, 'petal-foot'], [0.5, 'petal'], [1, 'petal']] } };
-    if (out <= 0.01) continue; if (before) shapes.push(edge); else { under.push(edge); if (apart > 0.02) shapes.push({ ...edge, alpha: apart }); } shapes.push(paint);
-  }
-  if (!shown && heart) shapes.push(heart);
-  return [...under, ...shapes];
+export const PETAL: readonly P[] = points('M92 92L89.17 89.17C92.3 86.05 92.3 80.98 89.17 77.86C57.93 46.62 57.93 -4.04 89.17 -35.28L92 -38.11L94.83 -35.28C126.07 -4.04 126.07 46.62 94.83 77.86C91.7 80.98 91.7 86.05 94.83 89.17Z').map(([x, y]): P => [x - 92, y - 92]);
+/** How long a petal is. */
+export const LONG = 130.11;
+/** Its sides are quarters of two circles: how large those are, how far beside the petal their middles lie, and where along it they are the furthest apart. */
+const ROUND = 80; const BESIDE = 53.74; const WIDEST = -70.71;
+/** A petal inside a line of this width: the same circles, that much smaller. No line is finer than 3.4, and that fills the neck of the petal. */
+export function inside(line: number): P[] {
+  const round = ROUND - line; if (round < BESIDE + 1) return []; const half = Math.acos(BESIDE / round); const [high, pull] = [round * Math.sin(half), (4 / 3) * Math.tan(half / 2) * round]; const [x, y] = [pull * Math.sin(half), high - pull * Math.cos(half)];
+  return [[0, WIDEST + high], [-x, WIDEST + y], [-x, WIDEST - y], [0, WIDEST - high], [x, WIDEST - y], [x, WIDEST + y], [0, WIDEST + high]];
 }
-/** How high above its foot a flower reaches, and how far to a side. */
-export const reach = (size: number, tall = TALL) => ({ up: (tall + 1.02) * size, side: 1.02 * size });
+export const HEART: readonly P[] = points('M96 0C100.42 0 104 3.58 104 8C104.05 18.74 106.12 29.02 110.09 38.61C114.11 48.32 120 57.14 127.43 64.57C134.86 72 143.68 77.89 153.39 81.91C162.98 85.88 173.26 87.95 184 88C188.42 88 192 91.58 192 96C192 100.42 188.42 104 184 104C173.26 104.05 162.98 106.12 153.39 110.09C143.68 114.11 134.86 120 127.43 127.43C120 134.86 114.11 143.68 110.09 153.39C106.12 162.98 104.05 173.26 104 184C104 188.42 100.42 192 96 192C91.58 192 88 188.42 88 184C87.95 173.26 85.88 162.98 81.91 153.39C77.89 143.68 72 134.86 64.57 127.43C57.14 120 48.32 114.11 38.61 110.09C29.02 106.12 18.74 104.05 8 104C3.58 104 0 100.42 0 96C0 91.58 3.58 88 8 88C18.74 87.95 29.02 85.88 38.61 81.91C48.32 77.89 57.14 72 64.57 64.57C72 57.14 77.89 48.32 81.91 38.61C85.88 29.02 87.95 18.74 88 8C88 3.58 91.58 0 96 0Z').map(([x, y]): P => [x - 96, y - 96]);
+/** The leaf of his flower with a stem: it touches the stem at 0,0 and its tip is on the left. */
+export const LEAF: readonly P[] = points('M0 -40C-67 -65 -177 -65 -267 -40C-337 -20 -392 28 -447 75C-507 125 -567 177 -677 179L-697 180C-711 181 -720 192 -719 210C-711 320 -587 433 -419 433C-277 433 -167 325 -97 222C-52 155 -17 90 0 45Z');
+const LEAF_BOX = { top: -58.75, high: 491.75 }; const LEAF_SIZE = 0.148;
+
+export type Tint = 'white' | 'green' | 'purple' | 'deep';
+export type Kind = { n: 4 | 8 | 16; tint: Tint };
+/** How far each ring of petals lifts when the flower is open, the front one first; closed, all stand at 82. */
+const LIFT: Record<Kind['n'], readonly number[]> = { 4: [24], 8: [32, 14], 16: [40, 30, 18, 8] };
+/** How each ring is turned against the first. */
+const TURN: Record<Kind['n'], readonly number[]> = { 4: [0], 8: [0, 45], 16: [0, 45, 22.5, 67.5] };
+export const SHUT = 82;
+export type Petal = { ring: number; angle: number; lift: number };
+export const petalsOf = (n: Kind['n']): Petal[] => LIFT[n].flatMap((lift, ring) => [0, 1, 2, 3].map((i) => ({ ring, angle: TURN[n][ring] + i * 90, lift })));
+/** The petals bend this far at `open`, from 0, closed, to 1. */
+export const bent = (lift: number, open: number) => lift + (1 - open) * (SHUT - lift);
+
+/** Everything of a flower at one moment. Lengths are in the drawing's own units, before `s`. */
+export type Pose = {
+  kind: Kind; petals: readonly Petal[]; /** How far each petal is bent forwards, in degrees. */ bends: readonly number[];
+  /** Where it looks: up and to the right are more. */ rx: number; ry: number; /** The head: moved, grown, there. */ hx: number; hy: number; head: number; there: number; heart: number;
+  /** How much of the stem is there, how long it is and how it leans at the top. */ up: number; stem: number; bend: number;
+  leafAt: number; leaves: readonly [Leaf, Leaf]; /** The whole of it round its foot. */ lean: number; wide: number; high: number; shade: number; /** How far it is over the ground: its shadow stays there. */ lift: number;
+};
+export type Leaf = { grown: number; turn: number };
+export type Colours = Record<`${Tint}-${'petal' | 'foot' | 'line'}`, string> & { shine: string };
+/** What does not change with the ground: it is his. */
+const OWN = { stem: '#6f8462', 'stem-line': '#3e4a33', leaf: '#7c9069', 'leaf-line': '#4e5b42', heart: '#adac88' } as const;
+
+type Brush = CanvasRenderingContext2D;
+/** Draw it with its foot at 0,0. `s` is its size: a petal is 130 times that. */
+export function draw(brush: Brush, pose: Pose, s: number, colours: Colours, grain: CanvasPattern | null, small = false) {
+  if (pose.up <= 0.002 && pose.there <= 0.01) return;
+  if (pose.shade > 0.01) { const r = 46 * s * (1 - Math.min(0.45, pose.lift / 260)); brush.save(); brush.translate(0, pose.lift * s); brush.scale(1, 11 / 46); const wash = brush.createRadialGradient(0, 0, 0, 0, 0, r); wash.addColorStop(0, `rgb(29 42 24 / ${0.42 * pose.shade})`); wash.addColorStop(1, 'rgb(29 42 24 / 0)'); brush.fillStyle = wash; brush.fillRect(-r, -r, 2 * r, 2 * r); brush.restore(); }
+  brush.save(); brush.rotate(pose.lean * RAD); brush.scale(pose.wide, pose.high); brush.lineJoin = 'round'; brush.lineCap = 'round';
+  const tall = pose.stem * s * pose.up; const top: P = [pose.bend * s + pose.hx * s, -tall - (6 - pose.hy) * s]; const low: P = [pose.bend * s * 0.1, -tall * 0.5];
+  // The stem goes from its foot to behind the head.
+  if (pose.up > 0.01) {
+    const half = 5.5 * s; const end: P = [top[0], top[1] + 8 * s]; const line = Math.max(0.6, 3 * s);
+    brush.beginPath(); brush.moveTo(-half, 0); brush.quadraticCurveTo(low[0] - half * 0.91, low[1], end[0] - half * 0.82, end[1]); brush.lineTo(end[0] + half * 0.82, end[1]); brush.quadraticCurveTo(low[0] + half * 0.91, low[1], half, 0); brush.closePath();
+    brush.strokeStyle = OWN['stem-line']; brush.lineWidth = line * 1.5; brush.stroke(); brush.fillStyle = OWN.stem; brush.fill();
+    const t = pose.leafAt; const at: P = [2 * (1 - t) * t * low[0] + t * t * end[0], 2 * (1 - t) * t * low[1] + t * t * end[1]];
+    pose.leaves.forEach((leaf, i) => {
+      if (leaf.grown <= 0.01) return; const side = i ? -1 : 1; const k = LEAF_SIZE * s; brush.save(); brush.translate(at[0] - side * 3.3 * s, at[1]);
+      const pivot = (LEAF_BOX.top + LEAF_BOX.high * 0.24) * k; brush.translate(0, pivot); brush.rotate(leaf.turn * RAD); brush.scale(leaf.grown, leaf.grown); brush.translate(0, -pivot);
+      trace(brush, LEAF, side * k, k); const wash = brush.createLinearGradient(0, LEAF_BOX.top * k, 0, (LEAF_BOX.top + LEAF_BOX.high) * k); wash.addColorStop(0, OWN.leaf); wash.addColorStop(1, OWN.stem); brush.fillStyle = wash; brush.fill(); inner(brush, OWN['leaf-line'], line); if (grain) dust(brush, grain, s); brush.restore();
+    });
+  }
+  if (pose.there > 0.01 && pose.head > 0.01) { brush.translate(top[0], top[1]); brush.globalAlpha = pose.there; head(brush, pose, s * pose.head, colours, grain, small); brush.globalAlpha = 1; }
+  brush.restore();
+}
+
+/** The light round a head where the ground is dark or has the colour. It lies behind everybody, so it is painted before them. */
+export function shine(brush: Brush, pose: Pose, s: number, colour: string) {
+  const parts = colour.match(/[\d.]+/g)?.map(Number) ?? []; const strength = (parts[3] ?? 1) * pose.there; if (strength < 0.01 || pose.head < 0.05) return; const r = 172 * s * pose.head; const lean = pose.lean * RAD; const [dx, dy] = [(pose.bend + pose.hx) * s, -(pose.stem * pose.up + 6 - pose.hy) * s]; const x = dx * Math.cos(lean) - dy * Math.sin(lean); const y = dx * Math.sin(lean) + dy * Math.cos(lean);
+  const wash = brush.createRadialGradient(x, y, r * 0.3, x, y, r); const at = (part: number) => `rgb(${parts.slice(0, 3).join(' ')} / ${strength * part})`; wash.addColorStop(0, at(0.8)); wash.addColorStop(0.4, at(0.44)); wash.addColorStop(0.72, at(0.13)); wash.addColorStop(1, at(0)); brush.fillStyle = wash; brush.fillRect(x - r, y - r, 2 * r, 2 * r);
+}
+
+function trace(brush: Brush, outline: readonly P[], kx: number, ky: number) {
+  brush.beginPath(); brush.moveTo(outline[0][0] * kx, outline[0][1] * ky);
+  for (let i = 1; i + 2 < outline.length + 1; i += 3) brush.bezierCurveTo(outline[i][0] * kx, outline[i][1] * ky, outline[i + 1][0] * kx, outline[i + 1][1] * ky, outline[i + 2][0] * kx, outline[i + 2][1] * ky);
+  brush.closePath();
+}
+/** A line inside the edge, as his leaves have it. */
+function inner(brush: Brush, colour: string, wide: number) { brush.save(); brush.clip(); brush.strokeStyle = colour; brush.lineWidth = 2 * wide; brush.stroke(); brush.restore(); }
+
+/** The grain on what was filled just now: fine where it is small. */
+function dust(brush: Brush, grain: CanvasPattern, s: number) { const alpha = brush.globalAlpha; brush.globalAlpha = alpha * Math.min(1, 0.3 + s * 0.7); brush.fillStyle = grain; brush.fill(); brush.globalAlpha = alpha; }
+
+/** The head alone, its middle at 0,0. */
+export function head(brush: Brush, pose: Pick<Pose, 'kind' | 'petals' | 'bends' | 'rx' | 'ry' | 'heart'>, s: number, colours: Colours, grain: CanvasPattern | null, small = false) {
+  const { tint, n } = pose.kind; const far = 900 * s; const [cy, sy, cx, sx] = [Math.cos(pose.ry * RAD), Math.sin(pose.ry * RAD), Math.cos(pose.rx * RAD), Math.sin(pose.rx * RAD)];
+  /** From the flower's own space to the page: turned to the side, then up, and nearer is larger. */
+  const seen = (x: number, y: number, z: number): [number, number, number] => { const x1 = x * cy + z * sy; const z1 = -x * sy + z * cy; const y1 = y * cx - z1 * sx; const z2 = y * sx + z1 * cx; const f = far / (far - z2); return [x1 * f, y1 * f, z2]; };
+  const all = pose.petals.map((petal, i) => {
+    const bend = pose.bends[i] * RAD; const [cb, sb, ca, sa] = [Math.cos(bend), Math.sin(bend), Math.cos(petal.angle * RAD), Math.sin(petal.angle * RAD)]; const back = -petal.ring * 3 * s;
+    const put = (x: number, y: number) => { const y1 = y * s * cb; const z = -y * s * sb + back; return seen(x * s * ca - y1 * sa, x * s * sa + y1 * ca, z); };
+    return { petal, put, deep: put(0, -LONG * 0.55)[2], near: put(0, -LONG * 0.3)[2] };
+  }).sort((a, b) => a.deep - b.deep || b.petal.ring - a.petal.ring);
+  const middle = seen(0, 0, 27 * s); const size = (n === 4 ? 0.46 : 0.42) * s * pose.heart; let done = size <= 0.002;
+  const heart = () => {
+    done = true; const [ux, uy] = seen(1, 0, 27 * s); const [vx, vy] = seen(0, 1, 27 * s); const [a, b, c, d] = [ux - middle[0], uy - middle[1], vx - middle[0], vy - middle[1]];
+    brush.save(); brush.transform(a, b, c, d, middle[0], middle[1]); trace(brush, HEART, size, size); brush.fillStyle = OWN.heart; brush.fill(); brush.restore();
+  };
+  // The line lies on the petal and bends with it: the whole petal has its colour, and what is inside it the petal's own.
+  const body = inside(Math.max(small ? 0.5 : 0.75, (n === 4 ? 4 : 3.4) * s) / s); const outline = (p: readonly (readonly number[])[]) => { brush.beginPath(); brush.moveTo(p[0][0], p[0][1]); for (let i = 1; i + 2 < p.length + 1; i += 3) brush.bezierCurveTo(p[i][0], p[i][1], p[i + 1][0], p[i + 1][1], p[i + 2][0], p[i + 2][1]); brush.closePath(); };
+  for (const one of all) {
+    // Petals that stand up before the middle hide it.
+    if (!done && one.near > middle[2]) heart();
+    outline(PETAL.map(([x, y]) => one.put(x, y))); brush.fillStyle = colours[`${tint}-line`]; brush.fill(); if (!body.length) continue;
+    const tip = one.put(0, -LONG); const foot = one.put(0, 0); const wash = brush.createLinearGradient(foot[0], foot[1], tip[0], tip[1]); wash.addColorStop(0, colours[`${tint}-foot`]); wash.addColorStop(0.62, colours[`${tint}-petal`]);
+    outline(body.map(([x, y]) => one.put(x, y))); brush.fillStyle = wash; brush.fill(); if (grain) dust(brush, grain, small ? 0 : s);
+  }
+  if (!done) heart();
+}
+/** How much room it needs over its foot and to each side, whatever it does there. */
+export const reach = (s: number, stem: number) => ({ up: (stem + 190) * s, side: 215 * s });

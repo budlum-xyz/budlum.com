@@ -1,15 +1,15 @@
 /**
  * What the user is writing. It is in this module's memory while the page is
- * open, so the column it is written in and the one that shows how it will
- * look are always the same, and it is gone with the page.
+ * open, so the tab it is written in may come and go, and it is gone with the
+ * page.
  */
 import { useSyncExternalStore } from 'react';
 import { call, LocalError } from './local';
 import { MAX_BYTES, plant, type Seed } from './media';
 
 export type Chosen = { id: number; file: File; url: string | null; seed: Seed | null; failed: string | null };
-export type Draft = { title: string; text: string; chosen: Chosen[] };
-const EMPTY: Draft = { title: '', text: '', chosen: [] };
+export type Draft = { /** The group it goes to. */ garden: string | null; text: string; chosen: Chosen[] };
+const EMPTY: Draft = { garden: null, text: '', chosen: [] };
 /** What one post carries at most. */
 const MOST = 10;
 
@@ -35,11 +35,11 @@ export function drop(id: number) {
   if (one?.url) URL.revokeObjectURL(one.url);
   setDraft({ chosen: draft.chosen.filter((other) => other.id !== id) });
 }
-function clear() { draft.chosen.forEach((one) => one.url && URL.revokeObjectURL(one.url)); setDraft(EMPTY); }
+function clear() { draft.chosen.forEach((one) => one.url && URL.revokeObjectURL(one.url)); setDraft({ ...EMPTY, garden: draft.garden }); }
 
-export const ready = (one: Draft) => one.chosen.every((other) => other.seed) && (one.title.trim() !== '' || one.text.trim() !== '' || one.chosen.length > 0);
-/** Give it to the garden: from here on the app carries it. */
-export async function share(): Promise<void> {
-  await call('post', { title: draft.title.trim(), text: draft.text.trim(), media: draft.chosen.map((one) => one.seed) });
+export const ready = (one: Draft) => one.chosen.every((other) => other.seed) && (one.text.trim() !== '' || one.chosen.length > 0);
+/** Give it to the group: from here on the app carries it. */
+export async function share(garden: string): Promise<void> {
+  await call('post', { garden, title: '', text: draft.text.trim(), media: draft.chosen.map((one) => one.seed) });
   clear();
 }

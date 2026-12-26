@@ -72,7 +72,7 @@ function* unpack(bytes: Uint8Array) {
 class Other {
   private decoder: AudioDecoder | null = null; private pictures: VideoDecoder | null = null; private next = 0; private ready = false;
   readonly canvas = document.createElement('canvas'); readonly scene = new Stream(); private heard = 0; private heardAt = 0;
-  constructor(private readonly room: AudioContext, private readonly onPicture: () => void) {}
+  private readonly room: AudioContext; private readonly onPicture: () => void; constructor(room: AudioContext, onPicture: () => void) { this.room = room; this.onPicture = onPicture; }
   /** How loud they are right now. */
   get level() { return fading(this.heard, this.heardAt); }
   hear(at: number, bytes: Uint8Array) {
@@ -125,7 +125,10 @@ export class Talk {
   private queue: { kind: number; at: number; bytes: Uint8Array }[] = [];
   private began = performance.now(); private timers: number[] = []; private pulling = false; private over = false;
 
-  constructor(readonly session: string, readonly mine: boolean, readonly video: boolean) {}
+  readonly garden: string; readonly session: string; readonly mine: boolean; readonly video: boolean;
+  constructor(garden: string, session: string, mine: boolean, video: boolean) { this.garden = garden; this.session = session; this.mine = mine; this.video = video; }
+  /** The call as the app knows it. */
+  private get which() { return { garden: this.garden, session: this.session }; }
   watch = (on: () => void) => { this.watchers.add(on); return () => { this.watchers.delete(on); }; };
   private set(change: Partial<TalkState>) { this.state = { ...this.state, ...change }; this.watchers.forEach((on) => on()); }
   private clock = () => Math.round(performance.now() - this.began);
@@ -134,7 +137,7 @@ export class Talk {
   async begin(): Promise<void> {
     this.room = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
     void this.room.resume();
-    if (!this.mine) { await call('call.say', { session: this.session, word: 'here' }); await this.talk(); }
+    if (!this.mine) { await call('call.say', { ...this.which, word: 'here' }); await this.talk(); }
     this.timers.push(window.setInterval(() => void this.pull(), PULL_MS), window.setInterval(() => this.push(), PUSH_MS));
     if (this.mine) this.timers.push(window.setTimeout(() => { if (this.state.state === 'ringing') void this.end('silence'); }, 45_000));
   }
@@ -200,19 +203,19 @@ export class Talk {
     if (this.state.picture === what && !this.streams.some((one) => one !== stream && one.getVideoTracks().some((other) => other.readyState === 'live'))) this.set({ picture: null });
   }
 
-  mute(muted: boolean) { this.set({ muted }); void call('call.say', { session: this.session, word: muted ? 'mute' : 'unmute' }).catch(() => undefined); }
+  mute(muted: boolean) { this.set({ muted }); void call('call.say', { ...this.which, word: muted ? 'mute' : 'unmute' }).catch(() => undefined); }
 
   private push() {
     if (!this.queue.length || this.state.state !== 'talking') return;
     const media = toBase64url(pack(this.queue)); this.queue = [];
-    void call<{ scene?: string }>('call.push', { session: this.session, media }).then(({ scene }) => this.scene.add(scene)).catch(() => undefined);
+    void call<{ scene?: string }>('call.push', { ...this.which, media }).then(({ scene }) => this.scene.add(scene)).catch(() => undefined);
   }
 
   private async pull() {
     if (this.pulling || this.over) return;
     this.pulling = true;
     try {
-      const { frames } = await call<{ frames: Frame[] }>('call.next', { session: this.session });
+      const { frames } = await call<{ frames: Frame[] }>('call.next', this.which);
       for (const frame of frames) {
         if (frame.word === 'here') await this.talk();
         else if (frame.word === 'no') { if (this.state.state === 'ringing') void this.end('no'); }
@@ -238,6 +241,6 @@ export class Talk {
     this.others.forEach((other) => other.end());
     void this.room?.close().catch(() => undefined);
     this.set({ state: 'over', why });
-    await call('call.end', { session: this.session }).catch(() => undefined);
+    await call('call.end', this.which).catch(() => undefined);
   }
 }

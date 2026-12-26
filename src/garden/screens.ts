@@ -5,8 +5,8 @@
  */
 import { KINDS } from './tabs.ts';
 
-/** The page before a garden, one for a garden's beginning, the garden itself, every tab, and what the phone is asked. */
-export const SCREENS = ['entry', 'found', 'feed', ...KINDS, 'yes'] as const;
+/** The page before the app is there, the garden with nothing open in it, and every tab. */
+export const SCREENS = ['entry', 'empty', ...KINDS] as const;
 export type Screen = (typeof SCREENS)[number];
 
 /** Every method the page calls, and what stands behind it on the phone. */
@@ -19,7 +19,7 @@ export const METHODS: Record<string, string> = {
   post: 'bud_storageUpload, NftMint over a sealed object', 'post.again': 'the seedbed on this phone', 'post.drop': 'the seedbed on this phone', 'post.remove': 'NftBurn, ReleaseObject',
   mark: 'NftMint over a sealed object', words: 'bud_socialGetFeed and the objects it names', word: 'NftMint over a sealed object',
   lists: 'bud_vaultFolders', list: 'bud_vaultFolders and what this phone has opened', 'list.create': 'VaultTx RegisterFolder', 'list.add': 'VaultTx AddMember', 'list.remove': 'VaultTx ExtractMember',
-  chats: 'bud_partyList', 'chat.open': 'bud_partyOpen', 'chat.messages': 'bud_partyRead', 'chat.send': 'bud_partySend', 'chat.attach': 'bud_partySend', 'chat.prefs': 'the device file', 'chat.unsay': 'bud_partyWithdraw', 'chat.delete': 'bud_partyClear', 'chat.where': 'bud_partyList of the gardens this phone keeps',
+  chats: 'bud_partyList', talk: 'bud_partyRead of the sessions everybody is in', 'talk.prefs': 'the device file', 'chat.open': 'bud_partyOpen', 'chat.messages': 'bud_partyRead', 'chat.send': 'bud_partySend', 'chat.attach': 'bud_partySend', 'chat.prefs': 'the device file', 'chat.unsay': 'bud_partyWithdraw', 'chat.delete': 'bud_partyClear', 'chat.where': 'bud_partyList of the gardens this phone keeps',
   'call.start': 'bud_partyOpen', 'call.say': 'bud_partyCallPush', 'call.push': 'bud_partyCallPush', 'call.next': 'bud_partyCallNext', 'call.end': 'bud_partyDelete',
   node: 'bud_getBlock, bud_nodeInfo', data: 'the store of the node', 'data.quota': 'the device file', settings: 'the device file', 'settings.set': 'the device file',
   wallet: 'wallet-core, bud_getBalance on the testnet node', 'wallet.send': 'Transfer, once Android confirmed it', 'wallet.words': 'wallet-core, once Android confirmed it', 'wallet.restore': 'wallet-core, once Android confirmed it',

@@ -1,55 +1,42 @@
 /**
- * Where the tabs stand. Each is a piece cut out of the grid, and over its
- * middle, on the grid itself, stands the arrow that closes it. Closed, it is
- * gone, and the one it lay on is there again; nothing shows how many lie
- * behind it.
+ * Where the tabs stand. A new one comes in on the right and what was there
+ * goes over to the left; when one closes, the other comes back. Those behind
+ * are kept as they were left, and nothing shows that they are there.
  */
-import { Activity, createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { calm } from '../own/paint';
-import { Sign } from '../own/Sign';
-import { close, instead, open, same, seen, type Kind, type Plan, type Tab } from './tabs';
-import { useWords } from './words';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { calm } from '../own/paint.ts';
+import { Everything } from './Trouble';
+import { placeOf, TabPlace, type Slot } from './Tab';
+import { useLooked } from './session';
+import { close, nameOf, open, parts, type Kind, type Plan, type Tab } from './tabs';
 
-/** What stands in a tab opens beside it. */
-export type Here = { tab: Tab; plan: Plan; open: (kind: Kind, rest?: string) => void; close: () => void; instead: (kind: Kind, rest?: string) => void };
-const Context = createContext<Here | null>(null);
-export function useHere(): Here { const here = useContext(Context); if (!here) throw new Error('Nothing stands here.'); return here; }
-function Place({ tab, plan, children }: { tab: Tab; plan: Plan; children: ReactNode }) {
-  const { kind, rest } = tab; const own = useMemo(() => ({ kind, rest }), [kind, rest]);
-  const here = useMemo((): Here => ({ tab, plan, open: (next, which = '') => open(next, which, own), close: () => close(own), instead: (next, which = '') => instead(own, next, which) }), [tab, plan, own]);
-  return <Context.Provider value={here}>{children}</Context.Provider>;
-}
-
-type Standing = 'top' | 'under' | 'gone';
-function Frame({ tab, standing, alone, plan, order, children }: { tab: Tab; standing: Standing; /** Nothing stands beside it: it goes to the middle. */ alone: boolean; plan: Plan; order: number; children: ReactNode }) {
-  const { t } = useWords(); const place = useRef<HTMLElement>(null); const [fresh, setFresh] = useState(true); const name = t(`tab.${tab.kind}`);
-  // Whoever opened it stands in it: the first thing a keyboard reaches next is its own.
-  useEffect(() => { const seat = place.current; if (seat && !document.activeElement?.closest('input, textarea')) seat.focus({ preventScroll: true }); }, []);
-  const column = alone ? plan.middle : tab.side === 'l' ? plan.left : plan.right;
-  return <section ref={place} tabIndex={-1} aria-label={name} className={`tab is-${tab.kind} is-${standing}${fresh ? ' is-fresh' : ''}`} inert={standing !== 'top'} style={{ '--at': column, zIndex: order } as CSSProperties} onAnimationEnd={(event) => { if (event.target === place.current) setFresh(false); }}>
-    <button type="button" className="fold" aria-label={t('tab.close', { name })} title={t('tab.close', { name })} onClick={() => close(tab)}><Sign name="fold" size={0.95} /></button>
-    <Place tab={tab} plan={plan}>{children}</Place>
-  </section>;
-}
-
-const nameOf = (tab: Tab) => `${tab.kind} ${tab.rest}`;
-/** How long one that was closed is still seen on its way out. */
-const LEAVING = 200;
-type Held = { tabs: Tab[]; one: boolean; order: string[]; gone: Tab[] };
-
-export function Nest({ tabs, plan, show }: { tabs: Tab[]; plan: Plan; show: (tab: Tab) => ReactNode }) {
-  // Each stays where it is among the others in the document while it is open: what is moved there would lose its place.
-  const [held, setHeld] = useState<Held>(() => ({ tabs, one: plan.one, order: tabs.map(nameOf), gone: [] }));
-  if (held.tabs !== tabs || held.one !== plan.one) {
-    const { l, r, last } = seen(held.tabs); const were = (held.one ? [last] : [l, r]).filter((tab) => tab !== null); const names = tabs.map(nameOf);
-    const gone = held.tabs === tabs || typeof window === 'undefined' || calm() ? [] : were.filter((tab) => !tabs.some((other) => same(other, tab)));
-    const kept = [...names, ...gone.map(nameOf)]; setHeld({ tabs, one: plan.one, gone, order: [...held.order.filter((name) => kept.includes(name)), ...names.filter((name) => !held.order.includes(name))] });
-  }
-  useEffect(() => { if (!held.gone.length) return; const wait = window.setTimeout(() => setHeld((now) => (now === held ? { ...now, gone: [], order: now.order.filter((name) => now.tabs.some((tab) => nameOf(tab) === name)) } : now)), LEAVING); return () => window.clearTimeout(wait); }, [held]);
-  const stack = (tab: Tab) => (plan.one ? held.tabs : held.tabs.filter((other) => other.side === tab.side)); const { l, r } = seen(held.tabs); const alone = plan.one || !(l && r);
-  return <>{held.order.map((name) => {
-    const gone = held.gone.find((tab) => nameOf(tab) === name); const tab = gone ?? held.tabs.find((one) => nameOf(one) === name); if (!tab) return null;
-    const own = stack(tab); const level = gone ? 0 : own.length - 1 - own.indexOf(tab);
-    return <Activity key={name} mode={level < 2 ? 'visible' : 'hidden'}><Frame tab={tab} plan={plan} alone={alone && !(gone && held.tabs.length > 0 && !plan.one)} standing={gone ? 'gone' : level === 0 ? 'top' : 'under'} order={gone ? 60 : 10 + held.tabs.indexOf(tab)}>{show(tab)}</Frame></Activity>;
-  })}</>;
+/** So many wait as they are; those before them begin anew. */
+const KEPT = 5;
+/** What asks before there is anything else stands in the middle. */
+const ALONE: ReadonlySet<Kind> = new Set<Kind>(['begin']);
+const SLIDE = 'cubic-bezier(.32, .72, 0, 1)'; const OUT = 'cubic-bezier(.23, 1, .32, 1)';
+type Props = { tabs: readonly Tab[]; plan: Plan; moves: boolean; writes: boolean; onMove: () => void; show: (tab: Tab) => ReactNode };
+export function Nest({ tabs, plan, moves, writes, onMove, show }: Props) {
+  const nest = useRef<HTMLDivElement>(null); const before = useRef(new Map<string, Slot>()); const [gone, setGone] = useState<Tab[]>([]); const [last, setLast] = useState(tabs);
+  const seen = tabs.slice(plan.one ? -1 : -2); const slotOf = (tab: Tab): Slot => { const at = seen.indexOf(tab); return at < 0 ? 'off' : at < seen.length - 1 ? 'l' : ALONE.has(tab.kind) && seen.length === 1 && !plan.one ? 'm' : 'r'; };
+  // Whatever closes stays for a moment, to leave.
+  if (last !== tabs) { const names = new Set(tabs.map(nameOf)); const left = last.filter((tab) => !names.has(nameOf(tab)) && (before.current.get(nameOf(tab)) ?? 'off') !== 'off'); setLast(tabs); if (left.length || gone.length) setGone([...gone.filter((tab) => !names.has(nameOf(tab))), ...left]); }
+  useEffect(() => { if (!gone.length) return; const timer = window.setTimeout(() => setGone([]), 320); return () => window.clearTimeout(timer); }, [gone]);
+  const key = tabs.map((tab) => `${nameOf(tab)} ${slotOf(tab)}`).join('|');
+  // One of the two is looked at: the new one, or whichever was touched since.
+  const [touched, setTouched] = useState<string | null>(null); useEffect(() => setTouched(null), [key]); const looked = seen.find((tab) => nameOf(tab) === touched) ?? seen.at(-1); useLooked(looked ? parts(looked.rest)[0] : '');
+  useLayoutEffect(() => {
+    const place = nest.current; if (!place) return; const was = before.current; const now = new Map(tabs.map((tab) => [nameOf(tab), slotOf(tab)])); before.current = now; const quiet = calm(); const others = [...was.values()].some((slot) => slot !== 'off');
+    for (const one of place.querySelectorAll<HTMLElement>(':scope > [data-tab]')) {
+      const name = one.dataset.tab ?? ''; const to = now.get(name); const from = was.get(name); const panel = one.firstElementChild as HTMLElement | null; if (!panel) continue; const play = (frames: Keyframe[], duration: number, easing: string, delay = 0, over?: () => void) => { if (quiet) { over?.(); return; } const run = panel.animate(frames, { duration, easing, delay, fill: 'both' }); run.onfinish = () => { run.cancel(); over?.(); }; };
+      if (to === undefined) { if (one.dataset.leaves === undefined) { one.dataset.leaves = ''; play([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: from === 'l' ? 'translateX(-28px)' : 'translateX(30px)' }], 200, OUT, 0, () => { if (one.dataset.leaves !== undefined) one.hidden = true; }); } continue; }
+      if (one.dataset.leaves !== undefined) delete one.dataset.leaves; if (to === from) continue;
+      if (to === 'off') { if (from) play([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(-34px)' }], 180, OUT, 0, () => { if (before.current.get(name) === 'off') one.hidden = true; }); else one.hidden = true; continue; }
+      one.hidden = false; if (from === undefined || from === 'off') { if (to === 'l') play([{ opacity: 0, transform: 'translateX(-22px)' }, { opacity: 1, transform: 'none' }], 300, OUT, 300); else if (others) play([{ opacity: 0, transform: 'translateX(38px)' }, { opacity: 1, offset: 0.6 }, { opacity: 1, transform: 'none' }], 440, SLIDE, 200); else play([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }], 340, OUT, 200); }
+      else { const [[x, y], [column, row]] = [placeOf(from, plan), placeOf(to, plan)]; play([{ transform: `translate(${(x - column) * plan.cell}px, ${(y - row) * plan.row}px)` }, { transform: 'none' }], 500, SLIDE); }
+    }
+    // Which tab stands where is all that counts here.
+  }, [key]);
+  const all = [...tabs.slice(-KEPT), ...gone]; const context = useMemo(() => ({ plan, moves, writes, onMove }), [plan, moves, writes]);
+  return <div ref={nest} className="nest">{all.map((tab) => { const name = nameOf(tab); const slot = gone.includes(tab) ? 'off' : slotOf(tab); return <div key={name} data-tab={name} className="place" inert={slot === 'off'} onPointerDownCapture={() => setTouched(name)}><TabPlace value={{ ...context, tab, slot, open: (kind, rest = '') => open(kind, rest, tab), close: () => close(tab) }}><Everything name={name}>{show(tab)}</Everything></TabPlace></div>; })}</div>;
 }

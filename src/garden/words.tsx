@@ -16,17 +16,32 @@ export function useReason(): (code: string) => string {
   return (code) => { const key = `error.${code}` as Key; const text = t(key); return text === key ? t('error.error') : text; };
 }
 
-const DAY = 86_400_000;
-/** `14:05` today, `Tue 14:05` this week, `3 Nov` before that. */
-export function moment(at: number, language: Language, now = Date.now()): string {
-  const date = new Date(at); const age = now - at;
-  const today = new Date(now).toDateString() === date.toDateString();
-  const time = new Intl.DateTimeFormat(WRITTEN[language], { hour: '2-digit', minute: '2-digit' });
-  if (today) return time.format(date);
-  if (age < 6 * DAY) return new Intl.DateTimeFormat(WRITTEN[language], { weekday: 'short', hour: '2-digit', minute: '2-digit' }).format(date);
-  return new Intl.DateTimeFormat(WRITTEN[language], { day: 'numeric', month: 'short', ...(age > 300 * DAY ? { year: 'numeric' } : {}) }).format(date);
+/** How long something took or is gone, in its largest whole measure. */
+export function spanOf(seconds: number, t: Words['t']): string {
+  if (seconds < 90) return t('time.seconds', { count: seconds }); const minutes = Math.round(seconds / 60); if (minutes < 90) return t('time.minutes', { count: minutes });
+  const hours = Math.round(minutes / 60); return hours < 36 ? t('time.hours', { count: hours }) : t('time.days', { count: Math.round(hours / 24) });
 }
-export const day = (at: number, language: Language) => new Intl.DateTimeFormat(WRITTEN[language], { day: 'numeric', month: 'long' }).format(new Date(at));
+
+const DAY = 86_400_000;
+/** Which day it was, seen from today: 0 for today, 1 for yesterday. */
+const ago = (at: number, now: number) => Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY);
+/** `09:02`, and `09.02` where one writes it with a point. */
+const hour = (date: Date, language: Language) => { const said = new Intl.DateTimeFormat(WRITTEN[language], { hour: '2-digit', minute: '2-digit' }).format(date); return language === 'tr-TR' ? said.replace(':', '.') : said; };
+/** In a list: `14:05` today, `Yesterday`, `Tue` this week, `3 Nov` before that. */
+export function moment(at: number, language: Language, t: Words['t'], now = Date.now()): string {
+  const date = new Date(at); const days = ago(at, now); if (days <= 0) return hour(date, language); if (days === 1) return t('day.yesterday');
+  if (days < 7) return new Intl.DateTimeFormat(WRITTEN[language], { weekday: 'short' }).format(date); return new Intl.DateTimeFormat(WRITTEN[language], { day: 'numeric', month: 'short', ...(days > 300 ? { year: 'numeric' } : {}) }).format(date);
+}
+/** Over what was said on one day. */
+export function dayOf(at: number, language: Language, t: Words['t'], now = Date.now()): string {
+  const days = ago(at, now); if (days <= 0) return t('day.today'); if (days === 1) return t('day.yesterday');
+  return new Intl.DateTimeFormat(WRITTEN[language], days < 7 ? { weekday: 'long' } : { day: 'numeric', month: 'long', ...(days > 300 ? { year: 'numeric' } : {}) }).format(new Date(at));
+}
+export const clockOf = (at: number, language: Language) => hour(new Date(at), language);
+export const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
+export const count = (value: number, language: Language) => new Intl.NumberFormat(WRITTEN[language]).format(value);
+/** The same where there is little room: `12K`. */
+export const brief = (value: number, language: Language) => (value < 10_000 ? count(value, language) : new Intl.NumberFormat(WRITTEN[language], { notation: 'compact' }).format(value));
 
 /** The start and the end of an address, enough to tell two apart. */
 export const short = (address: string) => `${address.slice(0, 6)}\u2026${address.slice(-4)}`;
