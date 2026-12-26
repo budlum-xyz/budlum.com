@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { call, forget, hello, loopbackPermissionState, pairingIntent, symbolsOf, takeFragment } from '../../src/garden/local.ts';
+import { approvalIntent, call, forget, hello, loopbackPermissionState, pairingIntent, symbolsOf, takeFragment } from '../../src/garden/local.ts';
+import { linkOf } from '../../src/garden/link.ts';
 
 const releaseSource = await readFile(new URL('../../src/garden/release.ts', import.meta.url), 'utf8');
 const session = await readFile(new URL('../../src/garden/session.ts', import.meta.url), 'utf8');
@@ -38,6 +39,10 @@ test('garden_fragment_is_read_once_and_leaves_no_secret_behind', () => {
   assert.deepEqual(open('#paired=short'), { paired: false, invite: null, chat: null, left: ['/garden/'] });
   assert.deepEqual(open('#invite=<script>'), { paired: false, invite: null, chat: null, left: [] });
   assert.deepEqual(open('#/feed'), { paired: false, invite: null, chat: null, left: [] });
+  // The twelve letters of a short invite stand alone, in whatever case they were typed; letters that look like others are none.
+  assert.deepEqual(open('#7KQF-3MZX-9TPA'), { paired: false, invite: '7KQF-3MZX-9TPA', chat: null, left: [] });
+  assert.equal(open('#7kqf-3mzx-9tpa').invite, '7KQF-3MZX-9TPA'); assert.equal(open(`#paired=${secret}&invite=7KQF-3MZX-9TPA`).invite, '7KQF-3MZX-9TPA');
+  for (const none of ['#7KQF-3MZX', '#7KQF-3MZX-9TPI', '#7KQF3MZX9TPA', '#7KQF-3MZX-9TPA-7KQF']) assert.equal(open(none).invite, null, none);
   assert.match(pairingIntent(invite), new RegExp(`^intent://pair\\?invite=${invite}#Intent;scheme=budlum-garden;package=com\\.budlum\\.garden;`));
   forget();
 });
@@ -75,4 +80,16 @@ test('garden_symbols_are_read_as_the_app_packs_them', () => {
   // What is cut or is no symbol is not one.
   assert.equal(symbolsOf(both.subarray(0, 40), 8).length, 0);
   assert.equal(symbolsOf(new Uint8Array([5, 1, 2])).length, 0);
+});
+
+test('garden_invite_link_is_short', () => {
+  const invite = 'I'.repeat(420);
+  assert.deepEqual(linkOf({ invite, code: '7KQF-3MZX-9TPA' }), { whole: 'https://budlum.com/g#7KQF-3MZX-9TPA', shown: 'budlum.com/g#7KQF-3MZX-9TPA' });
+  // Where no open network can be asked, the link carries all of it, and only its ends are shown.
+  const long = linkOf({ invite, code: null }); assert.equal(long.whole, `https://budlum.com/g#invite=${invite}`); assert.ok(long.shown.length < 24);
+});
+
+test('garden_page_leads_to_what_the_phone_asks', () => {
+  // It names the app by its package, carries nothing, and has no other page to fall back on.
+  assert.equal(approvalIntent(), 'intent://yes#Intent;scheme=budlum-garden;package=com.budlum.garden;end');
 });

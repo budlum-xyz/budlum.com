@@ -2,38 +2,42 @@
 //!
 //! Before anything is sealed for the others it becomes a B.U.D. QR video
 //! ([`bud_qrv`]): it is cut into scenes, each the content of one QR symbol,
-//! and kept as the difference of every scene from the ones before it. The
-//! phone that receives it plays the video: it draws every symbol, reads it,
-//! and what the symbols say is the content. There is no way around them.
+//! and goes through the difference machine, which keeps of every scene only
+//! what the ones before it do not say already. What is packed inside a
+//! content, a picture or a document, is opened first, so the machine sees
+//! what is in it. The phone that receives the video plays it: it draws every
+//! symbol, reads it, and what the symbols say is the content. There is no way
+//! around them.
 //!
 //! * A text, a profile, a picture, a voice message or a file is one video. A
-//!   long one is several, a mebibyte of it in each, so that no phone has to
-//!   hold a film in its memory to pass it on.
+//!   long one is several, four mebibytes of it in each, so that no phone has
+//!   to hold a film in its memory to pass it on.
 //! * A call is a video while it happens ([`Live`]): every piece of sound and
 //!   picture is the content of the next symbol.
 //!
-//! What was kept before there were videos still opens: it does not begin
-//! like one.
+//! What the first machine wrote ([`bud_qrv1`], until 1.1) still plays, and
+//! what was kept before there were videos still opens: it does not begin like
+//! one.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use bud_qrv::fmd2::{Blind, SCENE_BYTES};
+use bud_qrv::machine::{Blind, SCENE_BYTES};
 use bud_qrv::qr::{Layouts, Symbol};
-use bud_qrv::video::{Object, Writing};
+use bud_qrv::video::{scene_frame, Care, Object};
 
-/// How a video begins, and several of them.
-const ONE: [u8; 4] = *b"BQV1";
+/// How a video begins, one of the first machine, and several of them.
+const ONE: [u8; 4] = *b"BQV2";
+const FIRST: [u8; 4] = *b"BQV1";
 const SEVERAL: [u8; 4] = *b"BQVP";
 /// How much of a long content is one video.
-const PIECE: usize = 1 << 20;
-/// Up to here the machine looks for the differences. Beyond, a phone would be
-/// at it for minutes, and what is that long is packed already: a picture, a
-/// voice, a film. Its scenes are kept whole.
-const MACHINE: usize = 96 * 1024;
-/// Lines longer than this are read by the quick machine.
-const PATIENCE: usize = 24 * 1024;
+const PIECE: usize = 4 << 20;
+/// The processors that write and play a long video.
+const HANDS: usize = 2;
+/// Up to here the symbols shown are those of the differences. Of what is
+/// longer the scenes themselves are shown, a few at a time.
+const SHORT: u64 = 96 * 1024;
 /// The most scenes shown at once.
 pub const SHOWN: u64 = 48;
 
@@ -45,18 +49,37 @@ fn broken(e: impl std::fmt::Display) -> Broken {
 }
 
 fn one(content: &[u8]) -> Result<Object, Broken> {
-    let made = if content.len() <= MACHINE {
-        Object::make_at(content, PATIENCE, &[], &mut Blind)
-    } else {
-        Object::write(content, 1, None, &[], &mut Blind)
+    let care = Care {
+        threads: HANDS,
+        // The whole video is played before the content is let go of: see
+        // `film_to`.
+        checked: false,
+        ..Care::default()
     };
-    made.map_err(broken)
+    let made = Object::make_wide(content, &[], care).map_err(broken)?;
+    if played(&made).is_ok_and(|said| said == content) {
+        return Ok(made);
+    }
+    // Something in it was packed by nobody the machine knows: it stays
+    // packed.
+    let closed = Care {
+        closed: true,
+        ..care
+    };
+    let made = Object::make_wide(content, &[], closed).map_err(broken)?;
+    let same = played(&made)? == content;
+    same.then_some(made)
+        .ok_or_else(|| "a video that says something else".into())
+}
+
+fn played(object: &Object) -> Result<Vec<u8>, Broken> {
+    object.clone().open_wide(&[], HANDS).map_err(broken)
 }
 
 /// Whether these bytes are a video, or several.
 #[must_use]
 pub fn is_film(head: &[u8]) -> bool {
-    head.starts_with(&ONE) || head.starts_with(&SEVERAL)
+    [ONE, FIRST, SEVERAL].iter().any(|m| head.starts_with(m))
 }
 
 /// Film a content.
@@ -113,8 +136,13 @@ fn film_to(source: &mut impl Read, length: u64, out: &mut impl Write) -> Result<
 }
 
 fn play_one(video: &[u8]) -> Result<Vec<u8>, Broken> {
+    if video.starts_with(&FIRST) {
+        return bud_qrv1::video::Object::from_bytes(video)
+            .and_then(|mut object| object.open(&[], &mut bud_qrv1::fmd2::Blind))
+            .map_err(broken);
+    }
     Object::from_bytes(video)
-        .and_then(|mut object| object.open(&[], &mut Blind))
+        .and_then(|mut object| object.open_wide(&[], HANDS))
         .map_err(broken)
 }
 
@@ -157,7 +185,7 @@ pub fn play_file(from: &Path, to: &Path) -> Result<(), Broken> {
 fn play_to(source: &mut impl Read, out: &mut impl Write) -> Result<(), Broken> {
     let mut head = [0u8; 4];
     source.read_exact(&mut head).map_err(broken)?;
-    if head == ONE {
+    if head != SEVERAL {
         let mut video = head.to_vec();
         source.read_to_end(&mut video).map_err(broken)?;
         return out.write_all(&play_one(&video)?).map_err(broken);
@@ -170,7 +198,7 @@ fn play_to(source: &mut impl Read, out: &mut impl Write) -> Result<(), Broken> {
             Err(e) => return Err(broken(e)),
         }
         let size = u64::from(u32::from_be_bytes(size));
-        // A piece holds a mebibyte, and its video is never much longer.
+        // A piece holds four mebibytes, and its video is never much longer.
         if size > 2 * PIECE as u64 {
             return Err("a piece too long".into());
         }
@@ -187,8 +215,9 @@ fn play_to(source: &mut impl Read, out: &mut impl Write) -> Result<(), Broken> {
     }
 }
 
-/// The symbols of a content's video as the network keeps it, from the `from`th
-/// on: how many there are, and up to [`SHOWN`] of them.
+/// The symbols of a content's video, from the `from`th on: how many there are,
+/// and up to [`SHOWN`] of them. Of something short they are those the network
+/// keeps, the differences; of what is long those of its scenes.
 ///
 /// # Errors
 ///
@@ -199,35 +228,43 @@ pub fn symbols(
 ) -> Result<(u64, Vec<Symbol>), Broken> {
     let length = source.seek(io::SeekFrom::End(0)).map_err(broken)?;
     let scene = SCENE_BYTES as u64;
-    let piece = PIECE as u64;
-    let whole = piece.div_ceil(scene);
-    let total = match length {
-        l if l <= piece => l.div_ceil(scene),
-        l => (l / piece) * whole + (l % piece).div_ceil(scene),
+    if length <= SHORT {
+        source.seek(io::SeekFrom::Start(0)).map_err(broken)?;
+        let mut content = Vec::new();
+        source.read_to_end(&mut content).map_err(broken)?;
+        return drawn(&one(&content)?, from);
     }
-    .max(1);
+    let total = length.div_ceil(scene);
     if from >= total {
         return Ok((total, Vec::new()));
     }
-    let nth = if length <= piece { 0 } else { from / whole };
     source
-        .seek(io::SeekFrom::Start(nth * piece))
+        .seek(io::SeekFrom::Start(from * scene))
         .map_err(broken)?;
-    let mut content = Vec::new();
+    let mut some = Vec::new();
     source
-        .take(piece)
-        .read_to_end(&mut content)
+        .take(SHOWN * scene)
+        .read_to_end(&mut some)
         .map_err(broken)?;
-    let frames = one(&content)?.frames().map_err(broken)?;
-    let skip = usize::try_from(from - nth * whole).map_err(broken)?;
     let mut layouts = Layouts::default();
-    let drawn = frames
+    let symbols = (from..)
+        .zip(some.chunks(SCENE_BYTES))
+        .map(|(i, scene)| layouts.draw(&scene_frame(scene, i, total)).map_err(broken))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((total, symbols))
+}
+
+/// The symbols of the differences.
+fn drawn(object: &Object, from: u64) -> Result<(u64, Vec<Symbol>), Broken> {
+    let frames = object.frames();
+    let mut layouts = Layouts::default();
+    let symbols = frames
         .iter()
-        .skip(skip)
+        .skip(usize::try_from(from).map_err(broken)?)
         .take(SHOWN as usize)
         .map(|frame| layouts.draw(frame).map_err(broken))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok((total, drawn))
+    Ok((frames.len() as u64, symbols))
 }
 
 /// The symbols of a video that came, from the `from`th on: how many there are,
@@ -237,18 +274,11 @@ pub fn symbols(
 ///
 /// When it does not play.
 pub fn symbols_of(video: &[u8], from: u64) -> Result<(u64, Vec<Symbol>), Broken> {
-    if video.starts_with(&ONE) {
+    if video.starts_with(&ONE) && video.len() as u64 <= SHORT {
         let mut object = Object::from_bytes(video).map_err(broken)?;
+        // Where each scene ends is found by playing it.
         object.open(&[], &mut Blind).map_err(broken)?;
-        let frames = object.frames().map_err(broken)?;
-        let mut layouts = Layouts::default();
-        let drawn = frames
-            .iter()
-            .skip(usize::try_from(from).map_err(broken)?)
-            .take(SHOWN as usize)
-            .map(|frame| layouts.draw(frame).map_err(broken))
-            .collect::<Result<Vec<_>, _>>()?;
-        return Ok((frames.len() as u64, drawn));
+        return drawn(&object, from);
     }
     symbols(&mut io::Cursor::new(play(video)?), from)
 }
@@ -364,12 +394,6 @@ pub fn is_live(payload: &[u8]) -> bool {
     payload.starts_with(&LIVE)
 }
 
-/// Whether a content's scenes were kept as differences: for the page to say.
-#[must_use]
-pub fn is_difference(video: &[u8]) -> bool {
-    Object::from_bytes(video).is_ok_and(|o| o.writing != Writing::Whole)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,7 +427,50 @@ mod tests {
         }
         // Repeated words are kept as their differences.
         let video = film(words.as_bytes()).unwrap_or_default();
-        assert!(is_difference(&video) && video.len() < words.len() / 4);
+        assert!(video.len() < words.len() / 8, "{}", video.len());
+        // And what nothing shortens passes as it is.
+        let video = film(&noise(100_000)).unwrap_or_default();
+        assert!(video.len() < 100_100, "{}", video.len());
+    }
+
+    #[test]
+    fn garden_what_the_first_machine_wrote_still_plays() {
+        let words = "Come and take some before Saturday. ".repeat(30);
+        for content in [b"hello".to_vec(), words.into_bytes(), noise(9_000)] {
+            let first = bud_qrv1::video::Object::make_at(
+                &content,
+                24 * 1024,
+                &[],
+                &mut bud_qrv1::fmd2::Blind,
+            )
+            .map(|object| object.to_bytes())
+            .unwrap_or_default();
+            assert!(first.starts_with(b"BQV1") && is_film(&first));
+            assert_eq!(play(&first).as_ref(), Ok(&content));
+            // Its symbols are shown as the machine of today draws them.
+            assert!(symbols_of(&first, 0).is_ok_and(|(total, some)| total == some.len() as u64));
+            // A long one, as 1.1 kept it: a mebibyte in each video.
+            let mut several = SEVERAL.to_vec();
+            for _ in 0..2 {
+                several.extend((first.len() as u32).to_be_bytes());
+                several.extend(&first);
+            }
+            assert_eq!(play(&several).ok(), Some(content.repeat(2)));
+        }
+    }
+
+    #[test]
+    fn garden_words_are_quick_to_play() {
+        // A chat is entered with all of its messages.
+        let said = br#"{"k":"text","at":1766650000000,"n":"","t":"","r":null}
+Then two hours are enough. I bring the cart, and Milo the gloves."#;
+        let video = film(said).unwrap_or_default();
+        let began = std::time::Instant::now();
+        for _ in 0..40 {
+            assert_eq!(play(&video).ok().as_deref(), Some(&said[..]));
+        }
+        let each = began.elapsed() / 40;
+        assert!(each < std::time::Duration::from_millis(25), "{each:?}");
     }
 
     #[test]
@@ -441,7 +508,7 @@ mod tests {
         // Its symbols are counted, and any of them is shown.
         let mut seen = io::Cursor::new(&content);
         let (total, first) = symbols(&mut seen, 0).unwrap_or_default();
-        assert_eq!(total, 2 * 361 + 5);
+        assert_eq!(total, content.len().div_ceil(SCENE_BYTES) as u64);
         assert_eq!(first.len() as u64, SHOWN);
         assert_eq!(first.first().map(|s| s.side), Some(177));
         let (_, last) = symbols(&mut seen, total - 2).unwrap_or_default();

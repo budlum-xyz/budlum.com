@@ -1,103 +1,105 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Figma frames "garden / app": the wordmark, the garden, a word and a
-     sentence. The garden is the one control: a switch drawn as the layered
-     garden of the web page, bare while it is off. MainActivity gives it the
-     size the screen has room for, puts the light behind its middle and lets
-     the flowers of the ground come out while it is open. -->
+<!-- The Figma section "uygulama": the ground of the page, his power sign in a
+     place of it, and once the phone is on a second place with the groups and
+     the way to the browser. MainActivity puts everything on the lines of the
+     ground's grid. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/ground"
-    android:clipChildren="false">
+    android:layout_height="match_parent">
 
-    <ImageView
-        android:id="@+id/garden_field"
+    <com.budlum.garden.GroundView
+        android:id="@+id/garden_ground"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:alpha="0.4"
-        android:importantForAccessibility="no"
-        android:scaleType="centerCrop"
-        android:src="@drawable/field" />
-
-    <View
-        android:id="@+id/garden_halo"
-        android:layout_width="520dp"
-        android:layout_height="520dp"
-        android:layout_gravity="top|center_horizontal"
-        android:alpha="0"
-        android:background="@drawable/halo"
         android:importantForAccessibility="no" />
 
-    <ScrollView
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:fillViewport="true"
-        android:fitsSystemWindows="true"
-        android:overScrollMode="ifContentScrolls"
-        android:scrollbars="none">
+    <com.budlum.garden.PowerSwitch
+        android:id="@+id/garden_power"
+        android:layout_width="110dp"
+        android:layout_height="110dp"
+        android:background="@null"
+        android:contentDescription="@string/switch_label"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:showText="false"
+        android:thumb="@null"
+        android:track="@null" />
 
-        <LinearLayout
+    <LinearLayout
+        android:id="@+id/garden_words"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/garden_word"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite"
+            android:ellipsize="end"
+            android:fontFamily="@font/bricolage_medium"
             android:gravity="center_horizontal"
-            android:orientation="vertical"
-            android:paddingHorizontal="20dp"
-            android:paddingTop="28dp"
-            android:paddingBottom="28dp">
+            android:includeFontPadding="false"
+            android:letterSpacing="-0.009"
+            android:maxLines="1"
+            android:textColor="@color/ink"
+            android:textSize="16sp" />
 
-            <ImageView
-                android:layout_width="132dp"
-                android:layout_height="16dp"
-                android:contentDescription="@string/app_name"
-                android:src="@drawable/wordmark" />
+        <TextView
+            android:id="@+id/garden_state"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:accessibilityLiveRegion="polite"
+            android:ellipsize="end"
+            android:fontFamily="@font/bricolage"
+            android:gravity="center_horizontal"
+            android:includeFontPadding="false"
+            android:letterSpacing="-0.009"
+            android:maxLines="1"
+            android:textColor="@color/ink"
+            android:textSize="12.5sp" />
+    </LinearLayout>
 
-            <Space
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:layout_weight="1" />
+    <LinearLayout
+        android:id="@+id/garden_place"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="invisible">
 
-            <Switch
-                android:id="@+id/garden_switch"
-                android:layout_width="280dp"
-                android:layout_height="240dp"
-                android:background="@drawable/garden"
-                android:contentDescription="@string/switch_label"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:showText="false"
-                android:thumb="@null"
-                android:track="@null" />
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:overScrollMode="never"
+            android:scrollbars="none">
 
-            <TextView
-                android:id="@+id/garden_word"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:id="@+id/garden_groups"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:fontFamily="@font/budlum"
-                android:importantForAccessibility="no"
-                android:text="@string/word_off"
-                android:textColor="@color/white"
-                android:textSize="26sp" />
+                android:orientation="vertical" />
+        </ScrollView>
 
-            <TextView
-                android:id="@+id/garden_state"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:accessibilityLiveRegion="polite"
-                android:fontFamily="@font/bricolage"
-                android:gravity="center_horizontal"
-                android:lineSpacingMultiplier="1.15"
-                android:maxWidth="290dp"
-                android:minLines="3"
-                android:text="@string/state_off"
-                android:textColor="@color/muted"
-                android:textSize="14sp" />
-
-            <Space
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:layout_weight="1" />
-        </LinearLayout>
-    </ScrollView>
+        <Button
+            android:id="@+id/garden_page"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="12dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/pill"
+            android:fontFamily="@font/bricolage_medium"
+            android:gravity="center"
+            android:letterSpacing="-0.009"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:stateListAnimator="@null"
+            android:text="@string/page_open"
+            android:textAllCaps="false"
+            android:textSize="14sp" />
+    </LinearLayout>
 </FrameLayout>

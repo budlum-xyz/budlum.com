@@ -1,69 +1,89 @@
-/** A call between members' phones: two streams of QR symbols, one each way, and what they say. */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+/**
+ * A call between phones: codes going both ways, and no server that hears
+ * them. On the page those who speak are their flowers. They grow when somebody
+ * is there, open and close with what is said, turn to whoever says it, and are
+ * gone when it is over. The call goes on while its tab waits behind others;
+ * closing the tab, or all that came out of its button, ends it.
+ */
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { Stand } from '../own/living.ts';
+import { Meadow, type Scene } from '../own/Meadow.tsx';
+import { Duo, Sign } from '../own/Sign.tsx';
+import { clock } from './bits';
+import { Live } from './Codes';
 import { call } from './local';
-import { Avatar, called, clock, Press, Reason } from './bits';
-import { Icon } from './Icon';
-import { keepListening, use, useEvents, useSession } from './session';
-import { canTalk, Talk } from './talk';
-import type { Member, Party } from './types';
-import { useWords } from './words';
+import { called, Face, flowerOf, GroupFace, useGarden, useMembers, useMe } from './People';
+import { keepListening, useEvents } from './session';
+import { Cut, Press, Tab, useHere } from './Tab';
+import { close, open, pair, type Tab as OneTab } from './tabs';
+import { canShare, canTalk, Talk } from './talk';
+import type { Party, Ringing } from './types';
+import { useReason, useWords } from './words';
 
-type Ring = { with: string[]; video: boolean; session?: string };
-let ringing: Ring | null = null;
-const watchers = new Set<() => void>();
-const set = (next: Ring | null) => { ringing = next; watchers.forEach((watch) => watch()); };
-/** Call `with`: the call stands over the columns until it is over. */
-export const ring = (who: string[], video: boolean) => { if (!ringing) set({ with: who, video }); };
+type Ring = { garden: string; with: string[]; video: boolean; group: boolean; /** Set when somebody else rings. */ session?: string; from?: string; talk: Talk | null; failed: string | null };
+let now: Ring | null = null; const watchers = new Set<() => void>();
+const set = (next: Ring | null) => { now = next; watchers.forEach((watch) => watch()); };
+const useRing = () => useSyncExternalStore((watch) => { watchers.add(watch); return () => { watchers.delete(watch); }; }, () => now, () => null);
+const TAB = { kind: 'call', rest: '' } as const;
 
-/** Where a call stands, whichever column it was made in and whoever makes it. */
-export function Calls() {
-  const now = useSyncExternalStore((watch) => { watchers.add(watch); return () => watchers.delete(watch); }, () => ringing, () => null); const me = useSession().status?.address;
-  useEvents((event) => { if (event.type === 'ring' && event.session && event.from && !ringing) set({ session: event.session, with: (event.with ?? [event.from]).filter((one) => one !== me), video: event.video === true }); });
-  const over = useCallback(() => set(null), []);
-  return now && <Calling key={now.session ?? now.with.join()} ring={now} onOver={over} />;
+/** Call somebody, or everybody of a group who is there. The tab is opened by whoever asks for it. */
+export async function startCall(what: { garden: string; with: string[]; video: boolean; group: boolean }): Promise<void> { if (now || !what.with.length) return; set({ ...what, talk: null, failed: null }); if (canTalk()) void begin(); }
+async function begin() {
+  const mine = now; if (!mine || mine.talk) return;
+  try {
+    const id = mine.session ?? (await call<{ session: string }>('call.start', { garden: mine.garden, with: mine.with, video: mine.video })).session;
+    if (now !== mine) { void call('call.end', { garden: mine.garden, session: id }).catch(() => undefined); return; }
+    const talk = new Talk(mine.garden, id, !mine.session, mine.video); set({ ...mine, talk, failed: null }); await talk.begin();
+  } catch (reason) { if (now) set({ ...now, talk: null, failed: (reason as { code?: string }).code ?? 'error' }); }
 }
+/** End it, or say no to it. */
+function hang() { const { talk, session, garden } = now ?? {}; set(null); if (talk) void talk.end(); else if (session) void call('call.say', { garden, session, word: 'no' }).then(() => call('call.end', { garden, session })).catch(() => undefined); }
 
-function Calling({ ring: { with: to, video, session }, onOver }: { ring: Ring; onOver: () => void }) {
-  const { t } = useWords(); const members = use<{ members: Member[] }>('members'); const dialog = useRef<HTMLDialogElement>(null);
-  const [talk, setTalk] = useState<Talk | null>(null); const [failed, setFailed] = useState<string | null>(null); const started = useRef(false);
-  const people: Party[] = to.map((address) => members.data?.members.find((member) => member.address === address) ?? { address }); const names = people.map(called).join(', ');
-  const begin = useCallback(async () => {
-    if (started.current) return; started.current = true;
-    try { const id = session ?? (await call<{ session: string }>('call.start', { with: to, video })).session; const made = new Talk(id, !session, video); setTalk(made); await made.begin(); } catch (reason) { started.current = false; setFailed((reason as { code?: string }).code ?? 'error'); }
-  }, [session, to, video]);
-  useEffect(() => { const box = dialog.current; if (box && !box.open) box.showModal(); return () => box?.close(); }, []);
-  useEffect(() => { keepListening(true); return () => keepListening(false); }, []);
-  useEffect(() => () => { void talk?.end(); }, [talk]);
-  // Who calls has asked for it already; who is called is asked.
-  useEffect(() => { if (!session && canTalk()) void begin(); }, [session, begin]);
-  const refuse = () => { if (session && !talk) void call('call.say', { session, word: 'no' }).then(() => call('call.end', { session })).catch(() => undefined); onOver(); };
-  return <dialog ref={dialog} className="calling" aria-label={t('call.with', { name: names })} onCancel={(event) => { event.preventDefault(); if (talk) void talk.end(); else refuse(); }}>
-    {talk ? <InCall talk={talk} people={people} names={names} onOver={onOver} /> : <>
-      <div className="calling-faces">{people.map((who) => <Avatar key={who.address} who={who} size="big" />)}</div><h2>{names}</h2>
-      <p role="status">{!canTalk() ? t('call.cannot') : session ? t(video ? 'call.ringsVideo' : 'call.rings') : failed ? '' : t('call.ringing')}</p><Reason code={failed} />
-      <p className="calling-keys">{session && canTalk() && <button type="button" className="call-key is-main" onClick={() => void begin()}><Icon name="sparkle" full /><span>{t('call.answer')}</span></button>}<button type="button" className="call-key" onClick={refuse}><Icon name="cross" full /><span>{t(session ? 'call.decline' : 'close')}</span></button></p></>}
-  </dialog>;
+/** Somebody rings: the page is told by the app, or was opened by its notification. */
+export function rung(garden: string, ring: Pick<Ringing, 'session' | 'from' | 'with' | 'video'>, me: string | null) { if (now) return; const others = ring.with.filter((one) => one !== me); set({ garden, session: ring.session, from: ring.from, with: others, group: others.length > 1, video: ring.video, talk: null, failed: null }); open('call'); }
+/** Who rings is let in here, whichever tab is open; and a call whose tab is gone is over. */
+export function Calls({ tabs }: { tabs: readonly OneTab[] }) {
+  const mine = useRing(); const me = useMe(); const stood = useRef(false); const stands = tabs.some((tab) => tab.kind === 'call'); const on = mine !== null;
+  useEvents((event) => { if (event.type === 'ring' && event.session && event.from) rung(event.garden ?? '', { session: event.session, from: event.from, with: event.with ?? [event.from], video: event.video === true }, me); });
+  useEffect(() => { if (stands) { stood.current = true; if (!now) close(TAB); } else if (stood.current) { stood.current = false; if (now) hang(); } }, [stands]);
+  useEffect(() => { if (!on) return; keepListening(true); return () => keepListening(false); }, [on]);
+  return null;
 }
 
 /** A canvas of the call itself, put where the page wants it. */
-function Seen({ canvas, className, label }: { canvas: HTMLCanvasElement; className: string; label: string }) {
-  const place = useRef<HTMLDivElement>(null);
-  useEffect(() => { place.current?.replaceChildren(canvas); }, [canvas]);
-  return <div ref={place} className={className} role="img" aria-label={label} />;
-}
+function Seen({ canvas, className, label }: { canvas: HTMLCanvasElement; className: string; label: string }) { const place = useRef<HTMLDivElement>(null); useEffect(() => { place.current?.replaceChildren(canvas); }, [canvas]); return <div ref={place} className={className} role="img" aria-label={label} />; }
 
-function InCall({ talk, people, names, onOver }: { talk: Talk; people: Party[]; names: string; onOver: () => void }) {
-  const { t } = useWords(); const state = useSyncExternalStore(talk.watch, () => talk.state); const [since, setSince] = useState(0);
-  useEffect(() => { if (state.state !== 'talking') return; const began = Date.now(); const tick = window.setInterval(() => setSince(Math.floor((Date.now() - began) / 1000)), 1000); return () => window.clearInterval(tick); }, [state.state]);
-  useEffect(() => { if (state.state !== 'over') return; const wait = window.setTimeout(onOver, state.why === null ? 0 : 2200); return () => window.clearTimeout(wait); }, [state.state, state.why, onOver]);
-  const others = [...talk.others]; const pictures = others.filter(([, other]) => other.pictured);
-  const called_ = (address: string) => called(people.find((who) => who.address === address) ?? { address });
-  return <>
-    {pictures.length > 0 ? <div className="calling-pictures">{pictures.map(([address, other]) => <Seen key={address} canvas={other.canvas} className="calling-picture" label={called_(address)} />)}</div> : <div className="calling-faces">{people.map((who) => <Avatar key={who.address} who={who} size="big" />)}</div>}
-    <h2>{names}</h2>
-    <p role="status">{state.state === 'ringing' ? t('call.ringing') : state.state === 'talking' ? `${clock(since)}${state.quiet.length ? ` ${t('call.quiet')}` : ''}` : t(state.why === 'no' ? 'call.no' : state.why === 'silence' ? 'call.silence' : state.why === 'microphone' ? 'call.microphone' : 'call.over')}</p>
-    {state.state === 'talking' && <div className="calling-scenes">{others.map(([address, other]) => <figure key={address}><Seen canvas={other.scene} className="scene" label={t('call.theirSymbol', { name: called_(address) })} /><figcaption>{called_(address)}</figcaption></figure>)}<figure><Seen canvas={talk.scene} className="scene" label={t('call.ownSymbol')} /><figcaption>{t('member.you')}</figcaption></figure></div>}
-    {state.picture && <Seen canvas={talk.own} className="calling-own" label={t('call.ownPicture')} />}
-    {state.state !== 'over' && <p className="calling-keys">{state.state === 'talking' && <><Press icon="bell" className="call-key" full={!state.muted} label={t(state.muted ? 'call.unmute' : 'call.mute')} onClick={() => talk.mute(!state.muted)}><span>{t(state.muted ? 'call.unmute' : 'call.mute')}</span></Press><Press icon="eye" className="call-key" full={state.picture} label={t(state.picture ? 'call.hide' : 'call.show')} onClick={() => void talk.show(!state.picture)}><span>{t(state.picture ? 'call.hide' : 'call.show')}</span></Press></>}<Press icon="cross" className="call-key is-end" full label={t('call.end')} onClick={() => void talk.end()}><span>{t('call.end')}</span></Press></p>}
-  </>;
+/** Where they stand when they speak: two face each other, and more of them stand in a half circle with the tall ones behind. */
+function speakers(count: number, small: boolean, phone: boolean, rings: boolean) {
+  return (width: number, height: number): Scene => {
+    /* Above the one who rings stands who it is. */ const s = Math.min((phone ? (small ? 0.18 : rings ? 0.38 : 0.343) : small ? 0.25 : rings ? 0.5 : 0.46) * Math.min(1, 2.7 / Math.max(2, count * 0.82)), rings ? (height - 88) / 372 : height / 440); const stands: Stand[] = Array.from({ length: count }, (_, i) => {
+      if (count === 1) return { x: width / 2, y: height, s, stem: 210, bend: 8, rx: 14, ry: -10 }; const u = i / (count - 1); const spread = small ? 0.2 : Math.min(0.68, 0.24 + 0.16 * (count - 1)); const x = 0.5 + (u - 0.5) * spread; const middle = 1 - Math.abs(u - 0.5) * 2;
+      const stem = count === 2 ? (small ? 165 : i ? 225 : 250) : 190 + middle * 120 + (i % 2) * 22; return { x: x * width, y: height, s, stem, bend: (0.5 - u) * 32, rx: 12, ry: Math.max(-36, Math.min(36, (0.5 - u) * 70)), leafAt: count > 2 && middle > 0.5 ? 0.3 : 0.42 };
+    }); return { stands };
+  };
+}
+const quiet: Talk['state'] = { state: 'ringing', why: null, muted: false, picture: null, quiet: [], since: 0 };
+export function OneCall() {
+  const { t } = useWords(); const reason = useReason(); const here = useHere(); const mine = useRing(); const garden = mine?.garden ?? ''; const members = useMembers(garden); const line = useGarden(garden); const me = useMe() ?? ''; const talk = mine?.talk ?? null; const [coded, setCoded] = useState(false);
+  const state = useSyncExternalStore((watch) => talk?.watch(watch) ?? (() => undefined), () => talk?.state ?? quiet, () => quiet); const [, tick] = useState(0); const talking = state.state === 'talking';
+  useEffect(() => { if (!talking) return; const timer = window.setInterval(() => tick((n) => n + 1), 1000); return () => window.clearInterval(timer); }, [talking]);
+  // It is said why it ended, and then the tab is gone.
+  useEffect(() => { if (state.state !== 'over') return; const wait = window.setTimeout(() => { if (now?.talk === talk) { set(null); close(TAB); } }, state.why === null || state.why === 'bye' ? 900 : 2400); return () => window.clearTimeout(wait); }, [state.state, state.why, talk]);
+  const rings = mine !== null && mine.session !== undefined && !talk; const others = talk ? [...talk.others] : []; const shown = others.find(([, other]) => other.pictured); const over = state.state === 'over'; const here_ = mine ? (rings ? [mine.from ?? mine.with[0]] : talking ? mine.with : []) : []; const crowd = mine?.group ? here_.filter((id) => rings || talk?.others.has(id)) : here_; const standing = over ? [] : rings ? crowd : [...crowd, me];
+  const scene = useMemo(() => speakers(Math.max(standing.length, rings ? 1 : mine?.group ? standing.length : 2), shown !== undefined, here.plan.phone, rings), [standing.length, shown !== undefined, rings, mine?.group, here.plan.phone]);
+  if (!mine) return <Tab name={t('tab.call')} title={null}><span /></Tab>;
+  const people: Party[] = mine.with.map((address) => members.get(address) ?? { address }); const caller = members.get(mine.from ?? '') ?? people[0]; const group = mine.group && line; const name = group ? line.name : people.map(called).join(', '); const nameOf = (address: string) => called(members.get(address) ?? { address });
+  const sub = !canTalk() ? t('call.cannot') : mine.failed ? reason(mine.failed) : over ? t(state.why === 'no' ? 'call.no' : state.why === 'silence' ? 'call.silence' : state.why === 'microphone' ? 'call.microphone' : 'call.over') : talking ? clock(Math.max(0, Math.floor((Date.now() - state.since) / 1000)), 2) : t('call.ringing');
+  const end = () => { hang(); close(TAB); }; const levels = talking && talk && !over ? () => standing.map((id) => (id === me ? talk.level : talk.others.get(id)?.level ?? 0)) : undefined; const flowers = <Meadow people={standing.map((address) => flowerOf({ address }))} scene={scene} grows shadow={false} voices={levels} rings={rings} plays={!talking} className="call-flowers" />;
+  if (rings) return <Tab name={name} title={null} asks fixed className="is-ringing" foot={<div className="call-answer"><button type="button" className="button is-line" onClick={end}>{t('call.decline')}</button>{canTalk() && <button type="button" className="button" onClick={() => void begin()}>{t('call.answer')}</button>}</div>}><div className="call-from" role="alert"><strong>{group ? line.name : called(caller)}</strong><span>{canTalk() ? (group ? t('call.from', { name: called(caller) }) : t(mine.video ? 'call.ringsPicture' : 'call.rings')) : t('call.cannot')}</span></div><div className="call-stage">{flowers}</div><Cut /></Tab>;
+  const face = group ? <GroupFace garden={line} size={30} /> : people[0] && <Face who={people[0]} size={30} />; const own = talk && state.picture === 'face';
+  return <Tab name={name} title={name} sub={sub} face={face} fixed onTitle={() => (group ? here.open('group', garden) : people[0] && here.open('person', pair(garden, people[0].address)))} signs={talking && <Press sign={<Duo name="take" on={coded} />} label={t(coded ? 'film.hide' : 'call.codes')} onClick={() => setCoded(!coded)} />}
+    foot={<div className="call-signs">
+      <button type="button" className="press" aria-label={t(state.muted ? 'call.unmute' : 'call.mute')} title={t(state.muted ? 'call.unmute' : 'call.mute')} aria-pressed={state.muted} disabled={!talking} onClick={() => talk?.mute(!state.muted)}><Sign name="mic" size={24} off={state.muted} /></button>
+      <button type="button" className="press" aria-label={t(own ? 'call.hide' : 'call.show')} title={t(own ? 'call.hide' : 'call.show')} aria-pressed={own === true} disabled={!talking} onClick={() => void talk?.show(own ? null : 'face')}><Duo name="camera" on={own === true} size={24} /></button>
+      {canShare() && <button type="button" className="press" aria-label={t(state.picture === 'screen' ? 'call.unshare' : 'call.share')} title={t(state.picture === 'screen' ? 'call.unshare' : 'call.share')} aria-pressed={state.picture === 'screen'} disabled={!talking} onClick={() => void talk?.show(state.picture === 'screen' ? null : 'screen')}><Duo name="screen" on={state.picture === 'screen'} size={24} /></button>}
+      <button type="button" className="press" aria-label={t('call.end')} title={t('call.end')} onClick={end}><Sign name="cross" size={24} /></button></div>}>
+    <div className={`call-stage${shown ? ' has-picture' : ''}${shown?.[1].screen ? ' is-screen' : ''}${coded ? ' is-coded' : ''}`}>
+      {coded && talk ? <div className="call-codes">{others.map(([id, other]) => <span key={id}><Live canvas={other.scene.canvas} size={others.length > 1 ? 118 : 168} label={t('film.label')} /><small>{nameOf(id)}</small></span>)}<span><Live canvas={talk.scene.canvas} size={others.length > 1 ? 118 : 168} label={t('film.label')} /><small>{t('member.you')}</small></span></div>
+        : <>{shown && <div className="call-picture"><Seen canvas={shown[1].canvas} className={`stage-picture${shown[1].screen ? ' is-screen' : ''}`} label={nameOf(shown[0])} />{own && talk && <Seen canvas={talk.own} className="stage-own" label={t('call.ownPicture')} />}</div>}{!shown && own && talk && <Seen canvas={talk.own} className="stage-own is-alone" label={t('call.ownPicture')} />}{(!shown || shown[1].screen) && flowers}</>}</div><Cut /></Tab>;
 }

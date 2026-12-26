@@ -1,0 +1,72 @@
+/* What every page is made of: the ground, the signs, the flowers, buttons, and the choice of the colours. */
+.ground { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; background-color: var(--ground);
+  /* From each corner a light that goes into the ground: it fades by the square, as it does in the design file. */
+  background-image: radial-gradient(47.5% 57.5% at 2% 0, var(--glow-1), color-mix(in srgb, var(--glow-1) 64%, transparent) 20%, color-mix(in srgb, var(--glow-1) 36%, transparent) 40%, color-mix(in srgb, var(--glow-1) 16%, transparent) 60%, color-mix(in srgb, var(--glow-1) 4%, transparent) 80%, transparent),
+    radial-gradient(52.5% 67.5% at 100% 0, var(--glow-2), color-mix(in srgb, var(--glow-2) 64%, transparent) 20%, color-mix(in srgb, var(--glow-2) 36%, transparent) 40%, color-mix(in srgb, var(--glow-2) 16%, transparent) 60%, color-mix(in srgb, var(--glow-2) 4%, transparent) 80%, transparent),
+    radial-gradient(45% 52.5% at 98% 100%, var(--glow-3), color-mix(in srgb, var(--glow-3) 64%, transparent) 20%, color-mix(in srgb, var(--glow-3) 36%, transparent) 40%, color-mix(in srgb, var(--glow-3) 16%, transparent) 60%, color-mix(in srgb, var(--glow-3) 4%, transparent) 80%, transparent),
+    radial-gradient(55% 65% at 0 100%, var(--glow-4), color-mix(in srgb, var(--glow-4) 64%, transparent) 20%, color-mix(in srgb, var(--glow-4) 36%, transparent) 40%, color-mix(in srgb, var(--glow-4) 16%, transparent) 60%, color-mix(in srgb, var(--glow-4) 4%, transparent) 80%, transparent); }
+.ground canvas { position: absolute; left: 0; top: 0; width: 100%; opacity: 0; transition: opacity .36s cubic-bezier(.23, 1, .32, 1); }
+.ground.is-there canvas { opacity: 1; }
+
+/* Signs. */
+.light { position: absolute; width: 0; height: 0; overflow: hidden; }
+.light-1 { stop-color: var(--press-1); } .light-2 { stop-color: var(--press-2); } .light-3 { stop-color: var(--press-3); }
+.light-white { flood-color: #fff; flood-opacity: .92; } .light-deep { flood-color: var(--press-3); flood-opacity: .95; } .light-shade { flood-color: var(--shade); }
+.sign { display: block; flex: none; overflow: visible; }
+.sign-body { fill: var(--sign-in); stroke: var(--sign); stroke-linejoin: round; stroke-linecap: round; }
+.sign-body.is-bare { stroke: none; }
+.sign-line { fill: none; stroke: var(--sign); stroke-linejoin: round; stroke-linecap: round; }
+.sign-full { fill: var(--sign); }
+/* Where a point is a whole pixel, a line needs a little more of it to be seen as one. */
+@media (max-resolution: 1.4dppx) { .is-rest { stroke: var(--sign); stroke-width: 1.1; } }
+.lit-line { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.sign-slash { stroke-dasharray: 1 2; stroke-dashoffset: 1.02; transition: stroke-dashoffset .24s cubic-bezier(.65, 0, .35, 1); }
+.sign-slash.is-off { stroke-dashoffset: 0; transition: stroke-dashoffset .3s cubic-bezier(.32, .72, 0, 1); }
+.duo { position: relative; display: block; flex: none; }
+.duo > .sign { position: absolute; inset: 0; }
+.duo-rest { transition: opacity .16s linear .06s, transform .22s cubic-bezier(.23, 1, .32, 1) .09s; }
+.duo-on { opacity: 0; transform: scale(.88); transition: opacity .16s linear .06s, transform .16s cubic-bezier(.65, 0, .35, 1); }
+.duo.is-on .duo-rest { opacity: 0; transform: scale(.88); transition: opacity .12s linear .05s, transform .09s cubic-bezier(.65, 0, .35, 1); }
+.duo.is-on .duo-on { opacity: 1; transform: none; transition: opacity .12s linear .05s, transform .26s cubic-bezier(.34, 1.45, .5, 1) .09s; }
+.duo.is-turning .duo-rest, .duo.is-turning .duo-on { transition: opacity .12s linear .05s, transform .3s cubic-bezier(.32, .72, 0, 1) .04s; }
+.duo.is-turning .duo-on { transform: rotate(-45deg) scale(.9); } .duo.is-turning.is-on .duo-rest { transform: rotate(45deg) scale(.88); } .duo.is-turning.is-on .duo-on { transform: none; }
+.dots > .duo-rest, .dots > .duo-on, .dots.is-on > .duo-rest, .dots.is-on > .duo-on { transition: opacity .14s linear .06s, transform .42s cubic-bezier(.32, .72, 0, 1); }
+.dots > .duo-on { transform: rotate(-90deg); } .dots.is-on > .duo-rest { transform: translateY(-2px) rotate(90deg); } .dots.is-on > .duo-on { transform: translateY(-2px); }
+.eye-lid { transform-origin: 50px 45.6px; transform: scaleY(.02); opacity: 0; clip-path: inset(0 0 54.4% 0); transition: transform .16s cubic-bezier(.65, 0, .35, 1), opacity .04s linear .13s; }
+.eye.is-open .eye-lid { transform: none; opacity: 1; transition: transform .34s cubic-bezier(.34, 1.45, .5, 1), opacity .04s linear; }
+.bloom { display: block; flex: none; overflow: visible; }
+.bloom-rest path { fill: none; stroke: var(--bloom-bare); stroke-width: 3; }
+.bloom-open path { fill: var(--bloom); stroke: var(--bloom-line); stroke-width: 2.6; } .bloom-open .bloom-heart { fill: #adac88; stroke: none; }
+.bloom g { transform-origin: 50px 50px; }
+.bloom-rest { transition: opacity .16s linear; }
+.bloom-open { opacity: 0; transform: scale(.2); transition: transform .3s cubic-bezier(.65, 0, .35, 1), opacity .1s linear .2s; }
+.bloom.is-on .bloom-rest { opacity: 0; transition: opacity .14s linear .1s; }
+.bloom.is-on .bloom-open { opacity: 1; transform: rotate(45deg); transition: transform .5s cubic-bezier(.3, 1.9, .5, 1), opacity .06s linear; }
+.quarters-rest { opacity: 1; } .quarters[data-step='1'] .quarters-rest { clip-path: polygon(0 0, 50% 0, 50% 50%, 100% 50%, 100% 100%, 0 100%); } .quarters[data-step='2'] .quarters-rest { clip-path: inset(0 50% 0 0); } .quarters[data-step='3'] .quarters-rest { clip-path: inset(0 50% 50% 0); } .quarters[data-step='4'] .quarters-rest { opacity: 0; } .quarters .quarter { opacity: 0; transition: opacity .07s linear; } .quarters .quarter.is-full { opacity: 1; }
+.thinks-petal { fill: var(--main); transform-origin: 92px 92px; animation: thinks 1.2s cubic-bezier(.37, 0, .63, 1) infinite; animation-delay: calc(var(--i) * .15s); }
+@keyframes thinks { 0%, 62%, 100% { transform: scale(.34); opacity: .3; } 26% { transform: none; opacity: 1; } }
+
+/* Flowers. */
+.meadow { display: block; width: 100%; height: 100%; touch-action: pan-y; }
+.meadow.is-over { cursor: var(--cursor-press, pointer); }
+
+/* A button: full for what one came for, and a line round the other. */
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; height: 38px; padding: 0 19px; border: 0; border-radius: 19px; background: var(--main); color: var(--on-main); font: 500 14px/20px var(--text-face); text-decoration: none; white-space: nowrap; transition: transform .16s cubic-bezier(.23, 1, .32, 1), opacity .16s linear, background-color .2s linear; }
+.button.is-line { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.25px var(--edge); }
+.button:active:not(:disabled) { transform: scale(.95); }
+.button:disabled { opacity: .45; }
+@media (hover: hover) { .button:hover:not(:disabled) { background: color-mix(in srgb, var(--main) 88%, var(--ink)); } .button.is-line:hover:not(:disabled) { background: var(--well); } }
+
+/* The three cubes and the ring. */
+.choose { position: relative; display: block; }
+.choose-cubes { display: flex; width: calc(var(--c) * 3); }
+.choose-cube { position: relative; width: var(--c); height: var(--r); padding: 0; border: 0; background: var(--ground); box-shadow: 0 0 0 1px var(--edge); transition: background-color .3s linear; }
+.choose-cube[data-of='ink'] { background: var(--ink); } .choose-cube[data-of='hue'] { background: var(--rest); }
+.choose-cube::after { content: ''; position: absolute; inset: -8px 0; }
+.ring { position: relative; width: 115px; height: 115px; touch-action: none; border-radius: 50%; animation: ring .5s cubic-bezier(.34, 1.45, .5, 1) both; }
+.ring-colours { position: absolute; inset: 0; background: url('/assets/ring.webp') center / 100% 100%; pointer-events: none; }
+.ring-way { position: absolute; left: 50%; top: 50%; width: 44%; height: 44%; margin: -22% 0 0 -22%; transform: rotate(var(--turn)) translateY(-55.7%) rotate(calc(var(--turn) * -1.5)); transition: transform .18s cubic-bezier(.23, 1, .32, 1); }
+.ring-way .bloom { width: 100% !important; height: 100% !important; } .ring-way .bloom-rest path { stroke: hsl(84.9 11.7% 32%); } [data-ground='dark'] .ring-way .bloom-rest path { stroke: var(--bloom-bare); }
+@keyframes ring { from { opacity: 0; transform: rotate(-40deg) scale(.7); } }
+
+@media (prefers-reduced-motion: reduce) { .duo > .sign, .duo.is-on > .sign, .eye-lid, .bloom g, .sign-slash, .button, .ring-way, .ground canvas { transition-duration: .01s !important; transition-delay: 0s !important; } .thinks-petal { animation: none; opacity: .8; transform: none; } .ring { animation: none; } }

@@ -1,71 +1,39 @@
-import { useEffect, useRef, useState } from 'react';
-import { asset, pageHref, site } from '../metadata';
-import { Flower } from './Flower';
-import icons from './icons.json';
-
-const reference = `${site.protocolRepository}/blob/${site.protocolBranch}/docs`;
-
-/** The logo stays while the page moves under it; the shade behind it comes in once it does. */
-export function Wordmark({ size = 'site' }: { size?: 'site' | 'garden' }) {
-  const [moved, setMoved] = useState(false);
-  useEffect(() => {
-    const look = () => setMoved(window.scrollY > 24);
-    look();
-    window.addEventListener('scroll', look, { passive: true });
-    return () => window.removeEventListener('scroll', look);
-  }, []);
-  return <div className={`brand-fixed is-${size}${moved ? ' is-moved' : ''}`}>
-    <a className="brand-wordmark" href={pageHref()} aria-label="Budlum"><img src={asset('wordmark.svg')} alt="" width="462" height="56" /></a>
-  </div>;
-}
-
 /**
- * Everything in the corner stands in whole cells of the grid behind it: the
- * boxes, the flower and the menu the flower opens. How many cells each takes
- * is set per width in styles.css; the cell itself is a 64th of the page.
+ * What stands above every page of the site: his key, his name in the middle,
+ * two words, and his flower. None of them has a box: the cubes of the ground
+ * are missing where they are. The flower rests as a plus, and turns flat into
+ * the cross of the cubes; then more of them go, and there are the colours, the
+ * other language and the way to the code.
  */
-export function Header({ landing = false, section }: { landing?: boolean; section?: 'docs' | 'garden' }) {
-  const [open, setOpen] = useState(false);
-  const wrapper = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { LANGUAGES } from '../garden/l10n';
+import { useSite } from '../lib/site';
+import { CubesOf, Ring } from '../look/Choose';
+import { putOn, useHref, useLook } from '../look/look';
+import { pageHref, site } from '../metadata';
+import { CUBE, PETALS } from '../own/ground';
 
+let shown = false; const watchers = new Set<() => void>();
+const show = (next: boolean) => { shown = next; watchers.forEach((watch) => watch()); };
+/** Whether the menu is open: what a page has in its place makes room. */
+export const useMenu = () => useSyncExternalStore((watch) => { watchers.add(watch); return () => { watchers.delete(watch); }; }, () => shown, () => false);
+
+/** One of the brand's own marks, in the colour the page writes with. */
+export const Mark = ({ name }: { name: 'wordmark' | 'key' }) => <span className={`logo is-${name}`} aria-hidden="true" />;
+
+export function Header({ here }: { here?: 'docs' | 'garden' }) {
+  const open = useMenu(); const { t, language, speak } = useSite(); const href = useHref(); const look = useLook(); const place = useRef<HTMLElement>(null); const flower = useRef<HTMLButtonElement>(null); const other = LANGUAGES.find((one) => one !== language) ?? 'en';
+  useEffect(() => () => show(false), []);
   useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setOpen(false); trigger.current?.focus(); }
-    };
-    const onPointer = (event: PointerEvent) => {
-      if (!wrapper.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('keydown', onKey);
-    document.addEventListener('pointerdown', onPointer);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      document.removeEventListener('pointerdown', onPointer);
-    };
+    if (!open) return; const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { show(false); flower.current?.focus(); } }; const press = (event: PointerEvent) => { if (!place.current?.contains(event.target as Node)) show(false); };
+    document.addEventListener('keydown', key); document.addEventListener('pointerdown', press); return () => { document.removeEventListener('keydown', key); document.removeEventListener('pointerdown', press); };
   }, [open]);
-
-  const entries = [
-    { name: 'Documentation', href: pageHref('docs/'), current: section === 'docs' },
-    { name: 'Architecture', href: `${reference}/ARCHITECTURE.md` },
-    { name: 'Specification', href: `${reference}/SPECIFICATION.md` },
-    { name: 'Github', href: site.protocolRepository },
-  ];
-  return <>
-    <Wordmark />
-    <header className={`site-header${landing ? ' site-header--landing' : ''}`}>
-      <a className="brand-emblem" href={pageHref()} aria-label="Budlum home">
-        <img src={asset('emblem.webp')} alt="" width="260" height="106" />
-      </a>
-      <a className="cell-box garden-launch" href={pageHref('garden/')} aria-label={section === 'garden' ? 'Garden' : 'Open Garden'} aria-current={section === 'garden' ? 'page' : undefined}><span>Garden</span></a>
-      <a className="cell-box docs-link" href={pageHref('docs/')} aria-current={section === 'docs' ? 'page' : undefined}><span>Docs</span></a>
-      <div className={`navigation-disclosure${open ? ' is-open' : ''}`} ref={wrapper}>
-        <button ref={trigger} className="cell-box flower-button" aria-label={open ? 'Close navigation' : 'Open navigation'} aria-expanded={open} aria-controls="site-navigation" onClick={() => setOpen(!open)}><span><Flower /></span></button>
-        <nav id="site-navigation" className="cell-panel" aria-label="Main navigation" hidden={!open}>
-          <div>{entries.map((entry) => <a key={entry.name} href={entry.href} aria-current={entry.current ? 'page' : undefined} {...(entry.href.startsWith('https:') ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>
-            <svg viewBox="0 0 40 40" aria-hidden="true"><path d={icons.sparkle.body} /></svg><span>{entry.name}</span></a>)}</div>
-        </nav>
-      </div>
-    </header>
-  </>;
+  return <header ref={place} className={`top${open ? ' is-open' : ''}`}>
+    <a className="top-key" data-hole="" href={href(pageHref())} aria-label={t('site.home')}><Mark name="key" /></a><a className="top-name" data-hole="" href={href(pageHref())} aria-label="Budlum"><Mark name="wordmark" /></a>
+    <nav aria-label={t('site.ways')}><a className="top-garden" data-hole="" href={href(pageHref('garden/'))} aria-label={here === 'garden' ? 'Garden' : t('site.garden')} aria-current={here === 'garden' ? 'page' : undefined}>Garden</a><a className="top-docs" data-hole="" href={href(pageHref('docs/'))} aria-current={here === 'docs' ? 'page' : undefined}>{t('site.docs')}</a></nav>
+    <button ref={flower} type="button" className="top-flower" data-hole="" aria-label={t(open ? 'site.close' : 'site.open')} aria-expanded={open} aria-controls="site-menu" onClick={() => show(!open)}><svg viewBox="-17 -17 226 226" aria-hidden="true"><path d={PETALS} style={{ transformOrigin: `${CUBE / 2}px ${CUBE / 2}px` }} /></svg></button>
+    <div id="site-menu" hidden={!open}>
+      <div className="menu-cubes" data-hole={open ? '' : undefined}><CubesOf look={look} onLook={(next) => putOn(next, true)} names={{ ground: t('settings.ground'), ink: t('settings.ink'), ring: t('settings.ring'), hue: t('settings.hue') }} shown onShown={() => place.current?.querySelector<HTMLElement>('.ring')?.focus()} /></div>
+      <div className="menu-more" data-hole={open ? '' : undefined}><span className="menu-words"><button type="button" lang={other} onClick={() => speak(other)}>{t(`language.${other}`)}</button><a href={site.protocolRepository} target="_blank" rel="noopener noreferrer">GitHub</a></span>{open && <Ring hue={look.hue} label={t('settings.hue')} onHue={(hue) => putOn({ hue }, true)} />}</div>
+    </div></header>;
 }

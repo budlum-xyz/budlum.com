@@ -1,144 +1,68 @@
-/** Chats: what is said is on the phones of the members it is said to, and nowhere else. The sixth button, with the ones that matter kept on top. */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { call, messagePath } from './local';
-import { Add, Avatar, called, clock, Empty, Menu, Press, Reason, Shell, Shown, Trouble, useDoing, Waiting, type Choice, type Standing } from './bits';
-import { Bar } from './Bar';
-import { ring } from './Call';
-import { close, open } from './columns';
-import { Film } from './Film';
-import { Icon } from './Icon';
-import { plant, recorder } from './media';
-import { Nick } from './People';
-import { changed, use } from './session';
-import type { Chat, Conversation, Member, Message, Person } from './types';
-import { day, moment, useWords } from './words';
+/** Everybody one speaks with: the groups, and one by one. And how a group begins: it is founded, or one is invited into it. */
+import { useEffect, useMemo, useState } from 'react';
+import { pageHref } from '../metadata';
+import { Meadow } from '../own/Meadow.tsx';
+import { Code, Copy, Field, Nothing, Row, Waits } from './bits';
+import { call, LocalError } from './local';
+import { gardenName, linkOf } from './link';
+import { called, Face, flowerOf, GroupFace, useGarden, useKnown, useMe, useRunning } from './People';
+import { loadRelease, newer } from './release';
+import { refreshStatus, use, useEach, useSession } from './session';
+import { Cut, Press, Tab, useHere } from './Tab';
+import { instead, pair, type Named } from './tabs';
+import type { Chat, GardenLine, Invite as Ticket, Last } from './types';
+import { moment, useReason, useWords } from './words';
 
-export const names = (people: Person[]) => people.map(called).join(', ');
-const muted = (chat: Pick<Chat, 'muted_until'>) => chat.muted_until * 1000 > Date.now();
-/** Muted until it is unmuted: as far as the app counts. */
-const ALWAYS = 4_102_444_800;
-/** How long a finger rests on something to choose it. */
-const REST_MS = 450;
+type Entry = { key: string; at: number; pinned: boolean; news: number } & ({ line: GardenLine } | { garden: string; chat: Chat });
+/** What was said last, in few words. */
+function useLast() { const { t } = useWords(); return (last: Last | null | undefined, from?: string | null) => { if (!last) return ''; if (last.kind !== 'text') return from ? t(`chats.${last.kind}`, { name: from }) : t(`chat.${last.kind}`); return from ? `${from}: ${last.text}` : last.text; }; }
+/** Whether a chat says nothing for a while. */
+export const muted = (until: number | undefined) => (until ?? 0) > Date.now();
+/** In how many places something new was said: the ribbon in the book. */
+export function useNews(): number { const { status } = useSession(); return (status?.gardens ?? []).reduce((sum, line) => sum + (muted(line.muted_until) ? 0 : line.unread ? 1 : 0) + (line.news ?? 0), 0); }
 
-/** Hold something, or press it with the other button, to choose it. */
-function useHeld(on: () => void) {
-  const timer = useRef(0); const held = useRef(false);
-  const stop = () => window.clearTimeout(timer.current);
-  return {
-    onPointerDown: () => { held.current = false; stop(); timer.current = window.setTimeout(() => { held.current = true; on(); }, REST_MS); }, onPointerUp: stop, onPointerLeave: stop, onPointerCancel: stop,
-    onContextMenu: (event: { preventDefault: () => void }) => { event.preventDefault(); stop(); if (!held.current) { held.current = true; on(); } },
-    /** Whether the press that ends now was a hold, and so is no press. */
-    wasHeld: () => { const was = held.current; held.current = false; return was; },
-  };
+/** What Budlum itself has to say: a newer app lies on the site. */
+function useUpdate(): { version: string; file: string } | null {
+  const { status } = useSession(); const [found, setFound] = useState<{ version: string; file: string } | null>(null); useEffect(() => { let here = true; void loadRelease(pageHref()).then((release) => { if (here && release.version && release.file) setFound({ version: release.version, file: pageHref(`garden/${release.file}`) }); }); return () => { here = false; }; }, []);
+  return found && status?.version && newer(found.version, status.version) ? found : null;
 }
 
-function Line({ chat }: { chat: Chat }) {
-  const { t } = useWords(); const last = chat.last;
-  return <>{!last ? t('chat.new') : last.kind === 'text' ? last.text : t(`chat.${last.kind}`)}</>;
+export function Chats({ chosen }: { /** The tab beside this one, so that its line is marked. */ chosen: Named | null }) {
+  const { t, language } = useWords(); const here = useHere(); const last = useLast(); const { status } = useSession(); const running = useRunning(); const { data, error, again } = useEach<{ chats: Chat[] }>('chats', running, {}, (event) => event.type === 'chats' || event.type === 'chat'); const known = useKnown(); const reason = useReason(); const update = useUpdate();
+  const all = useMemo<Entry[]>(() => {
+    const groups: Entry[] = (status?.gardens ?? []).map((line) => ({ key: line.chain_id, at: line.said?.at ?? 0, pinned: false, news: muted(line.muted_until) ? 0 : line.unread ?? 0, line })); const chats: Entry[] = [...data].flatMap(([garden, answer]) => answer.chats.map((chat) => ({ key: chat.session, at: chat.last?.at ?? 0, pinned: chat.pinned, news: muted(chat.muted_until) ? 0 : chat.unread || Number(chat.marked), garden, chat })));
+    return [...groups, ...chats].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at);
+  }, [status, data]);
+  return <Tab name={t('tab.chats')} signs={<Press sign="plus" label={t('gardens.new')} onClick={() => here.open('found')} />}>
+    {error && !all.length ? <Nothing again={t('again')} onAgain={() => again()}>{reason(error)}</Nothing> : <ul className="rows">{all.map((one) => {
+      if ('line' in one) { const { line } = one; const from = line.said && !line.said.mine && line.said.from ? called(known.get(line.said.from.address) ?? line.said.from) : null; const waits = line.runs !== false && line.state !== 'open'; return <Row key={one.key} face={<GroupFace garden={line} />} title={line.name} line={waits ? t(line.state === 'joining' ? 'enter.joining' : 'enter.starting') : line.said ? last(line.said, from) : line.runs === false ? t('gardens.asleep') : t('gardens.people', { count: line.members ?? line.people?.length ?? 1 })} time={line.said ? moment(line.said.at, language, t) : undefined} news={one.news} newsLabel={t('chat.unread', { count: one.news })} chosen={chosen?.kind === 'group' && chosen.rest === line.chain_id} onClick={() => here.open('group', line.chain_id)} />; }
+      const { chat, garden } = one; const other = chat.with[0]; const who = other ? known.get(other.address) ?? other : null; const rest = pair(garden, chat.session); return <Row key={one.key} face={who && <Face who={who} />} title={chat.with.map((person) => called(known.get(person.address) ?? person)).join(', ')} line={last(chat.last)} time={chat.last ? moment(chat.last.at, language, t) : undefined} news={one.news} newsLabel={t('chat.unread', { count: one.news })} chosen={chosen?.kind === 'chat' && chosen.rest === rest} onClick={() => here.open('chat', rest)} />;
+    })}{update && <Row face={<GroupFace garden={{ chain_id: 'budlum', name: 'Budlum' }} className="is-budlum" />} title="Budlum" line={t('chats.update', { version: update.version })} file={update.file} />}</ul>}</Tab>;
 }
 
-function Row({ chat, chosen, choosing, onChoose }: { chat: Chat; chosen: boolean; choosing: boolean; onChoose: () => void }) {
-  const { t, language } = useWords(); const { wasHeld, ...hold } = useHeld(onChoose); const news = chat.unread > 0 || chat.marked;
-  return <button type="button" className={`row${chosen ? ' is-on' : ''}${news ? ' has-news' : ''}`} aria-pressed={choosing ? chosen : undefined} {...hold} onClick={() => { if (wasHeld()) return; if (choosing) onChoose(); else open('chat', chat.session); }}
-    onKeyDown={(event) => { if (event.key === ' ' || event.key === 'ContextMenu') { event.preventDefault(); onChoose(); } }}>
-    {chat.with[0] && <Avatar who={chat.with[0]} />}<span className="row-words"><strong>{names(chat.with)}</strong><span><Line chat={chat} /></span></span>
-    <span className="row-end">{chat.last && <time>{moment(chat.last.at, language)}</time>}{news ? <b className="news" aria-label={t('chat.unread', { count: Math.max(1, chat.unread) })}>{chat.unread || ''}</b> : muted(chat) && <Icon name="bell-short" />}</span></button>;
+/** Everything begins with one of the two. */
+export function Begin() {
+  const { t } = useWords(); const here = useHere(); const me = useMe() ?? 'me'; const { plan } = here;
+  return <Tab name={t('gardens.new')} title={null} asks className="is-begin"><div className="begin-flower"><Meadow people={[{ ...flowerOf({ address: me }), here: false }]} grows shadow={false} scene={(width, height) => ({ stands: [{ x: width / 2, y: height, s: plan.phone ? 0.36 : 0.42, stem: 150, bend: 0, rx: 58, ry: 0, leafAt: 0.5 }] })} /></div><Cut /><div className="begin-ways"><button type="button" className="button" onClick={() => here.open('found')}>{t('gardens.found')}</button><button type="button" className="button is-line" onClick={() => here.open('join')}>{t('gardens.invited')}</button></div></Tab>;
 }
-
-export function Chats({ column, one }: Standing) {
-  const { t } = useWords(); const { data, error, again } = use<{ chats: Chat[] }>('chats', {}, (event) => event.type === 'chats' || event.type === 'chat' || event.type === 'members');
-  const [chosen, setChosen] = useState<string[]>([]); const [sure, setSure] = useState(false); const { doing, error: refused, run } = useDoing();
-  const all = data?.chats ?? []; const top = all.filter((chat) => chat.pinned); const rest = all.filter((chat) => !chat.pinned); const some = all.filter((chat) => chosen.includes(chat.session));
-  const choose = (session: string) => { setSure(false); setChosen((now) => (now.includes(session) ? now.filter((other) => other !== session) : [...now, session])); };
-  const each = (work: (chat: Chat) => Promise<unknown>) => void run(async () => { for (const chat of some) await work(chat); setChosen([]); setSure(false); await again(); });
-  const row = (chat: Chat) => <Row key={chat.session} chat={chat} chosen={chosen.includes(chat.session)} choosing={some.length > 0} onChoose={() => choose(chat.session)} />;
-  const pinned = some.length > 0 && some.every((chat) => chat.pinned); const quiet = some.length > 0 && some.every(muted);
-  return <Shell {...{ column, one }} label={t('column.chats')} add={<Add label={t('chats.start')} onClick={() => open('people', 'chat')} />}>
-    {some.length > 0 && <div className="tools" role="toolbar" aria-label={t('chats.chosen', { count: some.length })}>
-      <Press icon="pin" label={t(pinned ? 'chat.unpin' : 'chat.pin')} disabled={doing} onClick={() => each((chat) => call('chat.prefs', { session: chat.session, pinned: !pinned }))} />
-      <Press icon="bell" label={t(quiet ? 'chat.unmute' : 'chat.mute')} disabled={doing} onClick={() => each((chat) => call('chat.prefs', { session: chat.session, muted_until: quiet ? 0 : ALWAYS }))} />
-      <Press icon="cross" label={t('cancel')} onClick={() => setChosen([])} />
-      <Press icon="shovel" label={t('chat.delete')} disabled={doing} onClick={() => setSure(true)} /></div>}
-    {sure && <div className="sure"><p>{t('chat.deleteSure')}</p><p className="actions is-middle"><button type="button" className="button is-danger" disabled={doing} onClick={() => each((chat) => call('chat.delete', { session: chat.session }))}>{t(doing ? 'working' : 'chat.delete')}</button><button type="button" className="button" onClick={() => setSure(false)}>{t('cancel')}</button></p></div>}
-    <Reason code={refused} />
-    {!data ? error ? <Trouble code={error} onAgain={() => void again()} /> : <Waiting label={t('feed.reading')} /> : all.length === 0 ? <Empty text={t('chats.empty')}><button type="button" className="button" onClick={() => open('people', 'chat')}>{t('chats.start')}</button></Empty>
-      : <>{top.length > 0 && <><div className="rows" role="group" aria-label={t('chats.pinned')}>{top.map(row)}</div>{rest.length > 0 && <div className="between"><Icon name="cross" /></div>}</>}<div className="rows">{rest.map(row)}</div></>}
-  </Shell>;
+/** A group is founded with a name and nothing else. */
+export function Found() {
+  const { t } = useWords(); const here = useHere(); const reason = useReason(); const [name, setName] = useState(''); const [busy, setBusy] = useState(false); const [wrong, setWrong] = useState<string | null>(null);
+  const found = async () => { if (!name.trim() || busy) return; setBusy(true); setWrong(null); try { const { chain_id: id } = await call<{ chain_id: string }>('garden.found', { name: name.trim() }); await refreshStatus(); instead(here.tab, 'group', id); } catch (error) { setWrong(error instanceof LocalError ? error.code : 'error'); setBusy(false); } };
+  return <Tab name={t('gardens.new')}><div className="found"><span className="found-name"><GroupFace garden={{ chain_id: name.trim() || 'b', name: name.trim() || 'b' }} size={60} /><Field label={t('found.name')} placeholder={t('found.name')} value={name} onChange={setName} max={48} focus onEnter={() => void found()} /></span>{wrong && <p className="wrong" role="alert">{reason(wrong)}</p>}
+    <p className="ends"><button type="button" className="link" onClick={() => here.open('join')}>{t('gardens.invited')}</button><button type="button" className="button" disabled={!name.trim() || busy} onClick={() => void found()}>{busy ? <Waits /> : t('found.found')}</button></p></div></Tab>;
 }
-
-type Page = 'menu' | 'mute' | 'block' | null;
-
-export function OneChat({ column, one }: Standing) {
-  const session = column.rest; const { t, language } = useWords(); const { doing, error, run } = useDoing();
-  const chats = use<{ chats: Chat[] }>('chats', {}, (event) => event.type === 'chats' || event.type === 'chat'); const chat = chats.data?.chats.find((other) => other.session === session);
-  const { data, error: gone, again } = use<Conversation>('chat.messages', { session }, (event) => (event.type === 'chat' && event.session === session) || event.type === 'members');
-  const members = use<{ members: Member[] }>('members', {}, (event) => event.type === 'members');
-  const [page, setPage] = useState<Page>(null); const [naming, setNaming] = useState(false); const [to, setTo] = useState<Message | null>(null); const [picked, setPicked] = useState<string | null>(null); const [film, setFilm] = useState<string | null>(null);
-  const [voice, setVoice] = useState<Awaited<ReturnType<typeof recorder>> | null>(null); const [since, setSince] = useState(0);
-  const pictures = useRef<HTMLInputElement>(null); const files = useRef<HTMLInputElement>(null); const end = useRef<HTMLDivElement>(null);
-  const messages = data?.messages; const count = messages?.length ?? 0; const last = messages?.at(-1)?.id;
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [last]);
-  useEffect(() => () => voice?.cancel(), [voice]);
-  useEffect(() => { if (!voice) return; const began = Date.now(); setSince(0); const tick = window.setInterval(() => setSince((Date.now() - began) / 1000), 500); return () => window.clearInterval(tick); }, [voice]);
-  const days = useMemo(() => { const all: { day: string; messages: Message[] }[] = []; for (const message of messages ?? []) { const name = day(message.at, language); if (all.at(-1)?.day !== name) all.push({ day: name, messages: [] }); all.at(-1)?.messages.push(message); } return all; }, [messages, language]);
-  const people = data?.with ?? chat?.with ?? []; const byId = new Map((messages ?? []).map((message) => [message.id, message]));
-  const theirs = members.data?.members.find((member) => people.length === 1 && member.address === people[0].address);
-  const said = (message: Message) => (message.kind === 'text' ? message.text : t(`chat.${message.kind}`));
-  const whose = (message: Message) => (message.mine ? t('member.you') : called(people.find((who) => who.address === message.sender) ?? { address: message.sender }));
-  const answer = to ? { to: to.id } : {};
-  const attach = (file: Blob, kind: 'voice' | 'image' | 'file', name = '') => void run(async () => { const seed = await plant(file); await call('chat.attach', { session, upload: seed.upload, kind, type: seed.type, name, ...answer }); setTo(null); await again(); });
-  const chose = (list: FileList | null) => { for (const file of list ?? []) attach(file, file.type.startsWith('image/') ? 'image' : 'file', file.name); };
-  const prefs = (more: Record<string, unknown>) => void run(async () => { await call('chat.prefs', { session, ...more }); await chats.again(); setPage(null); });
-  const block = (all: boolean) => void run(async () => { if (all) await call('chat.delete', { session }); await call('block', { address: people[0].address }); setPage(null); changed('members'); changed('chats'); if (all) close('chat', session); });
-  const later = (seconds: number) => () => prefs({ muted_until: Math.floor(Date.now() / 1000) + seconds });
-  // The menu of the design, and the ones behind two of its lines.
-  const pages: Record<Exclude<Page, null>, Choice[]> = {
-    menu: [
-      ...(people.length === 1 ? [{ label: t('chat.nick'), on: () => { setPage(null); setNaming(true); } }] : []),
-      { label: t(chat && muted(chat) ? 'chat.unmute' : 'chat.mute'), on: () => (chat && muted(chat) ? prefs({ muted_until: 0 }) : setPage('mute')) },
-      { label: t('chat.mark'), on: () => { prefs({ unread: true }); close('chat', session); } },
-      { label: t(chat?.pinned ? 'chat.unpin' : 'chat.pin'), on: () => prefs({ pinned: !chat?.pinned }) },
-      { label: t('call.sound'), on: () => { setPage(null); ring(people.map((who) => who.address), false); } }, { label: t('call.picture'), on: () => { setPage(null); ring(people.map((who) => who.address), true); } },
-      ...(people.length === 1 ? [{ label: t('chat.block'), danger: true, on: () => setPage('block') }] : [{ label: t('chat.delete'), danger: true, on: () => void run(async () => { await call('chat.delete', { session }); close('chat', session); }) }]),
-    ],
-    mute: [{ label: t('chat.hour'), on: later(3600) }, { label: t('chat.hours'), on: later(8 * 3600) }, { label: t('chat.day'), on: later(24 * 3600) }, { label: t('chat.always'), on: () => prefs({ muted_until: ALWAYS }) }],
-    block: [{ label: t('chat.blockAll'), danger: true, on: () => block(true) }, { label: t('chat.block'), danger: true, on: () => block(false) }],
-  };
-  const about = (message: Message): Choice[] => [
-    { label: t('words.answer'), on: () => { setTo(message); setPicked(null); } },
-    ...(message.kind === 'text' ? [{ label: t('copy'), on: () => { void navigator.clipboard?.writeText(message.text); setPicked(null); } }] : []),
-    { label: t(film === message.id ? 'film.hide' : 'film.show'), on: () => { setFilm(film === message.id ? null : message.id); setPicked(null); } },
-    ...(message.mine ? [{ label: t('chat.unsay'), danger: true, on: () => { setPicked(null); void run(async () => { await call('chat.unsay', { session, id: message.id }); await again(); }); } }] : []),
-  ];
-  if (gone === 'no_chat') return <Shell {...{ column, one }} paper label={t('column.chat')}><Empty text={t('error.no_chat')} /></Shell>;
-  return <Shell {...{ column, one }} paper label={names(people) || t('column.chat')}
-    bar={<Bar placeholder={t('chat.placeholder')} doing={doing} disabled={theirs?.blocked ? t('chat.blockedBar') : null} answering={to ? { name: whose(to), text: said(to), onClear: () => setTo(null) } : null}
-      choices={[{ label: t('chat.media'), on: () => pictures.current?.click() }, { label: t('chat.files'), on: () => files.current?.click() }, { label: t('chat.voice'), on: () => void run(async () => setVoice(await recorder())) }]}
-      onSend={(text) => run(async () => { await call('chat.send', { session, text, ...answer }); setTo(null); await again(); })}
-      instead={voice ? <p className="recording" role="status"><span>{t('chat.recording')} {clock(since)}</span><button type="button" className="link" onClick={() => { voice.cancel(); setVoice(null); }}>{t('cancel')}</button></p> : undefined}
-      onInstead={() => void run(async () => { const sound = await voice?.stop(); setVoice(null); if (sound) attach(sound, 'voice'); })} />}>
-    <header className="head is-stuck">{naming && people[0] ? <Nick who={people[0]} onDone={() => { setNaming(false); void again(); void chats.again(); }} /> : <><button type="button" className="head-who" disabled={people.length !== 1} onClick={() => people[0] && open('member', people[0].address)}>{people[0] && <Avatar who={people[0]} />}<strong>{names(people)}</strong></button>
-      <span className={`gear${page ? ' is-open' : ''}`}><Press icon="gear" label={t('chat.more')} on={page !== null} onClick={() => setPage(page ? null : theirs?.blocked ? 'block' : 'menu')} />
-        {page && <Menu key={page} label={t('chat.more')} choices={theirs?.blocked ? [{ label: t('chat.unblock'), on: () => void run(async () => { await call('unblock', { address: theirs.address }); setPage(null); changed('members'); changed('chats'); }) }] : pages[page]} onClose={() => setPage(null)} />}</span></>}</header>
-    <div className="talk-said" role="log" aria-live="polite">{!data && <Waiting label={t('feed.reading')} />}
-      {data && count === 0 && <p className="quiet is-middle">{t('chat.begin')}</p>}
-      {days.map((one_) => <section key={one_.day} aria-label={one_.day}><h3>{one_.day}</h3>{one_.messages.map((message) => <Bubble key={message.id} message={message} who={people.length > 1 && !message.mine ? whose(message) : null} to={message.to ? byId.get(message.to) : undefined} toLine={message.to ? (byId.has(message.to) ? `${whose(byId.get(message.to)!)}: ${said(byId.get(message.to)!)}` : t('chat.goneOne')) : null}
-        onPick={() => setPicked(picked === message.id ? null : message.id)} menu={picked === message.id ? <Menu label={t('chat.message')} choices={about(message)} onClose={() => setPicked(null)} /> : null}>
-        {message.kind === 'text' ? message.text : <Shown media={{ type: message.kind === 'voice' ? 'audio/webm' : message.type, width: 0, height: 0, name: message.text, bytes: message.bytes }} path={messagePath(session, message.id)} />}
-        {film === message.id && <Film of={{ session, message: message.id }} />}</Bubble>)}</section>)}
-      <Reason code={error} /><div ref={end} /></div>
-    <input ref={pictures} type="file" accept="image/*,video/*" multiple hidden onChange={(event) => { chose(event.target.files); event.target.value = ''; }} /><input ref={files} type="file" multiple hidden onChange={(event) => { chose(event.target.files); event.target.value = ''; }} />
-  </Shell>;
+/** An invite is a link or its twelve letters. */
+const inviteOf = (text: string) => { const bare = text.trim().replace(/^.*#(?:invite=)?/, '').trim(); return /^[0-9A-Za-z]{4}-?[0-9A-Za-z]{4}-?[0-9A-Za-z]{4}$/.test(bare) ? bare.toUpperCase().replace(/^(.{4})-?(.{4})-?(.{4})$/, '$1-$2-$3') : bare; };
+export function Join({ invite, onUsed }: { invite: string | null; onUsed: () => void }) {
+  const { t } = useWords(); const here = useHere(); const reason = useReason(); const [link, setLink] = useState(''); const [busy, setBusy] = useState(false); const [wrong, setWrong] = useState<string | null>(null); const given = invite ?? inviteOf(link); const name = given ? gardenName(given) : null; useEffect(() => { setWrong(null); }, [link, invite]);
+  const join = async () => { if (!given || busy) return; setBusy(true); setWrong(null); try { const { chain_id: id } = await call<{ chain_id: string }>('garden.join', { invite: given }); onUsed(); await refreshStatus(); instead(here.tab, 'group', id); } catch (error) { setWrong(error instanceof LocalError ? error.code : 'error'); setBusy(false); } };
+  return <Tab name={t('tab.invite')}><div className="join">{!invite && <Field label={t('found.link')} placeholder={t('found.link')} value={link} onChange={setLink} mode="url" focus onEnter={() => void join()} />}
+    {given && <><GroupFace garden={{ chain_id: name ?? given, name: name ?? '?' }} size={75} /><strong className="join-name">{name ?? t('join.title')}</strong></>}{wrong && <p className="wrong" role="alert">{reason(wrong)}</p>}
+    <button type="button" className="button is-wide" disabled={!given || busy} onClick={() => void join()}>{busy ? <Waits>{t('join.joining')}</Waits> : t('join.join')}</button><button type="button" className="link is-quiet" onClick={() => { onUsed(); here.close(); }}>{t('join.not')}</button></div></Tab>;
 }
-
-/** One message. Its time is there when it is touched, and so is what can be done with it. */
-function Bubble({ message, who, to, toLine, menu, onPick, children }: { message: Message; who: string | null; to?: Message; toLine: string | null; menu: ReactNode; onPick: () => void; children: ReactNode }) {
-  const { t, language } = useWords(); const { wasHeld, ...hold } = useHeld(onPick);
-  return <div className={`said-line${message.mine ? ' is-mine' : ''}${message.waiting ? ' is-waiting' : ''} is-${message.kind}${menu ? ' is-picked' : ''}`} id={`m-${message.id.slice(-24)}`}>
-    {who && <span className="said-who">{who}</span>}
-    {toLine && <button type="button" className="said-to" onClick={() => to && document.getElementById(`m-${to.id.slice(-24)}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })}>{toLine}</button>}
-    <div className="bubble" {...hold} onClick={(event) => { if (!wasHeld() && !(event.target as HTMLElement).closest('button, a, input, video')) onPick(); }}>{children}</div>
-    <button type="button" className="said-more" aria-label={t('chat.message')} aria-expanded={menu !== null} onClick={onPick}><time>{message.waiting ? t('chat.waiting') : new Intl.DateTimeFormat(language, { hour: '2-digit', minute: '2-digit' }).format(new Date(message.at))}</time></button>
-    {menu}
-  </div>;
+/** The way in for somebody else: a code for their phone, and the link of it. */
+export function Invite({ garden }: { garden: string }) {
+  const { t } = useWords(); const reason = useReason(); const { plan } = useHere(); const line = useGarden(garden); const { data, error, again } = use<Ticket>('garden.invite', { garden }); const link = data ? linkOf(data) : null; const side = plan.phone ? 176 : 210;
+  return <Tab name={t('tab.invite')}><div className="invite">{link ? <><Code text={link.whole} size={side} label={t('invite.code')} /><Copy text={link.whole} shown={link.shown} label={line?.name ?? t('tab.invite')} /></> : error ? <Nothing again={t('again')} onAgain={() => void again()}>{reason(error)}</Nothing> : <Waits />}</div></Tab>;
 }

@@ -526,6 +526,16 @@ name = "bud-qrv"
 version = "0.1.0"
 dependencies = [
  "bud-codec",
+ "miniz_oxide 0.8.9",
+ "preflate-rs",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "bud-qrv1"
+version = "0.1.0"
+dependencies = [
+ "bud-codec",
  "preflate-rs",
  "sha2 0.10.9",
 ]
@@ -620,11 +630,12 @@ dependencies = [
 
 [[package]]
 name = "budlum-garden-ffi"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "bincode",
  "bud-qrv",
+ "bud-qrv1",
  "budlum-core",
  "budlum-wallet-core",
  "futures-util",
@@ -1460,7 +1471,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
- "miniz_oxide",
+ "miniz_oxide 0.9.1",
 ]
 
 [[package]]
@@ -3338,6 +3349,15 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
+name = "miniz_oxide"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+dependencies = [
+ "adler2",
+]
 
 [[package]]
 name = "miniz_oxide"

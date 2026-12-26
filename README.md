@@ -4,7 +4,7 @@ The Budlum website, and Garden: its page on the site and its Android app. The si
 
 ## Garden
 
-Garden is an Android app and a page. The app is one screen with a garden drawn on it: tap the garden and it grows, which starts a whole Budlum node on the phone; tap it again and it rests. Everything else happens at [budlum.com/garden](https://budlum.com/garden/), the app's window in the browser of the same phone.
+Garden is an Android app and a page. The app is one screen with one button: a touch starts a whole Budlum node on the phone, another one ends it, and the lines under it say in which gardens this phone validates. Everything else happens at [budlum.com/garden](https://budlum.com/garden/), the app's window in the browser of the same phone.
 
 A garden is a network of its own. One phone is enough to make blocks. Anyone with an invite joins, any member invites, every member is a validator and holds a part of everything that is shared, and nobody can remove, mute or freeze anyone. Whoever founded it has no power the others lack.
 
@@ -36,9 +36,15 @@ The page keeps nothing in the browser: no cookie, no storage, no key. Its colour
 
 ### Design
 
-The screens are those of the Budlum Figma file. The page `bud` has the social screens (the columns under their arrows, the five icons, posts with a sparkle on their seam, chats with the pinned ones on top, the menus of a chat), the page `web` the grid, its flowers and the garden's drawing. `src/components/icons.json` holds the file's icons as outlines, each with the node it was traced from; nothing on the screens is drawn by anybody else.
+The page `garden 1.2` of the Budlum Figma file is the design, and it is made of the brand's own drawings: the petals that stand in every cube of the grid, the washes of colour under it, the painted soil, the flowers, the signs cut from the letters, and the letters themselves. Nothing on the screens is drawn by anybody else. The code draws from the same outlines: `src/own/` has the ground, the flowers, the land and the signs, `src/look/` the colours and the parts, and `scripts/garden-drawing.mjs` writes them out for the app, whose Kotlin draws the same picture. `garden_drawing_is_one_drawing` holds the two together.
 
-The page `garden` of the file holds what this repository added: the variables in three modes (dark, colored, light), the parts, and a frame for every screen on a computer and on a phone, with the app's four moments beside them. `docs/garden/figma-map.json` ties each to the address that shows it, and `garden_screens_match_figma` compares the page with those frames. The drawing carries meaning: the app grows it when the node starts, and in a garden every member is a flower, open while their phone is here.
+- The ground is a grid. Where something stands, whole cubes of it are missing: no border, no shadow, no panel.
+- Three grounds, white, black and a colour, are three modes of the same variables. The colour is any of thirty places on the painted ring; the grass never changes with it.
+- At most two tabs are seen, one on a phone. What is opened out of a tab stands beside it, and the button it came from closes all of them.
+- What somebody shared has their picture on its upper left corner and its sparkle on the upper right one; the name and what others said lie along the edge between them, and what can be done with it comes out of three dots.
+- A sign shows its own state: lines at rest, a soft body when it is on. In a garden everybody is a flower of the land, open while their phone is here.
+- The docs are a map: a sparkle in the middle, a heading at the end of each line, and round a heading that is opened its own documents. `src/lib/docs.ts` says what is on it and where it stands. The documents are those of `protocol/docs/`, and open where the protocol keeps them. What they speak of is read out of them when the site is built (`src/lib/docs-words.ts`), and the page asks for it when somebody searches: a word that nothing is called leads to the documents that say it, at the heading where they do.
+- What moves was made to move in the file first. `docs/garden/figma-map.json` names the timeline of each movement, and ties every frame to the address that shows it; `garden_screens_match_figma` compares the page with the frames.
 
 ### Building and testing it
 

@@ -16,6 +16,12 @@ pub const TESTNET_PORTS: u16 = 47620;
 pub const GARDEN_PORTS: u16 = 47630;
 /// Ports per node: p2p, rpc, operator rpc, metrics.
 pub const PORTS_PER_NODE: u16 = 4;
+
+/// The first port of the garden that has the block `seat`.
+#[must_use]
+pub const fn garden_ports(seat: u16) -> u16 {
+    GARDEN_PORTS.saturating_add(seat.saturating_mul(PORTS_PER_NODE))
+}
 /// The node's RPC answers this process alone, which reads it every second
 /// while a page is open.
 const RPC_CALLS_PER_MINUTE: u32 = 60_000;

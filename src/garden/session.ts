@@ -24,7 +24,7 @@ const listeners = new Set<(event: Event) => void>();
 function set(change: Partial<Session>) { state = { ...state, ...change }; watchers.forEach((watch) => watch()); }
 
 export function useSession(): Session {
-  return useSyncExternalStore((watch) => { watchers.add(watch); return () => watchers.delete(watch); }, () => state, () => state);
+  return useSyncExternalStore(watch, () => state, () => state);
 }
 
 /** Every event of the app, for a column that needs the event itself. */
@@ -58,7 +58,8 @@ function listen() {
     waiting = 500;
     // What was taken back leaves this page as it left the phone.
     if (event.type === 'gone' && event.object) letGo(objectPath(event.object));
-    if (event.type === 'status' || event.type === 'members' || event.type === 'testnet') void refresh();
+    // What a group said last stands in what the app says about itself.
+    if (['status', 'members', 'testnet', 'chats', 'chat', 'talk'].includes(event.type)) soon();
     tell(event);
   }, () => {
     hangUp = null; set({ live: false });
@@ -66,6 +67,10 @@ function listen() {
     waiting = Math.min(waiting * 2, 8000);
   });
 }
+
+let due = 0;
+/** Many things can happen at once: they are asked for once. */
+function soon() { if (due) return; due = window.setTimeout(() => { due = 0; void refresh(); }, 60); }
 
 async function refresh(): Promise<void> {
   try {
@@ -112,6 +117,15 @@ export async function begin(): Promise<void> {
   else await enter();
 }
 
+/** Whether a garden of this phone cannot answer yet: its node rests, or it is still on its way in. */
+const shut = (garden: unknown) => { const line = state.status?.gardens.find((one) => one.chain_id === garden); return line !== undefined && (line.runs === false || line.state !== 'open'); };
+const watch = (on: () => void) => { watchers.add(on); return () => { watchers.delete(on); }; };
+/** Somebody looks at a garden: its node runs as long as they do, whether this phone validates it or not. */
+export function useLooked(garden: string) {
+  const rests = useSyncExternalStore(watch, () => state.status?.gardens.find((one) => one.chain_id === garden)?.runs === false, () => false);
+  useEffect(() => { if (rests) void call('garden.open', { chain_id: garden }).catch(() => undefined); }, [rests, garden]);
+}
+
 /** What was answered last, so a column opened again shows it at once. */
 const answers = new Map<string, unknown>();
 export function forgetAnswers() { answers.clear(); }
@@ -137,6 +151,27 @@ export function use<T>(method: string | null, params: Record<string, unknown> = 
     } finally { if (latest.current === key) setLoading(false); }
   }, [method, key]);
   useEffect(() => { setLoading(true); setError(null); void again(); }, [again]);
-  useEvents((event) => { if (on(event)) void again(); });
-  return { data: method ? (answers.get(key) as T | undefined) ?? null : null, error, loading, again };
+  // What a garden refused while it could not answer is asked for again when it can.
+  const waits = useSyncExternalStore(watch, () => shut(params.garden), () => false); const waited = useRef(waits);
+  useEffect(() => { if (waited.current && !waits) { setLoading(true); void again(); } waited.current = waits; }, [waits, again]); const rests = waits && error === 'no_garden';
+  // What happens in another garden is not asked for here.
+  useEvents((event) => { if ((!event.garden || !params.garden || event.garden === params.garden) && on(event)) void again(); });
+  return { data: method ? (answers.get(key) as T | undefined) ?? null : null, error: rests ? null : error, loading: loading || rests, again };
+}
+
+/** Ask several gardens the same thing. What each of them answered last stays until it answers again. */
+export function useEach<T>(method: string | null, gardens: readonly string[], params: Record<string, unknown> = {}, on: (event: Event) => boolean = () => false): { data: Map<string, T>; error: string | null; loading: boolean; again: (garden?: string) => void } {
+  const [, draw] = useState(0); const [errors, setErrors] = useState<Record<string, string>>({}); const [asked, setAsked] = useState(0); const names = gardens.join(' '); const more = JSON.stringify(params); const keyOf = (garden: string) => `${method} ${JSON.stringify({ garden, ...(JSON.parse(more) as object) })}`;
+  const latest = useRef(''); latest.current = `${method} ${names} ${more}`;
+  const again = useCallback((only?: string) => {
+    if (!method) return; const turn = `${method} ${names} ${more}`;
+    for (const garden of names ? names.split(' ') : []) {
+      if (only && only !== garden) continue; const key = `${method} ${JSON.stringify({ garden, ...(JSON.parse(more) as object) })}`;
+      call<T>(method, { garden, ...(JSON.parse(more) as object) }).then((answer) => { answers.set(key, answer); if (latest.current === turn) { setErrors(({ [garden]: _, ...rest }) => rest); draw((n) => n + 1); } }, (reason) => { if (latest.current === turn) setErrors((all) => ({ ...all, [garden]: reason instanceof LocalError ? reason.code : 'error' })); }).finally(() => { if (latest.current === turn) setAsked((n) => n + 1); });
+    }
+  }, [method, names, more]);
+  const waits = useSyncExternalStore(watch, () => gardens.filter(shut).join(' '), () => '');
+  useEffect(() => { setErrors({}); setAsked(0); again(); }, [again, waits]); useEvents((event) => { if (on(event)) again(event.garden); });
+  const data = new Map<string, T>(); if (method) for (const garden of gardens) { const answer = answers.get(keyOf(garden)) as T | undefined; if (answer !== undefined) data.set(garden, answer); }
+  const wrong = gardens.map((garden) => errors[garden]).filter(Boolean); return { data, error: data.size === 0 && wrong.length > 0 && wrong.length === gardens.length ? wrong[0] : null, loading: gardens.length > 0 && data.size === 0 && asked < gardens.length, again };
 }

@@ -28,9 +28,11 @@ export async function loopbackPermissionState(permissions: Pick<Permissions, 'qu
 
 /** A pairing secret is 32 random bytes in base64url: exactly 43 characters. */
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
-/** An invite is a base64url record; the app reads no longer one. */
+/** An invite is a base64url record; the app reads no longer one. Or it is a short code, twelve letters without those that look alike. */
 const INVITE = /^[A-Za-z0-9_-]{16,16384}$/;
-const SESSION = /^(?:0x)?[0-9a-f]{64}$/;
+const CODE = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/;
+/** A chat of a few by its session, or a garden by its number, where everybody in it was told. */
+const SESSION = /^(?:0x)?[0-9a-f]{1,64}$/;
 
 let secret: string | null = null;
 
@@ -40,20 +42,25 @@ export function pairingIntent(invite?: string | null): string {
   return `intent://pair${query}#Intent;scheme=budlum-garden;package=${APP_PACKAGE};S.browser_fallback_url=${encodeURIComponent('https://budlum.com/garden/')};end`;
 }
 
+/** The intent that brings the app to the front, where it asks what is still to be confirmed. */
+export const approvalIntent = () => `intent://yes#Intent;scheme=budlum-garden;package=${APP_PACKAGE};end`;
+
 /** What the page was opened with, in its fragment. */
 export type Opened = { paired: boolean; invite: string | null; chat: string | null };
 
 /**
- * Read `#paired=`, `#invite=` and `#chat=`. A pairing secret is scrubbed from
- * the address bar and the history at once. An invite stays in the address
- * until it is used: whoever has to install the app first comes back to it.
+ * Read `#paired=`, `#invite=` and `#chat=`, and the short code of an invite,
+ * which stands alone. A pairing secret is scrubbed from the address bar and
+ * the history at once. An invite stays in the address until it is used:
+ * whoever has to install the app first comes back to it.
  */
 export function takeFragment(location: Location, history: History): Opened {
   const opened: Opened = { paired: false, invite: null, chat: null };
+  const code = decodeURIComponent(location.hash.slice(1)).toUpperCase(); if (CODE.test(code)) return { ...opened, invite: code };
   if (!/^#(?:paired|invite)=/.test(location.hash)) return opened;
   const parts = new URLSearchParams(location.hash.slice(1));
   const invite = parts.get('invite'); const chat = parts.get('chat'); const value = parts.get('paired');
-  if (invite && INVITE.test(invite)) opened.invite = invite;
+  if (invite && (INVITE.test(invite) || CODE.test(invite))) opened.invite = invite;
   if (chat && SESSION.test(chat)) opened.chat = chat;
   if (value !== null) {
     history.replaceState(null, '', location.pathname + location.search);
@@ -187,7 +194,7 @@ export const objectPath = (object: string) => `/v1/object/${object.replace(/^0x/
 export const messagePath = (session: string, message: string) => `/v1/chat/${session}/${message}`;
 
 /** What the app tells of as it happens. */
-export type Event = { type: string; session?: string; object?: string; from?: string; with?: string[]; video?: boolean; post?: number };
+export type Event = { type: string; /** In which garden. */ garden?: string; session?: string; object?: string; from?: string; with?: string[]; video?: boolean; post?: number };
 
 /**
  * Listen to the app's events. The secret goes in the first message, never in

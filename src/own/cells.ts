@@ -1,0 +1,11 @@
+/**
+ * How many cubes a page has. As many as fit, all alike and none cut at an
+ * edge: they are drawn out by less than a hundredth or so. A wide screen has
+ * sixty-four of them beside each other and a phone eighteen, as in the design.
+ * public/assets/look.js has the same numbers, for the first picture.
+ */
+export type Cells = { width: number; height: number; columns: number; rows: number; /** One of them: how wide and how high. */ cell: number; row: number; phone: boolean };
+export function cells(width: number, height: number): Cells {
+  const phone = width < 700; const columns = phone ? 18 : 2 * Math.max(16, Math.round(width / Math.min(34, Math.max(21.3, width / 64)) / 2)); const cell = width / columns; const rows = Math.max(12, Math.round(height / cell));
+  return { width, height, columns, rows, cell, row: height / rows, phone };
+}

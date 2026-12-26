@@ -1,155 +1,62 @@
 /**
- * The page before a garden: what it is, the app, and the way in. The same
- * drawing carries every state of that way: bare while the garden is closed,
- * green while the page is on its way, in flower when it is there.
+ * The page before a garden. It says in one line what it is for, shows it, and
+ * hands over the app; there is a code for a phone where this is none. On the
+ * way in there is one thing at a time: a sign, a word, and what to press.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { PageFooter } from '../components/Footer';
-import { Header } from '../components/Header';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Header, useMenu } from '../components/Header';
 import { pageHref } from '../metadata';
-import { Drawing, useBlooming } from './Drawing';
-import { Field } from './Field';
-import { LANGUAGES, type Language } from './l10n';
+import type { Cells } from '../own/cells';
+import type { Hole } from '../own/ground';
+import { Ground } from '../own/Ground';
+import { laid } from '../own/place';
+import { Pointers } from '../own/Pointers';
+import { Light, Sign, Thinks } from '../own/Sign';
+import type { SignName } from '../own/signs';
+import { Code } from './bits';
+import { gardenName } from './link';
 import { pairingIntent } from './local';
 import { size } from './media';
-import { qrPath } from './qr';
+import { Phones } from './Phones';
 import { detect, NEEDS, newer, loadRelease, type DownloadState, type Release } from './release';
 import { enter, leaveApp, useSession } from './session';
+import { usePlan } from './tabs';
 import { useWords } from './words';
 
 const SITE = 'https://budlum.com/garden/';
-
-/** What an invite says by itself, before any app has read it: the garden's name. */
-export function gardenName(invite: string): string | null {
-  try {
-    // The form is that of garden/ffi/src/link.rs: its version, flags, the
-    // garden's number, when it was founded, and its name.
-    const raw = Uint8Array.from(atob(invite.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-    if (raw[0] !== 1) return null;
-    let at = 10;
-    const count = () => { let n = 0; for (let place = 1; ; place *= 128) { const byte = raw[at++]; if (byte === undefined || place > 2 ** 49) throw new Error('cut'); n += (byte & 127) * place; if (byte < 128) return n; } };
-    count();
-    const length = count(); const name = raw.subarray(at, at + length);
-    if (length === 0 || length > 64 || name.length !== length) return null;
-    return new TextDecoder('utf-8', { fatal: true }).decode(name).trim() || null;
-  } catch { return null; }
-}
-
-export function Code({ text, label }: { text: string; label: string }) {
-  const code = useMemo(() => { try { return qrPath(text); } catch { return null; } }, [text]);
-  if (!code) return null;
-  return <svg className="qr" viewBox={`0 0 ${code.size} ${code.size}`} role="img" aria-label={label} shapeRendering="crispEdges"><rect width="100%" height="100%" fill="#fbfcfa" /><path d={code.d} fill="#060705" /></svg>;
-}
-
 type Device = 'unknown' | 'android' | 'iphone' | 'computer';
 function useDevice(): Device {
   const [device, setDevice] = useState<Device>('unknown');
-  useEffect(() => {
-    const agent = navigator.userAgent;
-    setDevice(/Android/.test(agent) ? 'android' : /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1) ? 'iphone' : 'computer');
-  }, []);
+  useEffect(() => { const agent = navigator.userAgent; setDevice(/Android/.test(agent) ? 'android' : /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1) ? 'iphone' : 'computer'); }, []);
   return device;
 }
+/** Cubes that are missing round the words, the phones and the code. */
+const WIDE: readonly Hole[] = [[17, 9, 2, 3], [45, 8, 2, 2], [47, 9, 1, 1], [25, 21, 2, 4], [37, 24, 2, 3], [39, 25, 1, 1], [19, 32, 2, 1], [43, 31, 3, 1], [0, 5, 3, 7], [3, 6, 2, 3], [61, 6, 3, 9], [59, 7, 2, 4], [0, 26, 2, 6], [2, 28, 2, 3], [61, 27, 3, 6], [6, 24, 2, 1], [56, 9, 2, 1]];
+const PHONE: readonly Hole[] = [[0, 8, 1, 3], [17, 10, 1, 3], [3, 29, 2, 3], [13, 31, 2, 3]];
 
-export function Outside({ invite, language, setLanguage }: { invite: string | null; language: Language; setLanguage: (language: Language) => void }) {
-  const { t } = useWords();
-  const { phase } = useSession();
-  const device = useDevice();
-  const [release, setRelease] = useState<Release | null>(null);
-  const [download, setDownload] = useState<DownloadState>('unpublished');
-  const [fetched, setFetched] = useState(false);
+/** One thing and nothing beside it. */
+function One({ sign, title, sub, children }: { sign: SignName | null; title: string; sub?: string; children?: ReactNode }) {
+  const plan = usePlan(); const wide = plan.phone ? plan.columns - 2 : Math.min(18, plan.columns - 4);
+  return <main id="main-content" tabIndex={-1} className="one" data-hole="" style={{ left: `calc(var(--c) * ${Math.floor((plan.columns - wide) / 2)})`, top: `calc(var(--r) * ${Math.max(2, Math.round(plan.rows * 0.3))})`, width: `calc(var(--c) * ${wide})` }} aria-live="polite">{sign ? <Sign name={sign} size={65} /> : <Thinks size={65} />}<h1>{title}</h1>{sub && <p>{sub}</p>}{children && <div className="one-ways">{children}</div>}</main>;
+}
+
+export function Outside({ invite }: { invite: string | null }) {
+  const { t, language } = useWords(); const { phase } = useSession(); const device = useDevice(); const open = useMenu(); const bare = useCallback((cells: Cells) => laid(cells.phone ? PHONE.filter(([, r]) => !open || r > 14) : WIDE, cells), [open]);
+  // On a phone the open menu lies where the name is: the name makes room, and its cubes are back.
+  const aside = open && window.matchMedia('(max-width: 699px)').matches;
+  const [release, setRelease] = useState<Release | null>(null); const [download, setDownload] = useState<DownloadState>('unpublished'); const [fetched, setFetched] = useState(false);
   useEffect(() => { void loadRelease(pageHref()).then(async (found) => { setRelease(found); setDownload(await detect(found)); }); }, []);
-
-  const name = invite ? gardenName(invite) : null;
-  const growing = phase === 'outside' || phase === 'connecting' || phase === 'asking';
-  const flowers = useBlooming(phase === 'outside');
   // An app this page cannot talk to is not offered: what it needs is on its way.
-  const fits = release?.published && release.version ? !newer(NEEDS, release.version) : false;
-  const file = fits && release?.file ? pageHref(`garden/${release.file}`) : null;
-  const facts = fits ? t('get.facts', { version: release?.version ?? '', size: size(release?.bytes ?? 0, language) }) : t(release?.published ? 'way.soon' : 'get.none');
-  const app = <a className="button" href={pairingIntent(invite)}>{t(phase === 'closed' ? 'way.openApp' : invite ? 'way.joinWithApp' : 'way.haveApp')}</a>;
-  const other = LANGUAGES.find((one) => one !== language) ?? 'en';
-
-  return <div className="entry"><Field look="site" cells />
-    <Header section="garden" />
-    <main id="main-content" tabIndex={-1} className={`outside is-${phase}`}>
-      <section className="hero" aria-labelledby="garden-title">
-        <div className="hero-art-garden"><Drawing className="hero-drawing" soil={growing} grass={growing} flowers={flowers} /></div>
-        <div className="hero-words">
-          <h1 id="garden-title" className={name && phase === 'outside' ? 'is-invite' : 'garden-heading'}>{name && phase === 'outside' ? name : 'Garden'}</h1>
-          <div aria-live="polite">
-            {phase === 'outside' && <>
-              <p className="hero-lead">{name ? t('entry.invited') : t('entry.lead')}</p>
-              {device === 'iphone' ? <p className="way-note">{t('get.iphone')}</p>
-                : device === 'computer' ? <div className="way-computer">
-                  <Code text={invite ? `${SITE}#invite=${invite}` : SITE} label={t('get.scanLabel')} />
-                  <div><p>{t(invite ? 'get.scanInvite' : 'get.scan')}</p>{file && <a className="link" href={file} download>{t('get.file')}</a>}<p className="way-facts">{facts}</p></div>
-                </div>
-                  : <><div className="actions">
-                    {file && download !== 'installed' && <a className="button is-main" href={file} download onClick={() => setFetched(true)}>{t(download === 'update' ? 'get.update' : 'get.download')}</a>}{app}</div>
-                    <p className="way-facts">{facts}</p>{fetched && <p className="way-note">{t('get.after')}</p>}</>}
-            </>}
-            {phase === 'connecting' && <p className="hero-lead">{t('way.connecting')}</p>}
-            {phase === 'asking' && <><p className="hero-lead">{t('way.asking')}</p><div className="actions"><button type="button" className="button is-main" onClick={() => void enter()}>{t('way.continue')}</button></div></>}
-            {phase === 'blocked' && <><p className="hero-lead">{t('way.blocked')}</p><div className="actions"><button type="button" className="button is-main" onClick={() => void enter()}>{t('way.again')}</button></div></>}
-            {phase === 'old' && <><p className="hero-lead">{t('way.old', { needs: NEEDS })}</p>{file ? <div className="actions"><a className="button is-main" href={file} download onClick={() => setFetched(true)}>{t('get.update')}</a></div> : release && <p className="way-note">{t('way.soon')}</p>}{fetched && <p className="way-note">{t('get.after')}</p>}</>}
-            {phase === 'closed' && <><p className="hero-lead">{t('way.closed')}</p><div className="actions">{app}<button type="button" className="button is-quiet" onClick={() => leaveApp()}>{t('way.forget')}</button></div></>}
-          </div>
-        </div>
-      </section>
-      {phase === 'outside' && <><Layers /><Steps /><Know release={fits ? release : null} /></>}
-      <div className="entry-foot"><button type="button" className="link" lang={other} onClick={() => setLanguage(other)}>{t(`language.${other}`)}</button><PageFooter /></div>
-    </main></div>;
-}
-
-/** What a garden is made of: the drawing, taken apart. */
-function Layers() {
-  const { t } = useWords();
-  const stage = useRef<HTMLDivElement>(null);
-  const [apart, setApart] = useState(false);
-  useEffect(() => {
-    if (!stage.current) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setApart(true); return; }
-    const watcher = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) { setApart(true); watcher.disconnect(); } }, { threshold: 0.45 });
-    watcher.observe(stage.current);
-    return () => watcher.disconnect();
-  }, []);
-  const parts = ['flowers', 'grass', 'soil', 'base'] as const;
-  return <section className="layers" aria-labelledby="layers-title">
-    <h2 id="layers-title" className="garden-heading">{t('heading.layers')}</h2>
-    <div className="layers-stage">
-      <div ref={stage} className={`layers-stack${apart ? ' is-apart' : ''}`} aria-hidden="true">{[...parts].reverse().map((part) => <Drawing key={part} className={`layer is-${part}`} layer={part} flowers={part === 'flowers' ? [0, 1, 2, 3].map(() => ({ open: apart })) : []} />)}</div>
-      <dl className="layers-words">{parts.map((part) => <div key={part}><dt>{t(`layer.${part}`)}</dt><dd>{t(`layer.${part}.text`)}</dd></div>)}</dl>
-    </div>
-  </section>;
-}
-
-function Steps() {
-  const { t } = useWords();
-  return <section className="steps" aria-labelledby="steps-title">
-    <h2 id="steps-title" className="garden-heading">{t('heading.steps')}</h2>
-    <ol>
-      <li><Drawing soil={false} grass={false} /><h3>{t('step.app')}</h3><p>{t('step.app.text')}</p></li>
-      <li><Drawing flowers={[{ open: true }]} /><h3>{t('step.open')}</h3><p>{t('step.open.text')}</p></li>
-      <li><Drawing flowers={[0, 1, 2, 3, 4].map((i) => ({ open: i !== 3, bud: true }))} /><h3>{t('step.people')}</h3><p>{t('step.people.text')}</p></li>
-    </ol>
-  </section>;
-}
-
-function Know({ release }: { release: Release | null }) {
-  const { t } = useWords();
-  const facts = ['page', 'film', 'reach', 'testnet', 'back', 'phones'] as const;
-  return <section className="know" aria-labelledby="know-title">
-    <h2 id="know-title" className="garden-heading">{t('heading.know')}</h2>
-    <dl>{facts.map((fact) => <div key={fact}><dt>{t(`know.${fact}`)}</dt><dd>{t(`know.${fact}.text`)}</dd></div>)}</dl>
-    {release?.published && <div className="know-check">
-      <h3>{t('check.title')}</h3><p>{t('check.text')}</p>
-      <Digest label={t('check.file')} value={release.sha256 ?? ''} /><Digest label={t('check.certificate')} value={release.certificate ?? ''} />
-    </div>}
-  </section>;
-}
-
-function Digest({ label, value }: { label: string; value: string }) {
-  const { t } = useWords(); const [copied, setCopied] = useState(false);
-  return <p className="digest"><span>{label}</span><code>{value}</code><button type="button" className="link" onClick={() => void navigator.clipboard?.writeText(value).then(() => setCopied(true))}>{t(copied ? 'copied' : 'copy')}</button></p>;
+  const fits = release?.published && release.version ? !newer(NEEDS, release.version) : false; const file = fits && release?.file ? pageHref(`garden/${release.file}`) : null; const facts = fits ? t('get.facts', { version: release?.version ?? '', size: size(release?.bytes ?? 0, language) }) : undefined;
+  const app = (line: boolean) => <a className={`button is-app${line ? ' is-line' : ''}`} href={pairingIntent(invite)}>{t(phase === 'closed' ? 'way.openApp' : invite ? 'way.joinWithApp' : 'way.haveApp')}</a>; const again = (word: 'way.again' | 'way.continue', line = false) => <button type="button" className={`button${line ? ' is-line' : ''}`} onClick={() => void enter()}>{t(word)}</button>;
+  const ground = <><Ground long={phase === 'outside'} bare={phase === 'outside' ? bare : undefined} stepped={phase !== 'outside'} /><Pointers /><Light /></>;
+  if (phase !== 'outside') return <div className="page is-one">{ground}
+    {phase === 'asking' ? <One sign="key" title={t('way.asking')}>{again('way.continue')}</One> : phase === 'blocked' ? <One sign="key" title={t('way.blocked')} sub={t('way.blockedHow')}>{again('way.again')}</One>
+      : phase === 'old' ? <One sign="down" title={t('way.old')} sub={fetched ? t('get.after') : file ? facts : release ? t('way.soon') : undefined}>{file && <a className="button" href={file} download onClick={() => setFetched(true)}>{t('get.download')}</a>}</One>
+        : phase === 'closed' ? <One sign="power" title={t('way.closed')}>{device === 'android' ? <>{app(false)}{again('way.again', true)}</> : again('way.again')}<button type="button" className="link" onClick={leaveApp}>{t('way.forget')}</button></One> : <One sign={null} title={t('way.connecting')} />}</div>;
+  const name = invite ? gardenName(invite) : null; const get = file && download !== 'installed' ? <a className="button" href={file} download title={facts} onClick={() => setFetched(true)}>{device === 'computer' ? t('get.file') : t('get.download')}</a> : null;
+  return <div className="page is-entry">{ground}<Header here="garden" />
+    <main id="main-content" tabIndex={-1}><div className={`entry-name${aside ? ' is-aside' : ''}`} data-hole={aside ? undefined : ''}><h1 aria-label="Garden"><span aria-hidden="true">garden</span></h1><p>{invite ? <>{name && <strong>{name}</strong>}<span>{t('entry.invited')}</span></> : t('entry.lead')}</p></div><Phones label={t('entry.sending')} />
+      <div className="entry-code" data-hole=""><Code text={invite ? `${SITE}#${invite.length === 14 ? '' : 'invite='}${invite}` : SITE} size={210} label={t('get.scanLabel')} /><p>{device === 'computer' || device === 'unknown' ? t('get.scan') : fetched ? t('get.after') : t('get.show')}</p></div>
+      <div className="entry-ways" data-hole="">{device === 'iphone' ? <p>{t('get.iphone')}</p> : <>{get ?? (release && download !== 'installed' && <p>{t('get.none')}</p>)}{app(get !== null)}</>}</div></main></div>;
 }
