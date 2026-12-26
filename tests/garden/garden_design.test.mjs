@@ -137,9 +137,9 @@ test('garden_every_screen_has_a_frame', async () => {
   for (const size of ['desktop', 'phone']) for (const screen of SCREENS) assert.ok(Object.entries(map.frames).some(([key, frame]) => key.split('/')[1] === size && frame.shows.includes(screen)), `${screen} on a ${size}`);
   // The gate asks for the same screens.
   const asked = /const SCREENS = \[([^\]]+)\]/.exec(await read('scripts/garden-gates.mjs'))[1].match(/'([a-z]+)'/g).map((name) => name.slice(1, -1)); assert.deepEqual(asked, [...SCREENS]);
-  // A picture beside the map is a frame of the map, or one of the app's moments.
+  // A picture beside the map is a frame of the map, or one of the app's moments on a phone or a computer.
   const pictures = (await readdir(root + 'docs/garden/figma')).map((name) => `docs/garden/figma/${name}`).sort();
-  assert.deepEqual(pictures, [...Object.values(map.frames), ...Object.values(map.app)].map((frame) => frame.image).sort());
+  assert.deepEqual(pictures, [...Object.values(map.frames), ...Object.values(map.app), ...Object.values(map.desktop)].map((frame) => frame.image).sort());
 });
 
 test('garden_never_says_the_testnet_is_still_to_come', async () => {
