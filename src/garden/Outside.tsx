@@ -19,7 +19,7 @@ import { isSystem, SYSTEMS, thisDevice, type Device, type System } from './devic
 import { pairingIntent, pairingLink } from './local';
 import { size } from './media';
 import { Phones } from './Phones';
-import { detect, NEEDS, newer, loadRelease, type Desktop, type DesktopFile, type DownloadState, type Release } from './release';
+import { detect, fileFor, NEEDS, newer, loadRelease, type Desktop, type DesktopFile, type DownloadState, type Release } from './release';
 import { enter, leaveApp, useSession } from './session';
 import { usePlan } from './tabs';
 import { useWords } from './words';
@@ -52,11 +52,11 @@ export function Outside({ invite }: { invite: string | null }) {
   // On a phone the open menu lies where the name is: the name makes room, and its cubes are back.
   const aside = open && window.matchMedia('(max-width: 699px)').matches;
   const [release, setRelease] = useState<Release | null>(null); const [download, setDownload] = useState<DownloadState>('unpublished'); const [fetched, setFetched] = useState(false);
-  useEffect(() => { void loadRelease(pageHref()).then(async (found) => { setRelease(found); setDownload(await detect(found)); }); }, []);
+  useEffect(() => { void loadRelease(pageHref()).then(async (found) => { setRelease(found); const mine = fileFor(found, thisDevice()); setDownload(await detect(isSystem(thisDevice()) && mine ? { published: true, version: mine.version } : found)); }); }, []);
   // An app this page cannot talk to is not offered: what it needs is on its way.
   const fits = release?.published && release.version ? !newer(NEEDS, release.version) : false; const file = fits && release?.file ? pageHref(`garden/${release.file}`) : null; const facts = fits ? t('get.facts', { version: release?.version ?? '', size: size(release?.bytes ?? 0, language) }) : undefined;
   // The same for the files for computers. Where there are none a computer leads to the phone, as it did.
-  const desktop = release?.desktop && !newer(NEEDS, release.desktop.version) ? release.desktop : null; const desk = desktop && isSystem(device) ? { desktop, system: device } : null; const own = desk?.desktop.files.find((one) => one.system === desk.system); const update = own ? { href: pageHref(`garden/${own.file}`), facts: `${desk?.desktop.version} \u00b7 ${size(own.bytes, language)}` } : isSystem(device) ? null : file ? { href: file, facts } : null;
+  const desktop = release?.desktop && !newer(NEEDS, release.desktop.version) ? release.desktop : null; const desk = desktop && isSystem(device) ? { desktop, system: device } : null; const own = release && isSystem(device) ? fileFor(release, device) : null; const update = own && !newer(NEEDS, own.version) ? { href: pageHref(`garden/${own.file}`), facts: `${own.version} \u00b7 ${size(own.bytes, language)}` } : isSystem(device) ? null : file ? { href: file, facts } : null;
   const app = (line: boolean) => <a className={`button is-app${line ? ' is-line' : ''}`} href={pairingIntent(invite)}>{t(phase === 'closed' ? 'way.openApp' : invite ? 'way.joinWithApp' : 'way.haveApp')}</a>; const again = (word: 'way.again' | 'way.continue', line = false) => <button type="button" className={`button${line ? ' is-line' : ''}`} onClick={() => void enter()}>{t(word)}</button>;
   const ground = <><Ground long={phase === 'outside'} bare={phase === 'outside' ? bare : undefined} stepped={phase !== 'outside'} /><Pointers /><Light /></>;
   if (phase !== 'outside') return <div className="page is-one">{ground}

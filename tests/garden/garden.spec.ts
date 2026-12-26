@@ -57,7 +57,7 @@ async function stand(page: Page, ground: string, ink: string) {
 /** Every tab, by its address, and something that is only in it. */
 const tabs = ({ chain, second, chat, milo }: Phone): [path: string, kind: string, text: string][] => [
   ['wallet', 'wallet', '1,000'], ['search', 'search', ''], ['mix', 'mix', 'The stones for the path'], ['lists', 'lists', 'Garden jobs'], [`list=${chain}.6`, 'list', 'The first tomatoes'], [`pick=${chain}.3`, 'pick', 'Garden jobs'], [`words=${chain}.3`, 'words', 'I bring the tea.'], ['write', 'write', 'The workshop'],
-  ['me', 'me', 'Tomatoes, mostly'], ['edit', 'edit', 'Save'], ['settings', 'settings', 'Only on Wi-Fi'], ['keys', 'keys', 'They bring you back'], ['restore', 'restore', '0 / 24'], ['space', 'space', '2.6'], [`blocks=${chain}`, 'blocks', '48,216'], ['blocks=budlum', 'blocks', '4 / 4'],
+  ['me', 'me', 'Tomatoes, mostly'], ['edit', 'edit', 'Save'], ['settings', 'settings', 'Start with the device'], ['keys', 'keys', 'They bring you back'], ['restore', 'restore', '0 / 24'], ['space', 'space', '2.6'], [`blocks=${chain}`, 'blocks', '48,216'], ['blocks=budlum', 'blocks', '4 / 4'],
   ['chats', 'chats', 'Found the ladder'], [`group=${chain}`, 'group', 'Who has the long ladder?'], [`group=${second}`, 'group', 'The saw is sharp again.'], [`about=${chain}`, 'about', 'Leave the group'], [`invite=${chain}`, 'invite', `budlum.com/g#${CODE}`], ['found', 'found', 'Start'], ['join', 'join', 'Not now'],
   [`chat=${chain}.${chat}`, 'chat', 'They piled the stones'], [`person=${chain}.${milo}`, 'person', 'Night shifts and bread'],
 ];
@@ -113,6 +113,8 @@ test('garden_waits_for_the_user_before_it_reaches_for_the_app', async ({ page })
   expect(reached).toEqual([]);
 });
 
+/** What the computer of these tests says it is, and its file. */
+const windows = (version: string) => ({ version, files: [{ system: 'windows', kind: 'exe', file: `budlum-garden-${version}-windows-x64.exe`, bytes: 31_457_280, sha256: 'a'.repeat(64) }] });
 const release = (version: string) => ({ published: true, version, file: `budlum-garden-${version}.apk`, bytes: 21_500_000, sha256: 'a'.repeat(64), certificate: 'b'.repeat(64) });
 
 test('garden_download_is_one_click', async ({ page, isMobile }) => {
@@ -168,7 +170,7 @@ test('garden_invite_is_twelve_letters', async ({ page, isMobile }) => {
   await expect(tab(page, 'group')).toContainText('Found the ladder');
 });
 
-test('garden_asks_for_a_newer_app', async ({ page }) => {
+test('garden_asks_for_a_newer_app', async ({ page, isMobile }) => {
   await control({ version: '1.0.0' });
   await page.route('**/garden/release.json', (route) => route.fulfill({ json: release('1.0.0') }));
   const enter = async () => { await page.goto('about:blank'); await page.goto(`garden/#paired=${SECRET}`); const ask = page.getByRole('button', { name: 'Continue', exact: true }); await expect(old.or(ask).first()).toBeVisible(); if (await ask.isVisible()) await ask.click(); }; const old = page.locator('.one h1', { hasText: 'Update your app' });
@@ -177,8 +179,8 @@ test('garden_asks_for_a_newer_app', async ({ page }) => {
   // Nobody is offered the older one either.
   await page.goto('about:blank'); await page.goto('garden/'); await expect(page.locator('.entry-ways')).toContainText('on its way'); await expect(page.locator('a[download]')).toHaveCount(0);
   // The site has it: one touch away.
-  await page.unroute('**/garden/release.json'); await page.route('**/garden/release.json', (route) => route.fulfill({ json: release(NEEDS) }));
-  await enter(); await expect(page.locator('.one a[download]')).toHaveAttribute('href', new RegExp(`budlum-garden-${NEEDS.replaceAll('.', '\\.')}\\.apk$`));
+  await page.unroute('**/garden/release.json'); await page.route('**/garden/release.json', (route) => route.fulfill({ json: { ...release(NEEDS), desktop: windows(NEEDS) } }));
+  await enter(); await expect(page.locator('.one a[download]')).toHaveAttribute('href', new RegExp(`budlum-garden-${NEEDS.replaceAll('.', '\\.')}${isMobile ? '' : '-windows-x64'}\\.${isMobile ? 'apk' : 'exe'}$`));
 });
 
 test('garden_begins_with_a_name', async ({ page }) => {
@@ -342,11 +344,11 @@ test('garden_is_a_validator_of_the_testnet', async ({ page }) => {
   await expect(blocks.locator('.figure')).toHaveText('40,216'); await expect(blocks.locator('.block-cubes > *')).not.toHaveCount(0); await expect(blocks).toContainText('Last block');
 });
 
-test('garden_newer_app_is_told_of_among_the_chats', async ({ page }) => {
-  let newest = NEEDS; await page.route('**/garden/release.json', (route) => route.fulfill({ json: release(newest) })); await pair(page); const chats = tab(page, 'chats'); const line = chats.locator('.row').filter({ hasText: 'Budlum' });
+test('garden_newer_app_is_told_of_among_the_chats', async ({ page, isMobile }) => {
+  let newest = NEEDS; await page.route('**/garden/release.json', (route) => route.fulfill({ json: { ...release(newest), desktop: windows(newest) } })); await pair(page); const chats = tab(page, 'chats'); const line = chats.locator('.row').filter({ hasText: 'Budlum' });
   await open(page, 'chats'); await expect(chats.locator('.row')).not.toHaveCount(0); await page.waitForTimeout(400); await expect(line).toHaveCount(0); await open(page, ''); await expect(page.locator('.tab')).toHaveCount(0);
   // One touch fetches it: the site has the file.
-  newest = '9.9.9'; await open(page, 'chats'); await expect(line).toContainText('9.9.9 is ready'); await expect(chats.locator('.row').last()).toContainText('Budlum'); await expect(line.getByRole('link')).toHaveAttribute('href', '/garden/budlum-garden-9.9.9.apk'); await expect(line.getByRole('link')).toHaveAttribute('download', '');
+  newest = '9.9.9'; await open(page, 'chats'); await expect(line).toContainText('9.9.9 is ready'); await expect(chats.locator('.row').last()).toContainText('Budlum'); await expect(line.getByRole('link')).toHaveAttribute('href', `/garden/budlum-garden-9.9.9${isMobile ? '.apk' : '-windows-x64.exe'}`); await expect(line.getByRole('link')).toHaveAttribute('download', '');
 });
 
 test('garden_share_goes_into_the_garden_and_back_out', async ({ page }) => {

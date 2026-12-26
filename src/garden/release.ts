@@ -1,4 +1,4 @@
-import type { System } from './device.ts';
+import { isSystem, type Device, type System } from './device.ts';
 import { hello, loopbackPermissionState, type LoopbackPermission } from './local.ts';
 
 /** The app for a computer: one file for each kind of it, all of one version. */
@@ -31,6 +31,12 @@ export async function loadRelease(base: string): Promise<Release> {
     const desktop = wholeDesktop(body.desktop); if (!whole) return { published: false, ...(desktop && { desktop }) };
     const { desktop: _, ...apk } = body; return { ...apk, ...(desktop && { desktop }) };
   } catch { return { published: false }; }
+}
+
+/** The app this device runs, where the site has it: a computer's own file, and the APK everywhere else. */
+export function fileFor(release: Release, device: Device): { version: string; file: string; bytes: number } | null {
+  if (isSystem(device)) { const mine = release.desktop?.files.find((one) => one.system === device); return mine && release.desktop ? { version: release.desktop.version, file: mine.file, bytes: mine.bytes } : null; }
+  return release.published && release.version && release.file ? { version: release.version, file: release.file, bytes: release.bytes ?? 0 } : null;
 }
 
 /** Compare dotted versions; a part that is not a number counts as zero. */
