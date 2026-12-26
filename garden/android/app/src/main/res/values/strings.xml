@@ -2,7 +2,9 @@
 <resources>
     <string name="app_name">Budlum Garden</string>
     <string name="switch_label">Garden</string>
-    <string name="word_off">Open</string>
+    <string name="word_off">Off</string>
+    <string name="word_opening">Opening</string>
+    <string name="word_on">On</string>
     <string name="word_failed">It did not open</string>
     <string name="paused_battery">Low battery</string>
     <string name="paused_heat">The phone is hot</string>
@@ -10,7 +12,14 @@
     <string name="paused_user">Paused</string>
     <string name="pause">Pause</string>
     <string name="resume">Resume</string>
-    <string name="pair_off">Open the garden first</string>
+    <plurals name="here">
+        <item quantity="one">%d person here</item>
+        <item quantity="other">%d people here</item>
+    </plurals>
+    <string name="page_open">Open in browser</string>
+    <string name="group_full">No room left</string>
+    <string name="group_leaves">Still leaving</string>
+    <string name="group_failed">It did not work</string>
     <string name="pair_no_browser">No browser on this phone</string>
     <string name="channel_name">Garden</string>
     <string name="channel_messages">Messages</string>
@@ -22,8 +31,10 @@
     <string name="message_call">Calling you</string>
     <string name="deed_words">Show the backup words</string>
     <string name="deed_restore">Restore another wallet</string>
-    <string name="deed_send">Send %1$s BUD</string>
+    <string name="deed_send">%1$s BUD to %2$s</string>
+    <string name="deed_send_plain">%1$s BUD, %2$s</string>
     <string name="deed_exit">Leave Budlum</string>
     <string name="confirm_tap">Tap to confirm</string>
     <string name="confirm">Confirm</string>
+    <string name="decline">Cancel</string>
 </resources>

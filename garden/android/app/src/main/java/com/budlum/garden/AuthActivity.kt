@@ -1,28 +1,41 @@
 package com.budlum.garden
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
+import android.view.View.MeasureSpec
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.animation.PathInterpolator
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.budlum.garden.drawing.Hole
 import com.budlum.garden.drawing.Look
+import com.budlum.garden.drawing.Tone
 import com.budlum.garden.ffi.Deed
 import com.budlum.garden.ffi.GardenApp
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
- * What the page asks for, on the app's own ground, and over it Android's own
- * confirmation window: the fingerprint or the screen lock.
+ * What the page asks for: whose flower it is about, how much, and a yes. The
+ * yes is checked by Android's own window, with the fingerprint or the screen
+ * lock.
  *
  * The user comes here from the notification, whatever was on the screen, and
  * goes back to that when it is done: it is a task of its own. It stays while
@@ -30,61 +43,169 @@ import com.budlum.garden.ffi.GardenApp
  */
 class AuthActivity : Activity() {
     private val stop = CancellationSignal()
+    private lateinit var ground: GroundView
+    private lateinit var flower: FlowerView
+    private lateinit var words: LinearLayout
+    private val parts = mutableListOf<View>()
+    private var number: View? = null
+    private var kept = 0 to 0
+
+    /** The user has said yes: what is seen now goes by itself. */
+    private var agreed = false
+
+    /** The questions there were: what one of them left to be done is not done to the next. */
+    private var turn = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         shown = this
+        begin()
+    }
+
+    /** The next question came before the last had left the screen. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        begin()
+    }
+
+    private fun begin() {
+        turn += 1
         Thread {
             val app = Garden.app(this)
             val deed = runCatching { app.asked() }.getOrNull()
-            val look = look(runCatching { app.shown().look }.getOrNull())
-            runOnUiThread { if (deed == null || isFinishing) leave() else ask(deed, look) }
+            val said = runCatching { app.shown() }.getOrNull()
+            runOnUiThread { if (deed == null || isFinishing) leave() else show(deed, said?.me.orEmpty(), look(said?.look)) }
         }.start()
     }
 
-    /** How much and for whom, or in a word what else it is. */
-    private fun show(deed: Deed, what: String, look: Look) {
-        val words = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-        }
-        fun say(text: String, size: Float, colour: Int, font: Int) = words.addView(
-            TextView(this).apply {
-                this.text = text
-                textSize = size
-                gravity = Gravity.CENTER_HORIZONTAL
-                typeface = resources.getFont(font)
-                setTextColor(colour)
-            },
-        )
-        val sends = deed.kind == "send"
-        if (sends) say(deed.amount, 44f, look.ink, R.font.budlum) else say(what, 20f, look.ink, R.font.bricolage)
-        if (sends) say("BUD", 13f, look.soft, R.font.bricolage)
-        if (deed.to.isNotEmpty()) say(deed.to, 18f, look.ink, R.font.bricolage)
-        val room = FrameLayout(this)
-        room.addView(FieldView(this).apply { this.look = look }, MATCH_PARENT, MATCH_PARENT)
-        val place = FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
-        place.topMargin = resources.displayMetrics.heightPixels / 4
-        room.addView(words, place)
-        setContentView(room)
-        wear(look)
+    private fun text(what: String, size: Float, ink: Tone, look: Look, font: Typeface, below: Float) = TextView(this).apply {
+        text = what
+        textSize = size
+        typeface = font
+        letterSpacing = CLOSER
+        includeFontPadding = false
+        gravity = Gravity.CENTER_HORIZONTAL
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
+        setTextColor(look.of(ink))
+        words.addView(this, MATCH_PARENT, WRAP_CONTENT)
+        (layoutParams as LinearLayout.LayoutParams).topMargin = below.points
+        parts += this
     }
 
-    private fun ask(deed: Deed, look: Look) {
-        val what = Garden.deedText(this, deed)
-        show(deed, what, look)
+    private val Float.points get() = (this * resources.displayMetrics.density).roundToInt()
+
+    /** Whose flower, what they are called, and how much; or in a word what else it is, and the user's own flower. */
+    private fun show(deed: Deed, me: String, look: Look) {
+        val sends = deed.kind == "send"
+        agreed = false
+        number = null
+        parts.clear()
+        ground = GroundView(this)
+        flower = FlowerView(this, if (sends) deed.who else me, look)
+        words = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val (plain, strong) = resources.getFont(R.font.bricolage) to strong
+        if (sends) {
+            text(deed.name, 14f, Tone.INK, look, strong, 15.5f)
+            number = text(deed.amount, 70f, Tone.INK, look, resources.getFont(R.font.budlum), -3f).apply {
+                maxLines = 1
+                letterSpacing = -0.0725f
+                setAutoSizeTextTypeUniformWithConfiguration(20, 70, 2, TypedValue.COMPLEX_UNIT_SP)
+                layoutParams = layoutParams.apply { height = (70 * 1.02f * resources.configuration.fontScale).points }
+            }
+            text("BUD", 12.5f, Tone.INK_2, look, plain, 1.5f)
+        } else {
+            text(Garden.deedText(this, deed), 16f, Tone.INK, look, strong, 26f)
+        }
+        val yes = Button(this, null, 0).apply {
+            setText(R.string.confirm)
+            textSize = 14f
+            typeface = strong
+            letterSpacing = CLOSER
+            isAllCaps = false
+            gravity = Gravity.CENTER
+            setBackgroundResource(R.drawable.pill)
+            backgroundTintList = ColorStateList.valueOf(look.of(Tone.MAIN))
+            setTextColor(look.of(Tone.ON_MAIN))
+            setOnClickListener { ask(deed) }
+            presses()
+        }
+        fun place(above: Float, below: Float) = LinearLayout.LayoutParams(152f.points, 48f.points).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = above.points
+            bottomMargin = below.points
+        }
+        words.addView(yes, place(17.5f, 0f))
+        val no = Button(this, null, 0).apply {
+            setText(R.string.decline)
+            textSize = 13f
+            typeface = plain
+            letterSpacing = CLOSER
+            isAllCaps = false
+            gravity = Gravity.CENTER
+            background = null
+            setTextColor(look.of(Tone.INK_2))
+            setOnClickListener {
+                answer { it.declined() }
+                leave()
+            }
+        }
+        words.addView(no, place(-7f, 14f))
+        parts += listOf(yes, no)
+        val room = FrameLayout(this)
+        for (one in listOf(ground, flower)) room.addView(one, MATCH_PARENT, MATCH_PARENT)
+        room.addView(words)
+        setContentView(room)
+        ground.look = look
+        wear(look)
+        ground.setOnApplyWindowInsetsListener { _, insets ->
+            kept = insets.kept()
+            fit()
+            insets
+        }
+        ground.addOnLayoutChangeListener { _, left, top, right, bottom, wasLeft, wasTop, wasRight, wasBottom ->
+            if (right - left != wasRight - wasLeft || bottom - top != wasBottom - wasTop) ground.post { fit() }
+        }
+        flower.grow()
+        for ((i, one) in parts.withIndex()) {
+            if (still()) break
+            one.alpha = 0f
+            one.translationY = 6.5f * resources.displayMetrics.density
+            one.animate().alpha(1f).translationY(0f).setStartDelay(260 + 50L * i).setDuration(360).setInterpolator(PathInterpolator(0.23f, 1f, 0.32f, 1f))
+        }
+    }
+
+    /** The flower stands on the row between two places: the light behind it above, and below what it is about. */
+    private fun fit() {
+        val cells = ground.cells ?: return
+        val first = ceil(kept.first / cells.row).toInt()
+        val last = cells.rows - ceil(kept.second / cells.row).toInt()
+        val left = (cells.columns - WIDE) / 2
+        val wide = (WIDE * cells.cell).roundToInt()
+        words.measure(MeasureSpec.makeMeasureSpec(wide, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val rows = ceil(words.measuredHeight / cells.row).toInt()
+        // On a low screen the flower has less room over it.
+        val above = minOf(ABOVE, max(LEAST, last - first - rows - 2))
+        val top = max(first, minOf((cells.rows * HIGH).roundToInt(), last - above - 1 - rows - 1))
+        ground.open(listOf(Hole(left, top, WIDE, above), Hole(left, top + above + 1, WIDE, rows)), atOnce = true)
+        val under = (top + above + 1) * cells.row
+        words.layoutParams = FrameLayout.LayoutParams(wide, WRAP_CONTENT).apply {
+            leftMargin = (left * cells.cell).roundToInt()
+            topMargin = under.roundToInt()
+        }
+        val unit = cells.cell / 60 * above / ABOVE
+        val amount = number?.let { it.top + it.height / 2f } ?: (90 * unit)
+        flower.place(ground.width / 2f, (top + above) * cells.row, unit, under + amount)
+    }
+
+    private fun ask(deed: Deed) {
+        if (agreed) return
         if (!getSystemService(KeyguardManager::class.java).isDeviceSecure) {
             // No screen lock: nothing can be checked, and the page says so.
-            AlertDialog.Builder(this)
-                .setTitle(what)
-                .setMessage(deed.to)
-                .setPositiveButton(R.string.confirm) { _, _ -> answer { it.authenticated(true) } }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> answer { it.declined() } }
-                .setOnCancelListener { leave() }
-                .show()
+            agree(checked = false)
             return
         }
-        val builder = BiometricPrompt.Builder(this).setTitle(what)
+        val builder = BiometricPrompt.Builder(this).setTitle(Garden.deedText(this, deed))
         if (deed.to.isNotEmpty()) builder.setSubtitle(deed.to)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
@@ -96,18 +217,26 @@ class AuthActivity : Activity() {
             stop,
             mainExecutor,
             object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = answer { it.authenticated(false) }
-
-                /** The user said no. Anything else that ends the window leaves the notification where it is. */
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) =
-                    if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED) answer { it.declined() } else leave()
+                /** Anything that ends that window otherwise leaves the user here, where they can say no or try again. */
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = agree(checked = true)
             },
         )
     }
 
+    /** The page has its yes at once. The flower nods, one opens where the number was, and all of it goes. */
+    private fun agree(checked: Boolean) {
+        if (agreed) return
+        agreed = true
+        answer { it.authenticated(!checked) }
+        for (one in parts.drop(1)) one.animate().alpha(0f).setStartDelay(220).setDuration(160)
+        val over = (flower.agree() * 1000).toLong()
+        parts.first().animate().alpha(0f).setStartDelay(max(0, over - 400)).setDuration(200)
+        val mine = turn
+        ground.postDelayed({ if (turn == mine) leave() }, over)
+    }
+
     private fun answer(say: (GardenApp) -> Unit) {
         Thread { runCatching { say(Garden.app(this)) } }.start()
-        leave()
     }
 
     private fun leave() {
@@ -128,7 +257,13 @@ class AuthActivity : Activity() {
 
         /** Nothing is asked any longer. */
         fun close() {
-            shown?.let { it.runOnUiThread { it.leave() } }
+            shown?.let { it.runOnUiThread { if (!it.agreed) it.leave() } }
         }
+
+        /* The measures of the design, in cubes: how wide a place is, how high the one of the flower, the least of it, and how far down it begins. */
+        private const val WIDE = 16
+        private const val ABOVE = 9
+        private const val LEAST = 5
+        private const val HIGH = 0.205f
     }
 }

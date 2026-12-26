@@ -17,6 +17,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import com.budlum.garden.drawing.Tone
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -148,7 +149,7 @@ class GardenService : Service() {
         super.onDestroy()
     }
 
-    /** The garden by its name, and when it is paused, why. A tap leads to the page. */
+    /** That it runs, and when it is paused, why. A tap leads to the page. */
     private fun notification(paused: String?): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW))
@@ -158,9 +159,9 @@ class GardenService : Service() {
         val shown = runCatching { Garden.app(this).shown() }.getOrNull()
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(look(shown?.look).main(6))
-            .setContentTitle(shown?.name.orEmpty().ifEmpty { getString(R.string.switch_label) })
-            .setContentText(paused?.let { getString(pausedText(it)) })
+            .setColor(look(shown?.look).of(Tone.MAIN))
+            .setContentTitle(getString(R.string.switch_label))
+            .setContentText(paused?.let { getString(pausedText(it)) } ?: shown?.here?.toInt()?.takeIf { it > 0 }?.let { resources.getQuantityString(R.plurals.here, it, it) })
             .setContentIntent(open)
             .setOngoing(true)
             .setShowWhen(false)

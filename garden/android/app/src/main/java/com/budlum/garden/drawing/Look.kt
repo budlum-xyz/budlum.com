@@ -5,102 +5,78 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** The three grounds a garden stands on, and the three things one can write with: white, black, and the user's own colour. */
+/** The three grounds there are, and the three things one can write with: white, black, and the colour the user chose. */
 enum class Ground { LIGHT, DARK, COLORED }
 
+/** What something is drawn with: a colour of the page ([Tone]), or one of [His]. */
+interface Ink {
+    val says: String
+}
+
+/** What does not change with the ground, because he painted it so. */
+enum class His(val colour: Int) : Ink {
+    STEM(0x6F8462),
+    STEM_LINE(0x3E4A33),
+    LEAF(0x7C9069),
+    LEAF_LINE(0x4E5B42),
+    HEART(0xADAC88),
+    ;
+
+    override val says get() = "#%06x".format(java.util.Locale.ROOT, colour)
+}
+
 /**
- * What the user chose on the page, as it keeps it in the app (`light-276-c`):
- * a ground, a hue of the brand's ring, and what is written on it. Its colours
- * are those of the page: src/look/look.css and src/own/colour.ts.
+ * How the page looks, as it keeps it in the app (`light-276-c`): a ground, a
+ * hue of the brand's ring, and what is written with. The page has the same in
+ * src/look/look.ts, and the colours in src/look/look.css.
  */
-data class Look(val ground: Ground, val hue: Int = GREEN, val pen: Ground = own(ground)) {
-    /** What everything stands on. */
-    val paper: Int get() = by(WHITE, BLACK, main(6))
+data class Look(val ground: Ground, val ink: Ground = own(ground), val hue: Int = GREEN) {
+    private val known = ConcurrentHashMap<Ink, Int>()
 
-    /** What is written on it, and what is said beside. */
-    val ink: Int get() = when (ground) {
-        Ground.LIGHT -> if (pen == Ground.COLORED) hsl(hue - 10.0, 24.0, 28.0) else BLACK
-        Ground.DARK -> if (pen == Ground.COLORED) main(7) else WHITE
-        Ground.COLORED -> if (pen == Ground.DARK) BLACK else WHITE
-    }
-    val soft: Int get() = by(main(4), main(6), if (pen == Ground.DARK) main(2) else hsl(hue + 4.0, 22.0, 90.0))
-
-    /* The grid, the flowers of its cells and their middle, and the light from two corners. */
-    val grid: Int get() = by(main(6).thin(0.17), main(6).thin(0.12), WHITE.thin(0.19))
-    val petal: Int get() = by(main(6).thin(0.34), main(6).thin(0.26), WHITE.thin(0.38))
-    val heart: Int get() = by(across(6).thin(0.62), across(6).thin(0.58), across(4).thin(0.6))
-    val glow: Int get() = by(main(6).thin(0.26), main(4).thin(0.34), WHITE.thin(0.3))
-    val afterglow: Int get() = by(across(6).thin(0.17), across(4).thin(0.3), across(6).thin(0.34))
-
-    private fun by(light: Int, dark: Int, colored: Int) = when (ground) {
-        Ground.LIGHT -> light
-        Ground.DARK -> dark
-        Ground.COLORED -> colored
-    }
-
-    /** A step of the hue, the darkest first. */
-    fun main(step: Int) = STEPS[step - 1].let { (turn, strength, light) -> hsl(hue + turn, strength, light) }
-
-    /** The same step of the hue across the ring, as the brand's purple stands to its green. */
-    fun across(step: Int) = STEPS[step - 1].let { (turn, strength, light) -> hsl(hue + 176 + turn * 1.6, strength, light) }
-
-    private val paints = ConcurrentHashMap<Ink, Int>()
-
-    /** What a paint is on this ground. */
-    fun of(ink: Ink): Int = paints.getOrPut(ink) {
-        val h = hue.toDouble()
-        val colored = ground == Ground.COLORED
-        val light = ground == Ground.LIGHT
+    /** What a colour is here. */
+    fun of(ink: Ink): Int = known.getOrPut(ink) {
         when (ink) {
-            Ink.PETAL -> WHITE
-            Ink.PETAL_BACK -> hsl(h + 2, 22.0, 88.0)
-            Ink.PETAL_FOOT -> hsl(h + 176, 20.0, 90.0)
-            Ink.HEART -> hsl(h - 36, 18.2, 61.2)
-            Ink.LINE -> BLACK
-            // On the coloured ground what is green elsewhere is white, and stands out from it.
-            Ink.LEAF -> if (colored) hsl(h, 18.0, 84.0) else main(6)
-            Ink.LEAF_BACK -> if (colored) hsl(h, 16.0, 74.0) else hsl(h - 4, 15.0, 52.0)
-            Ink.GRASS -> if (colored) WHITE else main(6)
-            Ink.GRASS_LIT -> if (colored) PURE else hsl(h + 2, 23.0, 69.0)
-            Ink.GRASS_LOW -> if (colored) hsl(h, 16.0, 90.0) else hsl(h - 2, 16.0, 56.0)
-            Ink.TICK -> if (colored) hsl(h, 16.0, 72.0) else hsl(h - 1, 11.4, 50.0)
-            Ink.SOIL -> hsl(h - 46, 18.6, 61.0)
-            Ink.SOIL_LIT -> hsl(h - 46, 21.0, 67.0)
-            Ink.SOIL_LOW -> hsl(h - 47, 15.0, 55.0)
-            Ink.FURROW -> hsl(h - 48, 12.7, 52.0)
-            Ink.STONE -> if (light) hsl(h + 4, 12.0, 97.0) else WHITE
-            Ink.STONE_LOW -> hsl(h + 2, 9.0, if (light) 86.0 else 89.0)
-            Ink.STONE_EDGE -> if (light) hsl(h, 10.0, 76.0) else WHITE
-            Ink.SEAM -> if (colored) hsl(h, 16.0, 72.0) else main(6)
-            Ink.SHADE -> hsl(h - 11, 14.0, if (ground == Ground.DARK) 6.0 else 30.0)
+            is Tone -> read(ink.said[2 * ground.ordinal + if (this.ink == own(ground)) 0 else 1])
+            is His -> SOLID or ink.colour
+            else -> error("no colour is called ${ink.says}")
         }
+    }
+
+    /** `#fbfcfa`, or how far it stands from the hue, how strong and how light it is; and how much of it there is, where that is not all. */
+    private fun read(said: String): Int {
+        val word = said.split(' ')
+        val fixed = word[0].startsWith("#")
+        val colour = if (fixed) SOLID or word[0].drop(1).toInt(16) else hsl(hue + word[0].toDouble(), word[1].toDouble(), word[2].toDouble())
+        val part = word.getOrNull(if (fixed) 1 else 3) ?: return colour
+        return colour.thin(part.toDouble())
     }
 
     companion object {
+        /** The brand's own green on its ring. */
         const val GREEN = 96
-        const val WHITE = 0xFFFBFCFA.toInt()
-        const val BLACK = 0xFF060705.toInt()
-        private const val PURE = 0xFFFFFFFF.toInt()
+        private const val SOLID = 0xFF shl 24
 
         /** What is written with on a ground when nobody has said otherwise. */
-        private fun own(ground: Ground) = if (ground == Ground.LIGHT) Ground.DARK else Ground.LIGHT
+        private fun own(ground: Ground) = if (ground == Ground.DARK) Ground.LIGHT else Ground.DARK
 
         /** The word the page keeps, or what the phone itself prefers. */
-        fun read(word: String?, dark: Boolean): Look {
-            val (where, hue, pen) = Regex("^(light|dark|colored)(?:-(\\d{1,3}))?(?:-([wkc]))?$").find(word.orEmpty())?.destructured
-                ?: return Look(if (dark) Ground.DARK else Ground.LIGHT)
+        fun read(word: String?, dark: Boolean): Look = said(word) ?: Look(if (dark) Ground.DARK else Ground.LIGHT)
+
+        /** A look as the page writes it, and nothing where it is none. */
+        fun said(word: String?): Look? {
+            val (where, turn, pen) = Regex("^(light|dark|colored)(?:-(\\d{1,3}))?(?:-([wkc]))?$").find(word.orEmpty())?.destructured ?: return null
             val ground = Ground.valueOf(where.uppercase())
-            val chosen = mapOf("w" to Ground.LIGHT, "k" to Ground.DARK, "c" to Ground.COLORED)[pen]?.takeIf { it != ground }
-            return Look(ground, hue.toIntOrNull()?.takeIf { it < 360 } ?: GREEN, chosen ?: own(ground))
+            val ink = when (pen) {
+                "w" -> Ground.LIGHT
+                "k" -> Ground.DARK
+                "c" -> Ground.COLORED
+                else -> own(ground)
+            }
+            val hue = turn.toIntOrNull() ?: GREEN
+            return if (ink == ground || hue >= 360) null else Look(ground, ink, hue)
         }
     }
 }
-
-/** How far the hue turns, how strong and how light each step is, the darkest first. */
-private val STEPS = listOf(
-    Triple(-14, 26.0, 10.0), Triple(-12, 20.0, 20.5), Triple(-12, 15.0, 28.5), Triple(-11, 11.7, 36.9), Triple(-5, 14.5, 49.0),
-    Triple(0, 18.6, 61.0), Triple(2, 25.0, 74.0), Triple(4, 30.0, 86.0), Triple(4, 24.0, 95.0),
-)
 
 internal fun hsl(h: Double, s: Double, l: Double): Int {
     val hue = ((h % 360) + 360) % 360
@@ -112,7 +88,5 @@ internal fun hsl(h: Double, s: Double, l: Double): Int {
     return (0xFF shl 24) or (part(0) shl 16) or (part(8) shl 8) or part(4)
 }
 
-private fun hsl(h: Int, s: Double, l: Double) = hsl(h.toDouble(), s, l)
-
-/** A colour with only so much of it. */
-fun Int.thin(part: Double) = (this and 0xFFFFFF) or ((part * 255).roundToInt() shl 24)
+/** A colour with only so much of what there is of it. */
+fun Int.thin(part: Double) = (this and 0xFFFFFF) or (((this ushr 24) * part).roundToInt() shl 24)

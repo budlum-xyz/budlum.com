@@ -42,8 +42,9 @@ class PairActivity : Activity() {
 
     private fun answer(url: String?, browsers: Set<String>, asked: Intent) {
         if (url == null || !url.startsWith(BuildConfig.SITE_ORIGIN + "/garden/#paired=")) {
-            Toast.makeText(this, if (browsers.isEmpty()) R.string.pair_no_browser else R.string.pair_off, Toast.LENGTH_LONG).show()
-            startActivity(Intent(this, MainActivity::class.java))
+            if (browsers.isEmpty()) Toast.makeText(this, R.string.pair_no_browser, Toast.LENGTH_LONG).show()
+            // The phone is off: its switch is there, and from it the way leads on to where the user came from.
+            startActivity(Intent(this, MainActivity::class.java).putExtra(BACK, browsers.isNotEmpty()).putExtra(CHAT, asked.getStringExtra(CHAT)).putExtra(INVITE, invite(asked)))
         } else {
             val link = Intent(Intent.ACTION_VIEW, Uri.parse(url + carried(asked))).addCategory(Intent.CATEGORY_BROWSABLE)
             val browser = defaultBrowser(browsers)
@@ -60,12 +61,15 @@ class PairActivity : Activity() {
      * shows the invite and the user decides there.
      */
     private fun carried(asked: Intent): String {
-        val chat = asked.getStringExtra(CHAT)?.takeIf { it.matches(Regex("(0x)?[0-9a-f]{64}")) }
+        val chat = asked.getStringExtra(CHAT)?.takeIf { it.matches(Regex("(0x)?[0-9a-f]{1,64}")) }
         if (chat != null) return "&chat=$chat"
-        val invite = asked.data?.takeIf { it.isHierarchical }?.getQueryParameter("invite")
-            ?.takeIf { it.length <= MAX_INVITE && it.matches(Regex("[A-Za-z0-9_-]+")) }
+        val invite = invite(asked)
         return if (invite != null) "&invite=$invite" else ""
     }
+
+    private fun invite(asked: Intent): String? =
+        (asked.getStringExtra(INVITE) ?: asked.data?.takeIf { it.isHierarchical }?.getQueryParameter("invite"))
+            ?.takeIf { it.length <= MAX_INVITE && it.matches(Regex("[A-Za-z0-9_-]+")) }
 
     /** Every app that opens any https address, not only this site's. */
     private fun browsers(): Set<String> =
@@ -78,11 +82,17 @@ class PairActivity : Activity() {
 
     companion object {
         private const val CHAT = "chat"
+        private const val INVITE = "invite"
+        private const val BACK = "back"
         private const val CONFIRM = "yes"
         private const val MAX_INVITE = 16 * 1024
 
         /** The page of this phone's user, at `chat` when one is named. */
         fun own(context: Context, chat: String? = null): Intent =
             Intent(context, PairActivity::class.java).setAction(Intent.ACTION_MAIN).putExtra(CHAT, chat)
+
+        /** The same way once more, when the app's own screen was opened because the phone was off. Nothing where it was not. */
+        fun again(context: Context, asked: Intent): Intent? =
+            if (asked.getBooleanExtra(BACK, false)) own(context, asked.getStringExtra(CHAT)).putExtra(INVITE, asked.getStringExtra(INVITE)) else null
     }
 }

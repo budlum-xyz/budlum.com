@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The app's screen takes its colours from the look the user chose on the page (drawing/Tones.kt). These are what stands there before it has. -->
+<!-- The app's screen takes its colours from the look the user chose on the page (drawing/Look.kt). These are what stands there before it has. -->
 <resources>
     <color name="ground">#FFFBFCFA</color>
     <color name="ink">#FF060705</color>

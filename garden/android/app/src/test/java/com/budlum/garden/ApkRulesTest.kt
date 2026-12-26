@@ -25,28 +25,35 @@ private fun Element.all(tag: String): List<Element> {
 private fun Element.android(name: String): String = getAttributeNS(NS, name)
 
 class ApkRulesTest {
+    /**
+     * A phone that is off has one thing to press, its switch. What there is
+     * beside it comes once the phone is on, and is not there before: a switch
+     * for each group, and the way to the page.
+     */
     @Test
     fun garden_apk_has_one_control() {
         val layouts = File("src/main/res/layout").listFiles()!!.filter { it.extension == "xml" }
         assertEquals("one screen", 1, layouts.size)
         val root = xml(layouts.single().path)
-        val garden = "com.budlum.garden.GardenSwitch"
-        val controls = listOf(garden, "Switch", "Button", "EditText", "CheckBox", "RadioButton", "ImageButton", "SeekBar", "Spinner", "ToggleButton", "SwitchCompat")
+        val power = "com.budlum.garden.PowerSwitch"
+        val controls = listOf(power, "Switch", "Button", "EditText", "CheckBox", "RadioButton", "ImageButton", "SeekBar", "Spinner", "ToggleButton", "SwitchCompat")
+        fun Element.hidden(): Boolean = android("visibility") in setOf("gone", "invisible") || (parentNode as? Element)?.hidden() == true
         val found = controls.flatMap { root.all(it) } + root.all("*").filter { it.android("clickable") == "true" }
-        assertEquals("the one control is the garden", listOf(garden), found.map { it.tagName })
-        val switch = File("src/main/java/com/budlum/garden/GardenSwitch.kt").readText()
-        assertTrue("and it is a switch", switch.contains("class GardenSwitch(context: Context, attributes: AttributeSet?) : Switch(context, attributes)"))
-        val screen = File("src/main/java/com/budlum/garden/MainActivity.kt").readText()
-        assertEquals("which nothing else on the screen is", 0, Regex("setOnClickListener|setOnTouchListener").findAll(screen + switch).count())
+        assertEquals("the one control of a phone that is off", listOf(power), found.filterNot { it.hidden() }.map { it.tagName })
+        assertEquals("and what comes when it is on", listOf("Button"), found.filter { it.hidden() }.map { it.tagName })
+        assertTrue("it is a switch", source("PowerSwitch").contains("class PowerSwitch(context: Context, attributes: AttributeSet?) : Switch(context, attributes)"))
+        assertTrue("and so is each group", source("GroupSwitch").contains(": Switch(context)"))
+        // Everything the screen does begins with one of the three.
+        assertEquals(listOf("power", "page", "row"), Regex("(\\w+)\\.setOnClickListener").findAll(source("MainActivity")).map { it.groupValues[1] }.toList())
         // One activity is the app; one only answers the site's links and shows
-        // nothing; one says what is asked, under Android's own confirmation
-        // window, and has nothing to press either.
+        // nothing; one says what is asked and takes a yes or a no.
         val activities = xml("src/main/AndroidManifest.xml").all("activity")
         assertEquals(setOf(".MainActivity", ".PairActivity", ".AuthActivity"), activities.map { it.android("name") }.toSet())
-        fun source(name: String) = File("src/main/java/com/budlum/garden/$name.kt").readText()
         assertFalse("PairActivity shows a screen", source("PairActivity").contains("setContentView"))
-        assertFalse(Regex("setOnClickListener|setOnTouchListener|[^e]Button\\(").containsMatchIn(source("AuthActivity")))
+        assertEquals("a yes and a no", 2, Regex("setOnClickListener").findAll(source("AuthActivity")).count())
     }
+
+    private fun source(name: String) = File("src/main/java/com/budlum/garden/$name.kt").readText()
 
     @Test
     fun garden_apk_manifest_rules() {
@@ -103,7 +110,8 @@ class ApkRulesTest {
      * Android lets no app come to the front by itself, so the page's question
      * comes as a notification, and a tap on it leads to the confirmation. That
      * one stays while the system asks for the screen lock on a screen of its
-     * own: with noHistory the answer would come back to nobody.
+     * own: with noHistory the answer would come back to nobody. The yes given
+     * there counts once the phone has checked it, where it can.
      */
     @Test
     fun garden_confirmation_begins_with_a_notification() {
@@ -114,6 +122,10 @@ class ApkRulesTest {
         val host = File("src/main/java/com/budlum/garden/Garden.kt").readText().substringAfter("override fun authenticate(deed: Deed)").substringBefore("override fun")
         assertTrue(host.contains("NotificationManager.IMPORTANCE_HIGH"))
         assertTrue(host.contains(".setContentIntent(open)") && host.contains("AuthActivity.of(context)"))
+        val yes = source("AuthActivity")
+        assertTrue(yes.contains("BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL"))
+        assertEquals("a yes is said in two places", 2, Regex("agree\\(checked = (true|false)\\)").findAll(yes).count())
+        assertTrue("unchecked only without a lock", yes.substringBefore("agree(checked = false)").trimEnd().endsWith("// No screen lock: nothing can be checked, and the page says so."))
         assertEquals("only a screen that is in front is followed by another", listOf("if (MainActivity.front) context.startActivity(AuthActivity.of(context))"), Regex(".*startActivity.*").findAll(host).map { it.value.trim() }.toList())
     }
 
@@ -121,7 +133,7 @@ class ApkRulesTest {
     @Test
     fun garden_app_says_little() {
         for (folder in listOf("values", "values-tr")) {
-            val words = xml("src/main/res/$folder/strings.xml").all("string")
+            val words = xml("src/main/res/$folder/strings.xml").let { it.all("string") + it.all("item") }
             words.forEach { assertTrue("$folder: ${it.textContent}", it.textContent.length <= 28 && !it.textContent.contains(Regex("[.!?;]"))) }
         }
     }

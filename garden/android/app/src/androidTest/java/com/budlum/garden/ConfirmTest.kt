@@ -1,6 +1,7 @@
 package com.budlum.garden
 
 import android.Manifest
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.NotificationManager
 import android.os.Build
@@ -52,7 +53,7 @@ class ConfirmTest {
             look()?.let { return it }
             Thread.sleep(200)
         }
-        throw AssertionError("not within 20 s: $what")
+        throw AssertionError("not within 20 s: $what; on the screen is ${seen()}")
     }
 
     private fun words(): JSONObject {
@@ -64,7 +65,21 @@ class ConfirmTest {
 
     private fun asked(): StatusBarNotification? = manager.activeNotifications.firstOrNull { it.tag == "confirm" }
 
-    /** The button of the window that asks on a phone without a screen lock, as the emulator is. */
+    /** A finger on the notification. It opens the app over whatever is on the screen, and since Android 14 whoever sends it has to allow that, as the phone's own bar does. */
+    private fun touch(said: Notification) {
+        @Suppress("DEPRECATION")
+        val allowed = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) null else ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle()
+        said.contentIntent.send(context, 0, null, null, null, null, allowed)
+    }
+
+    /** What is on the screen, for whoever reads why something was not found there. */
+    private fun seen(): String {
+        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return "nothing"
+        fun words(node: AccessibilityNodeInfo): List<String> = listOfNotNull(node.text?.toString()) + (0 until node.childCount).mapNotNull { node.getChild(it) }.flatMap(::words)
+        return "${root.packageName}: ${words(root).joinToString(", ")}"
+    }
+
+    /** A button of the screen that asks. The emulator has no screen lock, so nothing of the system's follows. */
     private fun press(label: String) {
         val button = wait("the button that says $label") {
             instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)?.firstOrNull { it.isClickable && it.text?.toString().equals(label, ignoreCase = true) }
@@ -80,7 +95,7 @@ class ConfirmTest {
         assertEquals(context.getString(R.string.deed_words), said.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertEquals("the page asks again and the user is not", "auth_required", refusal())
         assertEquals(1, manager.activeNotifications.count { it.tag == "confirm" })
-        said.contentIntent.send()
+        touch(said)
         press(context.getString(R.string.confirm))
         val answer = wait("the page has its answer") { words().optJSONObject("result") }
         assertEquals(24, answer.getJSONArray("words").length())
@@ -89,8 +104,8 @@ class ConfirmTest {
 
         // One yes is for one time. The next is asked again, and may be a no.
         assertEquals("auth_required", refusal())
-        wait("the phone says it again", ::asked).notification.contentIntent.send()
-        press(context.getString(android.R.string.cancel))
+        touch(wait("the phone says it again", ::asked).notification)
+        press(context.getString(R.string.decline))
         wait("the page is told") { if (refusal() == "auth_refused") true else null }
         wait("and the notification is gone") { if (asked() == null) true else null }
         assertNull(Garden.app(context).asked())

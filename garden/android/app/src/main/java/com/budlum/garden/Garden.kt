@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import com.budlum.garden.drawing.Look
+import com.budlum.garden.drawing.Tone
 import com.budlum.garden.ffi.AppHost
 import com.budlum.garden.ffi.Deed
 import com.budlum.garden.ffi.GardenApp
@@ -40,7 +41,12 @@ object Garden {
 
     /** What the page asks the user to confirm, in words. */
     fun deedText(context: Context, deed: Deed): String = when (deed.kind) {
-        "send" -> context.getString(R.string.deed_send, deed.amount)
+        "send" -> {
+            // Turkish bends the name, and an address cannot be bent.
+            val turkish = context.resources.configuration.locales[0].language == "tr"
+            val whom = if (turkish) toWhom(deed.name) else deed.name.takeUnless { ',' in it }
+            if (whom == null) context.getString(R.string.deed_send_plain, deed.amount, deed.name) else context.getString(R.string.deed_send, deed.amount, whom)
+        }
         "restore" -> context.getString(R.string.deed_restore)
         "exit" -> context.getString(R.string.deed_exit)
         else -> context.getString(R.string.deed_words)
@@ -65,10 +71,9 @@ object Garden {
             val open = PendingIntent.getActivity(context, 0, AuthActivity.of(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val notification = Notification.Builder(context, CONFIRM)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setColor(look().main(6))
+                .setColor(look().of(Tone.MAIN))
                 .setContentTitle(deedText(context, deed))
-                .setContentText(deed.to.ifEmpty { context.getString(R.string.confirm_tap) })
-                .setSubText(context.getString(R.string.confirm_tap).takeIf { deed.to.isNotEmpty() })
+                .setContentText(context.getString(R.string.confirm_tap))
                 .setContentIntent(open)
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -105,7 +110,7 @@ object Garden {
                 else -> context.getString(R.string.message_file)
             }
             val look = look()
-            val face = Icon.createWithBitmap(context.face(who, from, look, (FACE_DP * context.resources.displayMetrics.density).toInt()))
+            val face = Icon.createWithBitmap(Face(context, who, from, group = false).picture(look, (FACE_DP * context.resources.displayMetrics.density).toInt()))
             val person = Person.Builder().setKey(who).setName(from).setIcon(face).build()
             val me = Person.Builder().setName(context.getString(R.string.app_name)).build()
             manager.notify(
@@ -113,7 +118,7 @@ object Garden {
                 MESSAGE_ID,
                 Notification.Builder(context, channel)
                     .setSmallIcon(R.drawable.ic_notification)
-                    .setColor(look.main(6))
+                    .setColor(look.of(Tone.MAIN))
                     .setLargeIcon(face)
                     .setContentTitle(from)
                     .setContentText(body)

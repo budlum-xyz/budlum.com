@@ -1,161 +1,212 @@
 package com.budlum.garden.drawing
 
-import kotlin.math.PI
-import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.tan
 
-/*
- * The flower of the brand page, which opens, closes, turns and speaks:
- * src/own/flower.ts of the page. All measures are parts of one petal.
- */
+/** What his flowers are coloured with. */
+enum class Dye(val petal: Tone, val foot: Tone, val line: Tone) {
+    WHITE(Tone.WHITE_PETAL, Tone.WHITE_FOOT, Tone.WHITE_LINE),
+    GREEN(Tone.GREEN_PETAL, Tone.GREEN_FOOT, Tone.GREEN_LINE),
+    PURPLE(Tone.PURPLE_PETAL, Tone.PURPLE_FOOT, Tone.PURPLE_LINE),
+    DEEP(Tone.DEEP_PETAL, Tone.DEEP_FOOT, Tone.DEEP_LINE),
+}
 
-private const val RAD = PI / 180
-private val HALF_PETAL = points(PETAL)
-private val LEFT_LEAF = points(LEAF)
-private val SPARKLE = points(MIDDLE)
+/** Which flower it is: four, eight or sixteen petals, and their colour. */
+data class Kind(val petals: Int, val dye: Dye) {
+    companion object {
+        private val ALL = listOf(
+            Kind(8, Dye.WHITE), Kind(8, Dye.PURPLE), Kind(4, Dye.GREEN), Kind(16, Dye.WHITE), Kind(8, Dye.GREEN),
+            Kind(4, Dye.PURPLE), Kind(16, Dye.PURPLE), Kind(4, Dye.WHITE), Kind(8, Dye.DEEP), Kind(16, Dye.GREEN),
+        )
 
-/** How far the middle reaches, half the line, and how thick the stem is. */
-private const val HEART = 0.3316
-private const val LINE = 0.0139
-private const val STEM = 0.0834
+        /** Somebody's flower follows from their address, and stays theirs. */
+        fun of(who: String) = ALL[(numberOf(who) % ALL.size).toInt()]
+    }
+}
 
-/** How long the stem of the drawing is, from the middle of the flower to its foot. */
-const val TALL = 1.42
+/** How long a petal is, and how far it is bent when the flower is closed. */
+private const val LONG = 130.11
+private const val SHUT = 82.0
 
-/** Somebody as they are drawn: where they stand, where they look, and how far they are open and grown. */
-data class Pose(
-    val x: Double,
-    val y: Double,
-    /** How long a petal is. */
-    val size: Double,
-    /** The stem, in petals. */
-    val tall: Double = TALL,
-    /** How far the head has gone aside, in petals. */
-    val lean: Double = 0.0,
-    /** Where it looks, in degrees: to a side, upwards, and round itself. */
-    val side: Double = 0.0,
-    val nod: Double = 0.0,
-    val turn: Double = 0.0,
-    /** 0 is closed into itself, 1 is open. */
-    val open: Double = 1.0,
-    /** 0 is not there yet, 1 is whole: first the stem, then the middle, then the petals open. */
-    val grown: Double = 1.0,
+/** The sides of a petal are quarters of two circles: how large those are, how far beside it their middles lie, and where along it they are the furthest apart. */
+private const val ROUND = 80.0
+private const val BESIDE = 53.74
+private const val WIDEST = -70.71
+
+/** A petal inside a line of this width: the same circles, that much smaller. No line is finer than 3.4, and that fills the neck of the petal. */
+private fun inside(line: Double): List<P> {
+    val round = ROUND - line
+    if (round < BESIDE + 1) return emptyList()
+    val half = acos(BESIDE / round)
+    val high = round * sin(half)
+    val pull = 4.0 / 3 * tan(half / 2) * round
+    val (x, y) = pull * sin(half) to high - pull * cos(half)
+    return listOf(P(0.0, WIDEST + high), P(-x, WIDEST + y), P(-x, WIDEST - y), P(0.0, WIDEST - high), P(x, WIDEST - y), P(x, WIDEST + y), P(0.0, WIDEST + high))
+}
+
+/** How far each ring of petals lifts when the flower is open, the front one first, and how each is turned against the first. */
+private val LIFT = mapOf(4 to listOf(24.0), 8 to listOf(32.0, 14.0), 16 to listOf(40.0, 30.0, 18.0, 8.0))
+private val TURN = listOf(0.0, 45.0, 22.5, 67.5)
+
+class Petal(val ring: Int, val angle: Double, val lift: Double) {
+    /** How far it is bent at [open], from 0, closed, to 1. */
+    fun bent(open: Double) = lift + (1 - open) * (SHUT - lift)
+}
+
+fun petalsOf(count: Int) = LIFT.getValue(count).flatMapIndexed { ring, lift -> List(4) { Petal(ring, TURN[ring] + it * 90, lift) } }
+
+class Leaf(val grown: Double, val turn: Double)
+
+/** Everything of a flower at one moment. Lengths are in the drawing's own units. */
+class Pose(
+    val kind: Kind,
+    val petals: List<Petal>,
+    /** How far each petal is bent forwards, in degrees. */
+    val bends: List<Double>,
+    /** Where it looks: up and to the right are more. */
+    val rx: Double,
+    val ry: Double,
+    /** The head: moved, grown, there; and how large its middle is. */
+    val hx: Double,
+    val hy: Double,
+    val head: Double,
+    val there: Double,
+    val heart: Double,
+    /** How much of the stem is there, how long it is and how it leans at the top. */
+    val up: Double,
+    val stem: Double,
+    val bend: Double,
+    val leafAt: Double,
+    val leaves: List<Leaf>,
+    /** The whole of it round its foot. */
+    val lean: Double,
 )
 
-private class V(val x: Double, val y: Double, val z: Double)
+/** A colour, or one that goes over into another along a line. */
+class Wash(val from: P, val to: P, val stops: List<Pair<Double, Ink>>) {
+    constructor(ink: Ink) : this(NOWHERE, NOWHERE, listOf(1.0 to ink))
 
-private class Petal(val deep: Double, val edge: List<P>, val root: P, val inner: Double, val tip: P)
+    private companion object {
+        val NOWHERE = P(0.0, 0.0)
+    }
+}
 
-fun flower(pose: Pose): List<Shape> {
-    val grown = clamp(pose.grown)
-    if (grown <= 0) return emptyList()
-    val (x, y, size, tall, lean) = pose
-    val up = settle(grown / 0.42)
-    val middle = settle((grown - 0.34) / 0.2)
-    val out = ease((grown - 0.46) / 0.54)
-    // Closing, the head lifts, and the petals stand up round the middle and wind a little.
-    val shut = 1 - clamp(pose.open)
-    val turn = pose.turn + 45 * ease(shut)
-    val side = pose.side * RAD
-    val nod = (pose.nod + 64 * ease(shut)) * RAD
-    val head = P(x + lean * size, y - tall * size * up)
-    // The three ways of the head: to whoever looks, up, and to the right.
-    val a = V(sin(side) * cos(nod), sin(nod), cos(side) * cos(nod))
-    val u = V(-sin(side) * sin(nod), cos(nod), -cos(side) * sin(nod))
-    val r = V(cos(side), 0.0, -sin(side))
-    fun put(px: Double, py: Double, pz: Double) =
-        P(head.x + size * (r.x * px + u.x * py + a.x * pz), head.y - size * (r.y * px + u.y * py + a.y * pz))
-    val line = 2 * LINE * size
-    val under = mutableListOf<Shape>()
-    val shapes = mutableListOf<Shape>()
+/** A line: on the outline and under what fills it, or on the inner side of its edge. */
+class Line(val ink: Ink, val wide: Double)
 
-    // The stem goes up from its foot and comes to the head from behind.
-    val half = STEM * size / 2
-    val foot = half * 0.7
-    val back = 0.42 * size * up
-    val bend = P(head.x - a.x * back * 0.8, head.y + back)
-    val low = P(x, y - 0.4 * (y - head.y))
-    val rod = listOf(
-        P(x - half, y - foot), P(low.x - half, low.y), P(bend.x - half, bend.y), P(head.x - half, head.y),
-        P(head.x - half, head.y - 1), P(head.x + half, head.y - 1), P(head.x + half, head.y),
-        P(bend.x + half, bend.y), P(low.x + half, low.y), P(x + half, y - foot),
-        P(x + half, y - foot * 0.3), P(x + half - foot * 0.7, y), P(x + half - foot, y),
-        P(x + half - foot * 2, y), P(x - half + foot * 2, y), P(x - half + foot, y),
-        P(x - half + foot * 0.3, y), P(x - half, y - foot * 0.3), P(x - half, y - foot),
-    )
-    under += Shape("stem line", listOf(Way(rod)), line = Ink.LINE, wide = line)
-    shapes += Shape("stem", listOf(Way(rod)), Fill(Ink.LEAF))
-    // The leaves hold on to the stem, whatever the head does.
-    val leaf = settle((grown - 0.16) / 0.4)
-    if (leaf > 0) for (s in listOf(1, -1)) {
-        val narrow = cos(side * 0.55)
-        val edge = LEFT_LEAF.map { (px, py) ->
-            val far = (px + 0.036) * leaf * narrow - 0.036
-            val drop = 0.43 + (py - 0.43) * leaf
-            val down = min(1.0, drop / tall)
-            P(x + (lean * (1 - down).pow(0.8) + s * far) * size, y - (tall - drop) * size * up)
+/** One thing that is drawn: its outline, what fills it, and its line. */
+class Shape(val outline: List<P>, val fill: Wash, val line: Line? = null, val edge: Line? = null, val alpha: Double = 1.0, val rough: Boolean = false)
+
+private val petal = rings(PETAL).single().points
+private val heart = rings(HEART).single().points
+private val leaf = rings(LEAF).single().points
+private const val LEAF_TOP = -58.75
+private const val LEAF_HIGH = 491.75
+private const val LEAF_SIZE = 0.148
+
+/**
+ * His flower with its foot at 0 0. [s] is its size: a petal is 130 times that.
+ * [dot] is how large a point of the screen is in the same measure: no line is
+ * finer than that. The page draws it with the same numbers in src/own/flower.ts.
+ */
+fun flower(pose: Pose, s: Double, dot: Double = 1.0): List<Shape> {
+    if (pose.up <= 0.002 && pose.there <= 0.01) return emptyList()
+    val out = mutableListOf<Shape>()
+    val place = Place().turned(pose.lean)
+    val tall = pose.stem * s * pose.up
+    val top = P((pose.bend + pose.hx) * s, -tall - (6 - pose.hy) * s)
+    if (pose.up > 0.01) {
+        // The stem goes from its foot to behind the head.
+        val low = P(pose.bend * s * 0.1, -tall * 0.5)
+        val end = P(top.x, top.y + 8 * s)
+        val half = 5.5 * s
+        val line = max(0.6 * dot, 3 * s)
+        val corners = listOf(P(-half, 0.0), P(end.x - half * 0.82, end.y), P(end.x + half * 0.82, end.y), P(half, 0.0))
+        val stem = listOf(corners[0]) + handles(corners[0], P(low.x - half * 0.91, low.y), corners[1]) + straight(corners[1], corners[2]) + handles(corners[2], P(low.x + half * 0.91, low.y), corners[3])
+        out += Shape(stem.map { place.at(it.x, it.y) }, Wash(His.STEM), line = Line(His.STEM_LINE, line * 1.5))
+        val t = pose.leafAt
+        val at = P(2 * (1 - t) * t * low.x + t * t * end.x, 2 * (1 - t) * t * low.y + t * t * end.y)
+        pose.leaves.forEachIndexed { i, one ->
+            if (one.grown <= 0.01) return@forEachIndexed
+            val side = if (i == 0) 1 else -1
+            val k = LEAF_SIZE * s
+            val pivot = (LEAF_TOP + LEAF_HIGH * 0.24) * k
+            val here = place.moved(at.x - side * 3.3 * s, at.y).moved(0.0, pivot).turned(one.turn).sized(one.grown).moved(0.0, -pivot)
+            val wash = Wash(here.at(0.0, LEAF_TOP * k), here.at(0.0, (LEAF_TOP + LEAF_HIGH) * k), listOf(0.0 to His.LEAF, 1.0 to His.STEM))
+            out += Shape(leaf.map { here.at(it.x * side * k, it.y * k) }, wash, edge = Line(His.LEAF_LINE, line * here.size), rough = true)
         }
-        under += Shape("leaf line", listOf(Way(edge)), line = Ink.LINE, wide = line)
-        shapes += Shape("leaf", listOf(Way(edge)), Fill(Ink.LEAF))
+    }
+    if (pose.there > 0.01 && pose.head > 0.01) out += head(pose, s * pose.head, dot, place.moved(top.x, top.y))
+    return out
+}
+
+/** The head alone, its middle at 0 0 of [place]. */
+private fun head(pose: Pose, s: Double, dot: Double, place: Place): List<Shape> {
+    val far = 900 * s
+    val (cy, sy) = cos(pose.ry * RAD) to sin(pose.ry * RAD)
+    val (cx, sx) = cos(pose.rx * RAD) to sin(pose.rx * RAD)
+
+    /** From the flower's own space to the page: turned to the side, then up, and nearer is larger. The last is how near. */
+    fun seen(x: Double, y: Double, z: Double): Triple<Double, Double, Double> {
+        val x1 = x * cy + z * sy
+        val z1 = -x * sy + z * cy
+        val y1 = y * cx - z1 * sx
+        val z2 = y * sx + z1 * cx
+        val f = far / (far - z2)
+        return Triple(x1 * f, y1 * f, z2)
     }
 
-    // The petals, those further from the eye first.
-    val e0 = (shut * 82 + (1 - out) * 58) * RAD
-    val e1 = (shut * 108 + (1 - out) * 74) * RAD
-    val de = e1 - e0
-    val cup = 0.4 * max(shut, 1 - out)
-    fun along(t: Double) =
-        if (abs(de) < 1e-4) P(t * cos(e0), t * sin(e0)) else P((sin(e0 + de * t) - sin(e0)) / de, (cos(e0) - cos(e0 + de * t)) / de)
-    val petals = List(4) { i ->
-        val w = (turn + i * 90) * RAD
-        val d = P(sin(w), cos(w))
-        val t = P(cos(w), -sin(w))
-        fun at(s: Int, p: P): P {
-            val (far, high) = along(p.x)
-            val e = e0 + de * p.x
-            val c = cup * p.y * p.y / 0.28
-            val radius = (far - sin(e) * c) * out
-            val rise = (high + cos(e) * c) * out
-            val wide = s * p.y * out
-            return put(d.x * radius + t.x * wide, d.y * radius + t.y * wide, rise)
+    class One(val petal: Petal, bend: Double) {
+        val cb = cos(bend * RAD)
+        val sb = sin(bend * RAD)
+        val ca = cos(petal.angle * RAD)
+        val sa = sin(petal.angle * RAD)
+
+        fun put(x: Double, y: Double): Triple<Double, Double, Double> {
+            val y1 = y * s * cb
+            return seen(x * s * ca - y1 * sa, x * s * sa + y1 * ca, -y * s * sb - petal.ring * 3 * s)
         }
-        val edge = HALF_PETAL.map { at(-1, it) } + HALF_PETAL.dropLast(1).reversed().map { at(1, it) }
-        val (far, high) = along(0.62)
-        val deep = r.z * d.x * far + u.z * d.y * far + a.z * high
-        // Whether one looks into the petal or at its back.
-        val e = e0 + de * 0.5
-        val inner = -sin(e) * (r.z * d.x + u.z * d.y) + cos(e) * a.z
-        Petal(deep * out, edge, put(0.0, 0.0, 0.0), inner, at(1, P(1.0, 0.0)))
-    }.sortedWith(compareBy({ it.inner <= 0 }, { it.deep }))
-    // Where one looks into the flower its middle lies on the petals; those that stand up before it hide it.
-    val small = HEART * middle * (1 - 0.7 * ease(shut * 1.4))
-    val heart = if (middle > 0) Shape("heart", listOf(Way(SPARKLE.map { (px, py) -> put(px * small, -py * small, 0.015) })), Fill(Ink.HEART)) else null
-    // The line goes round the whole figure, never between a petal and what it lies on; only closing petals are told apart by it.
-    val apart = ease((shut - 0.08) / 0.3)
-    var shown = false
-    for (petal in petals) {
-        val before = petal.inner <= 0
-        if (before && !shown && heart != null) {
-            shapes += heart
-            shown = true
-        }
-        if (out <= 0.01) continue
-        val closed = Way(petal.edge + straight(petal.edge.last(), petal.root))
-        // The rim of a petal is all of its line that is seen; one that stands before the others has it all round.
-        val rim = if (before) closed else Way(petal.edge, open = true)
-        if (before) {
-            shapes += Shape("petal line", listOf(rim), line = Ink.LINE, wide = line)
-        } else {
-            under += Shape("petal line", listOf(rim), line = Ink.LINE, wide = line)
-            if (apart > 0.02) shapes += Shape("petal line", listOf(rim), line = Ink.LINE, wide = line, alpha = apart)
-        }
-        val wash = if (before) listOf(0.0 to Ink.PETAL_BACK, 0.7 to Ink.PETAL, 1.0 to Ink.PETAL) else listOf(0.0 to Ink.PETAL_FOOT, 0.5 to Ink.PETAL, 1.0 to Ink.PETAL)
-        shapes += Shape("petal", listOf(closed), Fill(wash, petal.root, petal.tip))
+
+        val deep = put(0.0, -LONG * 0.55).third
+        val near = put(0.0, -LONG * 0.3).third
+
+        fun at(x: Double, y: Double) = put(x, y).let { place.at(it.first, it.second) }
     }
-    if (!shown && heart != null) shapes += heart
-    return under + shapes
+    val out = mutableListOf<Shape>()
+    val kind = pose.kind
+    val middle = seen(0.0, 0.0, 27 * s)
+    val size = (if (kind.petals == 4) 0.46 else 0.42) * s * pose.heart
+    var done = size <= 0.002
+    fun openMiddle() {
+        done = true
+        val (ux, uy) = seen(1.0, 0.0, 27 * s)
+        val (vx, vy) = seen(0.0, 1.0, 27 * s)
+        val outline = heart.map { (x, y) -> place.at(middle.first + (ux - middle.first) * x * size + (vx - middle.first) * y * size, middle.second + (uy - middle.second) * x * size + (vy - middle.second) * y * size) }
+        out += Shape(outline, Wash(His.HEART), alpha = pose.there)
+    }
+    // The line lies on the petal and bends with it: the whole petal has its colour, and what is inside it the petal's own.
+    val body = inside(max(0.75 * dot, (if (kind.petals == 4) 4.0 else 3.4) * s) / s)
+    val all = pose.petals.mapIndexed { i, petal -> One(petal, pose.bends[i]) }.sortedWith(compareBy<One> { it.deep }.thenByDescending { it.petal.ring })
+    for (one in all) {
+        // Petals that stand up before the middle hide it.
+        if (!done && one.near > middle.third) openMiddle()
+        out += Shape(petal.map { (x, y) -> one.at(x, y) }, Wash(kind.dye.line), alpha = pose.there)
+        if (body.isEmpty()) continue
+        val wash = Wash(one.at(0.0, 0.0), one.at(0.0, -LONG), listOf(0.0 to kind.dye.foot, 0.62 to kind.dye.petal))
+        out += Shape(body.map { (x, y) -> one.at(x, y) }, wash, alpha = pose.there, rough = true)
+    }
+    if (!done) openMiddle()
+    return out
+}
+
+/** The light round a head, where the ground is dark or has the colour: its middle, how far it goes, and how much of it there is. */
+class Shine(val at: P, val far: Double, val part: Double)
+
+fun shine(pose: Pose, s: Double): Shine? {
+    if (pose.there <= 0.01 || pose.head < 0.05) return null
+    val at = Place().turned(pose.lean).at((pose.bend + pose.hx) * s, -(pose.stem * pose.up + 6 - pose.hy) * s)
+    return Shine(at, 172 * s * pose.head, pose.there)
 }
