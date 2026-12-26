@@ -17,6 +17,9 @@
  *                          the key of this browser in browser.ts, which
  *                          nothing can read out of it.
  *   garden_apk_manifest    The app's manifest and build follow the app rules.
+ *   garden_desktop_rules   The desktop app is the phone's: its version, its
+ *                          name and its native half; its window loads nothing
+ *                          from elsewhere and may ask only for its commands.
  *   garden_protocol_pin    The native half builds the protocol tree under
  *                          protocol/ by path; protocol/SOURCE names the full
  *                          budlum-xyz/budlum commit that tree is, and when
@@ -69,7 +72,7 @@ const TURKISH_WORDS = [
 /** English words that begin with a word of the list above. */
 const ENGLISH_COLLISIONS = ['satire', 'satires', 'satirical', 'satirically', 'satirist', 'satirists', 'satirize', 'satirized', 'icing', 'hanging', 'hangings'];
 const DASHES = /[\u2010-\u2015\u2212\u2e3a\u2e3b\ufe58\ufe63\uff0d]/;
-const BINARY = /\.(png|jpe?g|webp|gif|ico|woff2?|ttf|otf|pdf|zip|gz|apk)$/i;
+const BINARY = /\.(icns|png|jpe?g|webp|gif|ico|woff2?|ttf|otf|pdf|zip|gz|apk)$/i;
 /** The Garden acceptance tests, each in the layer that proves it. */
 const ACCEPTANCE = {
   web: [
@@ -100,7 +103,7 @@ const ACCEPTANCE = {
   ],
 };
 /** Where Turkish is allowed. */
-const TURKISH_DIRS = ['src/garden/l10n/tr-TR/', 'garden/android/app/src/main/res/values-tr/'];
+const TURKISH_DIRS = ['src/garden/l10n/tr-TR/', 'garden/android/app/src/main/res/values-tr/', 'garden/desktop/l10n/tr-TR/'];
 const FFI_TOML = 'garden/ffi/Cargo.toml';
 const MANIFEST = 'garden/android/app/src/main/AndroidManifest.xml';
 const APP_BUILD = 'garden/android/app/build.gradle.kts';
@@ -109,6 +112,8 @@ const FIGMA_PICTURES = 'docs/garden/figma/';
 /** The columns of the garden, and what stands before and over them: each is drawn for a wide screen and for a phone. */
 const SCREENS = ['entry', 'empty', 'wallet', 'search', 'mix', 'lists', 'list', 'pick', 'words', 'write', 'me', 'edit', 'settings', 'keys', 'restore', 'space', 'blocks', 'chats', 'group', 'about', 'invite', 'begin', 'found', 'join', 'chat', 'person', 'call'];
 const APP = ['closed', 'opening', 'open', 'confirm', 'notification'];
+/** The same on a computer, how it stands on each system, and where it is fetched. */
+const DESKTOP = ['closed', 'opening', 'open', 'open-mac', 'confirm', 'windows', 'macos', 'linux', 'download'];
 /** Every way a page can keep something in a browser. The site uses none of them. */
 const STORAGE = ['localStorage', 'sessionStorage', 'indexedDB', 'document.cookie', 'cookieStore', 'caches.', 'serviceWorker', 'navigator.storage', 'showSaveFilePicker', 'webkitRequestFileSystem'];
 /** Hosts Garden code may name: the site and the loopback address. */
@@ -183,7 +188,7 @@ const gates = {
       for (const match of text.get(file).matchAll(/^test\(\s*'([^']*)'/gm)) if (!match[1].startsWith('garden_')) found.push(`${file}: test "${match[1]}" is not named garden_*`);
     }
     // Rust tests in the native half, Kotlin tests in the app.
-    for (const file of files.filter((name) => name.startsWith('garden/ffi/src/') && name.endsWith('.rs'))) {
+    for (const file of files.filter((name) => /^garden\/(?:ffi|desktop)\/src\//.test(name) && name.endsWith('.rs'))) {
       for (const match of text.get(file).matchAll(/#\[(?:tokio::)?test\]\s*(?:async\s+)?fn\s+(\w+)/g)) if (!match[1].startsWith('garden_')) found.push(`${file}: test ${match[1]} is not named garden_*`);
     }
     for (const file of files.filter((name) => name.startsWith('garden/android/') && name.endsWith('.kt'))) {
@@ -206,7 +211,7 @@ const gates = {
   },
   garden_no_service() {
     const found = [];
-    const scanned = files.filter((name) => name.startsWith('src/garden/') || name.startsWith('garden/ffi/src/') || name.startsWith('garden/android/app/src/'));
+    const scanned = files.filter((name) => name.startsWith('src/garden/') || name.startsWith('garden/ffi/src/') || name.startsWith('garden/android/app/src/') || /^garden\/desktop\/(?:src|ui)\//.test(name));
     for (const file of scanned) {
       lines(file).forEach((line, index) => {
         // An XML namespace or schema location names a vocabulary, not a host.
@@ -243,7 +248,7 @@ const gates = {
   /** The site keeps nothing in the browser: neither its pages, nor the garden, nor what is written into them when they are built. */
   garden_web_storage() {
     const found = [];
-    for (const file of files.filter((name) => (name.startsWith('src/') && /\.(ts|tsx|mjs|js)$/.test(name)) || name === 'index.html' || name === 'scripts/prerender.mjs')) {
+    for (const file of files.filter((name) => (name.startsWith('src/') && /\.(ts|tsx|mjs|js)$/.test(name)) || name === 'index.html' || name === 'scripts/prerender.mjs' || name.startsWith('garden/desktop/ui/'))) {
       lines(file).forEach((line, index) => { for (const api of STORAGE) if (line.includes(api)) found.push(`${file}:${index + 1}: uses ${api}`); });
     }
     return found;
@@ -270,6 +275,22 @@ const gates = {
       ['native libraries compressed in the APK', /useLegacyPackaging = true/], ['JDK 17', /JavaVersion\.VERSION_17/],
     ]) need(pattern.test(build), `${APP_BUILD}: not ${rule}`);
     for (const kit of ['firebase', 'crashlytics', 'sentry', 'bugsnag', 'admob', 'play-services-ads', 'appsflyer', 'mixpanel', 'amplitude']) need(!build.toLowerCase().includes(kit), `${APP_BUILD}: brings ${kit}`);
+    return found;
+  },
+  garden_desktop_rules() {
+    const found = []; const need = (ok, what) => { if (!ok) found.push(what); };
+    const toml = text.get('garden/desktop/Cargo.toml'); const raw = text.get('garden/desktop/tauri.conf.json'); const can = text.get('garden/desktop/capabilities/main.json');
+    if (!toml || !raw || !can) return ['garden/desktop: missing Cargo.toml, tauri.conf.json or capabilities/main.json'];
+    const conf = JSON.parse(raw); const version = /^gardenVersion=(\S+)/m.exec(text.get('garden/android/gradle.properties') ?? '')?.[1];
+    for (const [file, own] of [['Cargo.toml', /^version = "([^"]+)"/m.exec(toml)?.[1]], ['tauri.conf.json', conf.version]]) need(own === version, `garden/desktop/${file}: version ${own}, and the phone's app is ${version}`);
+    need(conf.identifier === 'com.budlum.garden', 'garden/desktop/tauri.conf.json: not com.budlum.garden');
+    need(/^budlum-garden-ffi = \{ path = "\.\.\/ffi" \}/m.test(toml), 'garden/desktop/Cargo.toml: the native half is not garden/ffi by path');
+    need(!/dev-origins/.test(toml), 'garden/desktop/Cargo.toml: opens the door to development origins');
+    const policy = conf.app?.security?.csp ?? '';
+    need(/default-src 'none'/.test(policy) && /script-src 'self'(?:;|$)/.test(policy), "garden/desktop/tauri.conf.json: the window's policy is not its own files alone");
+    need(!/https?:\/\/(?!ipc\.localhost)/.test(policy), 'garden/desktop/tauri.conf.json: the window may reach another host');
+    for (const one of JSON.parse(can).permissions) need(/^core:(?:event:allow-(?:un)?listen|window:allow-start-dragging)$/.test(one), `garden/desktop/capabilities/main.json: allows ${one}`);
+    const words = ['en', 'tr-TR'].map((language) => Object.keys(JSON.parse(text.get(`garden/desktop/l10n/${language}/strings.json`) ?? '{}')).join()); need(words[0] === words[1] && words[0], 'garden/desktop/l10n: the two languages do not say the same');
     return found;
   },
   garden_protocol_pin() {
@@ -334,6 +355,7 @@ const gates = {
     }
     for (const screen of SCREENS) for (const size of ['desktop', 'phone']) if (!shown.has(`${screen} ${size}`)) found.push(`${FIGMA_MAP}: no ${size} frame shows ${screen}`);
     for (const moment of APP) hold(map.app?.[moment], `the app, ${moment}`);
+    for (const moment of DESKTOP) hold(map.desktop?.[moment], `the desktop app, ${moment}`);
     // What moves was made to move there.
     const motion = Object.entries(map.motion ?? {}); if (!motion.length) found.push(`${FIGMA_MAP}: names no motion`);
     for (const [what, id] of motion) node(id, what);

@@ -32,7 +32,7 @@ export function getPageMetadata(path: string): PageMetadata {
       description: 'What Budlum is made of, subject by subject: consensus, validators, networks, contracts and proofs.',
       canonicalPath: '/docs/', indexable: true,
     },
-    '/garden': { title: 'Garden · Budlum', description: 'A garden for you and your friends, kept on your own phones. This page keeps nothing.', canonicalPath: '/garden/', indexable: true },
+    '/garden': { title: 'Garden · Budlum', description: 'A garden for you and your friends, kept on your own devices. This page keeps nothing.', canonicalPath: '/garden/', indexable: true },
     '/g': { title: 'Garden · Budlum', description: 'You are invited.', canonicalPath: '/g/', indexable: false },
     '/404': { title: 'Page not found · Budlum', description: 'Find your way back to Budlum.', canonicalPath: '/404', indexable: false },
   };

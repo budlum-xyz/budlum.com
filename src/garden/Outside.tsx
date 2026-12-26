@@ -15,20 +15,27 @@ import { Light, Sign, Thinks } from '../own/Sign';
 import type { SignName } from '../own/signs';
 import { Code } from './bits';
 import { gardenName } from './link';
-import { pairingIntent } from './local';
+import { isSystem, SYSTEMS, thisDevice, type Device, type System } from './device';
+import { pairingIntent, pairingLink } from './local';
 import { size } from './media';
 import { Phones } from './Phones';
-import { detect, NEEDS, newer, loadRelease, type DownloadState, type Release } from './release';
+import { detect, NEEDS, newer, loadRelease, type Desktop, type DesktopFile, type DownloadState, type Release } from './release';
 import { enter, leaveApp, useSession } from './session';
 import { usePlan } from './tabs';
 import { useWords } from './words';
 
 const SITE = 'https://budlum.com/garden/';
-type Device = 'unknown' | 'android' | 'iphone' | 'computer';
 function useDevice(): Device {
   const [device, setDevice] = useState<Device>('unknown');
-  useEffect(() => { const agent = navigator.userAgent; setDevice(/Android/.test(agent) ? 'android' : /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1) ? 'iphone' : 'computer'); }, []);
+  useEffect(() => { setDevice(thisDevice()); }, []);
   return device;
+}
+/** The app for a computer: this one's own first, then the way for whoever has it, and under them the files for every other system. */
+function Desk({ desktop, system, invite, installed, android, onFetch }: { desktop: Desktop; system: System; invite: string | null; installed: boolean; android: string | null; onFetch: () => void }) {
+  const { t, language } = useWords(); const mine = desktop.files.find((one) => one.system === system); const at = (one: DesktopFile) => pageHref(`garden/${one.file}`);
+  const others = [...desktop.files.filter((one) => one !== mine && one.system === system).map((one) => ({ name: `.${one.kind}`, href: at(one) })), ...(Object.keys(SYSTEMS) as System[]).filter((one) => one !== system).flatMap((one) => { const file = desktop.files.find((each) => each.system === one); return file ? [{ name: SYSTEMS[one], href: at(file) }] : []; }), ...(android ? [{ name: 'Android', href: android }] : [])];
+  return <><div className="entry-both">{mine && !installed && <a className="button" href={at(mine)} download title={`${desktop.version} \u00b7 ${size(mine.bytes, language)}`} onClick={onFetch}>{t('get.for', { system: SYSTEMS[system] })}</a>}<a className={`button${mine && !installed ? ' is-line' : ''}`} href={pairingLink(invite)}>{t(invite ? 'way.joinWithApp' : 'way.haveApp')}</a></div>
+    {others.length > 0 && <nav className="entry-others" aria-label={t('get.others')}>{others.map(({ name, href }) => <a key={name} href={href} download>{name}</a>)}</nav>}</>;
 }
 /** Cubes that are missing round the words, the phones and the code. */
 const WIDE: readonly Hole[] = [[17, 9, 2, 3], [45, 8, 2, 2], [47, 9, 1, 1], [25, 21, 2, 4], [37, 24, 2, 3], [39, 25, 1, 1], [19, 32, 2, 1], [43, 31, 3, 1], [0, 5, 3, 7], [3, 6, 2, 3], [61, 6, 3, 9], [59, 7, 2, 4], [0, 26, 2, 6], [2, 28, 2, 3], [61, 27, 3, 6], [6, 24, 2, 1], [56, 9, 2, 1]];
@@ -48,15 +55,17 @@ export function Outside({ invite }: { invite: string | null }) {
   useEffect(() => { void loadRelease(pageHref()).then(async (found) => { setRelease(found); setDownload(await detect(found)); }); }, []);
   // An app this page cannot talk to is not offered: what it needs is on its way.
   const fits = release?.published && release.version ? !newer(NEEDS, release.version) : false; const file = fits && release?.file ? pageHref(`garden/${release.file}`) : null; const facts = fits ? t('get.facts', { version: release?.version ?? '', size: size(release?.bytes ?? 0, language) }) : undefined;
+  // The same for the files for computers. Where there are none a computer leads to the phone, as it did.
+  const desktop = release?.desktop && !newer(NEEDS, release.desktop.version) ? release.desktop : null; const desk = desktop && isSystem(device) ? { desktop, system: device } : null; const own = desk?.desktop.files.find((one) => one.system === desk.system); const update = own ? { href: pageHref(`garden/${own.file}`), facts: `${desk?.desktop.version} \u00b7 ${size(own.bytes, language)}` } : isSystem(device) ? null : file ? { href: file, facts } : null;
   const app = (line: boolean) => <a className={`button is-app${line ? ' is-line' : ''}`} href={pairingIntent(invite)}>{t(phase === 'closed' ? 'way.openApp' : invite ? 'way.joinWithApp' : 'way.haveApp')}</a>; const again = (word: 'way.again' | 'way.continue', line = false) => <button type="button" className={`button${line ? ' is-line' : ''}`} onClick={() => void enter()}>{t(word)}</button>;
   const ground = <><Ground long={phase === 'outside'} bare={phase === 'outside' ? bare : undefined} stepped={phase !== 'outside'} /><Pointers /><Light /></>;
   if (phase !== 'outside') return <div className="page is-one">{ground}
     {phase === 'asking' ? <One sign="key" title={t('way.asking')}>{again('way.continue')}</One> : phase === 'blocked' ? <One sign="key" title={t('way.blocked')} sub={t('way.blockedHow')}>{again('way.again')}</One>
-      : phase === 'old' ? <One sign="down" title={t('way.old')} sub={fetched ? t('get.after') : file ? facts : release ? t('way.soon') : undefined}>{file && <a className="button" href={file} download onClick={() => setFetched(true)}>{t('get.download')}</a>}</One>
-        : phase === 'closed' ? <One sign="power" title={t('way.closed')}>{device === 'android' ? <>{app(false)}{again('way.again', true)}</> : again('way.again')}<button type="button" className="link" onClick={leaveApp}>{t('way.forget')}</button></One> : <One sign={null} title={t('way.connecting')} />}</div>;
-  const name = invite ? gardenName(invite) : null; const get = file && download !== 'installed' ? <a className="button" href={file} download title={facts} onClick={() => setFetched(true)}>{device === 'computer' ? t('get.file') : t('get.download')}</a> : null;
+      : phase === 'old' ? <One sign="down" title={t('way.old')} sub={fetched ? t('get.after') : update ? update.facts : release ? t('way.soon') : undefined}>{update && <a className="button" href={update.href} download onClick={() => setFetched(true)}>{t('get.download')}</a>}</One>
+        : phase === 'closed' ? <One sign="power" title={t('way.closed')}>{device === 'android' ? <>{app(false)}{again('way.again', true)}</> : isSystem(device) ? <><a className="button" href={pairingLink(invite)}>{t('way.openApp')}</a>{again('way.again', true)}</> : again('way.again')}<button type="button" className="link" onClick={leaveApp}>{t('way.forget')}</button></One> : <One sign={null} title={t('way.connecting')} />}</div>;
+  const name = invite ? gardenName(invite) : null; const get = file && download !== 'installed' ? <a className="button" href={file} download title={facts} onClick={() => setFetched(true)}>{device === 'computer' || isSystem(device) ? t('get.file') : t('get.download')}</a> : null;
   return <div className="page is-entry">{ground}<Header here="garden" />
     <main id="main-content" tabIndex={-1}><div className={`entry-name${aside ? ' is-aside' : ''}`} data-hole={aside ? undefined : ''}><h1 aria-label="Garden"><span aria-hidden="true">garden</span></h1><p>{invite ? <>{name && <strong>{name}</strong>}<span>{t('entry.invited')}</span></> : t('entry.lead')}</p></div><Phones label={t('entry.sending')} />
-      <div className="entry-code" data-hole=""><Code text={invite ? `${SITE}#${invite.length === 14 ? '' : 'invite='}${invite}` : SITE} size={210} label={t('get.scanLabel')} /><p>{device === 'computer' || device === 'unknown' ? t('get.scan') : fetched ? t('get.after') : t('get.show')}</p></div>
-      <div className="entry-ways" data-hole="">{device === 'iphone' ? <p>{t('get.iphone')}</p> : <>{get ?? (release && download !== 'installed' && <p>{t('get.none')}</p>)}{app(get !== null)}</>}</div></main></div>;
+      <div className="entry-code" data-hole=""><Code text={invite ? `${SITE}#${invite.length === 14 ? '' : 'invite='}${invite}` : SITE} size={210} label={t('get.scanLabel')} /><p>{device === 'computer' || device === 'unknown' || isSystem(device) ? t('get.scan') : fetched ? t('get.after') : t('get.show')}</p></div>
+      <div className={`entry-ways${desk ? ' is-desk' : ''}`} data-hole="">{desk ? <Desk {...desk} invite={invite} installed={download === 'installed'} android={file} onFetch={() => setFetched(true)} /> : device === 'iphone' ? <p>{t('get.iphone')}</p> : <>{get ?? (release && download !== 'installed' && <p>{t('get.none')}</p>)}{app(get !== null)}</>}</div></main></div>;
 }
