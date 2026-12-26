@@ -2,7 +2,7 @@
   "fileKey": "t144j39IzmJn20oI01jtey",
   "page": {
     "id": "2718:2",
-    "name": "garden nihai"
+    "name": "garden 1.2"
   },
   "variables": {
     "collection": "VariableCollectionId:2727:2"
@@ -38,7 +38,8 @@
     "a button says its name": "2774:39686",
     "a sparkle fills in four touches": "2774:39974",
     "a sign shows its own state": "2774:40729",
-    "what can be done with a message comes beside it": "2809:86970"
+    "what can be done with a message comes beside it": "2809:86970",
+    "what can be done with a post comes out of its three dots": "2838:57791"
   },
   "frames": {
     "entry/desktop/light": {
@@ -797,6 +798,48 @@
     "mix-scrolled/phone/light": {
       "id": "2778:57911",
       "image": "docs/garden/figma/mix-scrolled-phone-light.webp",
+      "shows": [
+        "mix"
+      ]
+    },
+    "post-doings/desktop/light": {
+      "id": "2837:55948",
+      "image": "docs/garden/figma/post-doings-desktop-light.webp",
+      "shows": [
+        "mix"
+      ]
+    },
+    "post-doings/phone/light": {
+      "id": "2837:57238",
+      "image": "docs/garden/figma/post-doings-phone-light.webp",
+      "shows": [
+        "mix"
+      ]
+    },
+    "post-codes/desktop/light": {
+      "id": "2837:56085",
+      "image": "docs/garden/figma/post-codes-desktop-light.webp",
+      "shows": [
+        "mix"
+      ]
+    },
+    "post-codes/phone/light": {
+      "id": "2837:57348",
+      "image": "docs/garden/figma/post-codes-phone-light.webp",
+      "shows": [
+        "mix"
+      ]
+    },
+    "mix-going/desktop/light": {
+      "id": "2778:44712",
+      "image": "docs/garden/figma/mix-going-desktop-light.webp",
+      "shows": [
+        "mix"
+      ]
+    },
+    "mix-going/phone/light": {
+      "id": "2778:57685",
+      "image": "docs/garden/figma/mix-going-phone-light.webp",
       "shows": [
         "mix"
       ]

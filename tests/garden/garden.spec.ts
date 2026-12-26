@@ -42,6 +42,8 @@ const open = (page: Page, path: string) => page.evaluate((to) => { location.hash
 const tab = (page: Page, kind: string) => page.locator(`.tab.is-${kind}:not([data-slot='off'])`);
 const seen = (page: Page) => page.locator(".tab:not([data-slot='off'])");
 const post = (page: Page, text: string) => tab(page, 'mix').locator('.post').filter({ hasText: text });
+/** The three dots of a post. */
+const more = (of: Locator) => of.getByRole('button', { name: 'What to do with this post' });
 /** One of the five buttons: what is new is said after its name. */
 const key = (page: Page, name: string) => page.locator('.rail').getByRole('button', { name: new RegExp(`^${name}(,|$)`) });
 const said = (place: Locator, text: string) => place.locator('.said').filter({ hasText: text });
@@ -210,7 +212,8 @@ test('garden_buttons_are_edges_at_rest_and_a_soft_body_when_pressed', async ({ p
 
 test('garden_buttons_leave_while_the_page_moves', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'on a wide screen they stand beside the tabs');
-  await page.emulateMedia({ reducedMotion: 'no-preference' }); await pair(page); await key(page, 'Mix').click(); await expect(post(page, 'The first tomatoes')).toBeAttached();
+  // Three posts fit a tall phone, and what fits does not move.
+  await page.setViewportSize({ width: 360, height: 640 }); await page.emulateMedia({ reducedMotion: 'no-preference' }); await pair(page); await key(page, 'Mix').click(); await expect(post(page, 'The first tomatoes')).toBeAttached();
   const inside = page.locator('.inside'); const below = key(page, 'You'); await expect(below).toBeInViewport({ ratio: 1 });
   await page.mouse.move(180, 400); for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 40); await page.waitForTimeout(40); }
   await expect(inside).toHaveClass(/is-moving/); await expect(below).not.toBeInViewport();
@@ -343,11 +346,11 @@ test('garden_share_goes_into_the_garden_and_back_out', async ({ page }) => {
   await write.getByLabel('Write something').fill('A photograph of the stones'); await write.locator('input[type="file"]').setInputFiles({ name: 'path.webp', mimeType: 'image/webp', buffer: await readFile(root + 'tests/garden/stones.webp') });
   await expect(write.locator('.chosen img')).toBeVisible(); await expect(share_).toBeEnabled(); await share_.click();
   await expect(page.locator('.tab.is-write')).toHaveCount(0); const mine = post(page, 'A photograph of the stones'); await expect(mine).toBeVisible(); await expect(mine.locator('.post-media img')).toBeVisible();
-  // It is put into a list from beside it.
-  await mine.getByRole('button', { name: 'Add to a list' }).click(); const pick = tab(page, 'pick'); const list = pick.getByRole('switch', { name: 'Garden jobs' }); await expect(list).toHaveAttribute('aria-checked', 'false'); await list.click(); await expect(list).toHaveAttribute('aria-checked', 'true');
+  // It is put into a list from beside it: that is behind its three dots.
+  await more(mine).click(); await mine.getByRole('button', { name: 'Add to a list' }).click(); const pick = tab(page, 'pick'); const list = pick.getByRole('switch', { name: 'Garden jobs' }); await expect(list).toHaveAttribute('aria-checked', 'false'); await list.click(); await expect(list).toHaveAttribute('aria-checked', 'true');
   await open(page, `mix/list=${(await phone()).chain}.6`); await expect(tab(page, 'list')).toContainText('A photograph of the stones'); await open(page, 'mix');
   // What is one's own is taken back from everybody, and that takes two touches.
-  await mine.getByRole('button', { name: /^Comments/ }).click(); const words = tab(page, 'words'); await words.getByRole('button', { name: 'Take back' }).click(); await words.getByRole('button', { name: 'Take back', exact: true }).click();
+  await mine.getByRole('button', { name: /^Comments/ }).click(); const words = tab(page, 'words'); await more(words.locator('.post')).click(); await words.getByRole('button', { name: 'Take back' }).click(); await expect(words.locator('.post-doings button')).toHaveCount(1); await words.getByRole('button', { name: 'Take back', exact: true }).click();
   await expect(page.locator('.tab.is-words')).toHaveCount(0); await expect(post(page, 'The first tomatoes')).toBeAttached(); await expect(mine).toHaveCount(0);
 });
 
@@ -361,15 +364,48 @@ test('garden_picture_stands_over_the_page_in_cubes_of_its_own', async ({ page })
 test('garden_sparkle_fills_in_four_and_empties', async ({ page }) => {
   await pair(page); await key(page, 'Mix').click();
   const mark = post(page, 'The first tomatoes').getByRole('button', { name: /^Sparkle/ }); const full = mark.locator('.quarter.is-full');
-  await expect(full).toHaveCount(0); await expect(mark).toHaveText('9');
-  for (const step of [1, 2, 3, 4]) { await mark.click(); await expect(full).toHaveCount(step); await expect(mark).toHaveText(String(9 + step)); }
-  await mark.click(); await expect(full).toHaveCount(0); await expect(mark).toHaveText('9');
+  // Three gave eleven quarters: beside it stands what that is for each, and one's own counts as soon as there is something of it.
+  await expect(full).toHaveCount(0); await expect(mark).toHaveText('3.7'); await expect(mark).toHaveAccessibleName('Sparkle, 0 of 4, 3.7 on average');
+  for (const [step, mean] of [[1, '3'], [2, '3.3'], [3, '3.5'], [4, '3.8']] as const) { await mark.click(); await expect(full).toHaveCount(step); await expect(mark).toHaveText(mean); }
+  await mark.click(); await expect(full).toHaveCount(0); await expect(mark).toHaveText('3.7');
   // Only what it comes to is told to the others.
   await mark.click(); await mark.click(); await expect.poll(async () => (await asked()).filter((one) => one === 'mark').length).toBe(1);
 });
 
+/** Where something is, seen from what it stands on. */
+const middle = async (one: Locator) => { const box = await one.boundingBox(); if (!box) throw new Error('not there'); return { x: box.x + box.width / 2, y: box.y + box.height / 2, left: box.x, right: box.x + box.width, top: box.y, bottom: box.y + box.height, width: box.width }; };
+test('garden_post_has_its_person_and_its_sparkle_on_its_corners', async ({ page }) => {
+  await pair(page); await key(page, 'Mix').click(); await expect(tab(page, 'mix').locator('.post')).toHaveCount(3);
+  for (const [text, has] of [['The stones for the path', '.post-media'], ['The plan of the path', '.post-well'], ['The first tomatoes', '.post-well']]) {
+    const one = post(page, text); await one.scrollIntoViewIfNeeded(); const [panel, face, name, line, words, spark, mean, dots] = await Promise.all([has, '.by .face', '.by strong', '.by small', '.is-words .duo', '.is-spark .sign', '.is-spark > span:first-child', '.is-more .dots'].map((part) => middle(one.locator(part).first())));
+    // The middle of both lies on a corner, whatever was shared.
+    expect(Math.hypot(face.x - panel.left, face.y - panel.top), text).toBeLessThan(1); expect(Math.hypot(spark.x - panel.right, spark.y - panel.top), text).toBeLessThan(1); expect(Math.abs(words.y - panel.top), text).toBeLessThan(1); expect(face.width).toBeCloseTo(30, 0); expect(spark.width).toBeCloseTo(30, 0);
+    // What is written goes along the edge and not into it, and a number stands before what it counts.
+    for (const part of [name, line, mean]) expect(part.bottom, text).toBeLessThanOrEqual(panel.top + 1); expect(name.left).toBeGreaterThanOrEqual(face.right - 1); expect(line.left).toBeGreaterThan(name.right); expect(dots.left).toBeGreaterThan(line.right); expect(words.left).toBeGreaterThan(dots.right); expect(mean.left).toBeGreaterThan(words.right - 1); expect(mean.right).toBeLessThanOrEqual(spark.left + 1);
+    await expect(one.locator('.by time')).toHaveText(/^\d\d\.\d\d\.\d\d$/); await expect(one.locator('.by time')).toHaveAttribute('title', /2026.*\d:\d\d/);
+  }
+});
+
+test('garden_three_dots_bring_out_what_can_be_done_with_a_post', async ({ page }) => {
+  // What is copied goes into a variable here: asking for the clipboard would take the app's address from the page.
+  await page.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { document.documentElement.dataset.copied = text; } } }); }); await pair(page); await key(page, 'Mix').click(); const stones = tab(page, 'mix').locator(".post[data-post='3']"); const signs = stones.locator('.post-doings button'); const names = () => signs.evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')));
+  await expect(signs).toHaveCount(0); await more(stones).click(); await expect(more(stones)).toHaveAttribute('aria-expanded', 'true'); await expect(signs).toHaveCount(3); expect(await names()).toEqual(['Add to a list', 'Show as QR codes', 'Copy']);
+  // They stand in one line before the dots, nothing lies behind them, and the name stays whole.
+  await page.waitForTimeout(500); const boxes = await Promise.all([0, 1, 2].map((i) => middle(signs.nth(i)))); const dots = await middle(stones.locator('.dots')); const name = await middle(stones.locator('.by strong')); expect(new Set(boxes.map((box) => Math.round(box.y))).size).toBe(1); expect(boxes[2].right).toBeLessThan(dots.x); expect(boxes[0].left).toBeGreaterThan(name.right); expect(await signs.evaluateAll((all) => all.map((one) => getComputedStyle(one).backgroundColor))).toEqual(Array(3).fill('rgba(0, 0, 0, 0)')); expect(await stones.locator('.by strong').evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
+  // A touch anywhere else takes them away, and so does Escape, which closes nothing else.
+  await tab(page, 'mix').locator('.bar-words').click(); await expect(signs).toHaveCount(0); await more(stones).click(); await expect(signs).toHaveCount(3); await page.keyboard.press('Escape'); await expect(signs).toHaveCount(0); await expect(tab(page, 'mix')).toBeVisible();
+  // As it travelled: nine codes stand where the picture was, and the picture comes back.
+  await more(stones).click(); await signs.nth(1).click(); await expect(stones.locator('.codes-film')).toBeVisible(); await expect(stones.locator('.post-media')).toHaveCount(0); await expect(signs.nth(1)).toHaveAttribute('aria-pressed', 'true'); await signs.nth(1).click(); await expect(stones.locator('.post-media')).toBeVisible();
+  // Copied: its sign says so, and then they go.
+  await signs.nth(2).click(); await expect(page.locator('html')).toHaveAttribute('data-copied', 'The stones for the path are here. Two hours of carrying, if four of us come.'); await expect(signs).toHaveCount(0);
+  // They stay while the lists they lead to are open; the dots take both away.
+  await more(stones).click(); await signs.first().click(); await expect(tab(page, 'pick')).toBeVisible(); if (await stones.isVisible()) { await expect(signs).toHaveCount(3); await more(stones).click(); await expect(page.locator('.tab.is-pick')).toHaveCount(0); await expect(signs).toHaveCount(0); }
+});
+
 test('garden_words_stand_under_a_post', async ({ page }) => {
-  await pair(page); await key(page, 'Mix').click(); await post(page, 'The stones for the path').getByRole('button', { name: 'Comments: 3' }).click(); const words = tab(page, 'words'); const all = words.locator('.talk-list .said');
+  await pair(page); await key(page, 'Mix').click(); const sign = post(page, 'The stones for the path').getByRole('button', { name: 'Comments: 3' }); await sign.click(); const words = tab(page, 'words'); const all = words.locator('.talk-list .said');
+  // The sign says that they are open, also over them, and closes them again.
+  const over = words.getByRole('button', { name: 'Comments: 3' }); await expect(over).toHaveAttribute('aria-pressed', 'true'); await over.click(); await expect(page.locator('.tab.is-words')).toHaveCount(0); await expect(sign).toHaveAttribute('aria-pressed', 'false'); await sign.click();
   await expect(all).toHaveCount(3); await expect(all.nth(1)).toHaveClass(/is-own/);
   // A touch brings out what can be done with one, and answering is the first of it.
   await words.getByRole('button', { name: /^Milo/ }).click(); await words.locator('.acts').getByRole('button', { name: 'Answer' }).click(); await expect(words.locator('.answers')).toContainText('Milo');
@@ -382,7 +418,7 @@ const picture = (canvas: Locator) => canvas.first().evaluate((one: HTMLCanvasEle
 
 test('garden_everything_is_seen_as_qr_codes', async ({ page }) => {
   await pair(page); const { chain, chat: id } = await phone(); await open(page, `words=${chain}.3`); const words = tab(page, 'words');
-  await words.getByRole('button', { name: 'Show as QR codes' }).click(); const film = words.locator('.codes-film.is-plays canvas'); await expect(film).toBeVisible();
+  await more(words.locator('.post')).click(); await words.getByRole('button', { name: 'Show as QR codes' }).click(); const film = words.locator('.codes-film.is-plays canvas'); await expect(film).toBeVisible();
   // Nine codes stand in every picture, each in a colour of its own, and the next picture follows.
   const first = await picture(film); expect(first.dark).toBeGreaterThan(200); expect(first.colours).toBeGreaterThan(100); await expect.poll(async () => (await picture(film)).sum).not.toBe(first.sum);
   await words.getByRole('button', { name: 'Back to the words' }).click(); await expect(words.locator('.codes-film')).toHaveCount(0);
@@ -418,7 +454,7 @@ test('garden_chat_goes_both_ways', async ({ page, isMobile }) => {
   // What is taken back is gone.
   await chat.locator('.said').last().getByRole('button').click(); await chat.locator('.acts').getByRole('button', { name: 'Delete for everyone' }).click(); await expect(chat.locator('.talk')).not.toContainText('Which one?');
   // A voice: recorded, sent, and heard again from the chat.
-  await chat.getByRole('button', { name: 'Voice', exact: true }).click(); await expect(chat.getByRole('timer')).toHaveText('0.00'); await page.waitForTimeout(1500); await send.click();
+  await chat.getByRole('button', { name: 'Voice', exact: true }).click(); await expect(chat.getByRole('timer')).toHaveText('0:00'); await page.waitForTimeout(1500); await send.click();
   const voice = chat.locator('.said.is-own .bubble.is-voice').last(); await expect(voice).toBeVisible(); await voice.getByRole('button', { name: 'Play' }).click(); await expect(voice.getByRole('button', { name: 'Pause' })).toBeVisible();
   // The sparkle has a pencil and a page, and nothing lies behind them.
   await chat.getByRole('button', { name: 'Add something' }).click(); const signs = chat.locator('.composer-signs button'); await expect(signs).toHaveCount(2); expect(await signs.evaluateAll((all) => all.map((one) => { const { backgroundColor, boxShadow } = getComputedStyle(one); return [one.getAttribute('aria-label'), backgroundColor, boxShadow].join(); }))).toEqual(['Text,rgba(0, 0, 0, 0),none', 'File,rgba(0, 0, 0, 0),none']);
@@ -589,7 +625,7 @@ test('garden_call_carries_sound_and_picture_as_qr_codes', async ({ page, isMobil
   await pair(page); const { chain, chat: id, milo, rosa } = await phone();
   await open(page, `chats/chat=${chain}.${id}`); const chat = tab(page, 'chat'); await chat.getByRole('button', { name: 'Video', exact: true }).click(); await expect(call).toBeVisible();
   // The stand-in sends back what it is sent, so what is heard and seen here went both ways, each piece as the codes the app made of it.
-  await expect(call.locator('.call-stage canvas').first()).toBeVisible(); await expect(call.locator('.bar')).toContainText(/0\.0[2-9]/); const before = await heard(); expect(before).toBeGreaterThan(10); await expect.poll(heard).toBeGreaterThan(before + 20); expect(await asked()).toEqual(expect.arrayContaining(['call.push', 'call.next']));
+  await expect(call.locator('.call-stage canvas').first()).toBeVisible(); await expect(call.locator('.bar')).toContainText(/00:0[2-9]/); const before = await heard(); expect(before).toBeGreaterThan(10); await expect.poll(heard).toBeGreaterThan(before + 20); expect(await asked()).toEqual(expect.arrayContaining(['call.push', 'call.next']));
   await button('Show the QR codes').click(); await expect(call.getByRole('img', { name: /^The QR codes it travels as/ })).toHaveCount(2); await button('Back to the words').click();
   // Four signs at the foot of the tab, each showing by itself how it stands.
   await button('Mute').click(); await expect(button('Unmute')).toHaveAttribute('aria-pressed', 'true'); await button('Unmute').click(); await button('Hide yourself').click(); await expect(button('Show yourself')).toBeVisible();
@@ -604,15 +640,15 @@ test('garden_call_carries_sound_and_picture_as_qr_codes', async ({ page, isMobil
   await key(page, 'Chats').click(); await expect(page.locator('.tab.is-call')).toHaveCount(0); await expect.poll(asked).toContain('call.end');
   // And the other way round: Milo calls.
   await control({ event: { type: 'ring', garden: chain, session: `0x${'ef'.repeat(32)}`, from: milo, with: [rosa, milo], video: true } }); await expect(call.getByRole('alert')).toContainText('Milo'); await button('Answer').click();
-  await expect(call.locator('.bar')).toContainText(/0\.0[1-9]/); await button('End').click(); await expect(page.locator('.tab.is-call')).toHaveCount(0);
+  await expect(call.locator('.bar')).toContainText(/00:0[1-9]/); await button('End').click(); await expect(page.locator('.tab.is-call')).toHaveCount(0);
 });
 
 test('garden_call_is_flowers_that_talk', async ({ page }) => {
   await pair(page); const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Call', exact: true }).click(); const call = tab(page, 'call');
   // Two flowers, and nothing of a camera; it rings, then somebody is there.
-  await expect(call.locator('.call-flowers canvas, canvas.call-flowers').first()).toBeVisible(); await expect(call.locator('.bar')).toContainText(/0\.0[1-9]/); await call.getByRole('button', { name: 'End', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0); await expect(tab(page, 'chat')).toBeVisible();
+  await expect(call.locator('.call-flowers canvas, canvas.call-flowers').first()).toBeVisible(); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/); await call.getByRole('button', { name: 'End', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0); await expect(tab(page, 'chat')).toBeVisible();
   // A whole group is called from its own tab.
-  await open(page, `group=${chain}`); await tab(page, 'group').getByRole('button', { name: 'Call', exact: true }).click(); await expect(call.locator('.bar')).toContainText('Kiraz Street'); await expect(call.locator('.bar')).toContainText(/0\.0[1-9]/); await call.getByRole('button', { name: 'End', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0);
+  await open(page, `group=${chain}`); await tab(page, 'group').getByRole('button', { name: 'Call', exact: true }).click(); await expect(call.locator('.bar')).toContainText('Kiraz Street'); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/); await call.getByRole('button', { name: 'End', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0);
 });
 
 /**

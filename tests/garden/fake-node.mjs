@@ -50,8 +50,8 @@ export function garden() {
   const street = {
     chain: FIRST, name: 'Kiraz Street', serve: true, open: true, state: 'open', people: [rosa, milo, ines, theo], height: 48_216, muted_until: 0, unread: 0,
     posts: [
-      post(3, ines, 'The stones for the path are here. Two hours of carrying, if four of us come.', 28, { media: [media('stones.webp', stones)], marks: { sum: 5, count: 2, mine: 4 }, words: 3 }),
-      post(1, rosa, 'The first tomatoes are ripe. The basket is by the door, come and take some.', 1460, { lists: [6], marks: { sum: 9, count: 3, mine: 0 }, words: 1 }),
+      post(3, ines, 'The stones for the path are here. Two hours of carrying, if four of us come.', 28, { media: [media('stones.webp', stones)], marks: { sum: 7, count: 2, mine: 4 }, words: 3 }),
+      post(1, rosa, 'The first tomatoes are ripe. The basket is by the door, come and take some.', 1460, { lists: [6], marks: { sum: 11, count: 3, mine: 0 }, words: 1 }),
     ],
     words: [word(7, 3, milo, 'I am in.', 24), word(8, 3, rosa, 'I have the cart, I bring it.', 21), word(9, 3, theo, 'I bring the tea.', 18), word(10, 1, milo, 'May I have one?', 1400)],
     lists: [{ id: 6, name: 'Garden jobs', posts: [1] }],
@@ -60,7 +60,7 @@ export function garden() {
   };
   const workshop = {
     chain: SECOND, name: 'The workshop', serve: true, open: true, state: 'open', people: [rosa, theo, lena, milo], height: 1204, muted_until: 0, unread: 1,
-    posts: [post(2, theo, 'The plan of the path is done. The stones are laid by it.', 50, { media: [media('Plan of the path.pdf', plan, 'application/pdf', 0, 0)], marks: { sum: 2, count: 1, mine: 2 }, words: 1 })],
+    posts: [post(2, theo, 'The plan of the path is done. The stones are laid by it.', 50, { media: [media('Plan of the path.pdf', plan, 'application/pdf', 0, 0)], marks: { sum: 5, count: 2, mine: 2 }, words: 1 })],
     words: [word(11, 2, lena, 'Looks right to me.', 44)], lists: [{ id: 12, name: 'Plans', posts: [2] }, { id: 13, name: 'Recipes', posts: [] }],
     talk: { session: both, messages: [message(lena, 0, 'The saw is sharp again.', 700), message(theo, 5, 'Plan of the path.pdf', 50, { kind: 'file', type: 'application/pdf', bytes: plan.length })] },
     chats: [{ session: other, with: [lena], unread: 0, muted_until: 0, marked: false, pinned: false, messages: [message(lena, 1, 'The pictures came out lovely', 1100)] }],

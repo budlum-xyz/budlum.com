@@ -19,15 +19,14 @@ type Props = {
   /** How many of the small flowers of the land are open. */ small?: number; /** Whether it comes up when it is first seen. */ grows?: boolean; /** Whether they cast a shadow: on the land they do. */ shadow?: boolean;
   /** How loud each of them speaks right now, asked again and again. */ voices?: () => number[]; /** Whose flower was touched. */ onPick?: (id: string) => void; /** Whether they play with the pointer. */ plays?: boolean;
   /** One of them calls. */ rings?: boolean; /** What they do besides, told once they are there. */ act?: (find: (id: string) => Rig | undefined, t: number) => void; /** Told again when this changes. */ cue?: string | number;
+  /** With nobody at the page for so many seconds they stand still. */ rest?: number;
 };
-/** With nobody at the page for this long the flowers stand still. */
-const REST = 40;
 /** The land in the middle of a canvas that has room above it for the highest flower. */
 export const HEAD = 0.27;
 const whole = (width: number, height: number, count: number): Scene => { const wide = Math.min(width, height / (HEAD + 860 / 1080)); const x = (width - wide) / 2; const y = wide * HEAD; return { land: { x, y, wide }, stands: onLand(count, wide).map((one) => ({ ...one, x: one.x + x, y: one.y + y })) }; };
 
-export function Meadow({ people, scene = whole, className = '', label, small = 11, grows = false, shadow = true, voices, onPick, plays = true, rings = false, act, cue }: Props) {
-  const place = useRef<HTMLCanvasElement>(null); const { ground, ink, hue } = useLook(); const now = useRef({ people, scene, small, voices, onPick, plays, rings, act, flowers: null as Flowers | null, began: 0, opened: [] as number[], land: {} as Land }); const wake = useRef<(changed?: boolean) => void>(() => undefined); Object.assign(now.current, { people, scene, small, voices, onPick, plays, rings, act });
+export function Meadow({ people, scene = whole, className = '', label, small = 11, grows = false, shadow = true, voices, onPick, plays = true, rings = false, act, cue, rest = 40 }: Props) {
+  const place = useRef<HTMLCanvasElement>(null); const { ground, ink, hue } = useLook(); const now = useRef({ people, scene, small, voices, onPick, plays, rings, act, rest, flowers: null as Flowers | null, began: 0, opened: [] as number[], land: {} as Land }); const wake = useRef<(changed?: boolean) => void>(() => undefined); Object.assign(now.current, { people, scene, small, voices, onPick, plays, rings, act, rest });
   useEffect(() => {
     const canvas = place.current; if (!canvas) return; const state = now.current; const quiet = calm(); let frame = 0; let width = 0; let height = 0; let seen = false; let here = true; let last = 0; let drawn = 0; let touched = seconds(); let pointer: Pointer | null = null; let layout: Scene = { stands: [] }; let laid = false; let rang = 0; let left = false; const colours = flowerColours(canvas.parentElement ?? undefined); let noise: CanvasPattern | null = null;
     const paint = (t: number) => {
@@ -39,7 +38,7 @@ export function Meadow({ people, scene = whole, className = '', label, small = 1
     const step = () => {
       frame = 0; if (!width || !seen || !here) return; const t = seconds(); const flowers = state.flowers; if (!flowers) return; const { land } = layout; const comes = land !== undefined && (t - state.began < LAID + 1.6 || state.opened.some((at) => t - at < 0.6));
       if (state.rings && t > rang) { rang = t + 1.15; for (const one of state.people) flowers.find(one.id)?.ring(t + 0.05); } flowers.step(t, { pointer: quiet ? null : pointer, voices: state.voices?.(), plays: state.plays });
-      const busy = comes || flowers.busy(t) || state.voices !== undefined; if (busy || t - drawn > 0.032) { drawn = t; paint(t); } last = t; if (!quiet && (busy || t - touched < REST)) frame = requestAnimationFrame(step);
+      const busy = comes || flowers.busy(t) || state.voices !== undefined || state.rings; if (busy || t - drawn > 0.032) { drawn = t; paint(t); } last = t; if (!quiet && (busy || t - touched < state.rest)) frame = requestAnimationFrame(step);
     };
     const go = () => { if (frame || !width || !seen || !here) return; if (quiet) { const t = seconds(); state.flowers?.step(t + 9); state.began = t - 99; paint(t + 9); } else frame = requestAnimationFrame(step); };
     /** Everybody goes where they belong. */
@@ -58,8 +57,8 @@ export function Meadow({ people, scene = whole, className = '', label, small = 1
     const move = (event: PointerEvent) => { touched = seconds(); if (event.pointerType === 'touch') return; const p = at(event); const t = seconds(); const dt = pointer ? Math.max(0.008, t - pointer.at) : 1; const fast = pointer ? Math.hypot(p.x - pointer.x, p.y - pointer.y) / dt : 0; pointer = { ...p, speed: pointer ? pointer.speed * 0.6 + fast * 0.4 : 0, at: t }; canvas.classList.toggle('is-over', Boolean(state.onPick && state.flowers?.hit(p.x, p.y, t))); go(); };
     const press = (event: MouseEvent) => { const p = at(event); const t = seconds(); const id = state.flowers?.hit(p.x, p.y, t); if (!id) return; if (!quiet) { const rig = state.flowers?.find(id); if (rig && rig.until < t) { if (rig.amount > 0.5) rig.laugh(t); else rig.leaf(t, 0.2, 8, -8, 's').leaf(t + 0.2, 0.3, 0, 0, 's'); } touched = t; go(); } if (state.onPick) { event.stopPropagation(); state.onPick(id); } };
     const shown = () => { here = document.visibilityState !== 'hidden'; touched = seconds(); go(); }; const alive = () => { touched = seconds(); go(); };
-    window.addEventListener('pointermove', move, { passive: true }); window.addEventListener('scroll', alive, { passive: true, capture: true }); document.addEventListener('visibilitychange', shown); canvas.addEventListener('click', press); void last;
-    return () => { left = true; cancelAnimationFrame(frame); sized.disconnect(); watched.disconnect(); window.removeEventListener('pointermove', move); window.removeEventListener('scroll', alive, { capture: true }); document.removeEventListener('visibilitychange', shown); canvas.removeEventListener('click', press); wake.current = () => undefined; };
+    window.addEventListener('pointermove', move, { passive: true }); window.addEventListener('pointerdown', alive, { passive: true }); window.addEventListener('scroll', alive, { passive: true, capture: true }); document.addEventListener('visibilitychange', shown); canvas.addEventListener('click', press); void last;
+    return () => { left = true; cancelAnimationFrame(frame); sized.disconnect(); watched.disconnect(); window.removeEventListener('pointermove', move); window.removeEventListener('pointerdown', alive); window.removeEventListener('scroll', alive, { capture: true }); document.removeEventListener('visibilitychange', shown); canvas.removeEventListener('click', press); wake.current = () => undefined; };
   }, [ground, ink, hue, grows, shadow]);
   const who = people.map((one) => `${one.id} ${one.here} ${one.kind.n}${one.kind.tint}`).join();
   useEffect(() => { wake.current(true); }, [who, scene]); useEffect(() => { wake.current(); }, [small, voices !== undefined, rings]);

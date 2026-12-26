@@ -2,7 +2,7 @@
  * From phone to phone: two holes in the ground that look like phones, with
  * somebody in each. One says something, it goes over to the other in his
  * cubes, one behind the other and round the corners of the ground, and the
- * other answers.
+ * other answers. As long as the cubes go over nobody there stands still.
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { calm, seconds } from '../own/paint';
@@ -55,6 +55,6 @@ export function Phones({ label }: { label: string }) {
     return () => { cancelAnimationFrame(frame); watched.disconnect(); document.removeEventListener('visibilitychange', go); };
   }, []);
   const stands = (ry: number) => (width: number, height: number) => ({ stands: [{ x: width / 2, y: height, s: Math.min(width / 415, height / 410), stem: 190, bend: ry / 2, rx: 8, ry }] }); const here = useMemo(() => [stands(30), stands(-30)], []);
-  return <div ref={place} className="phones" role="img" aria-label={label}>{([[ONE, one], [OTHER, other]] as const).map(([who, act], i) => <div key={who.id} className={`phone${i ? ' is-other' : ''}`}><i data-hole="" /><i data-hole="" /><i data-hole="" /><Meadow people={[who]} shadow={false} grows act={act} scene={here[i]} /></div>)}
+  return <div ref={place} className="phones" role="img" aria-label={label}>{([[ONE, one], [OTHER, other]] as const).map(([who, act], i) => <div key={who.id} className={`phone${i ? ' is-other' : ''}`}><i data-hole="" /><i data-hole="" /><i data-hole="" /><Meadow people={[who]} shadow={false} grows act={act} scene={here[i]} rest={Infinity} /></div>)}
     {Array.from({ length: THERE + BACK }, (_, i) => <svg key={i} className="sent cube is-full" viewBox={`0 0 ${CUBE} ${CUBE}`}><rect width={CUBE} height={CUBE} /><path d={PETALS} /></svg>)}</div>;
 }

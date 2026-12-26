@@ -1,11 +1,13 @@
 /**
  * What was shared: everything of every group one is in, stirred into one. A
- * row of the ground stays between two of them. Each has its words, its
- * sparkle, which fills in four, and the pin that puts it into a list.
+ * row of the ground stays between two of them. Who shared something and its
+ * sparkle, which fills in four, stand on the two corners above of what it is;
+ * between them are its words, and three dots for everything else.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Duo, Quarters, Sign } from '../own/Sign.tsx';
-import { Field, Line, Nothing, Row, Shown, Twice, Waits } from './bits';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { calm } from '../own/paint';
+import { Dots, Duo, Quarters, Sign } from '../own/Sign.tsx';
+import { Field, FileLine, Line, Nothing, Row, Shown, Twice, Waits } from './bits';
 import { Codes } from './Codes';
 import { Large } from './Converse';
 import { drop, ready, setDraft, share, take, useDraft } from './draft';
@@ -16,37 +18,60 @@ import { Bubble, Composer } from './Speak';
 import { Cut, Press, Tab, useHere } from './Tab';
 import { close, pair, useTabs } from './tabs';
 import type { List, Pending, Post as One, Posts, Word } from './types';
-import { brief, moment, useReason, useWords } from './words';
+import { average, brief, dateOf, moment, useReason, useWords, wholeDate } from './words';
 
 export type Placed = { garden: string; post: One };
 const LONG = 420;
 
-/** The sparkle fills a quarter with every touch; held, it empties again. */
+/** The sparkle fills a quarter with every touch; held, it empties again. Beside it stands what everybody gave on average, and nothing where nobody did. */
 export function Spark({ garden, post }: { garden: string; post: One }) {
   const { t, language } = useWords(); const [step, setStep] = useState(post.marks.mine); const [beat, setBeat] = useState(0); const sent = useRef(post.marks.mine); const timer = useRef(0); const held = useRef(0); const emptied = useRef(false); const now = useRef(step); now.current = step;
   useEffect(() => { if (!timer.current) { setStep(post.marks.mine); sent.current = post.marks.mine; } }, [post.marks.mine]);
   const go = (next: number) => { setStep(next); now.current = next; setBeat((n) => n + 1); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { timer.current = 0; if (now.current === sent.current) return; const before = sent.current; sent.current = now.current; void call('mark', { garden, post: post.id, step: now.current }).catch(() => { sent.current = before; setStep(before); }); }, 520); };
-  const empties = () => { held.current = window.setTimeout(function less() { emptied.current = true; if (now.current > 0) { go(now.current - 1); held.current = window.setTimeout(less, 200); } }, 480); }; const stop = () => window.clearTimeout(held.current); const sum = post.marks.sum - post.marks.mine + step;
-  return <button type="button" className="mark" aria-label={t('spark.give', { step })} title={t('spark.title')} onPointerDown={empties} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onContextMenu={(event) => event.preventDefault()} onClick={() => { if (emptied.current) { emptied.current = false; return; } go(step >= 4 ? 0 : step + 1); }}><span key={beat} className={beat ? 'beats' : undefined}><Quarters step={step} size={20} /></span><span key={sum} className={beat ? 'rolls' : undefined}>{brief(sum, language)}</span></button>;
+  const empties = () => { held.current = window.setTimeout(function less() { emptied.current = true; if (now.current > 0) { go(now.current - 1); held.current = window.setTimeout(less, 200); } }, 480); }; const stop = () => window.clearTimeout(held.current);
+  const { sum, count, mine } = post.marks; const gave = count - Number(mine > 0) + Number(step > 0); const mean = gave > 0 ? average((sum - mine + step) / gave, language) : '';
+  return <button type="button" className="mark is-spark" aria-label={`${t('spark.give', { step })}${mean && `, ${t('spark.mean', { mean })}`}`} title={t('spark.title')} onPointerDown={empties} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onContextMenu={(event) => event.preventDefault()} onClick={() => { if (emptied.current) { emptied.current = false; return; } go(step >= 4 ? 0 : step + 1); }}><span key={`${mean} `} className={beat ? 'rolls' : undefined}>{mean}</span><span key={beat} className={beat ? 'beats' : undefined}><Quarters step={step} size={30} /></span></button>;
 }
-/** Who shared something, in which group, and when. */
-function By({ garden, author, at }: { garden: string; author: One['author']; at: number }) {
-  const { t, language } = useWords(); const here = useHere(); const line = useGarden(garden); const members = useMembers(garden); const who = members.get(author.address) ?? author;
-  return <button type="button" className="by" onClick={() => here.open('person', pair(garden, author.address))}><Face who={who} size={30} /><span><strong>{called(who)}</strong><small>{line?.name}{line && ' \u00b7 '}<time>{moment(at, language, t)}</time></small></span></button>;
+/** Who shared something, in which group, and on which day, or how far it is. */
+function By({ garden, author, at, note }: { garden: string; author: One['author']; at: number; note?: ReactNode }) {
+  const { language } = useWords(); const here = useHere(); const line = useGarden(garden); const members = useMembers(garden); const who = members.get(author.address) ?? author;
+  return <button type="button" className="by" onClick={() => here.open('person', pair(garden, author.address))}><Face who={who} size={30} /><strong>{called(who)}</strong><small>{line && <><span>{line.name}</span>{' \u00b7 '}</>}{note ?? <time dateTime={new Date(at).toISOString()} title={wholeDate(at, language)}>{dateOf(at)}</time>}</small></button>;
 }
 /** What was written, as far as one reads at once. */
 function Written({ title, text, whole = false }: { title: string; text: string; whole?: boolean }) { const { t } = useWords(); const [all, setAll] = useState(whole); const cut = !all && text.length > LONG + 60; return <>{title && <p className="post-title">{title}</p>}{text && <p className="post-text">{cut ? `${text.slice(0, LONG).trimEnd()}\u2026 ` : text}{cut && <button type="button" className="link" onClick={() => setAll(true)}>{t('post.whole')}</button>}</p>}</>; }
-export function Post({ garden, post, marks = true, whole = false, codes = false }: Placed & { marks?: boolean; whole?: boolean; /** As it travelled, and not as it is read. */ codes?: boolean }) {
-  const { t, language } = useWords(); const here = useHere(); const [big, setBig] = useState<string | null>(null); const pictures = post.media.filter((one) => one.type.startsWith('image/'));
-  return <article className="post" data-post={post.id}><By garden={garden} author={post.author} at={post.at} />{codes ? <Codes of={{ object: post.media[0]?.object ?? post.object }} size={210} /> : <Written title={post.title} text={post.text} whole={whole} />}
-    {!codes && post.media.length > 0 && <div className={`post-media${pictures.length > 1 ? ' is-many' : ''}`}>{post.media.map((one) => <Shown key={one.object} media={one} onOpen={() => setBig(one.object)} />)}</div>}
-    {marks && <div className="marks"><button type="button" className="mark" aria-label={t('post.words', { count: post.words })} title={t('tab.words')} onClick={() => here.open('words', pair(garden, post.id))}><Sign name="word" size={20} /><span>{brief(post.words, language)}</span></button><Spark garden={garden} post={post} /><button type="button" className="mark" aria-label={t('post.toList')} title={t('post.toList')} aria-pressed={post.lists.length > 0} onClick={() => here.open('pick', pair(garden, post.id))}><Duo name="pin" on={post.lists.length > 0} size={20} /></button></div>}
-    {big && <Large of={pictures} at={big} pathOf={(one) => objectPath(one.object)} onAt={setBig} onClose={() => setBig(null)} />}</article>;
+/** Whether something is there, and for how long after it went it is still seen going. */
+function useGoing(on: boolean, long: number): 'here' | 'goes' | null { const [there, setThere] = useState(on); useEffect(() => { if (on) { setThere(true); return; } const timer = window.setTimeout(() => setThere(false), calm() ? 0 : long); return () => window.clearTimeout(timer); }, [on, long]); return on ? 'here' : there ? 'goes' : null; }
+export function Post({ garden, post, whole = false }: Placed & { whole?: boolean }) {
+  const { t, language } = useWords(); const here = useHere(); const reason = useReason(); const at = pair(garden, post.id); const tabs = useTabs(); const among = (kind: 'words' | 'pick') => tabs.some((tab) => tab.kind === kind && tab.rest === at); const says = among('words'); const picks = among('pick');
+  const [big, setBig] = useState<string | null>(null); const [asked, setAsked] = useState(false); const [codes, setCodes] = useState(false); const [wrong, setWrong] = useState<string | null>(null); const signs = useRef<HTMLDivElement>(null);
+  // What the dots brought out stays as long as the lists it leads to are open; otherwise a touch anywhere else takes it away.
+  const open = asked || picks; const going = useGoing(open, 320); const more = (on: boolean) => { setAsked(on); if (!on && picks) close({ kind: 'pick', rest: at }); };
+  useEffect(() => { if (!asked) return; const away = (event: PointerEvent) => { if (!signs.current?.contains(event.target as Node)) setAsked(false); }; const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); setAsked(false); } }; document.addEventListener('pointerdown', away); document.addEventListener('keydown', key, true); return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key, true); }; }, [asked]);
+  const seen = post.media.filter((one) => /^(image|video)\//.test(one.type)); const rest = post.media.filter((one) => !seen.includes(one)); const back = () => { setWrong(null); void call('post.remove', { garden, id: post.id }).then(() => { if (says) close({ kind: 'words', rest: at }); }).catch((failed) => setWrong(failed instanceof LocalError ? failed.code : 'error')); };
+  const words = <><Written title={post.title} text={post.text} whole={whole} />{rest.map((one) => <Shown key={one.object} media={one} />)}</>;
+  return <article className={`post${open ? ' is-open' : ''}${seen.length && !codes ? ' has-picture' : ''}`} data-post={post.id}>
+    <div className="post-top"><By garden={garden} author={post.author} at={post.at} /><div ref={signs} className="post-signs">
+      {going && <Doings post={post} goes={going === 'goes'} codes={codes} onCodes={() => setCodes(!codes)} onList={() => here.open('pick', at)} onDone={() => more(false)} onBack={back} />}
+      <button type="button" className="press is-more" aria-label={t('post.more')} title={t('post.more')} aria-expanded={open} onClick={() => more(!open)}><Dots on={open} /></button>
+      <button type="button" className="mark is-words" aria-label={t('post.words', { count: post.words })} title={t('tab.words')} aria-pressed={says} onClick={() => (says ? close({ kind: 'words', rest: at }) : here.open('words', at))}><span>{post.words > 0 && brief(post.words, language)}</span><Duo name="word" on={says} size={30} /></button>
+      <Spark garden={garden} post={post} /></div></div>
+    {codes ? <div className="post-well is-codes"><Codes of={{ object: post.media[0]?.object ?? post.object }} size={here.plan.phone ? 173 : 220} /></div> : seen.length ? <><div className={`post-media${seen.length > 1 ? ' is-many' : ''}`}>{seen.map((one) => <Shown key={one.object} media={one} onOpen={() => setBig(one.object)} />)}</div>{(post.title || post.text || rest.length > 0) && <div className="post-under">{words}</div>}</> : <div className="post-well">{words}</div>}
+    {wrong && <p className="wrong" role="alert">{reason(wrong)}</p>}{big && <Large of={seen.filter((one) => one.type.startsWith('image/'))} at={big} pathOf={(one) => objectPath(one.object)} onAt={setBig} onClose={() => setBig(null)} />}</article>;
+}
+/** What can be done with a post: it comes out of the three dots, one sign beside the other, and goes back into them. */
+function Doings({ post, goes, codes, onCodes, onList, onDone, onBack }: { post: One; goes: boolean; codes: boolean; onCodes: () => void; onList: () => void; onDone: () => void; onBack: () => void }) {
+  const { t } = useWords(); const [copied, setCopied] = useState(false); const [sure, setSure] = useState(false); const text = [post.title, post.text].filter(Boolean).join('\n'); const done = useRef(onDone); done.current = onDone;
+  useEffect(() => { if (!copied) return; const timer = window.setTimeout(() => done.current(), 900); return () => window.clearTimeout(timer); }, [copied]);
+  if (sure) return <div className={`post-doings${goes ? ' is-going' : ''}`}><button type="button" className="link is-warning" onClick={onBack}>{t('takeBack')}</button></div>;
+  return <div className={`post-doings${goes ? ' is-going' : ''}`}><button type="button" className="press" aria-label={t('post.toList')} title={t('post.toList')} aria-pressed={post.lists.length > 0} onClick={onList}><Duo name="pin" on={post.lists.length > 0} size={19} /></button>
+    <Press sign={<Duo name="take" on={codes} size={19} />} label={t(codes ? 'film.hide' : 'film.show')} on={codes} onClick={onCodes} />{text && <Press sign={<Duo name="copy" on={copied} size={19} />} label={t(copied ? 'copied' : 'copy')} onClick={() => { void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => undefined); }} />}
+    {post.mine && <Press sign="cross" label={t('post.takeBack')} size={19} onClick={() => setSure(true)} />}</div>;
 }
 /** Something of one's own on its way to the others: the sparkle fills as it goes. */
 function Growing({ garden, one }: { garden: string; one: Pending }) {
   const { t } = useWords(); const reason = useReason(); const step = one.failed ? 0 : Math.min(4, Math.round((one.step / Math.max(1, one.steps)) * 4)); const go = (method: 'post.again' | 'post.drop') => void call(method, { garden, pending: one.pending }).catch(() => undefined);
-  return <article className="post is-growing"><By garden={garden} author={one.author} at={one.at} /><Written title={one.title} text={one.text} /><div className="marks"><Quarters step={step} size={20} /><span className={`grows${one.failed ? ' is-warning' : ''}`} role="status">{one.failed ? reason(one.failed) : t('post.growing')}</span>{one.failed && <button type="button" className="link" onClick={() => go('post.again')}>{t('again')}</button>}<Press sign="cross" label={t('post.drop')} size={20} onClick={() => go('post.drop')} /></div></article>;
+  return <article className="post is-growing"><div className="post-top"><By garden={garden} author={one.author} at={one.at} note={<span role="status">{t(one.failed ? 'post.stays' : 'post.growing')}</span>} /><div className="post-signs"><Press sign="cross" label={t('post.drop')} size={19} onClick={() => go('post.drop')} /><span className="mark is-spark"><Quarters step={step} size={30} /></span></div></div>
+    <div className="post-well"><Written title={one.title} text={one.text} />{(one.media ?? []).map((file) => <FileLine key={file.object} name={file.name || t(file.type.startsWith('image/') ? 'media.picture' : 'media.file')} bytes={file.bytes} url={null} />)}</div>{one.failed && <p className="post-wrong" role="alert"><span>{reason(one.failed)}</span><button type="button" className="link" onClick={() => go('post.again')}>{t('again')}</button></p>}</article>;
 }
 
 /** Posts of several gardens as one stream, the newest first, and older ones as one comes near its end. */
@@ -74,16 +99,14 @@ export function Mix() {
 
 /** One post with what the others said to it. */
 export function Words({ garden, id }: { garden: string; id: number }) {
-  const { t, language } = useWords(); const here = useHere(); const reason = useReason(); const members = useMembers(garden); const { posts } = useStream('feed', [garden]); const found = posts.find((one) => one.post.id === id)?.post; const kept = useRef<One | null>(null); if (found) kept.current = found; const post = found ?? kept.current; const { data, error, again } = use<{ words: Word[] }>('words', { garden, post: id }, (event) => event.type === 'words'); const [to, setTo] = useState<Word | null>(null); const [touched, setTouched] = useState<number | null>(null); const [wrong, setWrong] = useState<string | null>(null); const [codes, setCodes] = useState(false); const scroller = useRef<HTMLDivElement>(null); const words = data?.words ?? [];
+  const { t, language } = useWords(); const reason = useReason(); const members = useMembers(garden); const { posts } = useStream('feed', [garden]); const found = posts.find((one) => one.post.id === id)?.post; const kept = useRef<One | null>(null); if (found) kept.current = found; const post = found ?? kept.current; const { data, error, again } = use<{ words: Word[] }>('words', { garden, post: id }, (event) => event.type === 'words'); const [to, setTo] = useState<Word | null>(null); const [touched, setTouched] = useState<number | null>(null); const [wrong, setWrong] = useState<string | null>(null); const scroller = useRef<HTMLDivElement>(null); const words = data?.words ?? [];
   const say = (text: string) => { setWrong(null); const answers = to?.id; setTo(null); void call('word', { garden, post: id, text, ...(answers !== undefined ? { to: answers } : {}) }).then(again).then(() => { const place = scroller.current; if (place) place.scrollTo({ top: place.scrollHeight, behavior: 'smooth' }); }).catch((failed) => setWrong(failed instanceof LocalError ? failed.code : 'error')); };
   const nameOf = (word: Word) => (word.mine ? t('member.you') : called(members.get(word.author.address) ?? word.author));
-  return <Tab name={t('tab.words')} fixed scroller={scroller} signs={<>{post && <Press sign={<Duo name="take" on={codes} />} label={t(codes ? 'film.hide' : 'film.show')} on={codes} onClick={() => setCodes(!codes)} />}{post?.mine && <TakeBack onYes={() => { void call('post.remove', { garden, id }).then(() => here.close()).catch((failed) => setWrong(failed instanceof LocalError ? failed.code : 'error')); }} />}</>} foot={<>{wrong && <p className="wrong" role="alert">{reason(wrong)}</p>}<Composer draft={`words ${garden} ${id}`} placeholder={t('words.say')} onSay={say} to={to ? { name: nameOf(to), onStop: () => setTo(null) } : null} /></>}>
-    <div className="talk">{post ? <Post garden={garden} post={post} marks={false} whole codes={codes} /> : <Waits />}{error && !data && <Nothing again={t('again')} onAgain={() => void again()}>{reason(error)}</Nothing>}
+  return <Tab name={t('tab.words')} fixed scroller={scroller} foot={<>{wrong && <p className="wrong" role="alert">{reason(wrong)}</p>}<Composer draft={`words ${garden} ${id}`} placeholder={t('words.say')} onSay={say} to={to ? { name: nameOf(to), onStop: () => setTo(null) } : null} /></>}>
+    <div className="talk">{post ? <Post garden={garden} post={post} whole /> : <Waits />}{error && !data && <Nothing again={t('again')} onAgain={() => void again()}>{reason(error)}</Nothing>}
       <ol className="talk-list">{words.map((word) => { const answered = word.to !== null ? words.find((one) => one.id === word.to) : undefined; const open = touched === word.id && word.id !== undefined; return <Bubble key={word.id ?? word.pending} own={word.mine} among face={<Face who={members.get(word.author.address) ?? word.author} size={23} />} quote={answered ? { name: nameOf(answered), text: answered.text } : null} label={`${nameOf(word)}, ${moment(word.at, language, t)}: ${word.text}`} onTouch={word.id === undefined ? undefined : () => setTouched(open ? null : word.id ?? null)} note={word.failed ? <span className="is-warning">{reason(word.failed)}</span> : undefined}
         acts={open ? <><Press sign="word" label={t('words.answer')} size={19} onClick={() => { setTo(word); setTouched(null); }} /><Press sign="copy" label={t('copy')} size={19} onClick={() => { void navigator.clipboard?.writeText(word.text); setTouched(null); }} />{word.mine && <Press sign="cross" label={t('takeBack')} size={19} onClick={() => { setTouched(null); void call('post.remove', { garden, id: word.id }).then(again).catch(() => undefined); }} />}</> : null}>{word.text}</Bubble>; })}</ol></div></Tab>;
 }
-/** One's own is taken back from everybody: pressed twice. */
-function TakeBack({ onYes }: { onYes: () => void }) { const { t } = useWords(); const [sure, setSure] = useState(false); useEffect(() => { if (!sure) return; const timer = window.setTimeout(() => setSure(false), 5000); return () => window.clearTimeout(timer); }, [sure]); return sure ? <button type="button" className="link is-warning" onClick={onYes}>{t('takeBack')}</button> : <Press sign="cross" label={t('post.takeBack')} onClick={() => setSure(true)} />; }
 
 /** Which group something goes to. */
 export function Groups({ chosen, onChoose, label }: { chosen: string | null; onChoose: (garden: string) => void; label: string }) { const { status } = useSession(); const running = useRunning(); const lines = (status?.gardens ?? []).filter((line) => running.includes(line.chain_id)); return <div className="groups" role="radiogroup" aria-label={label}>{lines.map((line) => <button key={line.chain_id} type="button" role="radio" aria-checked={line.chain_id === chosen} className="group" onClick={() => onChoose(line.chain_id)}><GroupFace garden={line} size={28} /><span>{line.name}</span></button>)}</div>; }

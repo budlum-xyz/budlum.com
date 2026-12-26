@@ -12,7 +12,8 @@ import { useWords } from './words';
 
 /** A large number in his own letters, and what it counts beside it. One that is very long is smaller, so that it stands on one line. */
 export const Figure = ({ children, unit }: { children: string; unit?: string }) => <><strong key={children} style={{ '--n': Math.max(4, children.length), '--beside': unit ? '44px' : '0px' } as CSSProperties}>{children}</strong>{unit && <span>{unit}</span>}</>;
-export const clock = (seconds: number) => `${Math.floor(seconds / 60)}.${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+/** How long something is: `0:42`, and a call `04:12`. */
+export const clock = (seconds: number, minutes = 1) => `${String(Math.floor(seconds / 60)).padStart(minutes, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 /** Somebody or something in a list: a face, a name, a line under it, and the time. */
 export function Row({ face, title, line, time, news = 0, newsLabel, chosen = false, end, file, onClick }: { face: ReactNode; title: string; line?: ReactNode; time?: string; news?: number; newsLabel?: string; chosen?: boolean; end?: ReactNode; /** What it fetches, where it is that and leads nowhere. */ file?: string; onClick?: () => void }) {

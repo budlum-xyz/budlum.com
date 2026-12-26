@@ -36,11 +36,12 @@ The page keeps nothing in the browser: no cookie, no storage, no key. Its colour
 
 ### Design
 
-The page `garden nihai` of the Budlum Figma file is the design, and it is made of the brand's own drawings: the petals that stand in every cube of the grid, the washes of colour under it, the painted soil, the flowers, the signs cut from the letters, and the letters themselves. Nothing on the screens is drawn by anybody else. The code draws from the same outlines: `src/own/` has the ground, the flowers, the land and the signs, `src/look/` the colours and the parts, and `scripts/garden-drawing.mjs` writes them out for the app, whose Kotlin draws the same picture. `garden_drawing_is_one_drawing` holds the two together.
+The page `garden 1.2` of the Budlum Figma file is the design, and it is made of the brand's own drawings: the petals that stand in every cube of the grid, the washes of colour under it, the painted soil, the flowers, the signs cut from the letters, and the letters themselves. Nothing on the screens is drawn by anybody else. The code draws from the same outlines: `src/own/` has the ground, the flowers, the land and the signs, `src/look/` the colours and the parts, and `scripts/garden-drawing.mjs` writes them out for the app, whose Kotlin draws the same picture. `garden_drawing_is_one_drawing` holds the two together.
 
 - The ground is a grid. Where something stands, whole cubes of it are missing: no border, no shadow, no panel.
 - Three grounds, white, black and a colour, are three modes of the same variables. The colour is any of thirty places on the painted ring; the grass never changes with it.
 - At most two tabs are seen, one on a phone. What is opened out of a tab stands beside it, and the button it came from closes all of them.
+- What somebody shared has their picture on its upper left corner and its sparkle on the upper right one; the name and what others said lie along the edge between them, and what can be done with it comes out of three dots.
 - A sign shows its own state: lines at rest, a soft body when it is on. In a garden everybody is a flower of the land, open while their phone is here.
 - What moves was made to move in the file first. `docs/garden/figma-map.json` names the timeline of each movement, and ties every frame to the address that shows it; `garden_screens_match_figma` compares the page with the frames.
 

@@ -44,6 +44,10 @@ export const Pressed = memo(function Pressed({ name, size = 22, className = '' }
 export const Duo = memo(function Duo({ name, on, size = 22, as = name, className = '' }: { name: SignName; on: boolean; size?: number; /** What it is when it is pressed. */ as?: SignName; className?: string }) {
   return <span className={`duo${on ? ' is-on' : ''}${as !== name ? ' is-turning' : ''} ${className}`} style={box(size)} data-duo={name}><Sign name={name} size={size} className="duo-rest" /><Pressed name={as} size={size} className="duo-on" /></span>;
 });
+/** Three dots, for what can be done with something: they turn upright while it is there to be chosen. */
+export const Dots = memo(function Dots({ on, size = 30 }: { on: boolean; size?: number }) {
+  return <span className={`duo dots${on ? ' is-on' : ''}`} style={box(size)}><Sign name="more" size={size} className="duo-rest" /><Pressed name="stands" size={size} className="duo-on" /></span>;
+});
 /** The eye: its lower lid stays, the upper one opens. */
 export const Eye = memo(function Eye({ open, size = 22 }: { open: boolean; size?: number }) {
   return <svg className={`sign eye${open ? ' is-open' : ''}`} viewBox="0 0 100 100" style={box(size)} aria-hidden="true"><path className="sign-full" d={SIGNS.shut.full} fillRule="evenodd" /><g className="eye-lid"><path className="sign-full" d={SIGNS.eye.full} fillRule="evenodd" /></g></svg>;

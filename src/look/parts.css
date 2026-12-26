@@ -30,6 +30,8 @@
 .duo.is-on .duo-on { opacity: 1; transform: none; transition: opacity .12s linear .05s, transform .26s cubic-bezier(.34, 1.45, .5, 1) .09s; }
 .duo.is-turning .duo-rest, .duo.is-turning .duo-on { transition: opacity .12s linear .05s, transform .3s cubic-bezier(.32, .72, 0, 1) .04s; }
 .duo.is-turning .duo-on { transform: rotate(-45deg) scale(.9); } .duo.is-turning.is-on .duo-rest { transform: rotate(45deg) scale(.88); } .duo.is-turning.is-on .duo-on { transform: none; }
+.dots > .duo-rest, .dots > .duo-on, .dots.is-on > .duo-rest, .dots.is-on > .duo-on { transition: opacity .14s linear .06s, transform .42s cubic-bezier(.32, .72, 0, 1); }
+.dots > .duo-on { transform: rotate(-90deg); } .dots.is-on > .duo-rest { transform: translateY(-2px) rotate(90deg); } .dots.is-on > .duo-on { transform: translateY(-2px); }
 .eye-lid { transform-origin: 50px 45.6px; transform: scaleY(.02); opacity: 0; clip-path: inset(0 0 54.4% 0); transition: transform .16s cubic-bezier(.65, 0, .35, 1), opacity .04s linear .13s; }
 .eye.is-open .eye-lid { transform: none; opacity: 1; transition: transform .34s cubic-bezier(.34, 1.45, .5, 1), opacity .04s linear; }
 .bloom { display: block; flex: none; overflow: visible; }
