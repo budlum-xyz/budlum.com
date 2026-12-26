@@ -104,6 +104,9 @@ jobs:
       - name: Build and bundle
         env:
           TARGET: ${{ matrix.target }}
+          # The AppImage carries its own WebKit, and GitHub takes no file of
+          # more than 100 MiB into the repository.
+          LDAI_COMP: xz
         run: npm run desktop:build -- ${TARGET:+--target "$TARGET"}
       - name: The window opens, its switch is pressed, and the door answers
         if: runner.os == 'Linux'

@@ -29,11 +29,12 @@ impl With {
     }
 }
 
-/// Why the page did not open, as the window's words call it.
+/// Why the page did not open, as the window's words call it. A Mac always has
+/// Safari, and no other system does.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wrong {
-    /// Only Safari is there. No other system has one.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// Only Safari is there.
     Safari,
     /// No browser took it.
     None,

@@ -243,6 +243,8 @@ Without the secrets the APK waits unsigned on the branch `garden-unsigned`. Add 
 2. Sign the Windows installer with a code signing certificate. Sign the Mac app with an Apple Developer ID and have Apple notarize it. Both change the file, so write its `.sha256` again afterwards.
 3. Commit the files with their `.sha256` to `garden/release/`.
 
+GitHub takes no file over 100 MiB into a repository, and the AppImage, which carries its own WebKit, is close to that. If it is larger, leave it out: the page then offers the `.deb` first and the `.rpm` beside it.
+
 The workflow does not sign them, since the project has neither certificate yet. Without them Windows warns before the installer runs, and macOS refuses to open the app at first.
 
 ### Website
