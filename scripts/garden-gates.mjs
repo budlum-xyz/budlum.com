@@ -140,14 +140,16 @@ function turkishWord(line) {
   }
   return null;
 }
+/** A text as a pattern that means the text itself. */
+const literal = (said) => said.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 /** The budlum commit garden/ffi names, and what is wrong with how it names it. */
 function protocolPin() {
   const toml = text.get(FFI_TOML);
   if (!toml) return { rev: null, problems: [`${FFI_TOML}: missing`] };
   const problems = [];
-  if (/github\.com\/budlum-xyz\/budlum/.test(toml)) problems.push(`${FFI_TOML}: fetches budlum from the network instead of protocol/`);
+  if (/"[^"\n]*\bbudlum-xyz\/budlum\b[^"\n]*"/.test(toml)) problems.push(`${FFI_TOML}: fetches budlum from the network instead of protocol/`);
   for (const [name, path] of [['budlum-core', '../.protocol'], ['budlum-wallet-core', '../.protocol/crates/wallet-core']]) {
-    const line = new RegExp(`^${name}\\s*=\\s*\\{[^}]*path\\s*=\\s*"${path.replace(/\./g, '\\.')}"`, 'm');
+    const line = new RegExp(`^${name}\\s*=\\s*\\{[^}]*path\\s*=\\s*"${literal(path)}"`, 'm');
     if (!line.test(toml)) problems.push(`${FFI_TOML}: ${name} is not built from ${path}`);
   }
   let rev = '';

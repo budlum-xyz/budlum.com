@@ -107,7 +107,7 @@ test('the docs are his map: a heading opens with its documents round it, and the
 });
 
 test('what is asked for comes out round the sparkle, the best of it first', async ({ page, context }) => {
-  await context.route(/github\.com/, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: 'a document' })); await page.goto('docs/'); const ask = page.getByRole('searchbox', { name: 'Search the docs' }); const map = page.getByRole('navigation', { name: 'Subjects' }); await expect(page.getByRole('button', { name: 'Open the first one found' })).toBeDisabled();
+  await context.route((url) => url.hostname === 'github.com', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: 'a document' })); await page.goto('docs/'); const ask = page.getByRole('searchbox', { name: 'Search the docs' }); const map = page.getByRole('navigation', { name: 'Subjects' }); await expect(page.getByRole('button', { name: 'Open the first one found' })).toBeDisabled();
   await ask.fill('valid'); await expect(map.getByRole('link')).toHaveText(['Validators', 'Validator guide', 'Validator roles']); await expect(map.getByRole('status')).toHaveText('3 found');
   // Enter opens the first: a heading here, a document where it is kept.
   await ask.press('Enter'); await expect(page).toHaveURL(/#validators$/); await expect(ask).toHaveValue(''); await expect(map.getByRole('link', { name: 'Validators' })).toBeFocused(); await expect(map.getByRole('link', { name: 'Delegation' })).toBeVisible();
