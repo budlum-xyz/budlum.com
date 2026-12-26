@@ -36,17 +36,17 @@ jobs:
           - name: Windows
             runner: windows-latest
             targets: x86_64-pc-windows-msvc
-            build: ''
+            target: ''
           - name: macOS (Apple silicon and Intel)
             runner: macos-latest
             targets: aarch64-apple-darwin, x86_64-apple-darwin
-            build: --target universal-apple-darwin
+            target: universal-apple-darwin
           # The oldest system that has what the window is drawn with: what is
           # built here runs on every newer one.
           - name: Linux
             runner: ubuntu-22.04
             targets: x86_64-unknown-linux-gnu
-            build: ''
+            target: ''
     defaults:
       run:
         shell: bash
@@ -102,7 +102,9 @@ jobs:
         working-directory: garden/desktop
         run: cargo test --locked -- --ignored garden_desktop_secret_stays_with_the_computer
       - name: Build and bundle
-        run: npm run desktop:build -- ${{ matrix.build }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: npm run desktop:build -- ${TARGET:+--target "$TARGET"}
       - name: The window opens, its switch is pressed, and the door answers
         if: runner.os == 'Linux'
         run: garden/tests/desktop.sh "$CARGO_TARGET_DIR/release/budlum-garden"

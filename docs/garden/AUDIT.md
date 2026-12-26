@@ -1,6 +1,6 @@
 # Garden attack surface
 
-What an attacker can reach in Budlum Garden, what stops them, and the test that proves it. The page is `src/garden`, the app is `garden/android` with its native half `garden/ffi`, what everything travels as is `garden/qrv` (and `garden/qrv1` reads what the app wrote before 1.2), and the protocol is `protocol/` with `garden/patches/` on top.
+What an attacker can reach in Budlum Garden, what stops them, and the test that proves it. The page is `src/garden`, the app is `garden/android` on a phone and `garden/desktop` on a computer, both around the native half `garden/ffi`, what everything travels as is `garden/qrv` (and `garden/qrv1` reads what the app wrote before 1.2), and the protocol is `protocol/` with `garden/patches/` on top.
 
 ## The door on 127.0.0.1:47613
 
@@ -39,6 +39,20 @@ What an attacker can reach in Budlum Garden, what stops them, and the test that 
 | Traffic off the phone in the clear | Cleartext is off except to 127.0.0.1; peers speak TLS or Noise, also inside a way that leads over somebody's relay | `garden_apk_manifest_rules` (garden/android) |
 | A left garden's data stays | Leaving removes the garden's directory | `garden_leaving_wipes_the_device` (garden/ffi) |
 | A server the owner cannot replace | No endpoint is written in code. `assets/meeting.json` names the first computers of the open network, which are the usual ones of every libp2p program; after the first day a phone asks those it has met. `assets/testnet.json` would name a testnet with servers of its own and is empty | `garden_names_no_fixed_server`, `garden_meeting_file_names_peers` (garden/ffi), gate `garden_no_service` |
+
+## The desktop app
+
+It is the same native half behind the same door, so what stands above about the door, the page and the wallet holds here as well. What differs is the system around it.
+
+| Threat | Defense | Test |
+| --- | --- | --- |
+| The words are read from storage | Sealed with a secret that only the system's own keeper holds: Credential Manager, the Keychain or the Secret Service. Without a keeper the app does not open, and an error of the keeper never ends in a new secret | `garden_desktop_secret_stays_with_the_computer`, `garden_desktop_secret_is_32_random_bytes` (garden/desktop) |
+| The window is made to load or run something else | It has files of its own alone, its policy allows no other host, and it may call six commands of the app and nothing of the system | gate `garden_desktop_rules` |
+| A site presses the app's link | `budlum-garden://pair` opens the user's browser at `https://budlum.com/garden/` and carries an invite or nothing; `budlum-garden://yes` shows the window. Neither answers anything | `garden_desktop_takes_only_an_invite_from_a_link` (garden/desktop) |
+| A key meant for another program confirms a payment when the window comes over it | Nothing is in focus that a key could press: the yes needs a press on its button | none yet |
+| Whoever sits at an open computer confirms | **Not checked.** The app asks for a yes and for no fingerprint or password, and tells the page so | none: a known limit of 1.2 |
+| Another user of the same computer reaches the door | The door is on the loopback address, which all users of a computer share, and needs the paired secret like every other visitor. A browser is started with the address it opens, and on some systems other users can read that for a moment; a new pairing ends the one before | `garden_node_refuses_unpaired_origin` (garden/ffi) |
+| A changed installer is served | The site serves a file only when its SHA-256 is the one beside it. The installers are **not signed** for Windows or by Apple yet, and none is published until they are | `garden_site_serves_the_files_for_computers` (tests/garden) |
 
 ## The garden
 
