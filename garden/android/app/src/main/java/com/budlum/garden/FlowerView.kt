@@ -1,6 +1,7 @@
 package com.budlum.garden
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import com.budlum.garden.drawing.Bloom
@@ -13,6 +14,8 @@ import com.budlum.garden.drawing.Stand
 import com.budlum.garden.drawing.Track
 import com.budlum.garden.drawing.flower
 import com.budlum.garden.drawing.shine
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.sin
 
 /**
@@ -36,11 +39,21 @@ class FlowerView(context: Context, who: String, private val look: Look) : View(c
     private var unit = 0f
     private var doneY = 0f
 
+    /** The flower is painted here and the screen shows it as one picture. It is many small washes, lines and grains, too many for a screen to put together itself at every step. */
+    private var sheet: Bitmap? = null
+    private val pen = Canvas()
+    private var sheetX = 0f
+    private var sheetY = 0f
+
     fun place(x: Float, y: Float, unit: Float, done: Float) {
         footX = x
         footY = y
         this.unit = unit
         doneY = done
+        val size = (stand.s * unit).toFloat()
+        sheetX = floor(x - BESIDE * size)
+        sheetY = floor(y - OVER * size)
+        sheet = Bitmap.createBitmap(ceil(2 * BESIDE * size).toInt() + 1, ceil((OVER + UNDER) * size).toInt() + 1, Bitmap.Config.ARGB_8888).also { pen.setBitmap(it) }
         invalidate()
     }
 
@@ -74,7 +87,7 @@ class FlowerView(context: Context, who: String, private val look: Look) : View(c
     }
 
     override fun onDraw(canvas: Canvas) {
-        if (unit == 0f) return
+        val paper = sheet ?: return
         val t = seconds()
         val calm = still()
         if (!yes && !calm && t > blinks) {
@@ -83,12 +96,17 @@ class FlowerView(context: Context, who: String, private val look: Look) : View(c
         }
         val w = t * 1.85
         val pose = rig.pose(t, if (calm) 0.0 else 1.3 * sin(w), if (calm) 0.0 else 2 * sin(w - 0.5))
+        val size = stand.s * unit
         canvas.save()
         canvas.translate(footX, footY)
-        val size = stand.s * unit
         shine(pose, size)?.let { painter.shine(canvas, it) }
-        painter.paint(canvas, flower(pose, size, resources.displayMetrics.density.toDouble()), size)
         canvas.restore()
+        paper.eraseColor(0)
+        pen.save()
+        pen.translate(footX - sheetX, footY - sheetY)
+        painter.paint(pen, flower(pose, size, resources.displayMetrics.density.toDouble()), size)
+        pen.restore()
+        canvas.drawBitmap(paper, sheetX, sheetY, null)
         if (yes) done.draw(canvas, painter, footX, doneY, DONE * unit, t, there.at(t))
         if (!calm || yes) postInvalidateOnAnimation()
     }
@@ -96,6 +114,11 @@ class FlowerView(context: Context, who: String, private val look: Look) : View(c
     private companion object {
         const val SIZE = 0.95
         const val STEM = 170.0
+
+        /** How far a flower of size 1 reaches from its foot, whatever it does. */
+        const val BESIDE = 150f
+        const val OVER = 325f
+        const val UNDER = 44f
 
         /** How large the flower is that says it is done, and when all of it goes. */
         const val DONE = 180f
