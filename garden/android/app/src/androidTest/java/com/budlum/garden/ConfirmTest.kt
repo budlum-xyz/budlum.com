@@ -79,12 +79,12 @@ class ConfirmTest {
         return "${root.packageName}: ${words(root).joinToString(", ")}"
     }
 
-    /** A button of the screen that asks. The emulator has no screen lock, so nothing of the system's follows. */
+    /** A button of the screen that asks. The emulator has no screen lock, so nothing of the system's follows. Where the screen it was on has left under the finger it is looked for again. */
     private fun press(label: String) {
-        val button = wait("the button that says $label") {
-            instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)?.firstOrNull { it.isClickable && it.text?.toString().equals(label, ignoreCase = true) }
+        wait("the button that says $label") {
+            val button = instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)?.firstOrNull { it.isClickable && it.text?.toString().equals(label, ignoreCase = true) }
+            if (button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) true else null
         }
-        button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     @Test

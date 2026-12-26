@@ -154,10 +154,11 @@ struct Shared {
     /// pictures do not wait for a node that is starting. The one opened last
     /// is the first.
     lives: std::sync::RwLock<Vec<Arc<Life>>>,
-    /// What the user is asked to confirm, and the app around this half that
-    /// asks: an answer waits for no node either.
+    /// What the user is asked to confirm: an answer waits for no node either.
     yes: std::sync::Mutex<Yes>,
-    host: Arc<dyn AppHost>,
+    /// What the app around this half is to say of it, one after the other: a
+    /// question, or that nothing is asked any longer.
+    asks: std::sync::mpsc::Sender<Option<Deed>>,
     /// The same channel the garden tells the page of what changed.
     events: broadcast::Sender<String>,
     me: std::sync::Weak<Shared>,
@@ -213,8 +214,7 @@ impl Shared {
                 Err(methods::refuse("auth_refused", "not confirmed"))
             }
             Word::Ask(deed) => {
-                let host = self.host.clone();
-                std::thread::spawn(move || host.authenticate(deed));
+                let _ = self.asks.send(Some(deed));
                 Err(methods::refuse("auth_required", "confirm on your phone"))
             }
             Word::Wait => Err(methods::refuse("auth_required", "confirm on your phone")),
@@ -230,8 +230,7 @@ impl Shared {
 
     /// Nothing is asked any longer: the phone need not say so.
     fn settled(&self) {
-        let host = self.host.clone();
-        std::thread::spawn(move || host.settled());
+        let _ = self.asks.send(None);
     }
 
     /// Do what an answered call about `garden` asks of the app. The answer
@@ -1559,6 +1558,21 @@ impl GardenApp {
         inner.host = Some(host.clone());
         let ring = inner.ring.clone();
         let events = inner.events.clone();
+        // On one thread, so that the end of a question never comes after the
+        // next one and takes that from the screen. It goes with the app.
+        let (asks, asked) = std::sync::mpsc::channel::<Option<Deed>>();
+        std::thread::Builder::new()
+            .name("garden-asks".into())
+            .spawn(move || {
+                for deed in asked {
+                    // What goes wrong in the app ends one question and not all.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match deed {
+                        Some(deed) => host.authenticate(deed),
+                        None => host.settled(),
+                    }));
+                }
+            })
+            .map_err(storage)?;
         let shared = Arc::new_cyclic(|me| Shared {
             inner: Mutex::new(inner),
             session: Arc::new(Mutex::new(Session::default())),
@@ -1566,7 +1580,7 @@ impl GardenApp {
             data_dir,
             lives: std::sync::RwLock::default(),
             yes: std::sync::Mutex::default(),
-            host,
+            asks,
             events,
             me: me.clone(),
         });
@@ -1867,6 +1881,55 @@ mod tests {
                 body: String::new(),
             }
         }
+    }
+
+    /// Writes down what it is told of questions, in the order it comes.
+    struct Told(std::sync::mpsc::Sender<&'static str>);
+    impl AppHost for Told {
+        fn authenticate(&self, _deed: Deed) {
+            let _ = self.0.send("asked");
+        }
+        fn settled(&self) {
+            let _ = self.0.send("settled");
+        }
+        fn get(&self, url: String) -> host::HttpAnswer {
+            TestHost.get(url)
+        }
+        fn notify(&self, _: String, _: String, _: String, _: String, _: String) {}
+        fn post(&self, url: String, body: String) -> host::HttpAnswer {
+            TestHost.post(url, body)
+        }
+    }
+
+    /// The end of a question is told before the next one, however fast they
+    /// follow each other: it would take that from the screen.
+    #[test]
+    fn garden_questions_are_told_in_their_order() {
+        let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
+        let (tell, told) = std::sync::mpsc::channel();
+        let Ok(app) = GardenApp::new(
+            dir.display().to_string(),
+            SECRET.into(),
+            "1.0.0".into(),
+            NO_TESTNET.into(),
+            "{}".into(),
+            Box::new(Told(tell)),
+        ) else {
+            panic!("app")
+        };
+        for _ in 0..200 {
+            assert!(app.shared.confirmed("wallet.words", &json!({})).is_err());
+            app.authenticated(false);
+            assert_eq!(
+                app.shared.confirmed("wallet.words", &json!({})).ok(),
+                Some(true)
+            );
+        }
+        // The one who tells goes with the app.
+        drop(app);
+        let all: Vec<_> = told.iter().collect();
+        assert_eq!(all.len(), 400);
+        assert!(all.chunks(2).all(|two| two == ["asked", "settled"]));
     }
 
     #[test]
