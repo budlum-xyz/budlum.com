@@ -62,10 +62,10 @@ class AuthActivity : Activity() {
         begin()
     }
 
-    /** The next question came before the last had left the screen. */
+    /** The next question came before the last had left the screen; where that is leaving already, the next has one of its own. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        begin()
+        if (isFinishing) startActivity(of(this)) else begin()
     }
 
     private fun begin() {
@@ -228,7 +228,11 @@ class AuthActivity : Activity() {
         if (agreed) return
         agreed = true
         answer { it.authenticated(!checked) }
-        for (one in parts.drop(1)) one.animate().alpha(0f).setStartDelay(220).setDuration(160)
+        for (one in parts.drop(1)) {
+            // What goes is not to be pressed: that would be about the next question.
+            one.isClickable = false
+            one.animate().alpha(0f).setStartDelay(220).setDuration(160)
+        }
         val over = (flower.agree() * 1000).toLong()
         parts.first().animate().alpha(0f).setStartDelay(max(0, over - 400)).setDuration(200)
         val mine = turn
