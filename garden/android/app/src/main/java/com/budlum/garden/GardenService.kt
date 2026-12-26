@@ -59,8 +59,12 @@ class GardenService : Service() {
         }
         val worker = ticker ?: Executors.newSingleThreadScheduledExecutor().also { ticker = it }
         if (moves == null) moves = follow(worker)
-        if (intent?.action == null) {
-            worker.execute { runCatching { app.switchOn() }.onFailure { stopSelf() } }
+        // Only a press in the app turns the switch. After a reboot, or when
+        // Android took the app away, the service brings back what the switch
+        // says, and it may have been turned off since it was called.
+        when (intent?.action) {
+            ACTION_ON -> worker.execute { runCatching { app.switchOn() }.onFailure { stopSelf() } }
+            null -> worker.execute { runCatching { app.wake() }.onFailure { stopSelf() } }
         }
         worker.execute { step() }
         if (!scheduled) {
@@ -182,6 +186,7 @@ class GardenService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val TICK_SECONDS = 60L
         private const val LOW_BATTERY_PERCENT = 20
+        private const val ACTION_ON = "com.budlum.garden.ON"
         private const val ACTION_PAUSE = "com.budlum.garden.PAUSE"
         private const val ACTION_RESUME = "com.budlum.garden.RESUME"
 
@@ -195,8 +200,9 @@ class GardenService : Service() {
         @Volatile
         private var userPaused: Boolean = false
 
-        fun start(context: Context) {
-            context.startForegroundService(Intent(context, GardenService::class.java))
+        /** `pressed` where its user turns the switch on now, and not where it is on already. */
+        fun start(context: Context, pressed: Boolean = false) {
+            context.startForegroundService(Intent(context, GardenService::class.java).setAction(if (pressed) ACTION_ON else null))
         }
 
         fun stop(context: Context) {

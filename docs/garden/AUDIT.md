@@ -30,6 +30,7 @@ What an attacker can reach in Budlum Garden, what stops them, and the test that 
 
 | Threat | Defense | Test |
 | --- | --- | --- |
+| The phone goes on after its owner turned it off, because the service came late or Android brought it back | Only a press in the app turns the switch. After a reboot or a restart the service brings back what the switch says, and ends where it is off | `garden_switch_off_serves_nothing` (garden/ffi), `garden_service_returns_after_reboot` (garden/android) |
 | A backup copies the wallet off the phone | No backup and no device transfer; files in no-backup storage | `garden_apk_manifest_rules` (garden/android) |
 | The words are read from storage | Sealed with a secret that a Keystore key encrypts; no password is asked | `garden_wallet_is_created_without_password` (garden/ffi) |
 | A paired page shows the words, restores another wallet, sends BUD or leaves the testnet without the owner | Each waits for the owner's yes in the app: a notification says what is asked, with the amount and both ends of the address, and Android's own window takes the fingerprint or the screen lock. One yes is good for that call, word for word, and once; a no is told to the page. Without a screen lock the owner is asked all the same, and the page says that nothing was checked | `garden_one_confirmation_is_good_for_one_deed`, `garden_a_confirmation_does_not_wait_for_ever` (garden/ffi), `garden_confirms_with_the_app_in_the_background`, `garden_confirmation_begins_with_a_notification` (garden/android) |

@@ -30,7 +30,7 @@ class ServiceTest {
         val app = Garden.app(context)
         app.switchOn()
         GardenService.stop(context)
-        assertTrue(waitFor(5_000) { !GardenService.running })
+        assertTrue("the service is gone", waitFor(5_000) { !GardenService.running })
         // The system's boot broadcast, delivered to the receiver as the
         // system delivers it after a reboot.
         BootReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
@@ -38,10 +38,16 @@ class ServiceTest {
         // Switched off, a reboot brings nothing back.
         app.switchOff()
         GardenService.stop(context)
-        assertTrue(waitFor(5_000) { !GardenService.running })
+        assertTrue("the service is gone again", waitFor(5_000) { !GardenService.running })
         BootReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
         Thread.sleep(3_000)
-        assertFalse(GardenService.running)
+        assertFalse("a reboot brings nothing back", GardenService.running)
+        // Nor does a service that Android starts again by itself: it ends, and
+        // the switch stays as its user left it.
+        GardenService.start(context)
+        Thread.sleep(3_000)
+        assertFalse("the service ends", GardenService.running)
+        assertFalse("the switch stays off", app.isOn())
     }
 
     /**

@@ -293,7 +293,7 @@ class MainActivity : Activity() {
     private fun turnOn() {
         say(R.string.word_opening)
         power.open()
-        GardenService.start(this)
+        GardenService.start(this, pressed = true)
         val began = System.currentTimeMillis()
         worker.execute {
             val result = runCatching {

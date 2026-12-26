@@ -1494,6 +1494,26 @@ fn empty_inner() -> Inner {
     }
 }
 
+impl GardenApp {
+    /// The wallet, the listener and the nodes, as far as they are not there.
+    fn open(&self, inner: &mut Inner) -> Result<(), GardenError> {
+        inner.keys()?;
+        if inner.listener.is_none() {
+            let handler: Arc<dyn Handler> = self.shared.clone();
+            let session = self.shared.session.clone();
+            let events = inner.events.clone();
+            let listener = self
+                .runtime
+                .block_on(listener::start(listener::PORT, session, handler, events))
+                .map_err(|e| GardenError::Start {
+                    detail: e.to_string(),
+                })?;
+            inner.listener = Some(listener);
+        }
+        self.shared.reconcile(inner)
+    }
+}
+
 #[uniffi::export]
 impl GardenApp {
     /// The app over its private directory, with the secret its Keystore
@@ -1578,24 +1598,25 @@ impl GardenApp {
     ///
     /// When the wallet, the listener or a node cannot start.
     pub fn switch_on(&self) -> Result<(), GardenError> {
-        let shared = self.shared.clone();
-        let mut inner = shared.inner.blocking_lock();
+        let mut inner = self.shared.inner.blocking_lock();
         inner.device.switch_on = true;
         inner.device.save(&inner.data_dir).map_err(storage)?;
-        inner.keys()?;
-        if inner.listener.is_none() {
-            let handler: Arc<dyn Handler> = shared.clone();
-            let session = shared.session.clone();
-            let events = inner.events.clone();
-            let listener = self
-                .runtime
-                .block_on(listener::start(listener::PORT, session, handler, events))
-                .map_err(|e| GardenError::Start {
-                    detail: e.to_string(),
-                })?;
-            inner.listener = Some(listener);
+        self.open(&mut inner)
+    }
+
+    /// Bring back what the switch says, after a reboot or when Android took
+    /// the app away. The switch stays as its user left it: whoever turned it
+    /// off in the meantime has turned it off.
+    ///
+    /// # Errors
+    ///
+    /// As for `switch_on`.
+    pub fn wake(&self) -> Result<(), GardenError> {
+        let mut inner = self.shared.inner.blocking_lock();
+        if !inner.device.switch_on {
+            return Ok(());
         }
-        shared.reconcile(&mut inner)
+        self.open(&mut inner)
     }
 
     /// Turn everything off: the listener closes, the page's pairing is
@@ -1929,6 +1950,21 @@ mod tests {
             !app.start_on_boot(),
             "a phone switched off stays off after a reboot"
         );
+        // A service that Android brings back late turns nothing on again.
+        assert!(app.wake().is_ok());
+        assert!(!app.is_on());
+        assert!(std::net::TcpStream::connect(("127.0.0.1", listener::PORT)).is_err());
+        // Left on, it is there again when the app comes back.
+        assert!(app.switch_on().is_ok());
+        let held = app.shared.inner.blocking_lock().listener.take();
+        assert!(held.is_some_and(|mut l| {
+            l.stop();
+            true
+        }));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(app.wake().is_ok());
+        assert!(std::net::TcpStream::connect(("127.0.0.1", listener::PORT)).is_ok());
+        app.switch_off();
     }
 
     /// The app shows every group the phone is in, and Budlum behind them, and
