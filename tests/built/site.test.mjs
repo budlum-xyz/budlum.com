@@ -18,16 +18,15 @@ test('public documents are rendered as HTML and contain no operational explanati
   const docs = await text('docs/index.html');
   const garden = await text('garden/index.html');
   assert.match(home, /<h1[^>]*>[\s\S]*?Consensus of consensuses/);
-  // The home page is the design's own scene. Garden is a word in its corner, once, and nothing below.
+  // The home page is the design's own scene. Garden is a word above it, once, and nothing of what it is.
   assert.equal((home.match(/href="\/garden\/"/g) || []).length, 1);
-  assert.match(home, /<a class="cell-box garden-launch" href="\/garden\/"[^>]*><span>Garden<\/span><\/a>/);
-  assert.doesNotMatch(home, /Explore Garden|spotlight|class="drawing/i);
-  assert.ok(docs.includes('Build with Budlum'));
-  assert.ok(docs.includes('Getting started'));
-  assert.match(garden, /<h1>Garden<\/h1>/);
+  assert.match(home, /<a class="top-garden"[^>]* href="\/garden\/"[^>]*>Garden<\/a>/);
+  assert.doesNotMatch(home, /Explore Garden|spotlight|on your own phones/i);
+  assert.match(docs, /<h1 aria-label="Docs">/); assert.ok(docs.includes('Build on Budlum')); assert.equal((docs.match(/href="https:\/\/github\.com\/budlum-xyz\/budlum[^"]*" target="_blank" rel="noopener noreferrer"><span><strong>/g) || []).length, 6);
+  assert.match(garden, /<h1 aria-label="Garden">/);
   assert.ok(garden.includes('package=com.budlum.garden'), 'the connect link opens the app by its package');
   // The short address of an invite is the same page, and no search finds it.
-  const invited = await text('g/index.html'); assert.match(invited, /<h1>Garden<\/h1>/); assert.ok(invited.includes('name="robots" content="noindex, nofollow"'));
+  const invited = await text('g/index.html'); assert.match(invited, /<h1 aria-label="Garden">/); assert.ok(invited.includes('name="robots" content="noindex, nofollow"'));
   for (const html of [home, docs, garden, invited]) {
     assert.doesNotMatch(html, /Garden unavailable|No live result|No mainnet launch|sandbox|Vercel|Docker|local lab/i);
   }
@@ -38,7 +37,7 @@ test('canonical metadata and sitemap include the actual Garden application', asy
   for (const [file, path] of paths) {
     const html = await text(file);
     assert.ok(html.includes(`rel="canonical" href="https://budlum.com${path}"`));
-    assert.ok(html.includes('property="og:image" content="https://budlum.com/assets/budlum-com-social.png"'));
+    assert.ok(html.includes('property="og:image" content="https://budlum.com/assets/budlum-com-social.jpg"'));
     assert.ok(html.includes('name="robots" content="index, follow"'));
   }
   const xml = await text('sitemap.xml');
@@ -48,22 +47,22 @@ test('canonical metadata and sitemap include the actual Garden application', asy
   assert.ok((await text('404.html')).includes('name="robots" content="noindex, nofollow"'));
 });
 
-test('the grid tiles remain identical to the supplied designs', async () => {
-  const hashes = {
-    'grid-idle.png': '54e261769ac062fdc5c06084c80671cd52f26f4e2b7dac7284402399c7d2019f',
-    'grid-hover.png': '8f33ff85b098fa99f34ed3bb76287d91e3d49dffa7cde374e3083247d3042c31',
-  };
-  for (const [name, hash] of Object.entries(hashes)) assert.equal(createHash('sha256').update(await readFile(dist + 'assets/' + name)).digest('hex'), hash);
-  const html = await text('index.html');
-  assert.equal((html.match(/class="interactive-grid"/g) || []).length, 1);
-  assert.equal((html.match(/class="grid-highlight"/g) || []).length, 1);
+test('every page has one ground and nothing drawn by hand in its place', async () => {
+  for (const page of ['index.html', 'docs/index.html', 'garden/index.html', '404.html']) {
+    const html = await text(page); assert.equal((html.match(/<div class="ground[^"]*"/g) || []).length, 1, page); assert.match(html, /<div class="ground[^"]*" aria-hidden="true"[^>]*><canvas><\/canvas><\/div>/, page);
+  }
 });
 
-test('artwork and social sharing assets are present', async () => {
-  for (const name of ['hero-art-1536.webp', 'hero-art-3072.webp', 'hero-art-rest-1536.webp', 'hero-art-rest-3072.webp', 'hero-white-1536.webp', 'hero-white-3072.webp', 'hero-white-rest-1536.webp', 'hero-white-rest-3072.webp', 'emblem.webp', 'wordmark.svg', 'headline.svg']) await access(dist + 'assets/' + name);
-  const png = await readFile(dist + 'assets/budlum-com-social.png');
-  assert.equal(png.readUInt32BE(16), 1200);
-  assert.equal(png.readUInt32BE(20), 630);
+test('every picture is there, and every one that is there is used', async () => {
+  const names = await readdir(dist + 'assets'); const code = (await Promise.all(names.filter((name) => /\.(js|css)$/.test(name)).map((name) => text('assets/' + name)))).join('\n') + (await Promise.all(['index.html', 'garden/index.html', 'docs/index.html'].map(text))).join('\n');
+  const pictures = names.filter((name) => /\.(webp|svg|png|jpg)$/.test(name) && name !== 'budlum-com-social.jpg'); assert.ok(pictures.length > 15);
+  // Some are named by their ground, their part and their width: `hero-` with `-rest-` and `-1536`, `land-` with its layer.
+  for (const name of pictures) assert.ok(code.includes(name) || /^hero-(art|white)(-rest)?-(1536|3072)\.webp$/.test(name) || (/^land-(whole|soil|stone|grass|small)\.webp$/.test(name) && code.includes('land-')), `${name} is used by nothing`);
+  for (const [, name] of code.matchAll(/\/assets\/([a-z0-9-]+\.(?:webp|svg|png))/g)) assert.ok(names.includes(name), `${name} is not there`);
+  for (const ground of ['art', 'white']) for (const part of ['', '-rest']) for (const wide of ['1536', '3072']) assert.ok(names.includes(`hero-${ground}${part}-${wide}.webp`));
+  // The one beside a link: of the size such a picture has, and light enough for a messenger to show it.
+  const beside = await readFile(dist + 'assets/budlum-com-social.jpg'); let at = 2; while (beside[at + 1] < 0xc0 || beside[at + 1] > 0xc3) at += 2 + beside.readUInt16BE(at + 2);
+  assert.deepEqual([beside.readUInt16BE(at + 7), beside.readUInt16BE(at + 5)], [1200, 630]); assert.ok(beside.length < 300_000, `${beside.length} bytes`);
 });
 
 test('every built page carries a content security policy before any script or style', async () => {
@@ -106,6 +105,10 @@ test('every page connects only to the site and the loopback listener', async () 
       assert.equal(host, '127.0.0.1', `${name} names ${match[0]}`);
     }
   }
+});
+
+test('the built Garden page says nothing about the app before it has read which one there is', async () => {
+  for (const page of ['garden/index.html', 'g/index.html']) assert.doesNotMatch(await text(page), /on its way|not published|yolda/, page);
 });
 
 test('the site serves the Garden APK its release file describes, or says there is none', async () => {

@@ -1,0 +1,53 @@
+import { test, expect, type Page } from '@playwright/test';
+
+/** What is painted at a place of the ground, in cubes: how much of it, and how strongly in all. */
+const painted = (page: Page, column: number, row: number, across = 1, down = 1) => page.locator('.ground canvas').evaluate((canvas, [c, r, w, h]) => {
+  if (!(canvas instanceof HTMLCanvasElement)) return [0, 0]; const style = getComputedStyle(document.documentElement); const [wide, high] = ['--c', '--r'].map((name) => parseFloat(style.getPropertyValue(name))); const ratio = canvas.width / canvas.getBoundingClientRect().width;
+  const { data } = canvas.getContext('2d')!.getImageData(Math.round(c * wide * ratio), Math.round(r * high * ratio), Math.round(w * wide * ratio), Math.round(h * high * ratio)); let some = 0; let all = 0;
+  for (let i = 3; i < data.length; i += 4) { if (data[i]) some++; all += data[i]; } return [some / (data.length / 4), all / (data.length / 4)];
+}, [column, row, across, down] as const);
+/** Where an element stands, in cubes. */
+const standing = (page: Page, selector: string) => page.locator(selector).evaluateAll((all) => all.filter((one) => one.getClientRects().length).map((one) => {
+  const style = getComputedStyle(document.documentElement); const [wide, high] = ['--c', '--r'].map((name) => parseFloat(style.getPropertyValue(name))); const box = one.getBoundingClientRect(); return [box.left / wide, (box.top + scrollY) / high, box.right / wide, (box.bottom + scrollY) / high];
+}));
+const measure = (page: Page) => page.evaluate(() => { const style = getComputedStyle(document.documentElement); const [cell, row, columns, rows] = ['--c', '--r', '--columns', '--rows'].map((name) => parseFloat(style.getPropertyValue(name))); return { cell, row, columns, rows, wide: document.documentElement.clientWidth, high: innerHeight }; });
+
+test('the ground is painted from one drawing, without an element for each cube', async ({ page }) => {
+  await page.goto('./'); const ground = page.locator('.ground'); await expect(ground).toHaveCount(1);
+  await expect(ground.locator('canvas')).toHaveCount(1); expect(await ground.locator('*').count()).toBeLessThan(4); await expect(ground).toHaveAttribute('aria-hidden', 'true'); await expect(ground).toHaveCSS('pointer-events', 'none');
+  // Every cube has its petals in it: none is an empty frame.
+  await expect.poll(async () => (await painted(page, 10, 20, 1, 1))[0]).toBeGreaterThan(0.08);
+});
+
+test('the cubes fit the page exactly, whatever its size', async ({ page }) => {
+  await page.goto('./');
+  for (const [width, height] of [[320, 700], [390, 844], [430, 932], [768, 1024], [1024, 768], [1366, 768], [1440, 1000], [1920, 1080], [2560, 1300]]) {
+    await page.setViewportSize({ width, height }); await expect.poll(async () => { const { cell, columns, wide } = await measure(page); return Math.abs(cell * columns - wide); }).toBeLessThan(0.1);
+    const { cell, row, rows, high } = await measure(page); expect(Math.abs(row * rows - high), `${width} by ${height}`).toBeLessThan(0.6); expect(row / cell, 'a cube is a square to the eye').toBeGreaterThan(0.94); expect(row / cell).toBeLessThan(1.06);
+  }
+});
+
+test('where something stands the cubes are missing, whole ones', async ({ page }) => {
+  for (const [width, height] of [[1440, 1000], [390, 844], [820, 1100]]) {
+    await page.setViewportSize({ width, height });
+    for (const route of ['./', 'docs/', 'garden/', 'not-a-page']) {
+      await page.goto(route); await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(200); const places = await standing(page, '[data-hole]'); expect(places.length).toBeGreaterThan(3);
+      for (const [left, top, right, bottom] of places) {
+        for (const edge of [left, top, right, bottom]) expect(Math.abs(edge - Math.round(edge)), `${route} at ${width}: ${[left, top, right, bottom].map((n) => n.toFixed(2))}`).toBeLessThan(0.06);
+        const [c, r, w, h] = [Math.round(left), Math.round(top), Math.round(right - left), Math.round(bottom - top)]; expect((await painted(page, c + 0.1, r + 0.1, w - 0.2, h - 0.2))[0], `${route} at ${width}: something is under ${c}, ${r}`).toBe(0);
+      }
+    }
+  }
+});
+
+test('a cube opens under the mouse and closes behind it, and a finger leaves it quiet', async ({ page, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('docs/'); await page.waitForTimeout(400); const { cell, row } = await measure(page); const [c, r] = isMobile ? [9, 26] : [24, 28];
+  const before = (await painted(page, c, r))[1];
+  if (isMobile) { await page.touchscreen.tap(8.5 * cell, 26.5 * row); await page.waitForTimeout(2600); expect((await painted(page, c, r))[1]).toBeCloseTo(before, 0); return; }
+  await page.mouse.move((c - 2) * cell, r * row); await page.mouse.move((c + 0.5) * cell, (r + 0.5) * row, { steps: 4 }); await expect.poll(async () => (await painted(page, c, r))[1]).toBeGreaterThan(before + 8);
+  await page.mouse.move((c + 12) * cell, (r - 9) * row, { steps: 6 }); await expect.poll(async () => (await painted(page, c, r))[1], { timeout: 15_000 }).toBeLessThan(before + 2);
+});
+
+test('whoever wants no movement has a ground that lies still', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'a finger never moves it'); await page.goto('docs/'); await page.waitForTimeout(300); const { cell, row } = await measure(page); const before = await painted(page, 24, 28); await page.mouse.move(23 * cell, 28 * row); await page.mouse.move(24.5 * cell, 28.5 * row, { steps: 4 }); await page.waitForTimeout(400); expect(await painted(page, 24, 28)).toEqual(before);
+});

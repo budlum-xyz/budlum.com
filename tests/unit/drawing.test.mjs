@@ -1,122 +1,118 @@
-/** What the pages are drawn with: the brand's colours and its own drawings, and how they open, close and talk. */
+/** What the pages are drawn with: his flower and how it lives, his signs, the pointer, and the colours of the ring. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { paints } from '../../src/own/colour.ts';
-import { flower, MIDDLE, PETAL, TALL } from '../../src/own/flower.ts';
-import { DEEP, FRONT, land, LAYERS, WIDE } from '../../src/own/land.ts';
-import { laid, LAID, Living, LONG } from '../../src/own/living.ts';
-import { stands } from '../../src/own/meadow.ts';
+import { GREEN, GROUNDS, readLook, ring, snap, STEP, turnGround, turnInk, writeLook } from '../../src/look/look.ts';
+import { bent, inside, LONG, PETAL, petalsOf, SHUT } from '../../src/own/flower.ts';
+import { aim, Flowers, kindOf, onLand, Rig } from '../../src/own/living.ts';
 import { pointer } from '../../src/own/pointer.ts';
-import { PLANES } from '../../src/own/pressed.ts';
-import { SIGNS } from '../../src/own/signs.ts';
-import { GREEN, ring, tones } from '../../src/own/tones.ts';
+import { numberOf } from '../../src/own/shapes.ts';
+import { BLOOM, SIGNS } from '../../src/own/signs.ts';
+import { curve, Track } from '../../src/own/time.ts';
 
 /** Every end and handle of a path that is written with absolute commands. */
 const points = (d) => {
   const out = []; let x = 0; let y = 0;
-  for (const [, kind, rest] of d.matchAll(/([MLHVCAZ])([^MLHVCAZ]*)/g)) {
-    const n = (rest.match(/-?[\d.]+/g) ?? []).map(Number);
+  for (const [, kind, rest] of d.matchAll(/([MLHVCQAZ])([^MLHVCQAZ]*)/g)) {
+    const n = (rest.match(/-?(?:\d+\.?\d*|\.\d+)/g) ?? []).map(Number);
     if (kind === 'H') for (const v of n) out.push([x = v, y]); else if (kind === 'V') for (const v of n) out.push([x, y = v]);
     else if (kind === 'A') for (let i = 0; i < n.length; i += 7) out.push([x = n[i + 5], y = n[i + 6]]);
     else for (let i = 0; i < n.length; i += 2) out.push([x = n[i], y = n[i + 1]]);
   }
   return out;
 };
-const bounds = (some) => { const all = some.flatMap(points); const [x, y] = [all.map((p) => p[0]), all.map((p) => p[1])]; return { left: Math.min(...x), right: Math.max(...x), top: Math.min(...y), bottom: Math.max(...y) }; };
-const named = (shapes, name) => shapes.filter((shape) => shape.name === name);
-const people = (count, here = true) => Array.from({ length: count }, (_, i) => ({ id: `somebody ${i}`, here }));
+const bounds = (all) => { const [x, y] = [all.map((p) => p[0]), all.map((p) => p[1])]; return { left: Math.min(...x), right: Math.max(...x), top: Math.min(...y), bottom: Math.max(...y) }; };
+const stand = { x: 100, y: 300, s: 1, stem: 200, bend: 0, rx: 12, ry: 0 };
+const people = (count, here = true) => Array.from({ length: count }, (_, i) => ({ id: `somebody ${i}`, kind: kindOf(i), here }));
 
-test('the green and the purple of the brand stand on one ring, across from each other', () => {
-  const own = tones(GREEN, 'light');
-  assert.deepEqual([own.m6, own.m4, own.s6, own.s4], ['#98ae89', '#606953', '#9d89ae', '#585369']);
-  assert.equal(ring(GREEN), '#98ae89'); assert.equal(ring(272), '#9d89ae');
+test('a petal is the one he draws in a cube, from its middle to its corner', () => {
+  assert.ok(Math.abs(LONG - Math.hypot(92, 92)) < 0.01); const { top, bottom, left, right } = bounds(PETAL.filter((_, i) => i % 3 === 0)); assert.ok(Math.abs(top + LONG) < 0.2 && Math.abs(bottom) < 0.01); assert.ok(Math.abs(left + right) < 0.01, 'both sides of it are alike');
 });
 
-test('every colour of the ring is as light and as strong as the green', () => {
-  const read = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255); const [high, low] = [Math.max(r, g, b), Math.min(r, g, b)]; const l = (high + low) / 2; return [(high - low) / (1 - Math.abs(2 * l - 1)), l]; };
-  const [strength, light] = read(ring(GREEN));
-  for (let hue = 0; hue < 360; hue += 12) { const [s, l] = read(ring(hue)); assert.ok(Math.abs(s - strength) < 0.02 && Math.abs(l - light) < 0.01, `${hue}`); assert.ok(Object.values(tones(hue, 'colored')).every((value) => /^#[0-9a-f]{6}$/.test(value))); }
+test('the line of a petal is as wide on every side of it, from the finest there is', () => {
+  const along = (outline, count) => { const out = []; for (let i = 0; i + 3 < outline.length; i += 3) for (let k = 0; k < count; k++) { const u = k / count; const v = 1 - u; out.push([0, 1].map((q) => v ** 3 * outline[i][q] + 3 * v * v * u * outline[i + 1][q] + 3 * v * u * u * outline[i + 2][q] + u ** 3 * outline[i + 3][q])); } return out; };
+  const edge = along(PETAL, 400); for (const line of [3.4, 4, 5.5, 7.5]) for (const [x, y] of along(inside(line), 24)) { const far = Math.min(...edge.map(([a, b]) => Math.hypot(a - x, b - y))); assert.ok(Math.abs(far - line) < 0.12, `${line}: ${far.toFixed(2)} at ${x.toFixed(1)} ${y.toFixed(1)}`); }
+  assert.deepEqual(inside(30), [], 'a line wider than the petal leaves nothing of it');
 });
 
-test('the garden has the colours of the brand page, and is white on the coloured ground', () => {
-  const own = paints(GREEN, 'light'); assert.equal(own.grass, '#98ae89'); assert.equal(own.soil, '#aea889');
-  const on = paints(GREEN, 'colored'); assert.notEqual(on.grass, ring(GREEN)); const light = (hex) => [1, 3, 5].reduce((sum, i) => sum + parseInt(hex.slice(i, i + 2), 16), 0) / 3; assert.ok(light(on.grass) > 240 && light(on.leaf) > light(ring(GREEN)) + 25);
-});
-
-test('an open flower seen from the front is the drawing', () => {
-  const size = 1000; const shapes = flower({ x: 0, y: TALL * size, size }); const petals = named(shapes, 'petal'); assert.equal(petals.length, 4);
-  // Four petals of one length, and every point of their outline where the drawing has it.
-  const drawn = PETAL.flatMap(([along, out]) => [[along, out], [along, -out]]); const four = [([x, y]) => [x, y], ([x, y]) => [-y, x], ([x, y]) => [-x, -y], ([x, y]) => [y, -x]];
-  const all = petals.flatMap((petal) => points(petal.d)); for (const turn of four) for (const point of drawn) { const [x, y] = turn(point).map((v) => v * size); assert.ok(all.some(([a, b]) => Math.hypot(a - x, b - y) < 0.6), `${x.toFixed(0)} ${y.toFixed(0)} is not on a petal`); }
-  const heart = bounds(named(shapes, 'heart').map((one) => one.d)); assert.ok(Math.abs(heart.right - heart.left - 0.6632 * size) < 2 && Math.abs(heart.bottom - heart.top - 0.6632 * size) < 2); assert.equal(MIDDLE.length % 4, 1);
+test('four, eight or sixteen of them stand round the middle, one as far from the next as all others', () => {
+  for (const n of [4, 8, 16]) { const turned = petalsOf(n).map((petal) => petal.angle % 360).sort((a, b) => a - b); assert.equal(turned.length, n); turned.forEach((angle, i) => assert.equal(angle, turned[0] + (i * 360) / n)); }
+  assert.equal(bent(24, 1), 24); assert.equal(bent(24, 0), SHUT, 'closed they all stand up');
 });
 
 test('a flower comes up on its stem, then its middle is there, and only then its petals open', () => {
-  const at = (grown) => { const shapes = flower({ x: 0, y: 0, size: 100, grown }); const wide = (name) => { const some = named(shapes, name); if (!some.length) return 0; const { left, right } = bounds(some.map((one) => one.d)); return right - left; }; return { stem: named(shapes, 'stem').length, heart: wide('heart'), petals: wide('petal') }; };
-  assert.deepEqual(flower({ x: 0, y: 0, size: 100, grown: 0 }), []);
-  assert.deepEqual([at(0.3).stem, at(0.3).heart, at(0.3).petals], [1, 0, 0], 'a stem alone');
-  const bud = at(0.45); assert.ok(bud.heart > 20 && bud.petals === 0, 'its middle, and no petal yet');
-  // From there on it only gets wider, all four together.
-  let before = 0; for (let grown = 0.55; grown <= 1.001; grown += 0.05) { const { petals } = at(grown); assert.ok(petals >= before, `${grown.toFixed(2)}: ${petals} after ${before}`); before = petals; assert.equal(named(flower({ x: 0, y: 0, size: 100, grown }), 'petal').length, 4); } assert.ok(before > 199);
+  for (const kind of [kindOf(0), kindOf(2), kindOf(3)]) {
+    const rig = new Rig(kind, stand).gone(); const under = rig.pose(0); assert.deepEqual([under.up, under.there, under.heart], [0, 0, 0]); rig.grow(0, stand); const first = {};
+    for (let t = 0; t < 3; t += 0.02) { const now = rig.pose(t); if (now.up > 0.3) first.stem ??= t; if (now.heart > 0.7) first.heart ??= t; if (now.bends.some((bend) => bend < 70)) first.petal ??= t; if (now.bends.every((bend) => bend < 50)) first.all ??= t; }
+    assert.ok(first.stem < first.petal && first.heart < first.petal && first.petal < first.all, JSON.stringify(first));
+    const open = rig.pose(4); assert.deepEqual([open.up, open.there, open.head, open.heart].map((v) => Math.round(v * 100)), [100, 100, 100, 100]); open.bends.forEach((bend, i) => assert.ok(Math.abs(bend - open.petals[i].lift) < 0.01)); assert.ok(!rig.busy(4));
+  }
 });
 
-test('whoever goes keeps their plant: the flower closes into itself and stands where it stood, as large as it was', () => {
+test('whoever goes keeps their plant: the flower closes into itself and stands where it stood', () => {
   for (const count of [1, 2, 3, 4, 9]) {
-    const garden = new Living(); garden.set(people(count), 0, true); const open = garden.beings(10_000, { talks: false }); garden.set(people(count, false), 10_000, true); const closed = garden.beings(10_000 + LONG.open + 1000, { talks: false }); assert.equal(closed.length, count);
-    open.forEach((one, i) => { const two = closed[i]; assert.deepEqual([two.x, two.y, two.size, two.tall, two.grown], [one.x, one.y, one.size, one.tall, 1]); assert.equal(two.open, 0); });
-  }
-  const wide = (open) => { const { left, right } = bounds(named(flower({ x: 0, y: 0, size: 100, open }), 'petal').map((one) => one.d)); return right - left; }; assert.ok(wide(0) < wide(1) * 0.55, 'closed it is a bud');
-});
-
-test('one flower stands in the middle, two side by side, three as a triangle, four as in the drawing', () => {
-  const mid = WIDE / 2; assert.deepEqual(stands(0), []); assert.equal(stands(1)[0].x, mid);
-  const [a, b] = stands(2); assert.equal(a.y, b.y); assert.equal(a.x + b.x, WIDE); assert.notEqual(a.x, b.x);
-  const three = stands(3); assert.equal(three[0].x, mid); assert.equal(three[1].y, three[2].y); assert.equal(three[1].x + three[2].x, WIDE); assert.ok(three[0].y < three[1].y);
-  assert.deepEqual(stands(4).map(({ x, y, size }) => [x, y, size]), [[mid, 379, 259.6], [646, 606, 259.6], [1390, 606, 259.6], [mid, 887, 259.6]]);
-});
-
-test('many flowers look different ways, stand on the grass, and none is too small to be seen', () => {
-  for (const count of [5, 6, 9, 14, 24, 60]) {
-    const all = stands(count); assert.equal(all.length, count); assert.ok(all.some(({ side }) => side < -12) && all.some(({ side }) => side > 12), `${count} all look one way`); assert.ok(new Set(all.map(({ side }) => Math.round(side))).size > count / 2);
-    for (const one of all) { assert.ok(one.size >= 72, `${count}: ${one.size}`); assert.ok(one.x > 0 && one.x < WIDE && one.y > 0 && one.y < FRONT, `${count}: ${one.x} ${one.y}`); }
-    assert.deepEqual(stands(count), all, 'the same garden is the same picture');
+    const stands = onLand(count, 1080); const flowers = new Flowers(); flowers.set(people(count), stands, 0, { grown: true }); flowers.set(people(count, false), stands, 1); assert.equal(flowers.size, count);
+    people(count).forEach(({ id }, i) => { const pose = flowers.find(id).pose(9); assert.ok(pose.bends.every((bend) => Math.abs(bend - SHUT) < 0.01), 'a bud'); assert.deepEqual([flowers.find(id).x.at(9), flowers.find(id).y.at(9), pose.up], [stands[i].x, stands[i].y, 1]); assert.ok(pose.rx > 40, 'it looks up'); });
+    // And when they are back it opens again.
+    flowers.set(people(count), stands, 10); for (const { id } of people(count)) { const rig = flowers.find(id); assert.ok(rig.pose(14).bends.every((bend, i) => Math.abs(bend - rig.petals[i].lift) < 0.01)); }
   }
 });
 
-test('two who talk turn to each other, and one speaks at a time', () => {
-  const garden = new Living(); garden.set(people(2), 0, true); let met = 0; let both = 0;
-  for (let now = 0; now < 30_000; now += 40) {
-    const [one, two] = garden.beings(now); if (one.side > 30 && two.side < -30) { met += 1; if (one.open < 0.9 && two.open < 0.9) both += 1; }
-  }
-  assert.ok(met > 60, `they stood face to face in ${met} pictures`); assert.ok(both < met * 0.1, `both spoke in ${both} of ${met}`);
-  // Alone, nobody talks; and in a call the petals follow the voices.
-  const alone = new Living(); alone.set(people(1), 0, true); for (let now = 0; now < 20_000; now += 200) assert.ok(Math.abs(alone.beings(now)[0].side) < 3);
-  const call = new Living(); call.set(people(2), 0, true); const [quiet, loud] = call.beings(9000, { voices: [0, 1] }); assert.ok(quiet.open > 0.99 && loud.open < 0.8);
+test('a flower looks where the pointer is, in every direction, and further the further it is', () => {
+  const [up, side] = aim(0, 0, 1); assert.equal(side, 0); assert.ok(aim(0, -200, 1)[0] > up + 20 && aim(0, 200, 1)[0] < up - 20); assert.ok(aim(200, 0, 1)[1] > 30 && aim(-200, 0, 1)[1] < -30);
+  assert.ok(aim(300, 0, 1)[1] > aim(80, 0, 1)[1] && Math.abs(aim(9000, 0, 1)[1]) <= 48.001, 'and never turns away'); const [rx, ry] = aim(150, -150, 1); assert.ok(rx > up && ry > 0);
 });
 
-test('the garden is its three layers, laid on one another from below', () => {
-  assert.deepEqual(LAYERS.map((layer) => layer.key), ['stone', 'soil', 'grass']); const names = (time) => land(laid(time)).map((shape) => shape.name).filter((name) => !name.includes(' '));
-  assert.deepEqual(names(0), []); assert.deepEqual(names(100), ['stone']); assert.deepEqual(names(300), ['stone', 'soil']); assert.deepEqual(names(LAID), ['stone', 'soil', 'grass']);
-  // Where they lie nothing is seen between them, and lifted off one another each is whole.
-  assert.ok(LAYERS[0].down > LAYERS[1].down && LAYERS[1].down > LAYERS[2].down && LAYERS[0].down < 200); assert.ok(DEEP < 1700); assert.equal(land({}, 1).length, 9);
+test('a hop leaves the ground and comes down where it was meant to', () => {
+  for (const [dx, dy] of [[60, 0], [-60, 0], [0, 40], [0, -40], [50, -30]]) { const rig = new Rig(kindOf(0), stand); const land = rig.hop(0, dx, dy); let highest = 0; for (let t = 0; t < land; t += 0.01) highest = Math.max(highest, rig.pose(t).lift); assert.ok(highest > 60, `${highest}`); const end = rig.pose(land + 1); assert.equal(end.lift, 0); assert.deepEqual([rig.x.at(land + 1), rig.y.at(land + 1)], [stand.x + dx, stand.y + dy]); assert.deepEqual([end.wide, end.high, end.lean].map((v) => Math.round(v * 1000)), [1000, 1000, 0]); }
 });
 
-test('a pressed button is the same drawing in its planes, and nothing is added to it', () => {
-  for (const [name, planes] of Object.entries(PLANES)) {
-    const { body = [], line = [] } = SIGNS[name]; assert.ok(planes.length >= 5, name); assert.ok(new Set(planes.map((plane) => plane.tone)).size > 1, `${name} has one tone only`);
-    // Every plane is cut to a part the drawing has at rest, and every part has one.
-    for (const { part } of planes) assert.ok(part >= 0 && part < body.length, `${name}: a plane on part ${part} of ${body.length}`);
-    for (let part = 0; part < body.length; part++) assert.ok(planes.some((plane) => plane.part === part), `${name}: part ${part} is left empty`);
-    for (const d of [...body, ...line]) assert.match(d, /^M/, name);
+test('two who stand beside each other talk, and one speaks at a time', () => {
+  const flowers = new Flowers(); flowers.set(people(2), onLand(2, 1080), 0, { grown: true }); const [a, b] = people(2).map(({ id }) => flowers.find(id)); const speaks = (rig, t) => { const { bends } = rig.pose(t); return bends.filter((bend, i) => bend - rig.petals[i].lift > 6).length > bends.length / 2; }; let one = 0; let both = 0; let faced = 0;
+  for (let t = 0; t < 60; t += 0.04) { flowers.step(t); const [x, y] = [speaks(a, t), speaks(b, t)]; if (x || y) one += 1; if (x && y) both += 1; if (a.pose(t).ry > 20 && b.pose(t).ry < -20) faced += 1; } assert.ok(one > 60, `they spoke in ${one} pictures`); assert.ok(both < one * 0.12, `both at once in ${both} of ${one}`); assert.ok(faced > 100, `they faced each other in ${faced}`);
+});
+
+test('everybody has a flower of their own, stands on the grass, and none stands on another', () => {
+  assert.deepEqual(kindOf(numberOf('0xab')), kindOf(numberOf('0xab'))); assert.ok(new Set(Array.from({ length: 40 }, (_, i) => JSON.stringify(kindOf(numberOf(`0x${i}`))))).size >= 8);
+  for (const count of [1, 2, 3, 4, 5, 6, 9, 14, 24, 60]) {
+    const all = onLand(count, 1080); assert.equal(all.length, count); assert.deepEqual(onLand(count, 1080), all, 'the same group is the same picture');
+    for (const [i, one] of all.entries()) { assert.ok(one.x > 60 && one.x < 1020 && one.y > 20 && one.y < 520, `${count}: ${one.x} ${one.y}`); for (const two of all.slice(i + 1)) assert.ok(Math.hypot(one.x - two.x, (one.y - two.y) * 1.7) > 50, `${count}: too near`); assert.ok(one.x < 500 ? one.ry > 0 : one.x > 580 ? one.ry < 0 : true, 'they turn to the middle'); }
   }
+});
+
+test('what moves goes where it is told, and what is said later takes over from where it is', () => {
+  for (const name of ['l', 'o', 'io', 's', 'd', 'i', 'b', 'bb', 'up', 'dn']) { assert.equal(curve(name, 0), 0); assert.equal(curve(name, 1), 1); }
+  const track = new Track(0); track.to(0, 1, 100, 'l'); assert.equal(track.at(0.5), 50); track.to(0.5, 1, 0, 'l'); assert.ok(Math.abs(track.at(0.5) - 50) < 0.01 && Math.abs(track.at(1) - 25) < 0.01); assert.equal(track.end, 0); assert.ok(track.busy(1.4) && !track.busy(1.6)); assert.equal(track.now(2), 0);
+});
+
+test('every colour of the ring is as light and as strong as the green, and his purple is across from it', () => {
+  assert.equal(ring(GREEN), '#98ae89'); assert.equal(ring(272), '#9d89ae'); const read = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255); const [high, low] = [Math.max(r, g, b), Math.min(r, g, b)]; const l = (high + low) / 2; return [(high - low) / (1 - Math.abs(2 * l - 1)), l]; };
+  const [strength, light] = read(ring(GREEN)); for (let hue = 0; hue < 360; hue += STEP) { const [s, l] = read(ring(hue)); assert.ok(Math.abs(s - strength) < 0.02 && Math.abs(l - light) < 0.01, `${hue}`); } assert.equal(GREEN % STEP, 0); assert.equal(snap(-5), 0); assert.equal(snap(359), 0); assert.equal(snap(100), 96);
+});
+
+test('nothing is ever written in the colour it stands on', () => {
+  for (const ground of GROUNDS) for (const ink of GROUNDS) { if (ground === ink) continue; let look = { ground, ink, hue: 144 }; assert.deepEqual(readLook(writeLook(look)), look); for (const turn of [turnGround, turnInk, turnInk, turnGround, turnGround]) { const next = turn(look); assert.notEqual(next.ground, next.ink); assert.notDeepEqual(next, look); look = next; } }
+  // The first cube leads from ground to ground, each as it is drawn; the second leaves the ground alone, and what it chose stays for as long as it can be read.
+  const walk = (look, ...turns) => writeLook(turns.reduce((now, turn) => turn(now), look)); const black = readLook('dark');
+  assert.deepEqual([walk(black, turnGround), walk(black, turnGround, turnGround), walk(black, turnGround, turnGround, turnGround)], ['colored', 'light', 'dark']);
+  for (const ground of GROUNDS) { const own = readLook(ground); assert.equal(turnInk(own).ground, ground); assert.equal(walk(own, turnInk, turnInk), ground); }
+  assert.deepEqual([walk(readLook('light'), turnInk), walk(readLook('light'), turnInk, turnGround), walk(readLook('light'), turnInk, turnGround, turnGround)], ['light-c', 'dark-c', 'colored']);
+  assert.equal(readLook('light-96-w'), null); assert.equal(readLook('purple'), null); assert.equal(writeLook({ ground: 'dark', ink: 'light', hue: GREEN }), 'dark');
+});
+
+test('every sign lies on its paper of a hundred', () => {
+  for (const [name, { body = [], line = [], full, rest }] of Object.entries(SIGNS)) { const all = [...body, ...line, full, rest].filter(Boolean); assert.ok(all.length, name); for (const d of all) { assert.match(d, /^M/, name); const { left, right, top, bottom } = bounds(points(d)); assert.ok(left >= -14 && top >= -14 && right <= 108 && bottom <= 108, `${name}: ${left} ${top} ${right} ${bottom}`); } }
+  // What switches on and off is his flower of eight.
+  assert.equal(BLOOM.petals.length, 2); assert.ok(BLOOM.heart.startsWith('M'));
 });
 
 test('a closed eye is the open one without its upper half', () => {
-  const [open, shut] = [bounds([SIGNS.eye.full]), bounds([SIGNS.shut.full])]; for (const side of ['left', 'right']) assert.ok(Math.abs(open[side] - shut[side]) < 0.8, side); assert.equal(open.bottom, shut.bottom); assert.ok(shut.top > (open.top + open.bottom) / 2 - 4);
+  const [open, shut] = [bounds(points(SIGNS.eye.full)), bounds(points(SIGNS.shut.full))]; for (const side of ['left', 'right']) assert.ok(Math.abs(open[side] - shut[side]) < 0.8, side); assert.ok(Math.abs(open.bottom - shut.bottom) < 0.8); assert.ok(shut.top > (open.top + open.bottom) / 2 - 4);
 });
 
-test('the point of the pointer is the tip of the sign for a word', () => {
-  const tail = points(SIGNS.word.full).reduce((best, point) => (point[1] - point[0] > best[1] - best[0] ? point : best));
-  for (const kind of ['point', 'press']) { const { svg, x, y } = pointer(kind, '#000000', '#ffffff', '#98ae89'); const side = Number(/width="(\d+)"/.exec(svg)?.[1]); assert.ok(svg.includes(SIGNS.word.full)); assert.ok(Math.hypot(x - (tail[0] / 100) * side, y - (tail[1] / 100) * side) < 2, `${kind}: ${x} ${y}, and the tail ends at ${tail}`); }
-  const text = pointer('text', '#000000', '#ffffff', '#98ae89'); const { left, right, top, bottom } = bounds([/d="([^"]+)"/.exec(text.svg)[1]]); assert.ok(Math.abs((left + right) / 2 - text.x) < 0.5 && Math.abs((top + bottom) / 2 - text.y) < 0.5);
+test('the pointer touches with the sharp end of his sign for a word, above on the left, and its round part hangs under it', () => {
+  for (const kind of ['point', 'press']) {
+    const { svg, x, y } = pointer(kind, '#000000', '#ffffff', '#98ae89'); const side = Number(/width="(\d+)"/.exec(svg)?.[1]); const [left, top, wide] = /viewBox="([^"]+)"/.exec(svg)[1].split(' ').map(Number); const all = points(/<path d="([^"]+)"/.exec(svg)[1]).map(([a, b]) => [((a - left) / wide) * side, ((b - top) / wide) * side]);
+    const tip = all.reduce((best, point) => (point[0] + point[1] < best[0] + best[1] ? point : best)); assert.ok(Math.hypot(tip[0] - x, tip[1] - y) < 1.2, `${tip} and ${x} ${y}`); const middle = [bounds(all).right, bounds(all).bottom]; assert.ok(middle[0] > x + 15 && middle[1] > y + 15); assert.equal(svg.includes('fill="#98ae89"'), kind === 'press', 'over what can be pressed it is filled');
+  }
+  const text = pointer('text', '#000000', '#ffffff', '#98ae89'); const { left, right, top, bottom } = bounds(points(/d="([^"]+)"/.exec(text.svg)[1])); assert.ok(Math.abs((left + right) / 2 - text.x) < 0.5 && Math.abs((top + bottom) / 2 - text.y) < 0.5);
 });

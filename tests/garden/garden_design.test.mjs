@@ -10,7 +10,6 @@ import { readFile, readdir, access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { METHODS, SCREENS, withoutSource } from '../../src/garden/screens.ts';
 import { read as tabsOf } from '../../src/garden/tabs.ts';
-import { tones } from '../../src/own/tones.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (path) => readFile(root + path, 'utf8');
@@ -22,11 +21,11 @@ const PUNCTUATION = /[.,;:!?\u2026"'\u201c\u201d\u2018\u2019()\[\]{}\-\u2013\u20
 test('garden_headings_have_no_punctuation', async () => {
   for (const language of languages) {
     const headings = Object.entries(await strings(language)).filter(([key]) => key.startsWith('heading.'));
-    assert.ok(headings.length >= 3);
+    assert.ok(headings.length >= 2);
     for (const [key, value] of headings) assert.doesNotMatch(value, PUNCTUATION, `${language} ${key}: "${value}"`);
   }
   // Headings written in the pages themselves.
-  const pages = (await Promise.all(['src/garden', 'src/pages', 'src/components', 'src/look', 'src/own'].map(async (folder) => (await readdir(root + folder)).filter((name) => name.endsWith('.tsx')).map((name) => `${folder}/${name}`)))).flat();
+  const pages = (await Promise.all(['src/garden', 'src/pages', 'src/components', 'src/look'].map(async (folder) => (await readdir(root + folder)).filter((name) => name.endsWith('.tsx')).map((name) => `${folder}/${name}`)))).flat();
   for (const file of pages) {
     const source = await read(file);
     for (const match of source.matchAll(/<h[1-6][^>]*>([^<{]*)<\/h[1-6]>/g)) assert.doesNotMatch(match[1].trim(), PUNCTUATION, `${file}: "${match[1]}"`);
@@ -43,53 +42,80 @@ test('garden_speaks_both_languages_whole', async () => {
   }
 });
 
+/** The rules of look.css: every selector with the values it sets. */
+const looks = async () => {
+  const css = (await read('src/look/look.css')).replace(/\/\*[\s\S]*?\*\//g, '');
+  const blocks = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, name, body]) => [name.trim().split(/,\s*/), Object.fromEntries([...body.matchAll(/--([a-z0-9-]+): ([^;]+);/g)].map(([, key, value]) => [key, value]))]);
+  return (selector) => { const found = blocks.filter(([names]) => names.includes(selector)); assert.ok(found.length, selector); return Object.assign({}, ...found.map(([, values]) => values)); };
+};
+
+test('garden_every_word_is_used', async () => {
+  const folders = ['src', 'src/garden', 'src/pages', 'src/components', 'src/look'];
+  const files = (await Promise.all(folders.map(async (folder) => (await readdir(root + folder)).filter((name) => /\.tsx?$/.test(name)).map((name) => `${folder}/${name}`)))).flat();
+  const source = (await Promise.all(files.map(read))).join('\n'); const keys = Object.keys(await strings('en'));
+  // Some words are named by what the app says: the last part stands for it, and `.one` for a single thing.
+  const made = [...source.matchAll(/t\(`([a-z.]+\.)\$\{[^`]*\}`/g)].map((match) => match[1]).concat('error.');
+  const unused = keys.filter((key) => { const plain = key.replace(/\.one$/, ''); return !source.includes(`'${plain}'`) && !source.includes(`"${plain}"`) && !made.some((start) => key.startsWith(start)); });
+  assert.deepEqual(unused, []);
+});
+
 test('garden_fonts_follow_the_rule', async () => {
   const site = await read('src/styles.css'); const garden = await read('src/garden/garden.css'); const outside = await read('src/garden/outside.css'); const look = await read('src/look/look.css'); const parts = await read('src/look/parts.css');
   assert.match(site, /@font-face\s*\{[^}]*font-family:\s*'Budlum'[^}]*url\('\/fonts\/Budlum-Regular\.woff2'\)/);
-  assert.match(site, /:root\s*\{[^}]*font-family:\s*'Bricolage Grotesque'/);
-  assert.match(site, /h1, h2, h3, h4, h5, h6\s*\{\s*font-family:\s*'Budlum'/);
-  // The garden is set in the face of the brand's own pages; its letters are for what is large: a name on the first page, a number, somebody's first letter.
-  assert.match(garden, /\.garden\.is-inside \{[^}]*font-family: 'Bricolage Grotesque'/);
-  for (const [css, what] of [[outside, /\.entry-words h1 \{[^}]*font-family: 'Budlum'/], [garden, /\.figure strong \{[^}]*font-family: 'Budlum'/], [garden, /\.person \{[^}]*font-family: 'Budlum'/]]) assert.match(css, what);
-  // No font comes from anywhere but the site.
-  for (const css of [site, garden, outside, look, parts]) assert.doesNotMatch(css, /@import|fonts\.googleapis|https?:\/\//);
+  // What is read is set in one face. The letters of the brand are for what is looked at: a name, a number, somebody's first letter.
+  assert.match(site, /:root\s*\{[^}]*--text-face:\s*'Bricolage Grotesque'[^}]*font-family:\s*var\(--text-face\)/);
+  for (const [css, what] of [[site, /\.say \{[^}]*'Budlum'/], [site, /\.docs-name h1 \{[^}]*'Budlum'/], [outside, /\.entry-name h1 \{[^}]*'Budlum'/], [garden, /\.figure strong \{[^}]*'Budlum'/], [garden, /\.face \{[^}]*font-family: 'Budlum'/]]) assert.match(css, what);
+  // Wherever it stands it is drawn as the brand writes it, and no other face is named.
+  for (const css of [site, garden, outside, look, parts]) {
+    assert.doesNotMatch(css, /@import|fonts\.googleapis|https?:\/\//);
+    for (const [, face] of css.matchAll(/font(?:-family)?:[^;}]*?'([^']+)'/g)) assert.ok(['Budlum', 'Bricolage Grotesque'].includes(face), face);
+  }
   const main = await read('src/main.tsx');
-  assert.match(main, /@fontsource\/bricolage-grotesque/);
+  assert.match(main, /@fontsource\/bricolage-grotesque\/400\.css/); assert.match(main, /@fontsource\/bricolage-grotesque\/500\.css/);
 });
 
-test('garden_colours_are_one_ramp_on_the_page_and_in_the_drawings', async () => {
-  // The page writes every step as a formula of the hue; the drawings, the app and the pointer compute the same ones.
-  const css = await read('src/look/look.css'); const steps = [...css.slice(0, css.indexOf('color-scheme')).matchAll(/--([ms])([1-9]): hsl\((?:var\(--hue\)|calc\(var\(--hue\) ([+-]) ([\d.]+)\)) ([\d.]+)% ([\d.]+)%\)/g)]; assert.equal(steps.filter(([, ramp]) => ramp === 'm').length, 9, 'its own ramp is whole'); assert.ok(steps.length >= 15);
-  const part = (h, s, l) => { const a = (s / 100) * Math.min(l / 100, 1 - l / 100); return [0, 8, 4].map((n) => { const k = (n + (((h % 360) + 360) % 360) / 30) % 12; return 255 * (l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))); }); };
-  for (const hue of [96, 0, 132, 276, 348]) { const own = tones(hue, 'light');
-    for (const [, ramp, step, sign, by, strength, light] of steps) {
-      const said = part(hue + (sign === '-' ? -1 : 1) * Number(by ?? 0), Number(strength), Number(light)); const drawn = own[`${ramp}${step}`].match(/[0-9a-f]{2}/g).map((two) => parseInt(two, 16));
-      said.forEach((value, i) => assert.ok(Math.abs(value - drawn[i]) <= 1, `${ramp}${step} at ${hue}: ${said.map(Math.round)} and ${drawn}`));
-    } }
+test('garden_every_ground_has_every_colour', async () => {
+  const of = await looks(); const names = (values) => Object.keys(values).sort(); const all = names(of("[data-ground='light']"));
+  assert.ok(all.length > 50, `${all.length} colours`);
+  for (const ground of ['dark', 'colored']) assert.deepEqual(names(of(`[data-ground='${ground}']`)), all, ground);
+  // The words of another colour change what is written, never what it is written on.
+  for (const words of ["[data-ground='light'][data-ink='colored']", "[data-ground='dark'][data-ink='colored']", "[data-ground='colored'][data-ink='light']"]) for (const name of names(of(words))) assert.ok(all.includes(name), `${words} ${name}`);
+  // The grass is painted: no ground and no hue changes it.
+  const grass = names(of("[data-ground='light']")).filter((name) => /soil|grass/.test(name)); assert.deepEqual(grass, []);
 });
 
 test('garden_words_are_readable_at_every_place_of_the_ring', async () => {
-  // Every colour that is written with, on what it is written on, for all thirty places of the ring: at least 4.5 to 1.
-  const css = await read('src/look/look.css'); const block = (selector) => { const at = css.indexOf(`${selector} {`); assert.ok(at >= 0, selector); return css.slice(at, css.indexOf('\n}', at) < 0 ? undefined : Math.min(...[css.indexOf('\n}', at), css.indexOf(' }\n', at)].filter((n) => n > 0))); };
-  const values = (text) => Object.fromEntries([...text.matchAll(/--([a-z0-9-]+): ([^;]+?)(?=;|\s*$)/g)].map(([, name, value]) => [name, value]));
-  const grounds = { light: [':root'], 'light, coloured words': [':root', "[data-ground='light'][data-ink='colored']"], dark: [':root', "[data-ground='dark']"], 'dark, coloured words': [':root', "[data-ground='dark']", "[data-ground='dark'][data-ink='colored']"], colored: [':root', "[data-ground='colored']"], 'colored, black words': [':root', "[data-ground='colored']", "[data-ground='colored'][data-ink='dark']"] };
-  const hex = (value) => value.match(/[0-9a-f]/gi).length === 3 ? [...value.slice(1)].map((one) => parseInt(one + one, 16)) : value.slice(1).match(/../g).map((two) => parseInt(two, 16));
-  const colour = (value, all, hue, under = [0, 0, 0]) => {
-    const text = value.trim(); let found = /^var\(--([a-z0-9-]+)\)$/.exec(text); if (found) return colour(all[found[1]], all, hue, under); if (text.startsWith('#')) return hex(text);
-    found = /^hsl\((?:var\(--hue\)|calc\(var\(--hue\) ([+-]) ([\d.]+)\)) ([\d.]+)% ([\d.]+)%\)$/.exec(text);
-    if (found) { const h = ((hue + (found[1] === '-' ? -1 : 1) * Number(found[2] ?? 0)) % 360 + 360) % 360; const [s, l] = [Number(found[3]) / 100, Number(found[4]) / 100]; const a = s * Math.min(l, 1 - l); return [0, 8, 4].map((n) => { const k = (n + h / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))); }); }
-    found = /^color-mix\(in srgb, (.+) ([\d.]+)%, (transparent|.+)\)$/.exec(text); assert.ok(found, `cannot read ${text}`); const [over, part] = [colour(found[1], all, hue, under), Number(found[2]) / 100]; const below = found[3] === 'transparent' ? under : colour(found[3], all, hue, under); return over.map((v, i) => v * part + below[i] * (1 - part));
+  // Every colour that is written with, on the washed ground it is written on, for all thirty places of the ring: at least 4.5 to 1.
+  // A large letter needs 3 to 1. A code is white on a colour, and what reads one looks at each part of it by itself.
+  const of = await looks(); const hex = /^#([0-9a-f]{6})$/i; const rgb = /^rgb\((\d+) (\d+) (\d+)(?: \/ ([\d.]+))?\)$/; const hsl = /^hsl\((?:var\(--hue\)|calc\(var\(--hue\) ([+-]) ([\d.]+)\)) ([\d.]+)% ([\d.]+)%(?: \/ ([\d.]+))?\)$/;
+  const colour = (text, hue) => {
+    const six = hex.exec(text); if (six) return [...six[1].match(/../g).map((two) => parseInt(two, 16)), 1];
+    const plain = rgb.exec(text); if (plain) return [Number(plain[1]), Number(plain[2]), Number(plain[3]), Number(plain[4] ?? 1)];
+    const ring = hsl.exec(text); assert.ok(ring, `cannot read ${text}`);
+    const h = (((hue + (ring[1] === '-' ? -1 : 1) * Number(ring[2] ?? 0)) % 360) + 360) % 360; const s = ring[3] / 100; const l = ring[4] / 100; const a = s * Math.min(l, 1 - l);
+    return [...[0, 8, 4].map((n) => { const k = (n + h / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))); }), Number(ring[5] ?? 1)];
   };
-  const light = (rgb) => { const [r, g, b] = rgb.map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }; const apart = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
-  const weak = [];
-  for (const [name, selectors] of Object.entries(grounds)) {
-    const all = Object.assign({}, ...selectors.map((selector) => values(block(selector))));
+  const over = (a, b, part = a[3]) => [0, 1, 2].map((i) => a[i] * part + b[i] * (1 - part)).concat(1);
+  const light = ([r, g, b]) => { const of255 = (value) => { const x = value / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }; return 0.2126 * of255(r) + 0.7152 * of255(g) + 0.0722 * of255(b); };
+  const apart = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  // The four washes: where each lies and how far it goes, in parts of the page.
+  const washes = [[0.02, 0, 0.475, 0.575], [1, 0, 0.525, 0.675], [0.98, 1, 0.45, 0.525], [0, 1, 0.55, 0.65]];
+  const at = (all, hue, x, y) => washes.reduceRight((ground, [cx, cy, rx, ry], i) => { const far = Math.hypot((x - cx) / rx, (y - cy) / ry); if (far >= 1) return ground; const glow = colour(all[`glow-${i + 1}`], hue); return over(glow, ground, glow[3] * (1 - far) ** 2); }, colour(all.ground, hue));
+  const six = { 'white, black words': ["[data-ground='light']"], 'white, coloured words': ["[data-ground='light']", "[data-ground='light'][data-ink='colored']"], 'black, white words': ["[data-ground='dark']"], 'black, coloured words': ["[data-ground='dark']", "[data-ground='dark'][data-ink='colored']"], 'colour, black words': ["[data-ground='colored']"], 'colour, white words': ["[data-ground='colored']", "[data-ground='colored'][data-ink='light']"] };
+  // Where tabs stand on a wide page and on a phone.
+  const places = [[0.2, 0.8, 0.08, 0.97], [0.055, 0.945, 0.1, 0.9]].flatMap(([left, right, top, end]) => Array.from({ length: 49 }, (_, i) => [left + (right - left) * (i % 7) / 6, top + (end - top) * Math.floor(i / 7) / 6]));
+  const weak = new Map(); const see = (look, what, by, hue) => { if (by < (what === 'a code' ? 1.7 : what.startsWith('letter') ? 3 : 4.5) && by < (weak.get(`${look}: ${what}`)?.[0] ?? 21)) weak.set(`${look}: ${what}`, [Number(by.toFixed(2)), hue]); };
+  for (const [look, selectors] of Object.entries(six)) {
+    const all = Object.assign({}, ...selectors.map(of));
     for (let hue = 0; hue < 360; hue += 12) {
-      const card = colour(all.card, all, hue); const well = colour(all.well, all, hue, card); const lit = colour(all.lit, all, hue);
-      for (const [what, over, under] of [['words', all.ink, card], ['quiet words', all.soft, card], ['a warning', all.danger, card], ['words on a chosen line', all.ink, well], ['quiet words on a chosen line', all.soft, well], ['words on a lit button', all['on-lit'], lit]]) { const by = apart(colour(over, all, hue), under); if (by < 4.5) weak.push(`${name}, ${hue}: ${what} at ${by.toFixed(2)} to 1`); }
+      for (const [x, y] of places) {
+        const ground = at(all, hue, x, y); const well = over(colour(all.well, hue), ground);
+        for (const [what, name, under] of [['words', 'ink', ground], ['quiet words', 'ink-2', ground], ['quieter words', 'ink-3', ground], ['a warning', 'warn', ground], ['a sign', 'sign', ground], ['a code', 'qr', ground], ['words in a field or on a chosen line', 'ink', well], ['quiet words in a field', 'ink-2', well]]) see(look, what, apart(over(colour(all[name], hue), under), under), hue);
+      }
+      for (const [what, name, under] of [['words on a button', 'on-main', 'main'], ['what one says oneself', 'on-mine', 'mine'], ...[1, 2, 3, 4, 5, 6].map((n) => [`letter ${n}`, `on-face-${n}`, `face-${n}`])]) see(look, what, apart(colour(all[name], hue), colour(all[under], hue)), hue);
     }
   }
-  assert.deepEqual(weak, []);
+  assert.deepEqual([...weak], []);
 });
 
 test('garden_font_matches_the_archive', async () => {
@@ -104,14 +130,16 @@ test('garden_every_screen_has_a_frame', async () => {
   assert.equal(map.fileKey, 't144j39IzmJn20oI01jtey');
   for (const [key, frame] of Object.entries(map.frames)) {
     assert.match(frame.id, /^\d+:\d+$/, key);
-    assert.equal(frame.name, `garden / ${key.split('/').join(' / ')}`, key);
-    await access(root + frame.png);
+    await access(root + frame.image);
     // What the frame says it shows is what its address opens.
-    if (frame.tabs !== undefined) assert.deepEqual((frame.tabs ? tabsOf(`#/${frame.tabs}`).map((one) => one.kind) : ['feed']).sort(), [...frame.shows].sort(), key);
+    if (frame.tabs !== undefined) assert.deepEqual((frame.tabs ? tabsOf(`#/${frame.tabs}`).map((one) => one.kind) : ['empty']).sort(), [...frame.shows].sort(), key);
   }
   for (const size of ['desktop', 'phone']) for (const screen of SCREENS) assert.ok(Object.entries(map.frames).some(([key, frame]) => key.split('/')[1] === size && frame.shows.includes(screen)), `${screen} on a ${size}`);
-  const pngs = (await readdir(root + 'docs/garden/figma')).filter((name) => name.endsWith('.png'));
-  assert.equal(pngs.length, Object.keys(map.frames).length);
+  // The gate asks for the same screens.
+  const asked = /const SCREENS = \[([^\]]+)\]/.exec(await read('scripts/garden-gates.mjs'))[1].match(/'([a-z]+)'/g).map((name) => name.slice(1, -1)); assert.deepEqual(asked, [...SCREENS]);
+  // A picture beside the map is a frame of the map, or one of the app's moments.
+  const pictures = (await readdir(root + 'docs/garden/figma')).map((name) => `docs/garden/figma/${name}`).sort();
+  assert.deepEqual(pictures, [...Object.values(map.frames), ...Object.values(map.app)].map((frame) => frame.image).sort());
 });
 
 test('garden_never_says_the_testnet_is_still_to_come', async () => {

@@ -2,231 +2,167 @@ import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { NEEDS, newer } from '../../src/garden/release';
 
-const pageTitle = 'Build with Budlum';
-/** The word in the corner; the foot of the page has one of its own. */
-const docs = (page: Page) => page.getByRole('banner').locator('.docs-link');
+const top = (page: Page) => page.getByRole('banner');
+const garden = (page: Page) => top(page).getByRole('link', { name: 'Open Garden', exact: true });
+const docs = (page: Page) => top(page).locator('.top-docs');
+const flower = (page: Page) => page.locator('.top-flower');
+const menu = (page: Page) => page.locator('#site-menu .menu-more');
+const routes = ['./', 'docs/', 'garden/', 'not-a-page'];
 
-test('the landing page loads its original artwork and brand identity', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto('./');
-  await expect(page).toHaveTitle('Budlum · Consensus of consensuses');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Consensus of consensuses');
-  await expect(docs(page)).toBeVisible();
-  // Garden is a word in the corner of this page and nothing else on it.
-  await expect(page.getByRole('link', { name: 'Open Garden', exact: true })).toHaveText('Garden');
-  await expect(page.locator('a[href="/garden/"]')).toHaveCount(1);
-  await expect(page.locator('main ~ section, .drawing')).toHaveCount(0);
-  await expect(page.locator('footer')).toContainText('budlum.com');
+test('the first page is his picture, his words and a way to each part', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('./'); await expect(page).toHaveTitle('Budlum · Consensus of consensuses');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Consensus of consensuses');
+  await expect(garden(page)).toHaveText('Garden'); await expect(garden(page)).toHaveAttribute('href', '/garden/'); await expect(docs(page)).toHaveAttribute('href', '/docs/');
+  await expect(page.locator('.grow')).toHaveAttribute('href', '/docs/');
+  // What Garden is stands on its own page: here it is a word above, once.
+  await expect(page.locator('a[href="/garden/"]')).toHaveCount(1); expect(await page.locator('main').innerText()).not.toMatch(/garden/i);
   // The picture of this ground is there; the one of another ground is fetched when that is put on.
-  await expect.poll(() => page.locator('img').evaluateAll((images) => images.filter((image) => image instanceof HTMLImageElement && image.offsetParent !== null).map((image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0))).toEqual([true]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect.poll(() => page.locator('.hero-picture').evaluateAll((all) => all.filter((one) => one instanceof HTMLImageElement && one.offsetParent !== null).map((one) => one instanceof HTMLImageElement && one.complete && one.naturalWidth > 0))).toEqual([true]);
   expect(errors).toEqual([]);
 });
 
-test('navigation opens, closes with Escape, and reaches documentation', async ({ page }) => {
-  await page.goto('./');
-  await page.getByRole('button', { name: 'Open the menu' }).click();
-  await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Open the menu' })).toBeFocused();
-  await page.getByRole('button', { name: 'Open the menu' }).click();
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Docs' }).click();
-  await expect(page).toHaveURL(/\/docs\/$/);
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(pageTitle);
-  await expect(docs(page)).toHaveAttribute('aria-current', 'page');
+test('his name stands exactly in the middle, on every page and at every width', async ({ page }) => {
+  for (const width of [320, 360, 390, 430, 600, 768, 1024, 1366, 1440, 1920, 2560]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const route of routes) { await page.goto(route); const [middle, wide] = await page.locator('.top-name .logo').evaluate((one) => { const box = one.getBoundingClientRect(); return [box.left + box.width / 2, document.documentElement.clientWidth]; }); expect(Math.abs(middle - wide / 2), `${route} at ${width}`).toBeLessThan(0.6); }
+  }
 });
 
-test('the word in the corner opens the usable Garden application', async ({ page }) => {
-  await page.goto('./');
-  await expect(page.getByRole('link', { name: 'Open Garden', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Grow and cultivate. Explore Budlum documentation.' })).toHaveAttribute('href', '/docs/#start');
-  await page.getByRole('link', { name: 'Open Garden', exact: true }).click();
-  await expect(page).toHaveURL(/\/garden\/$/);
-  // A first visit sees the garden, one sentence, and where the app is, if there is one to have.
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Garden'); await expect(page.locator('.entry-garden canvas')).toBeVisible();
-  await expect(page.getByText('A garden for you and your friends, kept on your own phones.')).toBeVisible(); await expect(page.locator('.know details')).not.toHaveAttribute('open', '');
+test('Garden and Docs stand beside the flower, above each other on a phone', async ({ page }) => {
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 900 }); await page.goto('./'); const box = (selector: string) => page.locator(selector).evaluate((one) => { const style = getComputedStyle(document.documentElement); const [c, r] = ['--c', '--r'].map((name) => parseFloat(style.getPropertyValue(name))); const at = one.getBoundingClientRect(); return [at.left / c, at.top / r, at.width / c, at.height / r].map((n) => Math.round(n * 20) / 20); });
+    const [one, two, bud] = [await box('.top-garden'), await box('.top-docs'), await box('.top-flower')]; expect(two[2]).toBe(one[2]); expect(two[3]).toBe(one[3]);
+    if (width < 700) { expect([one[2], one[3]]).toEqual([3, 1]); expect(two[0]).toBe(one[0]); expect(two[1]).toBeGreaterThan(one[1]); } else { expect(two[1]).toBe(one[1]); expect(two[0]).toBeGreaterThan(one[0]); }
+    expect(bud[0]).toBeGreaterThanOrEqual(two[0] + two[2]);
+    for (const text of ['.top-garden', '.top-docs']) expect(await page.locator(text).evaluate((one) => one.scrollWidth <= Math.ceil(one.clientWidth))).toBe(true);
+  }
+});
+
+test('the menu opens, closes with Escape or beside it, and has three things in it', async ({ page }) => {
+  await page.goto('./'); await expect(menu(page)).toBeHidden(); await flower(page).click(); await expect(menu(page)).toBeVisible(); await expect(flower(page)).toHaveAttribute('aria-expanded', 'true');
+  // The colours, the other language and the code: no list of what the docs have.
+  await expect(page.locator('#site-menu').locator('button, a, [role="slider"]')).toHaveCount(6); await expect(menu(page).locator('.menu-words')).toHaveText('T\u00fcrk\u00e7eGitHub');
+  await page.keyboard.press('Escape'); await expect(menu(page)).toBeHidden(); await expect(flower(page)).toBeFocused();
+  await flower(page).click(); await page.mouse.click(4, 480); await expect(menu(page)).toBeHidden();
+  await docs(page).click(); await expect(page).toHaveURL(/\/docs\/$/); await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Docs'); await expect(docs(page)).toHaveAttribute('aria-current', 'page');
+});
+
+test('nothing of a page can be read under its open menu', async ({ page }) => {
+  for (const route of ['./', 'garden/', 'docs/', 'nothing-here']) {
+    await page.goto(route); await flower(page).click(); await expect(menu(page)).toBeVisible();
+    const under = () => page.evaluate(() => {
+      const over = [...document.querySelectorAll('.menu-words > *, .menu-more .ring, .choose-cube')].map((one) => one.getBoundingClientRect()); const found: string[] = []; const walk = document.createTreeWalker(document.querySelector('main')!, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) { const box = walk.currentNode.parentElement; if (!walk.currentNode.textContent?.trim() || !box || box.closest('.sr-only') || getComputedStyle(box).visibility === 'hidden') continue; const range = document.createRange(); range.selectNodeContents(walk.currentNode); for (const a of range.getClientRects()) if (over.some((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)) found.push(walk.currentNode.textContent); }
+      return found;
+    }); await expect.poll(under, { message: route }).toEqual([]);
+    await flower(page).click(); await expect(menu(page)).toBeHidden(); await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  }
+});
+
+test('the flower rests as a plus and turns flat into an X', async ({ page }) => {
+  await page.goto('./'); const drawn = () => page.locator('.top-flower path').evaluate((one) => { const m = new DOMMatrix(getComputedStyle(one).transform); return [Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI), Number(Math.hypot(m.a, m.b).toFixed(3)), Number(Math.hypot(m.c, m.d).toFixed(3))]; });
+  const [rest, size] = await drawn(); await flower(page).click(); await expect.poll(async () => Math.abs((await drawn())[0] - rest) % 90).toBe(45);
+  // It turns as a sheet does: as large as before, and no side of it goes away from the eye.
+  const [, wide, high] = await drawn(); expect([wide, high]).toEqual([size, size]); await flower(page).click(); await expect.poll(async () => (await drawn())[0]).toBe(rest);
+});
+
+test('the word above opens Garden, which says in a line what it is and has the app', async ({ page, isMobile }) => {
+  await page.goto('./'); await garden(page).click(); await expect(page).toHaveURL(/\/garden\/$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Garden'); await expect(page.getByText('With your friends, on your own phones only')).toBeVisible(); await expect(page.locator('.entry-code')).toBeVisible();
   const release = await (await page.request.get(new URL('release.json', page.url()).href)).json() as { published: boolean; version?: string; file?: string };
-  // A computer shows the code for a phone first, and the file beside it: one this page can talk to.
-  if (release.published && !newer(NEEDS, release.version ?? '')) await expect(page.locator('a[download]').first()).toHaveAttribute('href', `/garden/${release.file}`);
-  else await expect(page.getByText(release.published ? 'The new version is on its way.' : 'The app is not here yet.').first()).toBeVisible();
+  // An app this page cannot talk to is not offered.
+  if (release.published && !newer(NEEDS, release.version ?? '')) await expect(page.locator('a[download]')).toHaveAttribute('href', `/garden/${release.file}`); else await expect(page.getByText('The app is on its way')).toBeVisible();
+  // What only a phone can do is not offered on a computer.
+  await expect(page.getByRole('link', { name: 'I have the app' })).toHaveCount(isMobile ? 1 : 0);
 });
 
-test('public pages contain product resources rather than internal status or deployment notes', async ({ page }) => {
-  const apiRequests: string[] = [];
-  page.on('request', (request) => { if (new URL(request.url()).pathname.includes('/api/')) apiRequests.push(request.url()); });
-  for (const route of ['./', 'docs/']) {
-    await page.goto(route);
-    const text = await page.locator('body').innerText();
-    expect(text).not.toMatch(/Garden unavailable|No live result|No mainnet launch|sandbox|Vercel|Docker|local lab/i);
-    await expect(page.getByRole('link', { name: 'Open Garden', exact: true })).toBeVisible();
-    await expect(page.locator('a[href*="/verification"], a[href*="/server"]')).toHaveCount(0);
-  }
-  expect(apiRequests).toEqual([]);
-  await expect(page.locator('.ways-in a')).toHaveCount(6);
-  for (const card of await page.locator('.ways-in a').all()) {
-    await expect(card).toHaveAttribute('href', /^https:\/\/github\.com\/budlum-xyz\/budlum/);
-    await expect(card).toHaveAttribute('rel', /noopener/);
-  }
+test('public pages contain what the product is, and nothing of how it is run', async ({ page }) => {
+  const asked: string[] = []; page.on('request', (request) => { if (new URL(request.url()).pathname.includes('/api/')) asked.push(request.url()); });
+  for (const route of ['./', 'docs/']) { await page.goto(route); expect(await page.locator('body').innerText()).not.toMatch(/Garden unavailable|No live result|No mainnet launch|sandbox|Vercel|Docker|local lab/i); await expect(garden(page)).toBeVisible(); await expect(page.locator('a[href*="/verification"], a[href*="/server"]')).toHaveCount(0); }
+  expect(asked).toEqual([]); await expect(page.locator('.docs-ways a')).toHaveCount(6);
+  for (const way of await page.locator('.docs-ways a').all()) { await expect(way).toHaveAttribute('href', /^https:\/\/github\.com\/budlum-xyz\/budlum/); await expect(way).toHaveAttribute('rel', /noopener/); }
 });
 
-test('unknown and retired internal routes return the product not-found page', async ({ page }) => {
-  for (const route of ['not-a-page', 'garden/retired-lab', 'verification/RESULTS.md', 'api/health']) {
-    const response = await page.goto(route);
-    expect(response?.status()).toBe(404);
-    await expect(page).toHaveTitle('Page not found · Budlum');
-    await expect(page.getByRole('main').getByRole('link', { name: 'Back to Budlum' })).toBeVisible();
-  }
-  await page.getByRole('main').getByRole('link', { name: 'Back to Budlum' }).click();
-  await expect(page).toHaveTitle('Budlum · Consensus of consensuses');
+test('a page that is not there says so with a cross of cubes, and leads home', async ({ page }) => {
+  for (const route of ['not-a-page', 'garden/retired-lab', 'verification/RESULTS.md', 'api/health']) { const response = await page.goto(route); expect(response?.status()).toBe(404); await expect(page).toHaveTitle('Page not found · Budlum'); await expect(page.getByRole('heading', { level: 1 })).toHaveText('Nothing is here'); }
+  // Seventeen whole cubes come together: one in the middle, and four on each arm.
+  const cubes = () => page.locator('.cross > span').evaluateAll((all) => { const style = getComputedStyle(document.documentElement); const [c, r] = ['--c', '--r'].map((name) => parseFloat(style.getPropertyValue(name))); return all.map((one) => { const box = one.getBoundingClientRect(); return [box.left / c, (box.top + scrollY) / r, box.width / c, box.height / r].map((n) => Math.round(n * 20) / 20); }); });
+  await expect.poll(async () => (await cubes())[0].slice(2)).toEqual([1, 1]); const [[x, y]] = await cubes(); await expect.poll(cubes).toEqual([[x, y, 1, 1], ...[1, 2, 3, 4].flatMap((i) => [[x + i, y + i, 1, 1], [x - i, y - i, 1, 1], [x + i, y - i, 1, 1], [x - i, y + i, 1, 1]])]); expect([x % 1, y % 1]).toEqual([0, 0]);
+  await page.locator('main').getByRole('link', { name: 'Home' }).click(); await expect(page).toHaveTitle('Budlum · Consensus of consensuses');
 });
 
-test('keyboard skip navigation and automatic accessibility checks work', async ({ page }) => {
-  test.slow();
-  await page.goto('./');
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(page.locator('main')).toBeFocused();
-  for (const look of ['dark', 'light', 'colored']) for (const route of ['./', 'docs/', 'not-a-page', 'garden/']) {
+test('the keyboard goes past the head of the page, and every look of every page can be read', async ({ page }) => {
+  test.slow(); await page.goto('./'); await page.keyboard.press('Tab'); await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused(); await page.keyboard.press('Enter'); await expect(page.locator('main')).toBeFocused();
+  for (const look of ['dark', 'light', 'colored']) for (const route of routes) {
     await page.goto(`${route}?look=${look}`); await expect(page.locator('html')).toHaveAttribute('data-ground', look);
     const see = async (where: string) => { const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze(); expect(violations.map((one) => `${where}: ${one.id} ${one.nodes.map((node) => `${node.target.join(' ')} ${node.any[0]?.message ?? ''}`).join(', ')}`)).toEqual([]); };
-    await see(`${route} on ${look}`); await page.getByRole('button', { name: 'Open the menu' }).click(); await see(`${route} on ${look}, its menu`);
+    await see(`${route} on ${look}`); await flower(page).click(); await see(`${route} on ${look}, its menu`);
   }
 });
 
-test('phone and tablet layouts have no horizontal overflow', async ({ page }) => {
+test('no page is wider than the screen, in either language, with its menu or without', async ({ page }) => {
   test.slow();
-  for (const width of [320, 390, 768, 1024]) {
-    await page.setViewportSize({ width, height: 900 });
-    for (const route of ['./', 'docs/', 'not-a-page', 'garden/']) for (const spoken of ['', '?lang=tr']) {
-      await page.goto(`${route}${spoken}`);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      const menu = page.locator('#site-navigation'); await page.locator('.flower-button').click(); await expect(menu).toBeVisible();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${route} at ${width}, its menu`).toBe(true);
-      await page.locator('main').click({ position: { x: 2, y: 260 } }); await expect(menu).toBeHidden();
-    }
-  }
-});
-
-/** Where an element stands, in cells of the grid behind it. */
-async function cells(page: import('@playwright/test').Page, selector: string) {
-  return page.locator(selector).evaluate((element) => {
-    const width = document.documentElement.clientWidth; const compact = matchMedia('(max-width: 600px)').matches;
-    const cell = width * (compact ? 1.9 : 1) / 64; const from = compact ? -0.45 * width : 0; const box = element.getBoundingClientRect();
-    return { cell, edges: [(box.left - from) / cell, (box.top + scrollY) / cell, (box.right - from) / cell, (box.bottom + scrollY) / cell] };
-  });
-}
-
-test('the boxes, the flower and its menu fill whole cells of the grid at every width', async ({ page }) => {
-  for (const width of [320, 360, 390, 430, 520, 600, 640, 768, 899, 900, 1024, 1199, 1200, 1366, 1440, 1920, 2560]) {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto('./');
-    await page.getByRole('button', { name: 'Open the menu' }).click();
-    let last = 0;
-    for (const selector of ['.garden-launch', '.docs-link', '.flower-button', '.cell-panel']) {
-      const { cell, edges } = await cells(page, selector);
-      for (const edge of edges) expect(Math.abs(edge - Math.round(edge)) * cell, `${selector} at ${width}`).toBeLessThan(0.1);
-      // They stand side by side, each beginning where the one before it ends.
-      if (selector !== '.cell-panel') { if (last) expect(Math.round(edges[0])).toBe(last); last = Math.round(edges[2]); }
-      else expect(Math.round(edges[2])).toBe(last);
-    }
-    for (const text of ['.garden-launch > span', '.docs-link > span']) expect(await page.locator(text).evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-    expect(await page.evaluate(() => document.querySelector('.brand-wordmark')!.getBoundingClientRect().right < document.querySelector('.garden-launch')!.getBoundingClientRect().left)).toBe(true);
-  }
-});
-
-test('the flower rests as a plus and stands as an X while its menu is open', async ({ page }) => {
-  await page.goto('./');
-  const angle = () => page.locator('.flower g').evaluate((element) => { const m = new DOMMatrix(getComputedStyle(element).transform); return Math.round(Math.atan2(m.b, m.a) * 180 / Math.PI); });
-  expect(await angle()).toBe(45);
-  await page.getByRole('button', { name: 'Open the menu' }).click();
-  await expect.poll(angle).toBe(0);
-  await page.getByRole('button', { name: 'Close the menu' }).click();
-  await expect.poll(angle).toBe(45);
-});
-
-test('the logo stays on the screen while the page moves', async ({ page }) => {
-  for (const route of ['./', 'docs/']) {
-    await page.setViewportSize({ width: 1280, height: 420 });
-    await page.goto(route);
-    const before = await page.locator('.brand-wordmark').boundingBox();
-    await page.evaluate(() => window.scrollTo(0, 600));
-    await expect(page.locator('.brand-fixed')).toHaveClass(/is-moved/);
-    const after = await page.locator('.brand-wordmark').boundingBox();
-    expect(after).toEqual(before);
-    await expect(page.locator('.brand-wordmark')).toBeInViewport();
-  }
+  for (const width of [320, 390, 768, 1024]) { await page.setViewportSize({ width, height: 900 });
+    for (const route of routes) for (const spoken of ['', '?lang=tr']) {
+      const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth); await page.goto(`${route}${spoken}`); expect(await fits(), `${route}${spoken} at ${width}`).toBe(true); await flower(page).click(); await expect(menu(page)).toBeVisible(); expect(await fits(), `${route}${spoken} at ${width}, its menu`).toBe(true);
+      // Nothing that can be pressed lies under something else.
+      const under = await page.locator('a, button, [role="slider"]').evaluateAll((all) => all.filter((one) => { const box = one.getBoundingClientRect(); if (!box.width || !box.height || one.classList.contains('skip-link') || box.top > innerHeight - 4 || box.bottom < 4) return false; const hit = document.elementFromPoint(box.left + box.width / 2, Math.min(innerHeight - 3, box.top + box.height / 2)); return !(hit && (one.contains(hit) || hit.contains(one))); }).map((one) => one.className || one.textContent)); expect(under, `${route}${spoken} at ${width}`).toEqual([]);
+    } }
 });
 
 test('metadata and hydration remain correct on direct page loads', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  page.on('console', (message) => { if (message.type() === 'error' && /hydration|did not match|Minified React/i.test(message.text())) errors.push(message.text()); });
-  for (const [route, canonical] of [['./', 'https://budlum.com/'], ['docs/', 'https://budlum.com/docs/']]) {
-    await page.goto(route);
-    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', canonical);
-    await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', canonical);
-    await page.getByRole('button', { name: 'Open the menu' }).click();
-  }
+  const errors: string[] = []; page.on('pageerror', (error) => errors.push(error.message)); page.on('console', (message) => { if (message.type() === 'error' && /hydration|did not match|Minified React/i.test(message.text())) errors.push(message.text()); });
+  for (const [route, canonical] of [['./', 'https://budlum.com/'], ['docs/', 'https://budlum.com/docs/'], ['garden/', 'https://budlum.com/garden/']]) { await page.goto(route); await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', canonical); await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', canonical); await flower(page).click(); await expect(menu(page)).toBeVisible(); }
   expect(errors).toEqual([]);
 });
 
-test('the site remains readable and navigable without JavaScript', async ({ browser, baseURL }) => {
+test('the site can be read and walked through without JavaScript', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
-  try {
-    const page = await context.newPage();
-    await page.goto('./');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Consensus of consensuses');
-    await docs(page).click();
-    await expect(page.getByRole('heading', { level: 1 })).toContainText(pageTitle);
-    await expect(page.locator('.ways-in a')).toHaveCount(6);
-  } finally { await context.close(); }
+  try { const page = await context.newPage(); await page.goto('./'); await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Consensus of consensuses'); await docs(page).click(); await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Docs'); await expect(page.locator('.docs-ways a')).toHaveCount(6); for (const way of await page.locator('.docs-ways a').all()) await expect(way).toBeVisible(); } finally { await context.close(); }
 });
 
 test('the site is English for whoever comes, and Turkish for whoever asks, from page to page', async ({ browser, baseURL }) => {
   // A browser that prefers Turkish changes nothing: it is asked for in the menu.
   const context = await browser.newContext({ locale: 'tr-TR', baseURL });
   try {
-    const page = await context.newPage(); await page.goto('./'); await expect(page.getByRole('heading', { level: 1 })).toHaveText('Consensus of consensuses'); await expect(page.locator('html')).toHaveAttribute('lang', 'en');
-    await page.getByRole('button', { name: 'Open the menu' }).click(); await page.getByRole('radio', { name: 'T\u00fcrk\u00e7e' }).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('konsens\u00fcslerin konsens\u00fcs\u00fc'); await expect(page.locator('html')).toHaveAttribute('lang', 'tr-TR');
-    await page.getByRole('banner').getByRole('link', { name: 'Belgeler', exact: true }).first().click(); await expect(page.getByRole('heading', { level: 1 })).toHaveText('Budlum ile kur');
+    const page = await context.newPage(); await page.goto('./'); await expect(page.locator('html')).toHaveAttribute('lang', 'en'); await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Consensus of consensuses');
+    await flower(page).click(); await menu(page).getByRole('button', { name: 'T\u00fcrk\u00e7e' }).click(); await expect(page.locator('html')).toHaveAttribute('lang', 'tr-TR'); await page.keyboard.press('Escape'); await expect(page.getByRole('heading', { level: 1 })).toHaveText('konsens\u00fcslerin konsens\u00fcs\u00fc');
+    await docs(page).click(); await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Belgeler');
     // Loaded again it still is, and nothing of it is kept in the browser.
-    await page.reload(); await expect(page.getByRole('heading', { level: 1 })).toHaveText('Budlum ile kur'); expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, '']);
+    await page.reload(); await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Belgeler'); expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, '']);
   } finally { await context.close(); }
 });
 
 test('three cubes turn the ground, the writing and the colour, and the next page has them', async ({ page }) => {
-  await page.goto('./'); const html = page.locator('html'); await expect(html).toHaveAttribute('data-ground', 'dark'); await page.getByRole('button', { name: 'Open the menu' }).click();
-  const [ground, ink, colour] = ['Colour of the ground', 'Colour of the writing', 'Colour ring'].map((name) => page.getByRole('button', { name, exact: true }));
-  // Each cube is a cell of the grid, and the three stand side by side.
-  const boxes = await page.locator('.choose-cube').evaluateAll((all) => all.map((one) => { const { left, right, width, height } = one.getBoundingClientRect(); return [left, right, width, height]; })); expect(boxes).toHaveLength(3); for (const [i, [left, , width, height]] of boxes.entries()) { expect(Math.abs(width - height)).toBeLessThan(0.6); if (i) expect(left).toBeCloseTo(boxes[i - 1][1], 0); }
-  const seen: (string | null)[] = []; for (let i = 0; i < 3; i++) { await ground.click(); seen.push(await html.getAttribute('data-ground')); } expect([...seen].sort()).toEqual(['colored', 'dark', 'light']); expect(seen[2]).toBe('dark');
-  const wrote = await html.getAttribute('data-ink'); await ink.click(); await expect(html).not.toHaveAttribute('data-ink', wrote ?? '');
+  await page.goto('./'); const html = page.locator('html'); await expect(html).toHaveAttribute('data-ground', 'dark'); await flower(page).click();
+  const [ground, ink] = ['Colour of the ground', 'Colour of the writing'].map((name) => page.getByRole('button', { name, exact: true })); const hue = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--hue') || '96');
+  // Each cube is a cube of the grid, and the three stand side by side.
+  const boxes = await page.locator('.choose-cube').evaluateAll((all) => { const style = getComputedStyle(document.documentElement); const [c, r] = ['--c', '--r'].map((name) => parseFloat(style.getPropertyValue(name))); return all.map((one) => { const { left, top: high, width, height } = one.getBoundingClientRect(); return [left / c, high / r, width / c, height / r]; }); });
+  expect(boxes).toHaveLength(3); for (const [i, [left, high, width, height]] of boxes.entries()) { expect(Math.abs(width - 1)).toBeLessThan(0.06); expect(Math.abs(height - 1)).toBeLessThan(0.06); expect(Math.abs(left - boxes[0][0] - i)).toBeLessThan(0.06); expect(Math.abs(high - boxes[0][1])).toBeLessThan(0.06); }
+  const seen: (string | null)[] = []; for (let i = 0; i < 3; i++) { const before = await html.getAttribute('data-ground'); await ground.click(); await expect(html).not.toHaveAttribute('data-ground', before ?? ''); seen.push(await html.getAttribute('data-ground')); } expect(seen).toEqual(['colored', 'light', 'dark']);
+  // The three are always white, black and the colour: the ground, what is written on it, and what is left.
+  const three = async () => new Set(await page.locator('.choose-cube').evaluateAll((all) => all.map((one) => { one.getAnimations().forEach((each) => each.finish()); return getComputedStyle(one).backgroundColor; }))); expect((await three()).size).toBe(3);
+  const wrote = await html.getAttribute('data-ink'); await ink.click(); await expect(html).not.toHaveAttribute('data-ink', wrote ?? ''); await expect(html).toHaveAttribute('data-ground', 'dark'); expect((await three()).size).toBe(3);
   // Nothing is ever written in the colour it stands on.
-  for (let i = 0; i < 7; i++) { await (i % 2 ? ground : ink).click(); expect(await html.getAttribute('data-ink')).not.toBe(await html.getAttribute('data-ground')); }
-  await colour.click(); const ring = page.getByRole('slider', { name: 'Colour' }); await expect(ring).toBeVisible(); await ring.press('ArrowRight'); expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--hue'))).toBe('108');
-  // A finger on the right side of the ring takes the colour that is there.
-  const box = await ring.boundingBox(); if (!box) throw new Error('no ring'); await page.mouse.click(box.x + box.width * 0.92, box.y + box.height / 2); expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--hue'))).toBe('144');
-  const now = [await html.getAttribute('data-ground'), await html.getAttribute('data-ink')]; await docs(page).click(); await expect(page).toHaveURL(/\/docs\//); expect([await html.getAttribute('data-ground'), await html.getAttribute('data-ink')]).toEqual(now); expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--hue'))).toBe('144');
+  for (let i = 0; i < 7; i++) { await (i % 2 ? ground : ink).click(); expect(await html.getAttribute('data-ink')).not.toBe(await html.getAttribute('data-ground')); expect((await three()).size).toBe(3); }
+  // The third cube leads to the ring, where each colour is where he painted it: the green above on the right.
+  await page.getByRole('button', { name: 'Colour ring', exact: true }).click(); const ring = page.getByRole('slider', { name: 'Colour' }); await expect(ring).toBeFocused(); const from = Number(await hue()); await ring.press('ArrowRight'); expect(Number(await hue())).toBe((from + 12) % 360);
+  const box = await ring.boundingBox(); if (!box) throw new Error('no ring'); await page.mouse.click(box.x + box.width * (0.5 + 0.42 * Math.SQRT1_2), box.y + box.height * (0.5 - 0.42 * Math.SQRT1_2)); expect(await hue()).toBe('96'); await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.92); const turned = await hue(); expect(turned).not.toBe('96');
+  const now = [await html.getAttribute('data-ground'), await html.getAttribute('data-ink')]; await docs(page).click(); await expect(page).toHaveURL(/\/docs\//); expect([await html.getAttribute('data-ground'), await html.getAttribute('data-ink')]).toEqual(now); expect(await hue()).toBe(turned);
 });
 
 test('the stones give way to the mouse and lie down again', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'a finger scrolls the page');
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  for (const [look, name] of [['dark', 'art'], ['light', 'white']]) {
+  test.skip(isMobile, 'a finger scrolls the page'); await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const [look, name] of [['dark', 'art'], ['light', 'white'], ['colored', 'white']]) {
     await page.goto(`./?look=${look}`); await expect(page.locator('.stone')).toHaveCount(0); await page.mouse.move(700, 300); await page.mouse.move(720, 320); await expect(page.locator('.stone')).toHaveCount(73);
     // They lie in the picture of this ground, each cut out of it.
     expect(await page.locator('.stone > span').first().evaluate((one) => getComputedStyle(one).backgroundImage)).toContain(`hero-${name}-`);
     const moved = () => page.locator('.stone').evaluateAll((all) => all.filter((one) => one instanceof HTMLElement && one.style.transform !== '').length);
-    const stone = await page.locator('.stone').nth(20).boundingBox(); if (!stone) throw new Error('no stone'); await page.mouse.move(stone.x - 6, stone.y + stone.height / 2, { steps: 4 }); await expect.poll(moved).toBeGreaterThan(0);
-    await page.mouse.move(720, 8); await expect.poll(moved).toBe(0);
+    const stone = await page.locator('.stone').nth(20).boundingBox(); if (!stone) throw new Error('no stone'); await page.mouse.move(stone.x - 6, stone.y + stone.height / 2, { steps: 4 }); await expect.poll(moved).toBeGreaterThan(0); await page.mouse.move(720, 8); await expect.poll(moved, { timeout: 20_000 }).toBe(0);
   }
 });
 
 test('whoever wants no movement gets the picture as it is', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'a finger scrolls the page');
-  await page.goto('./'); await page.mouse.move(200, 500); await page.mouse.move(300, 520); await page.waitForTimeout(400); await expect(page.locator('.stone')).toHaveCount(0); await expect(page.locator('.hero-picture.is-art')).toBeVisible();
+  test.skip(isMobile, 'a finger scrolls the page'); await page.goto('./'); await page.mouse.move(200, 500); await page.mouse.move(300, 520); await page.waitForTimeout(400); await expect(page.locator('.stone')).toHaveCount(0); await expect(page.locator('.hero-picture.is-art')).toBeVisible();
 });

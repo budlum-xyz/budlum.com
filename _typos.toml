@@ -13,6 +13,10 @@ extend-exclude = [
   "garden/patches/",
 ]
 
+[default]
+# A word with a letter written as an escape is no English one.
+extend-ignore-re = ['\w*(\\u[0-9a-f]{4}\w*)+']
+
 [default.extend-words]
 # A member of the gardens the tests tell of.
 Ines = "Ines"

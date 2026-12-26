@@ -27,7 +27,8 @@
  *                          without fuzz.
  *   garden_figma_map       Every screen has a frame in the Figma map, wide
  *                          and on a phone, the app has one for each of its
- *                          moments, and every frame has its exported image.
+ *                          moments, every frame has its exported image, and
+ *                          what moves names the timeline it was made on.
  *   actions_pinned         Every action a workflow uses is pinned to a commit.
  *   workflow_permissions   Every workflow sets its token permissions, and no
  *                          workflow grants write to everything.
@@ -75,8 +76,10 @@ const ACCEPTANCE = {
     'garden_web_stores_nothing', 'garden_web_connects_only_to_loopback', 'garden_download_is_one_click', 'garden_download_matches_published_digest',
     'garden_headings_have_no_punctuation', 'garden_fonts_follow_the_rule', 'garden_font_matches_the_archive', 'garden_every_screen_has_a_frame',
     'garden_screens_match_figma', 'garden_ui_has_only_functions_with_a_node_source', 'garden_everything_is_seen_as_qr_codes', 'garden_call_carries_sound_and_picture_as_qr_codes',
-    'garden_has_five_buttons_where_the_design_has_them', 'garden_arrow_closes_and_a_button_closes_all_of_its_own', 'garden_text_is_small_and_in_the_brand_s_face', 'garden_is_its_layers_with_a_flower_for_everybody', 'garden_phone_validates_where_its_user_says', 'garden_is_a_validator_of_the_testnet',
-    'garden_chats_are_pinned_muted_named_and_blocked', 'garden_share_goes_into_the_garden_and_back_out',
+    'garden_has_five_buttons_where_the_design_has_them', 'garden_buttons_are_edges_at_rest_and_a_soft_body_when_pressed', 'garden_arrow_closes_and_a_button_closes_all_of_its_own', 'garden_tab_is_a_place_without_cubes',
+    'garden_tabs_fit_at_every_width', 'garden_text_is_small_and_in_the_brand_s_face', 'garden_words_are_readable_at_every_place_of_the_ring', 'garden_drawing_is_one_drawing',
+    'garden_group_is_his_land_with_a_flower_for_everybody', 'garden_whole_group_is_spoken_to_at_once', 'garden_phone_validates_where_its_user_says', 'garden_is_a_validator_of_the_testnet',
+    'garden_bud_is_sent_in_one_line_and_confirmed_on_the_phone', 'garden_chats_are_pinned_muted_named_and_blocked', 'garden_share_goes_into_the_garden_and_back_out', 'garden_screens_show_every_state',
   ],
   ffi: [
     'garden_wallet_is_created_without_password', 'garden_switch_off_serves_nothing', 'garden_first_switch_joins_testnet_as_mobile',
@@ -102,9 +105,10 @@ const FFI_TOML = 'garden/ffi/Cargo.toml';
 const MANIFEST = 'garden/android/app/src/main/AndroidManifest.xml';
 const APP_BUILD = 'garden/android/app/build.gradle.kts';
 const FIGMA_MAP = 'docs/garden/figma-map.json';
+const FIGMA_PICTURES = 'docs/garden/figma/';
 /** The columns of the garden, and what stands before and over them: each is drawn for a wide screen and for a phone. */
-const SCREENS = ['entry', 'found', 'wallet', 'node', 'member', 'words', 'chat', 'draft', 'feed', 'search', 'lists', 'list', 'chats', 'me', 'people', 'invite', 'gardens', 'settings', 'write', 'call'];
-const APP = ['closed', 'opening', 'open', 'notification'];
+const SCREENS = ['entry', 'empty', 'wallet', 'search', 'mix', 'lists', 'list', 'pick', 'words', 'write', 'me', 'edit', 'settings', 'keys', 'restore', 'space', 'blocks', 'chats', 'group', 'about', 'invite', 'begin', 'found', 'join', 'chat', 'person', 'call'];
+const APP = ['closed', 'opening', 'open', 'confirm', 'notification'];
 /** Every way a page can keep something in a browser. The site uses none of them. */
 const STORAGE = ['localStorage', 'sessionStorage', 'indexedDB', 'document.cookie', 'cookieStore', 'caches.', 'serviceWorker', 'navigator.storage', 'showSaveFilePicker', 'webkitRequestFileSystem'];
 /** Hosts Garden code may name: the site and the loopback address. */
@@ -310,22 +314,30 @@ const gates = {
     try { map = JSON.parse(raw); } catch { return [`${FIGMA_MAP}: not JSON`]; }
     const found = [];
     if (!/^[A-Za-z0-9]{10,}$/.test(map.fileKey ?? '')) found.push(`${FIGMA_MAP}: no file key`);
-    const hold = (frame, key, name) => {
-      if (!frame) { found.push(`${FIGMA_MAP}: no frame for ${key}`); return; }
-      if (!/^\d+:\d+$/.test(frame.id ?? '')) found.push(`${FIGMA_MAP}: ${key} has no node id`);
-      if (frame.name !== name) found.push(`${FIGMA_MAP}: ${key} is named "${frame.name}"`);
-      if (!frame.png || !existsSync(frame.png)) found.push(`${FIGMA_MAP}: ${key} has no exported image`);
+    const ids = new Map(); const pictures = new Set();
+    const node = (id, key) => {
+      if (!/^\d+:\d+$/.test(id ?? '')) { found.push(`${FIGMA_MAP}: ${key} has no node id`); return; }
+      if (ids.has(id)) found.push(`${FIGMA_MAP}: ${key} is the same node as ${ids.get(id)}`); else ids.set(id, key);
     };
-    // A frame may hold several columns beside each other, as the page does.
+    const hold = (frame, key) => {
+      if (!frame) { found.push(`${FIGMA_MAP}: no frame for ${key}`); return; }
+      node(frame.id, key);
+      if (!frame.image || !existsSync(frame.image)) found.push(`${FIGMA_MAP}: ${key} has no exported image`); else pictures.add(frame.image);
+    };
+    // A wide frame may hold two tabs beside each other, as the page does.
     const frames = Object.entries(map.frames ?? {}); const shown = new Set();
     for (const [key, frame] of frames) {
       const [, size, mode] = key.split('/');
       if (!['desktop', 'phone'].includes(size) || !['dark', 'colored', 'light'].includes(mode)) found.push(`${FIGMA_MAP}: ${key} is no size or mode`);
-      hold(frame, key, `garden / ${key.split('/').join(' / ')}`);
+      hold(frame, key);
       for (const screen of frame.shows ?? []) { if (SCREENS.includes(screen)) shown.add(`${screen} ${size}`); else found.push(`${FIGMA_MAP}: ${key} shows ${screen}, which is not a screen`); }
     }
     for (const screen of SCREENS) for (const size of ['desktop', 'phone']) if (!shown.has(`${screen} ${size}`)) found.push(`${FIGMA_MAP}: no ${size} frame shows ${screen}`);
-    for (const moment of APP) hold(map.app?.[moment], `the app, ${moment}`, `garden / app / ${moment}`);
+    for (const moment of APP) hold(map.app?.[moment], `the app, ${moment}`);
+    // What moves was made to move there.
+    const motion = Object.entries(map.motion ?? {}); if (!motion.length) found.push(`${FIGMA_MAP}: names no motion`);
+    for (const [what, id] of motion) node(id, what);
+    for (const file of files.filter((name) => name.startsWith(FIGMA_PICTURES))) if (!pictures.has(file)) found.push(`${file}: no frame has this picture`);
     return found;
   },
   actions_pinned() {
