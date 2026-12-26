@@ -1,0 +1,59 @@
+[package]
+name = "budlum-garden-desktop"
+version = "1.2.0"
+edition = "2021"
+rust-version = "1.97.1"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+description = "Budlum Garden for Windows, macOS and Linux: one switch around the native half"
+publish = false
+
+[[bin]]
+name = "budlum-garden"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# The same native half the Android app runs, by path: nothing of the node, the
+# wallet or the page's door is written a second time here.
+budlum-garden-ffi = { path = "../ffi" }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-deep-link = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+# The computer's own keeper of secrets: Credential Manager on Windows, the
+# Keychain on macOS, the Secret Service on Linux.
+keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+getrandom = "0.3"
+zeroize = "1"
+if-addrs = "0.15"
+sys-locale = "0.3"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+url = "2"
+# The name servers of the network the computer is on now.
+hickory-resolver = { version = "0.26", default-features = false, features = ["system-config"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.release]
+overflow-checks = true
+panic = "unwind"
+lto = "thin"
+strip = "symbols"
+
+[profile.dev.package."*"]
+opt-level = 1

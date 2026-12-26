@@ -57,7 +57,7 @@ async function stand(page: Page, ground: string, ink: string) {
 /** Every tab, by its address, and something that is only in it. */
 const tabs = ({ chain, second, chat, milo }: Phone): [path: string, kind: string, text: string][] => [
   ['wallet', 'wallet', '1,000'], ['search', 'search', ''], ['mix', 'mix', 'The stones for the path'], ['lists', 'lists', 'Garden jobs'], [`list=${chain}.6`, 'list', 'The first tomatoes'], [`pick=${chain}.3`, 'pick', 'Garden jobs'], [`words=${chain}.3`, 'words', 'I bring the tea.'], ['write', 'write', 'The workshop'],
-  ['me', 'me', 'Tomatoes, mostly'], ['edit', 'edit', 'Save'], ['settings', 'settings', 'Only on Wi-Fi'], ['keys', 'keys', 'They bring you back'], ['restore', 'restore', '0 / 24'], ['space', 'space', '2.6'], [`blocks=${chain}`, 'blocks', '48,216'], ['blocks=budlum', 'blocks', '4 / 4'],
+  ['me', 'me', 'Tomatoes, mostly'], ['edit', 'edit', 'Save'], ['settings', 'settings', 'Start with the device'], ['keys', 'keys', 'They bring you back'], ['restore', 'restore', '0 / 24'], ['space', 'space', '2.6'], [`blocks=${chain}`, 'blocks', '48,216'], ['blocks=budlum', 'blocks', '4 / 4'],
   ['chats', 'chats', 'Found the ladder'], [`group=${chain}`, 'group', 'Who has the long ladder?'], [`group=${second}`, 'group', 'The saw is sharp again.'], [`about=${chain}`, 'about', 'Leave the group'], [`invite=${chain}`, 'invite', `budlum.com/g#${CODE}`], ['found', 'found', 'Start'], ['join', 'join', 'Not now'],
   [`chat=${chain}.${chat}`, 'chat', 'They piled the stones'], [`person=${chain}.${milo}`, 'person', 'Night shifts and bread'],
 ];
@@ -113,6 +113,8 @@ test('garden_waits_for_the_user_before_it_reaches_for_the_app', async ({ page })
   expect(reached).toEqual([]);
 });
 
+/** What the computer of these tests says it is, and its file. */
+const windows = (version: string) => ({ version, files: [{ system: 'windows', kind: 'exe', file: `budlum-garden-${version}-windows-x64.exe`, bytes: 31_457_280, sha256: 'a'.repeat(64) }] });
 const release = (version: string) => ({ published: true, version, file: `budlum-garden-${version}.apk`, bytes: 21_500_000, sha256: 'a'.repeat(64), certificate: 'b'.repeat(64) });
 
 test('garden_download_is_one_click', async ({ page, isMobile }) => {
@@ -125,6 +127,19 @@ test('garden_download_is_one_click', async ({ page, isMobile }) => {
   expect(download.suggestedFilename()).toBe('budlum-garden-9.9.9.apk');
   // Whoever is at a computer takes the page to their phone, and is offered no app that is not there. On a phone the code is for somebody else.
   await expect(page.getByRole('img', { name: 'Code that opens this page on a phone' })).toBeVisible(); await expect(page.locator('.entry-code')).toContainText(isMobile ? 'Touch the file when it has arrived' : 'Scan it with your phone'); await page.reload(); await expect(page.locator('.entry-code')).toContainText(isMobile ? 'Show it to a friend' : 'Scan it with your phone'); await expect(page.locator('a[href^="intent:"]')).toBeVisible({ visible: isMobile });
+});
+
+test('garden_computer_is_offered_its_own_app', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'a phone has its own'); const sha256 = 'ab'.repeat(32); const file = (system: string, kind: string, end: string) => ({ system, kind, file: `budlum-garden-9.9.9-${end}`, bytes: 31_457_280, sha256 });
+  await page.route('**/garden/release.json', (route) => route.fulfill({ json: { published: false, desktop: { version: '9.9.9', files: [file('windows', 'exe', 'windows-x64.exe'), file('macos', 'dmg', 'macos-universal.dmg'), file('linux', 'AppImage', 'linux-x64.AppImage'), file('linux', 'deb', 'linux-x64.deb')] } } }));
+  const ways = page.locator('.entry-ways');
+  for (const [platform, name, end, others] of [['Windows NT 10.0; Win64; x64', 'Windows', 'windows-x64.exe', ['macOS', 'Linux']], ['Macintosh; Intel Mac OS X 10_15_7', 'macOS', 'macos-universal.dmg', ['Windows', 'Linux']], ['X11; Linux x86_64', 'Linux', 'linux-x64.AppImage', ['.deb', 'Windows', 'macOS']]] as const) {
+    await page.addInitScript((said) => { Object.defineProperty(navigator, 'userAgent', { get: () => `Mozilla/5.0 (${said}) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36`, configurable: true }); }, platform);
+    await page.goto(`garden/?for=${name}#${CODE}`); await page.reload();
+    await expect(ways.getByRole('link', { name: `Download for ${name}`, exact: true })).toHaveAttribute('href', new RegExp(`/garden/budlum-garden-9\\.9\\.9-${end.replace(/\./g, '\\.')}$`));
+    await expect(ways.getByRole('link', { name: 'Join', exact: true })).toHaveAttribute('href', `budlum-garden://pair?invite=${CODE}`);
+    await expect(ways.getByRole('navigation', { name: 'For other systems' }).getByRole('link')).toHaveText([...others]);
+  }
 });
 
 test('garden_invite_leads_through_the_app_into_the_garden', async ({ page, isMobile }) => {
@@ -147,7 +162,7 @@ test('garden_invite_is_twelve_letters', async ({ page, isMobile }) => {
   // A code nobody answers to says so, and nothing else changes.
   await control({ closed: true }); await page.goto('about:blank'); await pair(page, `&invite=${NOBODYS}`);
   const join = tab(page, 'join'); await join.getByRole('button', { name: 'Join', exact: true }).click();
-  await expect(join.getByRole('alert')).toHaveText('No phone answers to this code. The one that invited you has to be on.');
+  await expect(join.getByRole('alert')).toHaveText('No device answers to this code. The one that invited you has to be on.');
   await join.getByRole('button', { name: 'Not now' }).click(); await expect(page.locator('.tab.is-join')).toHaveCount(0);
   // Typed or pasted, as a link or as its letters, it is the same invite.
   await page.getByRole('button', { name: 'I have an invite' }).click();
@@ -155,7 +170,7 @@ test('garden_invite_is_twelve_letters', async ({ page, isMobile }) => {
   await expect(tab(page, 'group')).toContainText('Found the ladder');
 });
 
-test('garden_asks_for_a_newer_app', async ({ page }) => {
+test('garden_asks_for_a_newer_app', async ({ page, isMobile }) => {
   await control({ version: '1.0.0' });
   await page.route('**/garden/release.json', (route) => route.fulfill({ json: release('1.0.0') }));
   const enter = async () => { await page.goto('about:blank'); await page.goto(`garden/#paired=${SECRET}`); const ask = page.getByRole('button', { name: 'Continue', exact: true }); await expect(old.or(ask).first()).toBeVisible(); if (await ask.isVisible()) await ask.click(); }; const old = page.locator('.one h1', { hasText: 'Update your app' });
@@ -164,8 +179,8 @@ test('garden_asks_for_a_newer_app', async ({ page }) => {
   // Nobody is offered the older one either.
   await page.goto('about:blank'); await page.goto('garden/'); await expect(page.locator('.entry-ways')).toContainText('on its way'); await expect(page.locator('a[download]')).toHaveCount(0);
   // The site has it: one touch away.
-  await page.unroute('**/garden/release.json'); await page.route('**/garden/release.json', (route) => route.fulfill({ json: release(NEEDS) }));
-  await enter(); await expect(page.locator('.one a[download]')).toHaveAttribute('href', new RegExp(`budlum-garden-${NEEDS.replaceAll('.', '\\.')}\\.apk$`));
+  await page.unroute('**/garden/release.json'); await page.route('**/garden/release.json', (route) => route.fulfill({ json: { ...release(NEEDS), desktop: windows(NEEDS) } }));
+  await enter(); await expect(page.locator('.one a[download]')).toHaveAttribute('href', new RegExp(`budlum-garden-${NEEDS.replaceAll('.', '\\.')}${isMobile ? '' : '-windows-x64'}\\.${isMobile ? 'apk' : 'exe'}$`));
 });
 
 test('garden_begins_with_a_name', async ({ page }) => {
@@ -329,11 +344,11 @@ test('garden_is_a_validator_of_the_testnet', async ({ page }) => {
   await expect(blocks.locator('.figure')).toHaveText('40,216'); await expect(blocks.locator('.block-cubes > *')).not.toHaveCount(0); await expect(blocks).toContainText('Last block');
 });
 
-test('garden_newer_app_is_told_of_among_the_chats', async ({ page }) => {
-  let newest = NEEDS; await page.route('**/garden/release.json', (route) => route.fulfill({ json: release(newest) })); await pair(page); const chats = tab(page, 'chats'); const line = chats.locator('.row').filter({ hasText: 'Budlum' });
+test('garden_newer_app_is_told_of_among_the_chats', async ({ page, isMobile }) => {
+  let newest = NEEDS; await page.route('**/garden/release.json', (route) => route.fulfill({ json: { ...release(newest), desktop: windows(newest) } })); await pair(page); const chats = tab(page, 'chats'); const line = chats.locator('.row').filter({ hasText: 'Budlum' });
   await open(page, 'chats'); await expect(chats.locator('.row')).not.toHaveCount(0); await page.waitForTimeout(400); await expect(line).toHaveCount(0); await open(page, ''); await expect(page.locator('.tab')).toHaveCount(0);
   // One touch fetches it: the site has the file.
-  newest = '9.9.9'; await open(page, 'chats'); await expect(line).toContainText('9.9.9 is ready'); await expect(chats.locator('.row').last()).toContainText('Budlum'); await expect(line.getByRole('link')).toHaveAttribute('href', '/garden/budlum-garden-9.9.9.apk'); await expect(line.getByRole('link')).toHaveAttribute('download', '');
+  newest = '9.9.9'; await open(page, 'chats'); await expect(line).toContainText('9.9.9 is ready'); await expect(chats.locator('.row').last()).toContainText('Budlum'); await expect(line.getByRole('link')).toHaveAttribute('href', `/garden/budlum-garden-9.9.9${isMobile ? '.apk' : '-windows-x64.exe'}`); await expect(line.getByRole('link')).toHaveAttribute('download', '');
 });
 
 test('garden_share_goes_into_the_garden_and_back_out', async ({ page }) => {
@@ -535,13 +550,13 @@ test('garden_bud_is_sent_in_one_line_and_confirmed_on_the_phone', async ({ page 
   await wallet.getByLabel('To whom').fill('mi'); await expect(wallet.locator('.pay-people button')).toHaveText([/Milo$/]); await wallet.locator('.pay-people button').click(); const go = wallet.locator('.pay-line').getByRole('button', { name: 'Send' }); await expect(go).toBeDisabled();
   await wallet.getByLabel('Amount in BUD').fill('2000'); await expect(wallet.getByRole('alert')).toBeVisible(); await expect(go).toBeDisabled(); await wallet.getByLabel('Amount in BUD').fill('12'); await go.click();
   // The phone asks its user; the page waits, and can stop waiting.
-  const state = wallet.locator('.pay-state'); await expect(state).toHaveText(/^Confirm it on your phone/); await expect(wallet.locator('.figure')).toHaveText('1,000BUD'); await control({ says: 'yes' }); await expect(state).toHaveText('Sent'); await expect(wallet.locator('.figure')).toHaveText('988BUD');
+  const state = wallet.locator('.pay-state'); await expect(state).toHaveText(/^Confirm it in the app/); await expect(wallet.locator('.figure')).toHaveText('1,000BUD'); await control({ says: 'yes' }); await expect(state).toHaveText('Sent'); await expect(wallet.locator('.figure')).toHaveText('988BUD');
   // Whoever is no member has an address.
   await wallet.locator('.pay-who').click(); await wallet.getByLabel('To whom').fill('0x12'); await expect(go).toBeDisabled(); await wallet.getByLabel('To whom').fill(`0x${'cd'.repeat(32)}`); await expect(wallet.locator('.pay-who')).toContainText('0xcdcd');
 });
 
 test('garden_phone_confirms_while_the_app_is_not_in_front', async ({ page, isMobile }) => {
-  await control({ asks: true }); await pair(page); await open(page, 'keys'); const keys = tab(page, 'keys'); const show = keys.getByRole('button', { name: 'Show', exact: true }); const waits = keys.getByText('Confirm it on your phone');
+  await control({ asks: true }); await pair(page); await open(page, 'keys'); const keys = tab(page, 'keys'); const show = keys.getByRole('button', { name: 'Show', exact: true }); const waits = keys.getByText('Confirm it in the app');
   // The page waits beside the phone's notification: nothing fails because the app is not on the screen, and on the phone itself the way there is one touch.
   await show.click(); await expect(waits).toBeVisible(); if (isMobile) await expect(keys.getByRole('link')).toHaveAttribute('href', /^intent:\/\/yes#Intent;scheme=budlum-garden;package=com\.budlum\.garden;end$/);
   await page.waitForTimeout(2600); await expect(waits).toBeVisible(); await expect(keys.getByRole('alert')).toHaveCount(0);
@@ -569,10 +584,10 @@ test('garden_screens_show_every_state', async ({ page }) => {
   await control({ mode: 'ready' }); await blocks.getByRole('button', { name: 'Try again' }).click(); await expect(blocks.locator('.figure')).toHaveText('48,216');
   await control({ mode: 'slow' }); await open(page, `invite=${chain}`); await expect(tab(page, 'invite').locator('.waits')).toBeVisible(); await control({ mode: 'ready' });
   // A chat this phone does not have says so, and has no place to write in.
-  await open(page, `chat=${chain}.0x${'00'.repeat(32)}`); await expect(tab(page, 'chat')).toContainText('This chat is not on this phone.'); await expect(tab(page, 'chat').locator('textarea')).toHaveCount(0);
+  await open(page, `chat=${chain}.0x${'00'.repeat(32)}`); await expect(tab(page, 'chat')).toContainText('This chat is not on this device.'); await expect(tab(page, 'chat').locator('textarea')).toHaveCount(0);
   // The app went away: the page says so and is back by itself.
   await control({ mode: 'gone', reset: true }); await control({ mode: 'gone' });
-  await expect(page.locator('.away')).toHaveText('Your phone cannot be reached');
+  await expect(page.locator('.away')).toHaveText('The app cannot be reached');
   await control({ mode: 'ready' });
   await expect(page.locator('.away')).toHaveCount(0, { timeout: 15_000 });
 });
@@ -610,7 +625,7 @@ for (const [ground, ink] of [['light', 'dark'], ['light', 'colored'], ['dark', '
     for (const [path, kind, text] of tabs(people)) { await open(page, path); await expect(tab(page, kind)).toContainText(text); await look(path); }
     await open(page, 'wallet'); await tab(page, 'wallet').getByRole('button', { name: 'Send', exact: true }).first().click(); await look('sending');
     await open(page, `chat=${people.chain}.${people.chat}`); await tab(page, 'chat').locator('.said').last().getByRole('button').click(); await look('what can be done with a message');
-    await control({ asks: true }); await open(page, 'keys'); await tab(page, 'keys').getByRole('button', { name: 'Show', exact: true }).click(); await expect(tab(page, 'keys')).toContainText('Confirm it on your phone'); await look('waiting for the phone');
+    await control({ asks: true }); await open(page, 'keys'); await tab(page, 'keys').getByRole('button', { name: 'Show', exact: true }).click(); await expect(tab(page, 'keys')).toContainText('Confirm it in the app'); await look('waiting for the phone');
   });
 }
 

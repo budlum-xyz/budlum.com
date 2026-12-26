@@ -53,6 +53,11 @@ const canaries = [
     'garden/android/app/src/main/AndroidManifest.xml': '<manifest><uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" /><application android:allowBackup="true"><service android:name=".S" android:exported="true" /></application></manifest>\n',
     'garden/android/app/build.gradle.kts': 'android { defaultConfig { minSdk = 21 } }\n',
   }],
+  ['garden_desktop_rules', {
+    'garden/android/gradle.properties': 'gardenVersion=1.2.0\n', 'garden/desktop/Cargo.toml': '[package]\nversion = "1.2.0"\n[dependencies]\nbudlum-garden-ffi = { path = "../ffi" }\n',
+    'garden/desktop/tauri.conf.json': JSON.stringify({ version: '1.2.0', identifier: 'com.budlum.garden', app: { security: { csp: "default-src 'none'; script-src 'self'" } } }),
+    'garden/desktop/capabilities/main.json': JSON.stringify({ permissions: ['shell:allow-execute'] }), 'garden/desktop/l10n/en/strings.json': '{"on":"On"}\n', 'garden/desktop/l10n/tr-TR/strings.json': '{"on":"On"}\n',
+  }],
   ['garden_protocol_pin', { 'garden/ffi/Cargo.toml': '[dependencies]\nbudlum-core = { git = "https://github.com/budlum-xyz/budlum", branch = "main" }\n' }],
   ['garden_protocol_patches', { 'garden/patches/0001-x.patch': 'Subject: [PATCH] some changes\n' }],
   ['garden_figma_map', { 'docs/garden/figma-map.json': JSON.stringify({ fileKey: 't144j39IzmJn20oI01jtey', frames: { 'mix/desktop/dark': { id: '1:2', image: 'docs/garden/figma/missing.webp', shows: ['mix'] } }, app: {} }) }],

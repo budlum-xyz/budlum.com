@@ -23,7 +23,10 @@
     "test:e2e": "playwright test",
     "test:all": "npm test && npm run build && npm run test:built && npm run test:e2e",
     "test:garden": "playwright test --project=desktop tests/garden",
-    "gates": "node scripts/garden-gates.mjs"
+    "gates": "node scripts/garden-gates.mjs",
+    "desktop:ui": "vite build --config garden/desktop/ui/vite.config.ts",
+    "desktop:icons": "node --experimental-strip-types scripts/garden-desktop-icons.mjs",
+    "desktop:build": "cd garden/desktop && tauri build"
   },
   "dependencies": {
     "@fontsource/bricolage-grotesque": "^5.3.0",
@@ -33,6 +36,7 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.10.2",
     "@playwright/test": "^1.56.1",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^22.19.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

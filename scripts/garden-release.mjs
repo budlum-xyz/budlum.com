@@ -10,6 +10,11 @@
  * verifier accepts it, and the certificate it finds is the one named in
  * garden/certificate.sha256. Without a file the page says that there is none
  * yet.
+ *
+ * The files for computers lie there too, budlum-garden-<version>-<system>.<kind>,
+ * each beside its SHA-256. The newest version that has any is served, and of it
+ * every file whose digest is its own; one that is not stops the build. Their
+ * signatures belong to Windows and macOS, which check them when they are opened.
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -30,6 +35,25 @@ export function newest(names) {
     .map((name) => ({ name, order: NAME.exec(name)?.slice(1).map(Number) }))
     .filter((one) => one.order)
     .sort((a, b) => b.order[0] - a.order[0] || b.order[1] - a.order[1] || b.order[2] - a.order[2])[0]?.name ?? null;
+}
+
+/** The files for computers: what each kind ends with, in the order the page offers them. src/garden/release.ts has the same. */
+const DESKTOP = [['windows', 'exe', 'windows-x64.exe'], ['macos', 'dmg', 'macos-universal.dmg'], ['linux', 'AppImage', 'linux-x64.AppImage'], ['linux', 'deb', 'linux-x64.deb'], ['linux', 'rpm', 'linux-x64.rpm']];
+/** Those of the newest version among `names`, or nothing. */
+export function desktopOf(names) {
+  const versions = new Map();
+  for (const name of names) {
+    const [, version, end] = /^budlum-garden-(\d+\.\d+\.\d+)-(.+)$/.exec(name) ?? []; const kind = DESKTOP.find((one) => one[2] === end);
+    if (kind && names.includes(`${name}.sha256`)) versions.set(version, [...(versions.get(version) ?? []), { system: kind[0], kind: kind[1], file: name }]);
+  }
+  const version = [...versions.keys()].sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0]; if (!version) return null;
+  const order = (one) => DESKTOP.findIndex((kind) => kind[1] === one.kind); return { version, files: versions.get(version).sort((a, b) => order(a) - order(b)) };
+}
+/** What the page is told of one of them, or an error. */
+export function checkDesktop(one, data, sha256File) {
+  const digest = createHash('sha256').update(data).digest('hex'); const published = digestIn(sha256File);
+  if (published !== digest) throw new Error(`${one.file}: digest ${digest} is not the published ${published}`);
+  return { ...one, bytes: data.length, sha256: digest };
 }
 
 /** What the page is told of `apk`, or an error naming what does not match. */
@@ -57,15 +81,17 @@ function main([dist]) {
   const garden = fileURLToPath(new URL('../garden/', import.meta.url));
   const from = join(garden, 'release'); const to = join(dist, 'garden');
   const say = (release) => writeFileSync(join(to, 'release.json'), JSON.stringify(release, null, 2) + '\n');
-  const name = newest(existsSync(from) ? readdirSync(from) : []);
-  if (!name) { say({ published: false }); console.log('No signed APK yet: the page says so.'); return; }
+  const names = existsSync(from) ? readdirSync(from) : []; const name = newest(names); const found = desktopOf(names);
+  const desktop = found && { version: found.version, files: found.files.map((one) => { const data = readFileSync(join(from, one.file)); const said = checkDesktop(one, data, readFileSync(join(from, `${one.file}.sha256`), 'utf8')); copyFileSync(join(from, one.file), join(to, one.file)); console.log(`Serving ${one.file}: ${said.bytes} bytes, ${said.sha256}`); return said; }) };
+  if (!desktop) console.log('No files for computers yet: the page leads a computer to the phone.');
+  if (!name) { say({ published: false, ...(desktop && { desktop }) }); console.log('No signed APK yet: the page says so.'); return; }
   const file = join(from, name);
   const release = checkRelease({
     name, apk: readFileSync(file), sha256File: readFileSync(`${file}.sha256`, 'utf8'),
     pinned: readFileSync(join(garden, 'certificate.sha256'), 'utf8'), signer: signerOf(file),
   });
   copyFileSync(file, join(to, name));
-  say(release);
+  say({ ...release, ...(desktop && { desktop }) });
   console.log(`Serving ${release.file}: ${release.bytes} bytes, ${release.sha256}`);
 }
 

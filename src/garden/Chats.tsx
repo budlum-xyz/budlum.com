@@ -6,7 +6,8 @@ import { Code, Copy, Field, Nothing, Row, Waits } from './bits';
 import { call, LocalError } from './local';
 import { gardenName, linkOf } from './link';
 import { called, Face, flowerOf, GroupFace, useGarden, useKnown, useMe, useRunning } from './People';
-import { loadRelease, newer } from './release';
+import { thisDevice } from './device';
+import { fileFor, loadRelease, newer } from './release';
 import { refreshStatus, use, useEach, useSession } from './session';
 import { Cut, Press, Tab, useHere } from './Tab';
 import { instead, pair, type Named } from './tabs';
@@ -23,7 +24,7 @@ export function useNews(): number { const { status } = useSession(); return (sta
 
 /** What Budlum itself has to say: a newer app lies on the site. */
 function useUpdate(): { version: string; file: string } | null {
-  const { status } = useSession(); const [found, setFound] = useState<{ version: string; file: string } | null>(null); useEffect(() => { let here = true; void loadRelease(pageHref()).then((release) => { if (here && release.version && release.file) setFound({ version: release.version, file: pageHref(`garden/${release.file}`) }); }); return () => { here = false; }; }, []);
+  const { status } = useSession(); const [found, setFound] = useState<{ version: string; file: string } | null>(null); useEffect(() => { let here = true; void loadRelease(pageHref()).then((release) => { const mine = fileFor(release, thisDevice()); if (here && mine) setFound({ version: mine.version, file: pageHref(`garden/${mine.file}`) }); }); return () => { here = false; }; }, []);
   return found && status?.version && newer(found.version, status.version) ? found : null;
 }
 
