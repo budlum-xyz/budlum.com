@@ -3,6 +3,7 @@ package com.budlum.garden.drawing
 import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.tan
 
@@ -143,13 +144,14 @@ fun flower(pose: Pose, s: Double, dot: Double = 1.0): List<Shape> {
     return out
 }
 
-/** The head alone, its middle at 0 0 of [place]. */
-private fun head(pose: Pose, s: Double, dot: Double, place: Place): List<Shape> {
-    val far = 900 * s
-    val (cy, sy) = cos(pose.ry * RAD) to sin(pose.ry * RAD)
-    val (cx, sx) = cos(pose.rx * RAD) to sin(pose.rx * RAD)
+/** From the flower's own space to the page: turned to the side, then up, and nearer is larger. The last is how near. */
+private class View(pose: Pose, val s: Double) {
+    private val far = 900 * s
+    private val cy = cos(pose.ry * RAD)
+    private val sy = sin(pose.ry * RAD)
+    private val cx = cos(pose.rx * RAD)
+    private val sx = sin(pose.rx * RAD)
 
-    /** From the flower's own space to the page: turned to the side, then up, and nearer is larger. The last is how near. */
     fun seen(x: Double, y: Double, z: Double): Triple<Double, Double, Double> {
         val x1 = x * cy + z * sy
         val z1 = -x * sy + z * cy
@@ -158,18 +160,28 @@ private fun head(pose: Pose, s: Double, dot: Double, place: Place): List<Shape> 
         val f = far / (far - z2)
         return Triple(x1 * f, y1 * f, z2)
     }
+}
 
-    class One(val petal: Petal, bend: Double) {
-        val cb = cos(bend * RAD)
-        val sb = sin(bend * RAD)
-        val ca = cos(petal.angle * RAD)
-        val sa = sin(petal.angle * RAD)
+/** A petal in its place, and where a point of it comes to be: y along it and x beside that. */
+private open class Hung(val petal: Petal, bend: Double, private val view: View) {
+    private val s = view.s
+    private val cb = cos(bend * RAD)
+    private val sb = sin(bend * RAD)
+    private val ca = cos(petal.angle * RAD)
+    private val sa = sin(petal.angle * RAD)
 
-        fun put(x: Double, y: Double): Triple<Double, Double, Double> {
-            val y1 = y * s * cb
-            return seen(x * s * ca - y1 * sa, x * s * sa + y1 * ca, -y * s * sb - petal.ring * 3 * s)
-        }
+    fun put(x: Double, y: Double): Triple<Double, Double, Double> {
+        val y1 = y * s * cb
+        return view.seen(x * s * ca - y1 * sa, x * s * sa + y1 * ca, -y * s * sb - petal.ring * 3 * s)
+    }
+}
 
+/** The head alone, its middle at 0 0 of [place]. */
+private fun head(pose: Pose, s: Double, dot: Double, place: Place): List<Shape> {
+    val view = View(pose, s)
+    fun seen(x: Double, y: Double, z: Double) = view.seen(x, y, z)
+
+    class One(petal: Petal, bend: Double) : Hung(petal, bend, view) {
         val deep = put(0.0, -LONG * 0.55).third
         val near = put(0.0, -LONG * 0.3).third
 
@@ -205,8 +217,13 @@ private fun head(pose: Pose, s: Double, dot: Double, place: Place): List<Shape> 
 /** The light round a head, where the ground is dark or has the colour: its middle, how far it goes, and how much of it there is. */
 class Shine(val at: P, val far: Double, val part: Double)
 
+/** It keeps to the petals however the head is turned, and grows as they open. */
 fun shine(pose: Pose, s: Double): Shine? {
     if (pose.there <= 0.01 || pose.head < 0.05) return null
-    val at = Place().turned(pose.lean).at((pose.bend + pose.hx) * s, -(pose.stem * pose.up + 6 - pose.hy) * s)
-    return Shine(at, 172 * s * pose.head, pose.there)
+    val view = View(pose, s * pose.head)
+    val tips = pose.petals.mapIndexed { i, petal -> Hung(petal, pose.bends[i], view).put(0.0, -LONG) }
+    val (left, right) = min(0.0, tips.minOf { it.first }) to max(0.0, tips.maxOf { it.first })
+    val (top, low) = min(0.0, tips.minOf { it.second }) to max(0.0, tips.maxOf { it.second })
+    val at = Place().turned(pose.lean).at((pose.bend + pose.hx) * s + (left + right) / 2, -(pose.stem * pose.up + 6 - pose.hy) * s + (top + low) / 2)
+    return Shine(at, max(right - left, low - top) / 2 + 53 * view.s, pose.there)
 }

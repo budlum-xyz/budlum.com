@@ -69,9 +69,28 @@ export function draw(brush: Brush, pose: Pose, s: number, colours: Colours, grai
   brush.restore();
 }
 
-/** The light round a head where the ground is dark or has the colour. It lies behind everybody, so it is painted before them. */
+type Turned = Pick<Pose, 'petals' | 'bends' | 'rx' | 'ry'>;
+/** From the flower's own space to the page: turned to the side, then up, and nearer is larger. */
+function view({ rx, ry }: Turned, s: number) {
+  const far = 900 * s; const [cy, sy, cx, sx] = [Math.cos(ry * RAD), Math.sin(ry * RAD), Math.cos(rx * RAD), Math.sin(rx * RAD)];
+  return (x: number, y: number, z: number): [number, number, number] => { const x1 = x * cy + z * sy; const z1 = -x * sy + z * cy; const y1 = y * cx - z1 * sx; const z2 = y * sx + z1 * cx; const f = far / (far - z2); return [x1 * f, y1 * f, z2]; };
+}
+/** Where a point of a petal comes to be: `y` along it and `x` beside that. */
+function hang(pose: Turned, i: number, s: number, seen: ReturnType<typeof view>) {
+  const petal = pose.petals[i]; const bend = pose.bends[i] * RAD; const [cb, sb, ca, sa] = [Math.cos(bend), Math.sin(bend), Math.cos(petal.angle * RAD), Math.sin(petal.angle * RAD)]; const back = -petal.ring * 3 * s;
+  return (x: number, y: number) => { const y1 = y * s * cb; const z = -y * s * sb + back; return seen(x * s * ca - y1 * sa, x * s * sa + y1 * ca, z); };
+}
+
+/** The light round a head: its middle, seen from the foot, and how far it goes. It keeps to the petals however the head is turned, and grows as they open. */
+export function lightOf(pose: Pose, s: number): { x: number; y: number; far: number } | null {
+  if (pose.there <= 0.01 || pose.head < 0.05) return null; const size = s * pose.head; const seen = view(pose, size); let [left, right, top, low] = [0, 0, 0, 0];
+  pose.petals.forEach((_, i) => { const [x, y] = hang(pose, i, size, seen)(0, -LONG); left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); low = Math.max(low, y); });
+  const [dx, dy] = [(pose.bend + pose.hx) * s + (left + right) / 2, -(pose.stem * pose.up + 6 - pose.hy) * s + (top + low) / 2]; const lean = pose.lean * RAD;
+  return { x: dx * Math.cos(lean) - dy * Math.sin(lean), y: dx * Math.sin(lean) + dy * Math.cos(lean), far: Math.max(right - left, low - top) / 2 + 53 * size };
+}
+/** Where the ground is dark or has the colour a flower shines. The light lies behind everybody, so it is painted before them. */
 export function shine(brush: Brush, pose: Pose, s: number, colour: string) {
-  const parts = colour.match(/[\d.]+/g)?.map(Number) ?? []; const strength = (parts[3] ?? 1) * pose.there; if (strength < 0.01 || pose.head < 0.05) return; const r = 172 * s * pose.head; const lean = pose.lean * RAD; const [dx, dy] = [(pose.bend + pose.hx) * s, -(pose.stem * pose.up + 6 - pose.hy) * s]; const x = dx * Math.cos(lean) - dy * Math.sin(lean); const y = dx * Math.sin(lean) + dy * Math.cos(lean);
+  const parts = colour.match(/[\d.]+/g)?.map(Number) ?? []; const strength = (parts[3] ?? 1) * pose.there; const light = strength < 0.01 ? null : lightOf(pose, s); if (!light) return; const { x, y, far: r } = light;
   const wash = brush.createRadialGradient(x, y, r * 0.3, x, y, r); const at = (part: number) => `rgb(${parts.slice(0, 3).join(' ')} / ${strength * part})`; wash.addColorStop(0, at(0.8)); wash.addColorStop(0.4, at(0.44)); wash.addColorStop(0.72, at(0.13)); wash.addColorStop(1, at(0)); brush.fillStyle = wash; brush.fillRect(x - r, y - r, 2 * r, 2 * r);
 }
 
@@ -88,14 +107,8 @@ function dust(brush: Brush, grain: CanvasPattern, s: number) { const alpha = bru
 
 /** The head alone, its middle at 0,0. */
 export function head(brush: Brush, pose: Pick<Pose, 'kind' | 'petals' | 'bends' | 'rx' | 'ry' | 'heart'>, s: number, colours: Colours, grain: CanvasPattern | null, small = false) {
-  const { tint, n } = pose.kind; const far = 900 * s; const [cy, sy, cx, sx] = [Math.cos(pose.ry * RAD), Math.sin(pose.ry * RAD), Math.cos(pose.rx * RAD), Math.sin(pose.rx * RAD)];
-  /** From the flower's own space to the page: turned to the side, then up, and nearer is larger. */
-  const seen = (x: number, y: number, z: number): [number, number, number] => { const x1 = x * cy + z * sy; const z1 = -x * sy + z * cy; const y1 = y * cx - z1 * sx; const z2 = y * sx + z1 * cx; const f = far / (far - z2); return [x1 * f, y1 * f, z2]; };
-  const all = pose.petals.map((petal, i) => {
-    const bend = pose.bends[i] * RAD; const [cb, sb, ca, sa] = [Math.cos(bend), Math.sin(bend), Math.cos(petal.angle * RAD), Math.sin(petal.angle * RAD)]; const back = -petal.ring * 3 * s;
-    const put = (x: number, y: number) => { const y1 = y * s * cb; const z = -y * s * sb + back; return seen(x * s * ca - y1 * sa, x * s * sa + y1 * ca, z); };
-    return { petal, put, deep: put(0, -LONG * 0.55)[2], near: put(0, -LONG * 0.3)[2] };
-  }).sort((a, b) => a.deep - b.deep || b.petal.ring - a.petal.ring);
+  const { tint, n } = pose.kind; const seen = view(pose, s);
+  const all = pose.petals.map((petal, i) => { const put = hang(pose, i, s, seen); return { petal, put, deep: put(0, -LONG * 0.55)[2], near: put(0, -LONG * 0.3)[2] }; }).sort((a, b) => a.deep - b.deep || b.petal.ring - a.petal.ring);
   const middle = seen(0, 0, 27 * s); const size = (n === 4 ? 0.46 : 0.42) * s * pose.heart; let done = size <= 0.002;
   const heart = () => {
     done = true; const [ux, uy] = seen(1, 0, 27 * s); const [vx, vy] = seen(0, 1, 27 * s); const [a, b, c, d] = [ux - middle[0], uy - middle[1], vx - middle[0], vy - middle[1]];

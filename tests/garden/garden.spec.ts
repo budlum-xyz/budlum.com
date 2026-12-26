@@ -672,12 +672,13 @@ test('garden_screens_match_figma', async ({ page, isMobile }) => {
       const type = frame.image.endsWith('.webp') ? 'webp' : 'png'; const pictures = [(await page.screenshot({ animations: 'disabled' })).toString('base64'), (await readFile(root + frame.image)).toString('base64')];
       const [far, alike] = await page.evaluate(async ([a, b, kind]) => {
         const grid = async (data: string, of: string) => {
-          const image = new Image(); image.src = `data:image/${of};base64,${data}`; await image.decode();
-          const canvas = document.createElement('canvas'); canvas.width = 32; canvas.height = 32;
-          const context = canvas.getContext('2d'); if (!context) return [];
-          context.imageSmoothingQuality = 'high'; context.drawImage(image, 0, 0, 32, 32);
-          const { data: pixels } = context.getImageData(0, 0, 32, 32);
-          return Array.from({ length: 1024 }, (_, i) => (pixels[i * 4] + pixels[i * 4 + 1] + pixels[i * 4 + 2]) / 3);
+          const image = new Image(); image.src = `data:image/${of};base64,${data}`; await image.decode(); const [w, h] = [image.naturalWidth, image.naturalHeight];
+          const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+          const context = canvas.getContext('2d', { willReadFrequently: true }); if (!context) return [];
+          // Every point counts: browsers make a picture smaller each in its own way, and what is as fine as his grain comes out differently.
+          context.drawImage(image, 0, 0); const { data: pixels } = context.getImageData(0, 0, w, h); const sums = Array<number>(1024).fill(0); const points = Array<number>(1024).fill(0);
+          for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) { const at = Math.floor((y * 32) / h) * 32 + Math.floor((x * 32) / w); sums[at] += (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3; points[at] += 1; }
+          return sums.map((sum, at) => sum / points[at]);
         };
         const [x, y] = [await grid(a, 'png'), await grid(b, kind)]; const mean = (list: number[]) => list.reduce((sum, value) => sum + value, 0) / list.length;
         const [mx, my] = [mean(x), mean(y)]; let both = 0; let one = 0; let two = 0;

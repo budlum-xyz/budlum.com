@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readLook, ring, writeLook } from '../src/look/look.ts';
-import { draw, HEART, LEAF, LONG, PETAL } from '../src/own/flower.ts';
+import { draw, HEART, LEAF, lightOf, LONG, PETAL } from '../src/own/flower.ts';
 import { Cubes, opened, PETALS, steps } from '../src/own/ground.ts';
 import { kindOf, Rig } from '../src/own/living.ts';
 import { numberOf, points } from '../src/own/shapes.ts';
@@ -118,7 +118,7 @@ function sheet() {
   const inks = Object.fromEntries([...['white', 'green', 'purple', 'deep'].flatMap((tint) => ['petal', 'foot', 'line'].map((part) => [`${tint}-${part}`, `${tint}-${part}`])), ['shine', 'shine']]);
   const stand = { x: 0, y: 0, s: 0.95, stem: 170, bend: 0, rx: 14, ry: -10 }; const rigs = [{ n: 8, tint: 'purple' }, { n: 4, tint: 'green' }, { n: 16, tint: 'white' }].map((kind) => { const rig = new Rig(kind, stand, false); rig.gone().grow(0, stand); rig.blink(2.5); rig.nod(3.2); rig.leave(5); return rig; });
   const numbers = (pose) => [pose.rx, pose.ry, pose.hx, pose.hy, pose.head, pose.there, pose.heart, pose.up, pose.stem, pose.bend, pose.lean, ...pose.leaves.flatMap((leaf) => [leaf.grown, leaf.turn]), ...pose.bends].map((value) => n(value, 3)).join(' ');
-  for (const rig of rigs) for (const t of [0.05, 0.3, 0.55, 0.8, 1.2, 2.58, 2.7, 3.3, 3.5, 4.6, 5.3, 5.7, 6]) { const pose = rig.pose(t, { lean: 0.7, leaf: -1.2 }); out.push(`pose ${rig.kind.n} ${n(t)}|${numbers(pose)}`); if ([0.55, 1.2, 4.6, 5.7].includes(t)) draw(recorder(out, `flower ${rig.kind.n} ${n(t)}`), pose, 0.95, inks, null); }
+  for (const rig of rigs) for (const t of [0.05, 0.3, 0.55, 0.8, 1.2, 2.58, 2.7, 3.3, 3.5, 4.6, 5.3, 5.7, 6]) { const pose = rig.pose(t, { lean: 0.7, leaf: -1.2 }); out.push(`pose ${rig.kind.n} ${n(t)}|${numbers(pose)}`); const light = lightOf(pose, 0.95); out.push(`shine ${rig.kind.n} ${n(t)}|${light ? `${n(light.x, 3)} ${n(light.y, 3)} ${n(light.far, 3)}` : '-'}`); if ([0.55, 1.2, 4.6, 5.7].includes(t)) draw(recorder(out, `flower ${rig.kind.n} ${n(t)}`), pose, 0.95, inks, null); }
   return `${out.join('\n')}\n`;
 }
 

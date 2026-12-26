@@ -21,6 +21,7 @@ import com.budlum.garden.drawing.Wash
 import com.budlum.garden.drawing.flower
 import com.budlum.garden.drawing.numberOf
 import com.budlum.garden.drawing.opened
+import com.budlum.garden.drawing.shine
 import com.budlum.garden.drawing.steps
 import java.util.Locale
 import kotlin.math.abs
@@ -129,6 +130,7 @@ class DrawingTest {
                     say(cubes.light(word[2].toInt(), word[1].toDouble())?.let { "${n(it.alpha)} ${n(it.size)}" } ?: "-")
                 }
                 "pose" -> say(numbers(rigs.getValue(word[1].toInt()).pose(word[2].toDouble(), 0.7, -1.2)))
+                "shine" -> say(shine(rigs.getValue(word[1].toInt()).pose(word[2].toDouble(), 0.7, -1.2), 0.95)?.let { "${point(it.at)} ${n(it.far)}" } ?: "-")
                 "flower" -> flower(rigs.getValue(word[1].toInt()).pose(word[2].toDouble(), 0.7, -1.2), 0.95).flatMap(::strokes).forEach(::say)
                 else -> error("the app does not know $what")
             }
