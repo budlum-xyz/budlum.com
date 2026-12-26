@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile, readdir, access } from 'node:fs/promises';
+import { readFile, readdir as list, access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
 const text = (path) => readFile(dist + path, 'utf8');
+/** What is there, but for the world at /soon/: that is a page of its own, and tests/built/soon.test.mjs looks after it. */
+const readdir = async (path) => (await list(path)).filter((name) => name !== 'soon');
 
 test('the deployable tree contains only website and Garden application files', async () => {
   const allowed = new Set(['index.html', '404.html', 'docs', 'garden', 'assets', 'licenses', 'favicon.svg', 'fonts', 'robots.txt', 'sitemap.xml', 'CNAME', '.nojekyll']);

@@ -1,0 +1,28 @@
+import { expect as sure, test, type Page } from '@playwright/test';
+
+/** The world is painted by a graphics card, and here there is none: it is small and slow, and where there is no WebGL 2 at all the page says so. */
+test.use({ viewport: { width: 400, height: 300 }, deviceScaleFactor: 1 }); test.describe.configure({ timeout: 120_000 }); const expect = sure.configure({ timeout: 25_000 });
+const place = (page: Page) => page.locator('#soon');
+async function arrive(page: Page): Promise<boolean> { const wrong: string[] = []; page.on('pageerror', (error) => wrong.push(error.message)); page.on('console', (message) => { if (message.type() === 'error') wrong.push(message.text()); }); await page.goto('soon/'); await expect(place(page)).toHaveAttribute('data-state', /there|missing/, { timeout: 25_000 }); expect(wrong).toEqual([]); return (await place(page).getAttribute('data-state')) === 'there'; }
+
+test('somebody stands on the floor, walks where the keys say and jumps', async ({ page }) => {
+  if (!(await arrive(page))) { await expect(page.getByText('This place needs WebGL 2')).toBeVisible(); return; }
+  await expect(page).toHaveTitle(/soon/); await expect(place(page)).toHaveAttribute('data-who', 'lubo'); await expect(place(page)).toHaveAttribute('data-view', 'behind'); await expect(page.locator('a')).toHaveCount(0); await expect.poll(async () => Number(await place(page).getAttribute('data-flowers'))).toBeGreaterThan(20);
+  const at = async () => (await place(page).getAttribute('data-at'))?.split(' ').map(Number) ?? [0, 0]; const before = await at(); await page.keyboard.down('KeyW'); await expect(place(page)).toHaveAttribute('data-gait', 'walks'); await page.keyboard.down('ShiftLeft'); await expect(place(page)).toHaveAttribute('data-gait', 'runs'); await page.keyboard.up('ShiftLeft'); await page.keyboard.up('KeyW'); await expect(place(page)).toHaveAttribute('data-gait', 'stands'); const now = await at(); expect(Math.hypot(now[0] - before[0], now[1] - before[1])).toBeGreaterThan(8);
+  await page.keyboard.press('Space'); await expect(place(page)).toHaveAttribute('data-gait', 'air'); await expect(place(page)).toHaveAttribute('data-gait', 'stands');
+});
+
+test('the sparkle opens the four, the views and the colours, and closes them again', async ({ page }) => {
+  if (!(await arrive(page))) return; const open = page.getByRole('button', { name: 'Choose' }); await expect(open).toHaveAttribute('aria-expanded', 'false'); await expect(page.getByRole('button', { name: 'Burgundy' })).toHaveCount(0);
+  await open.click(); await expect(page.getByRole('button', { name: 'Close' })).toHaveAttribute('aria-expanded', 'true'); await expect(page.getByRole('group', { name: 'Who walks' }).getByRole('button')).toHaveCount(4); await expect(page.getByRole('group', { name: 'From where you see' }).getByRole('button')).toHaveCount(3); await expect(page.locator('.cube')).toHaveCount(3);
+  const boxes = await page.evaluate(() => { const box = (name: string) => { const { left, right, top, bottom } = (document.querySelector(name) as HTMLElement).getBoundingClientRect(); return { left, right, top, bottom }; }; return { open: box('.open'), people: box('.people'), views: box('.views'), cubes: box('.cubes') }; });
+  expect(boxes.people.right).toBeLessThanOrEqual(boxes.open.left); expect(boxes.views.bottom).toBeLessThanOrEqual(boxes.open.top); expect(boxes.cubes.right).toBeLessThanOrEqual(boxes.views.left); expect(boxes.cubes.bottom).toBeLessThanOrEqual(boxes.people.top);
+  await page.getByRole('button', { name: 'See with their own eyes' }).click(); await expect(place(page)).toHaveAttribute('data-view', 'eyes'); await page.getByRole('button', { name: 'Burgundy' }).click(); await expect(place(page)).toHaveAttribute('data-who', 'bordo');
+  await page.getByRole('button', { name: 'Another floor' }).click(); await expect(place(page)).toHaveAttribute('data-floor', 'colored'); await page.getByRole('button', { name: 'Another sky' }).click(); await expect(place(page)).toHaveAttribute('data-sky', 'colored');
+  await page.getByRole('button', { name: 'The ring of colours' }).click(); const ring = page.getByRole('slider'); await ring.focus(); await page.keyboard.press('ArrowRight'); await expect(place(page)).toHaveAttribute('data-hue', '108'); await page.keyboard.press('Escape'); await expect(open).toHaveAttribute('aria-expanded', 'false'); await expect(page.getByRole('slider')).toHaveCount(0);
+});
+
+test('who drags looks round and up into the sky, and nothing is kept for the next time', async ({ page }) => {
+  if (!(await arrive(page))) return; const up = async () => Number(await place(page).getAttribute('data-up')); await expect.poll(up).toBeLessThan(0); await page.mouse.move(150, 60); await page.mouse.down(); await page.mouse.move(150, 160, { steps: 3 }); await page.mouse.move(150, 280, { steps: 3 }); await page.mouse.up(); await expect.poll(up).toBeGreaterThan(20);
+  expect(await page.evaluate(() => [document.cookie, Object.keys(window.localStorage).length, Object.keys(window.sessionStorage).length])).toEqual(['', 0, 0]); await page.reload(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 25_000 }); await expect.poll(up).toBeLessThan(0);
+});
