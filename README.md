@@ -47,7 +47,7 @@ A garden is a blockchain network that belongs to the people in it. One device is
 | Android | Android 10 or newer, 64-bit ARM | `.apk` | In this tree, not released yet. The site offers the newest signed release |
 | Windows | Windows 10 or 11, x64 | `.exe` installer | New. Not signed or published yet |
 | macOS | macOS 12 or newer, Apple silicon or Intel | `.dmg`, universal | New. Not signed or published yet |
-| Linux | x64, glibc 2.35 or newer, WebKitGTK 4.1, a keyring | `.AppImage`, `.deb`, `.rpm` | New. Not published yet |
+| Linux | x64, glibc 2.35 or newer, WebKitGTK 4.1, a keyring | `.deb`, `.rpm`, `.AppImage` | New. Not published yet |
 | iPhone, iPad | | | Not available. See below |
 
 The desktop packages are built by the [Garden desktop](.github/workflows/garden-desktop.yml) workflow, which keeps them for 14 days as artifacts of each run. The download page offers a computer its own file as soon as a release holds one; until then it leads to the phone.
@@ -243,7 +243,7 @@ Without the secrets the APK waits unsigned on the branch `garden-unsigned`. Add 
 2. Sign the Windows installer with a code signing certificate. Sign the Mac app with an Apple Developer ID and have Apple notarize it. Both change the file, so write its `.sha256` again afterwards.
 3. Commit the files with their `.sha256` to `garden/release/`.
 
-GitHub takes no file over 100 MiB into a repository, and the AppImage, which carries its own WebKit, is close to that. If it is larger, leave it out: the page then offers the `.deb` first and the `.rpm` beside it.
+GitHub takes no file over 100 MiB into a repository. The AppImage carries its own WebKit and is 108 MB, so it stays out for now: the page then offers the `.deb` first and the `.rpm` beside it.
 
 The workflow does not sign them, since the project has neither certificate yet. Without them Windows warns before the installer runs, and macOS refuses to open the app at first.
 
