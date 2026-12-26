@@ -112,7 +112,7 @@ test('garden_words_are_readable_at_every_place_of_the_ring', async () => {
         const ground = at(all, hue, x, y); const well = over(colour(all.well, hue), ground);
         for (const [what, name, under] of [['words', 'ink', ground], ['quiet words', 'ink-2', ground], ['quieter words', 'ink-3', ground], ['a warning', 'warn', ground], ['a sign', 'sign', ground], ['a code', 'qr', ground], ['words in a field or on a chosen line', 'ink', well], ['quiet words in a field', 'ink-2', well]]) see(look, what, apart(over(colour(all[name], hue), under), under), hue);
       }
-      for (const [what, name, under] of [['words on a button', 'on-main', 'main'], ['what one says oneself', 'on-mine', 'mine'], ...[1, 2, 3, 4, 5, 6].map((n) => [`letter ${n}`, `on-face-${n}`, `face-${n}`])]) see(look, what, apart(colour(all[name], hue), colour(all[under], hue)), hue);
+      for (const [what, name, under] of [['words on a button', 'on-main', 'main'], ['what one says oneself', 'on-mine', 'mine'], ['words on a slip of the docs', 'ink', 'slip'], ['quiet words on one', 'on-slip', 'slip'], ...[1, 2, 3, 4, 5, 6].map((n) => [`letter ${n}`, `on-face-${n}`, `face-${n}`])]) see(look, what, apart(colour(all[name], hue), colour(all[under], hue)), hue);
     }
   }
   assert.deepEqual([...weak], []);

@@ -41,13 +41,13 @@ test('where something stands the cubes are missing, whole ones', async ({ page }
 });
 
 test('a cube opens under the mouse and closes behind it, and a finger leaves it quiet', async ({ page, isMobile }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('docs/'); await page.waitForTimeout(400); const { cell, row } = await measure(page); const [c, r] = isMobile ? [9, 26] : [24, 28];
-  const before = (await painted(page, c, r))[1];
-  if (isMobile) { await page.touchscreen.tap(8.5 * cell, 26.5 * row); await page.waitForTimeout(2600); expect((await painted(page, c, r))[1]).toBeCloseTo(before, 0); return; }
+  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('docs/'); await page.waitForTimeout(400); const { cell, row } = await measure(page); const [c, r] = isMobile ? [9, 4] : [6, 26];
+  const before = (await painted(page, c, r))[1]; expect(before, 'there is a cube').toBeGreaterThan(0);
+  if (isMobile) { await page.touchscreen.tap((c - 0.5) * cell, (r + 0.5) * row); await page.waitForTimeout(2600); expect((await painted(page, c, r))[1]).toBeCloseTo(before, 0); return; }
   await page.mouse.move((c - 2) * cell, r * row); await page.mouse.move((c + 0.5) * cell, (r + 0.5) * row, { steps: 4 }); await expect.poll(async () => (await painted(page, c, r))[1]).toBeGreaterThan(before + 8);
   await page.mouse.move((c + 12) * cell, (r - 9) * row, { steps: 6 }); await expect.poll(async () => (await painted(page, c, r))[1], { timeout: 15_000 }).toBeLessThan(before + 2);
 });
 
 test('whoever wants no movement has a ground that lies still', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'a finger never moves it'); await page.goto('docs/'); await page.waitForTimeout(300); const { cell, row } = await measure(page); const before = await painted(page, 24, 28); await page.mouse.move(23 * cell, 28 * row); await page.mouse.move(24.5 * cell, 28.5 * row, { steps: 4 }); await page.waitForTimeout(400); expect(await painted(page, 24, 28)).toEqual(before);
+  test.skip(isMobile, 'a finger never moves it'); await page.goto('docs/'); await page.waitForTimeout(300); const { cell, row } = await measure(page); const before = await painted(page, 6, 26); expect(before[1], 'there is a cube').toBeGreaterThan(0); await page.mouse.move(5 * cell, 26 * row); await page.mouse.move(6.5 * cell, 26.5 * row, { steps: 4 }); await page.waitForTimeout(400); expect(await painted(page, 6, 26)).toEqual(before);
 });

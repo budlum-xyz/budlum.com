@@ -39,6 +39,11 @@ test('Garden and Docs stand beside the flower, above each other on a phone', asy
   }
 });
 
+test('nothing at the head of a page lies over anything else, at any width', async ({ page }) => {
+  for (const width of [320, 390, 600, 700, 740, 768, 810, 820, 900, 1100, 1440]) { await page.setViewportSize({ width, height: 900 }); await page.goto('docs/');
+    const over = await page.evaluate(() => { const all = [...document.querySelectorAll('.top-key .logo, .top-name .logo, .top-garden, .top-docs, .top-flower')].map((one) => { const range = document.createRange(); range.selectNodeContents(one); const box = (one.textContent ? range : one).getBoundingClientRect(); return { name: one.className, l: box.left, t: box.top, r: box.right, b: box.bottom }; }); return all.flatMap((a, i) => all.slice(i + 1).filter((b) => a.l < b.r + 2 && a.r + 2 > b.l && a.t < b.b && a.b > b.t).map((b) => `${a.name} and ${b.name}`)); }); expect(over, `${width}`).toEqual([]); }
+});
+
 test('the menu opens, closes with Escape or beside it, and has three things in it', async ({ page }) => {
   await page.goto('./'); await expect(menu(page)).toBeHidden(); await flower(page).click(); await expect(menu(page)).toBeVisible(); await expect(flower(page)).toHaveAttribute('aria-expanded', 'true');
   // The colours, the other language and the code: no list of what the docs have.
@@ -80,8 +85,52 @@ test('the word above opens Garden, which says in a line what it is and has the a
 test('public pages contain what the product is, and nothing of how it is run', async ({ page }) => {
   const asked: string[] = []; page.on('request', (request) => { if (new URL(request.url()).pathname.includes('/api/')) asked.push(request.url()); });
   for (const route of ['./', 'docs/']) { await page.goto(route); expect(await page.locator('body').innerText()).not.toMatch(/Garden unavailable|No live result|No mainnet launch|sandbox|Vercel|Docker|local lab/i); await expect(garden(page)).toBeVisible(); await expect(page.locator('a[href*="/verification"], a[href*="/server"]')).toHaveCount(0); }
-  expect(asked).toEqual([]); await expect(page.locator('.docs-ways a')).toHaveCount(6);
-  for (const way of await page.locator('.docs-ways a').all()) { await expect(way).toHaveAttribute('href', /^https:\/\/github\.com\/budlum-xyz\/budlum/); await expect(way).toHaveAttribute('rel', /noopener/); }
+  expect(asked).toEqual([]);
+});
+
+/** Something on the map of the docs, by its name in the page. */
+const slip = (page: Page, name: string) => page.locator(`[data-spot="${name}"]`);
+test('the docs are his map: a heading opens with its documents round it, and the sparkle leads back', async ({ page, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('docs/'); const map = page.getByRole('navigation', { name: 'Subjects' }); await expect(map.getByRole('link')).toHaveCount(11); const networks = map.getByRole('link', { name: 'Networks', exact: true }); await expect(networks).toHaveAttribute('aria-expanded', 'false');
+  // One document opens by itself, where the protocol keeps it.
+  for (const name of ['B.U.D.', 'Testnet', 'Questions', 'Contributing']) { const one = map.getByRole('link', { name, exact: true }); await expect(one).toHaveAttribute('href', /^https:\/\/github\.com\/budlum-xyz\/budlum\/blob\/main\/docs\/[A-Z]+\.md$/); await expect(one).toHaveAttribute('target', '_blank'); await expect(one).toHaveAttribute('rel', /noopener/); }
+  await networks.click(); await expect(page).toHaveURL(/\/docs\/#networks$/); await expect(networks).toHaveAttribute('aria-expanded', 'true'); await expect(networks).toBeFocused(); await expect(map.getByRole('link')).toHaveCount(isMobile ? 10 : 20); await expect(page.locator('.docs-name')).toHaveText('docs/ Networks');
+  // It has gone below the sparkle, its documents are all round it, and a line leads to each.
+  const middle = (name: string) => slip(page, name).evaluate((one) => { const box = one.getBoundingClientRect(); return [box.left + box.width / 2, box.top + box.height / 2]; }); await expect.poll(async () => (await middle('networks'))[1] - (await middle('root'))[1]).toBeGreaterThan(100);
+  const own = ['adapters', 'gateways', 'solana', 'aptos', 'ethereum', 'objects', 'bridge', 'standards', 'apps']; await expect.poll(async () => { const [x, y] = await middle('networks'); const round = await Promise.all(own.map(middle)); return [round.some(([a]) => a < x - 40), round.some(([a]) => a > x + 40), round.some(([, b]) => b < y - 40), round.some(([, b]) => b > y + 40)]; }).toEqual([true, true, true, true]);
+  await expect.poll(() => page.evaluate((names) => { const box = document.querySelector('.map')!.getBoundingClientRect(); const at = (name: string) => { const one = document.querySelector(`[data-spot="${name}"]`)!.getBoundingClientRect(); return [one.left + one.width / 2, one.top + one.height / 2]; }; return names.filter((name) => { const line = document.querySelector(`.map-ties > g:last-child > [data-tie="${name}"]`)!; const [a, b, c, d] = ['x1', 'y1', 'x2', 'y2'].map((one, i) => (Number(line.getAttribute(one)) / 100) * (i % 2 ? box.height : box.width) + (i % 2 ? box.top : box.left)); const [from, to] = [at('networks'), at(name)]; return Math.max(Math.abs(a - from[0]), Math.abs(b - from[1]), Math.abs(c - to[0]), Math.abs(d - to[1])) > 1; }); }, own)).toEqual([]);
+  // The way back of the browser, the sparkle, the heading itself and Escape all close it, and the heading has the focus again.
+  await page.goBack(); await expect(networks).toHaveAttribute('aria-expanded', 'false'); await expect(map.getByRole('link')).toHaveCount(11); expect(new URL(page.url()).hash).toBe('');
+  await networks.click(); await page.getByRole('button', { name: 'All subjects' }).click(); await expect(map.getByRole('link')).toHaveCount(11); await expect(networks).toBeFocused(); await networks.click(); await networks.click(); await expect(networks).toHaveAttribute('aria-expanded', 'false'); await networks.click(); await page.keyboard.press('Escape'); await expect(map.getByRole('link')).toHaveCount(11); await expect(networks).toBeFocused();
+  // A heading has an address of its own.
+  await page.goto('about:blank'); await page.goto('docs/#validators'); await expect(map.getByRole('link', { name: 'Running a node' })).toBeVisible(); await expect(map.getByRole('link', { name: 'Validators' })).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('what is asked for comes out round the sparkle, the best of it first', async ({ page, context }) => {
+  await context.route(/github\.com/, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: 'a document' })); await page.goto('docs/'); const ask = page.getByRole('searchbox', { name: 'Search the docs' }); const map = page.getByRole('navigation', { name: 'Subjects' }); await expect(page.getByRole('button', { name: 'Open the first one found' })).toBeDisabled();
+  await ask.fill('valid'); await expect(map.getByRole('link')).toHaveText(['Validators', 'Validator guide', 'Validator roles']); await expect(map.getByRole('status')).toHaveText('3 found');
+  // Enter opens the first: a heading here, a document where it is kept.
+  await ask.press('Enter'); await expect(page).toHaveURL(/#validators$/); await expect(ask).toHaveValue(''); await expect(map.getByRole('link', { name: 'Validators' })).toBeFocused(); await expect(map.getByRole('link', { name: 'Delegation' })).toBeVisible();
+  await ask.fill('solana'); const opened = context.waitForEvent('page'); await page.getByRole('button', { name: 'Open the first one found' }).click(); expect((await opened).url()).toBe('https://github.com/budlum-xyz/budlum/blob/main/docs/SOLANA_RPC.md');
+  await ask.fill('zebra'); await expect(map.getByRole('link')).toHaveCount(0); await expect(map.getByText('Not found')).toBeVisible();
+  // Whoever takes the words away is where they were.
+  await ask.press('Escape'); await expect(ask).toHaveValue(''); await expect(map.getByRole('link', { name: 'Validators' })).toHaveAttribute('aria-expanded', 'true'); await page.keyboard.press('Escape'); await expect(map.getByRole('link')).toHaveCount(11);
+});
+
+test('nothing on the map lies over anything else, whatever is open, in either language', async ({ page }) => {
+  test.slow();
+  const lies = () => page.evaluate(() => {
+    type Box = { name: string; l: number; t: number; r: number; b: number }; const box = (one: Element | Range, name: string): Box => { const at = one.getBoundingClientRect(); return { name, l: at.left, t: at.top, r: at.right, b: at.bottom }; }; const letters = (one: Element) => { const range = document.createRange(); range.selectNodeContents(one); return range; };
+    const slips = [...document.querySelectorAll('.slip')].filter((one) => one.getClientRects().length).map((one) => box(one, one.textContent ?? '')); const place = box(document.querySelector('.docs')!, 'the map'); const star = box(document.querySelector('.map-spark')!, 'the sparkle'); const heads = [box(document.querySelector('.docs-find')!, 'the search'), ...[...document.querySelector('.docs-name')!.children].map((one) => box(letters(one), one.textContent ?? ''))];
+    const over = (a: Box, b: Box, gap = 1) => a.l < b.r + gap && a.r + gap > b.l && a.t < b.b + gap && a.b + gap > b.t; const found: string[] = []; const all = [...slips, ...heads]; all.forEach((a, i) => all.slice(i + 1).forEach((b) => { if (over(a, b)) found.push(`${a.name} and ${b.name}`); }));
+    for (const one of slips) { if (one.l < place.l || one.r > place.r || one.t < place.t || one.b > place.b) found.push(`${one.name} leaves the map`); const [x, y, w, h] = [(star.l + star.r) / 2, (star.t + star.b) / 2, (star.r - star.l) / 2, (star.b - star.t) / 2]; if (Math.max(one.l - x, 0, x - one.r) / w + Math.max(one.t - y, 0, y - one.b) / h < 1) found.push(`${one.name} and the sparkle`); }
+    return found;
+  });
+  for (const [width, height] of [[320, 640], [360, 780], [390, 844], [700, 900], [820, 1180], [1024, 768], [1280, 720], [1440, 900], [1920, 1080]]) for (const spoken of ['', '?lang=tr']) {
+    await page.setViewportSize({ width, height }); await page.goto(`docs/${spoken}`); const where = `${width} by ${height} ${spoken}`; await expect.poll(lies, { message: where }).toEqual([]);
+    for (const name of ['consensus', 'validators', 'contracts', 'budzero', 'ai', 'security', 'networks']) { await page.evaluate((hash) => { location.hash = hash; }, name); await expect(slip(page, name)).toHaveAttribute('aria-expanded', 'true'); await expect.poll(lies, { message: `${where}, ${name}` }).toEqual([]); }
+    for (const word of ['a', 'e']) { await page.getByRole('searchbox').fill(word); await expect.poll(lies, { message: `${where}, ${word}` }).toEqual([]); }
+  }
 });
 
 test('a page that is not there says so with a cross of cubes, and leads home', async ({ page }) => {
@@ -107,7 +156,7 @@ test('no page is wider than the screen, in either language, with its menu or wit
     for (const route of routes) for (const spoken of ['', '?lang=tr']) {
       const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth); await page.goto(`${route}${spoken}`); expect(await fits(), `${route}${spoken} at ${width}`).toBe(true); await flower(page).click(); await expect(menu(page)).toBeVisible(); expect(await fits(), `${route}${spoken} at ${width}, its menu`).toBe(true);
       // Nothing that can be pressed lies under something else.
-      const under = await page.locator('a, button, [role="slider"]').evaluateAll((all) => all.filter((one) => { const box = one.getBoundingClientRect(); if (!box.width || !box.height || one.classList.contains('skip-link') || box.top > innerHeight - 4 || box.bottom < 4) return false; const hit = document.elementFromPoint(box.left + box.width / 2, Math.min(innerHeight - 3, box.top + box.height / 2)); return !(hit && (one.contains(hit) || hit.contains(one))); }).map((one) => one.className || one.textContent)); expect(under, `${route}${spoken} at ${width}`).toEqual([]);
+      await expect.poll(() => page.locator('a, button, [role="slider"]').evaluateAll((all) => all.filter((one) => { const box = one.getBoundingClientRect(); if (!box.width || !box.height || getComputedStyle(one).visibility === 'hidden' || one.classList.contains('skip-link') || box.top > innerHeight - 4 || box.bottom < 4) return false; const hit = document.elementFromPoint(box.left + box.width / 2, Math.min(innerHeight - 3, box.top + box.height / 2)); return !(hit && (one.contains(hit) || hit.contains(one))); }).map((one) => one.className || one.textContent)), { message: `${route}${spoken} at ${width}` }).toEqual([]);
     } }
 });
 
@@ -119,7 +168,9 @@ test('metadata and hydration remain correct on direct page loads', async ({ page
 
 test('the site can be read and walked through without JavaScript', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
-  try { const page = await context.newPage(); await page.goto('./'); await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Consensus of consensuses'); await docs(page).click(); await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Docs'); await expect(page.locator('.docs-ways a')).toHaveCount(6); for (const way of await page.locator('.docs-ways a').all()) await expect(way).toBeVisible(); } finally { await context.close(); }
+  try { const page = await context.newPage(); await page.goto('./'); await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Consensus of consensuses'); await docs(page).click(); await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Docs');
+    // Every document is there to be followed, under its heading.
+    const ways = page.locator('.slip[href^="https://github.com/"]'); await expect(ways).toHaveCount(30); for (const way of await ways.all()) await expect(way).toBeVisible(); await expect(page.getByRole('searchbox')).toBeHidden(); } finally { await context.close(); }
 });
 
 test('the site is English for whoever comes, and Turkish for whoever asks, from page to page', async ({ browser, baseURL }) => {

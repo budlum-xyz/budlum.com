@@ -29,7 +29,7 @@ export function getPageMetadata(path: string): PageMetadata {
     '/': { title: 'Budlum · Consensus of consensuses', description: site.description, canonicalPath: '/', indexable: true },
     '/docs': {
       title: 'Documentation · Budlum',
-      description: 'Developer guides, architecture and protocol references for Budlum.',
+      description: 'What Budlum is made of, subject by subject: consensus, validators, networks, contracts and proofs.',
       canonicalPath: '/docs/', indexable: true,
     },
     '/garden': { title: 'Garden · Budlum', description: 'A garden for you and your friends, kept on your own phones. This page keeps nothing.', canonicalPath: '/garden/', indexable: true },

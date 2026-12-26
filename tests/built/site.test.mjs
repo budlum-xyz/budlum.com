@@ -22,7 +22,8 @@ test('public documents are rendered as HTML and contain no operational explanati
   assert.equal((home.match(/href="\/garden\/"/g) || []).length, 1);
   assert.match(home, /<a class="top-garden"[^>]* href="\/garden\/"[^>]*>Garden<\/a>/);
   assert.doesNotMatch(home, /Explore Garden|spotlight|on your own phones/i);
-  assert.match(docs, /<h1 aria-label="Docs">/); assert.ok(docs.includes('Build on Budlum')); assert.equal((docs.match(/href="https:\/\/github\.com\/budlum-xyz\/budlum[^"]*" target="_blank" rel="noopener noreferrer"><span><strong>/g) || []).length, 6);
+  // The docs are his map, whole before any script has run: eleven headings, and every document behind them.
+  assert.match(docs, /<h1 aria-label="Docs">/); assert.equal((docs.match(/class="slip"/g) || []).length, 37); assert.equal((docs.match(/href="https:\/\/github\.com\/budlum-xyz\/budlum\/blob\/main\/docs\/[^"]+\.md" target="_blank" rel="noopener noreferrer"/g) || []).length, 30); assert.doesNotMatch(docs, /Build on Budlum|Architecture|Specification/i);
   assert.match(garden, /<h1 aria-label="Garden">/);
   assert.ok(garden.includes('package=com.budlum.garden'), 'the connect link opens the app by its package');
   // The short address of an invite is the same page, and no search finds it.
