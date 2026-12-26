@@ -24,24 +24,52 @@ export const subjectOf = (id: string) => SUBJECTS.find((one) => one.id === id &&
 
 /** A word as it is looked for: small, and without the marks on its letters. */
 export const plain = (word: string) => word.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u0131/g, 'i');
-export type Found = { id: string; file?: string; whole: boolean };
+/** Words that are everywhere and say nothing: they are left out of what is asked and of what the documents say. */
+export const EMPTY = new Set('a about after all also an and any are as at be been before between both but by can did do does each for from had has have how if in into is it its may more most must no nor not of off on one only or other our out over own per same see so some such than that the their them then there these they this those through to two under up use used uses using via was we were what when where which while who why will with within without you your'.split(' '));
+/** What a document speaks of: its headings, as they are called in an address, and its words in four steps, from what it is about to what it says now and then. */
+export type Spoken = { heads: string; words: readonly string[] };
+/** What all of them speak of, by the names of their files. lib/docs-words.ts has it. */
+export type Speech = Readonly<Record<string, Spoken>>;
+export type Found = { id: string; file?: string; /** The heading it is under, where the word is not in the name. */ at?: string; whole: boolean };
+/** Where fewer than so many are called so, others follow that speak of it; and where nothing is, so many of those. */
+const FEW = 3; const MANY = 5;
+
+/** The words of a text, and one of them without its ending, so that it is found in another form. */
+const split = (text: string) => plain(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const stem = (word: string) => { const [, long, short] = /^(?:(.{4,}?)(?:ing|ed|es|ler|lar)|(.{3,}?)s)$/.exec(word) ?? []; return long ?? short ?? word; };
+/** How well something is called by a word: best by its name in the language of the page, then by the other one, by its file, and least by what is inside a name. */
+function named(word: string, names: readonly string[], file = '') {
+  const parts = names.map(split); const at = parts.findIndex((all, i) => (!i || word.length > 2) && all.some((one) => one.startsWith(word))); if (at >= 0) return (at ? 2 : 4) + (parts[at][0].startsWith(word) ? 1 : 0);
+  return split(file.replace(/\.md$/, '')).some((one) => one.startsWith(word)) ? 1 : word.length > 3 && parts.some((all) => all.some((one) => one.includes(word))) ? 0.5 : 0;
+}
+/** Where a heading has one of these words, and how much a document says them. */
+const within = (head: string, same: readonly string[]) => head.split('-').findIndex((part) => same.some((word) => part.startsWith(word)));
+const often = ({ words }: Spoken, same: readonly string[]) => { const step = words.findIndex((some) => same.some((word) => ` ${some}`.includes(` ${word}`))); return step < 0 ? 0 : (words.length - step) * 0.04; };
+/** How much of what is asked it speaks of, and under which heading: of those that have most of it the one that says it soonest. Its own title counts, but is no place to go to. */
+function speaks(doc: Spoken, asked: readonly (readonly string[])[]): { by: number; at?: string } {
+  const [title, ...rest] = doc.heads.split(' '); const [at = ''] = rest.map((head) => { const soon = asked.map((same) => within(head, same)).filter((one) => one >= 0); return { head, n: soon.length, soon: Math.min(...soon) }; }).filter(({ n }) => n).sort((a, b) => b.n - a.n || a.soon - b.soon || a.head.length - b.head.length).map(({ head }) => head);
+  const each = asked.map((same) => (within(title, same) < 0 && within(at, same) < 0 ? 0 : 0.3) + often(doc, same)); return { by: each.filter(Boolean).length + each.reduce((sum, one) => sum + one, 0) / each.length, at: at || undefined };
+}
+const best = <T extends { by: number }>(all: readonly T[]) => all.filter(({ by }) => by > 0).sort((a, b) => b.by - a.by);
+
 /**
- * What a word leads to: what is called so, in the language of the page or in
- * the other one, or is a file of that name. The best comes first, and there is
- * never more than has room round the sparkle.
+ * What is asked for: what is called so, in either language or by its file, the
+ * best first; and, as long as that is not much, the documents that speak of
+ * most of it. A word that is nowhere does not stand in the way of the others.
+ * There is never more than has room round the sparkle.
  */
-export function find(text: string, said: (name: string) => readonly string[], room = RING.length): Found[] {
-  const words = plain(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean); if (!words.length) return [];
-  const worth = (word: string, names: readonly string[], file = '') => {
-    const parts = names.map((name) => plain(name).split(/[^\p{L}\p{N}]+/u)); const at = parts.findIndex((all) => all.some((one) => one.startsWith(word)));
-    if (at >= 0) return (at ? 2 : 4) + (parts[at][0].startsWith(word) ? 1 : 0); return plain(file).replace(/\.md$/, '').split(/[/_]/).some((one) => one.startsWith(word)) ? 1 : word.length > 2 && parts.some((all) => all.some((one) => one.includes(word))) ? 0.5 : 0;
-  };
-  return SUBJECTS.flatMap((one) => [{ id: one.id, file: one.file, whole: false }, ...(one.docs ?? []).map(({ id, file, whole = false }) => ({ id, file, whole }))])
-    .map((one) => ({ one, by: Math.min(...words.map((word) => worth(word, said(one.whole ? `${one.id}.whole` : one.id), one.file))) }))
-    .filter(({ by }) => by > 0).sort((a, b) => b.by - a.by).slice(0, room).map(({ one }) => one);
+export function find(text: string, said: (name: string) => readonly string[], room = RING.length, speech: Speech | null = null): Found[] {
+  const typed = split(text); const full = typed.filter((word) => !EMPTY.has(word)); const other = said('words').flatMap((list) => list.split(', ').map((pair) => pair.split(' ')));
+  const all: Found[] = SUBJECTS.flatMap((one) => [{ id: one.id, file: one.file, whole: false }, ...(one.docs ?? []).map(({ id, file, whole = false }) => ({ id, file, whole }))]); const docs = Object.values(speech ?? {});
+  const asked = (full.length ? full : typed).map(stem).map((word) => ({ names: all.map((one) => named(word, said(one.whole ? `${one.id}.whole` : one.id), one.file)), same: [word, ...other.filter(([from]) => (word.length > 2 ? plain(from).startsWith(word) : plain(from) === word)).map(([, to]) => to)] }))
+    .filter(({ names, same }) => !speech || names.some(Boolean) || docs.some((doc) => often(doc, same) || within(doc.heads.replace(/ /g, '-'), same) >= 0)); if (!asked.length) return [];
+  const called = best(all.map((one, i) => ({ one, by: Math.min(...asked.map(({ names }) => names[i])) }))).slice(0, room).map(({ one }) => one); if (!speech || called.length >= FEW) return called;
+  const others = best(all.flatMap((one) => { const doc = one.file && !called.includes(one) && speech[one.file]; if (!doc) return []; const { by, at } = speaks(doc, asked.map(({ same }) => same)); return [{ one: { ...one, at }, by }]; }));
+  return [...called, ...others.filter(({ by }) => by >= Math.floor(others[0].by)).slice(0, called.length ? FEW - called.length : MANY).map(({ one }) => one)];
 }
 
-export type Spot = readonly [x: number, y: number];
+/** Where the middle of something is; or, with a side, where it begins to the right or ends on the left. */
+export type Spot = readonly [x: number, y: number, side?: 1 | -1];
 /** A phone, a page that is too narrow for two rings beside each other, and a wide one. */
 export type Kind = 'phone' | 'middle' | 'wide';
 /** His own places, counted from the middle of the sparkle on a page of 3840: round it, round it while a heading is open, and round that heading. */
@@ -51,9 +79,11 @@ const AWAY: readonly Spot[] = [[20, -459], [335, -384], [425, 35], [373, 226], [
 /** The same two on a phone, a page of 1080: higher than wide. */
 const RING_PHONE: readonly Spot[] = [[-16, -600], [222, -470], [300, -226], [276, 6], [300, 240], [226, 490], [-226, 520], [-290, 292], [-274, 52], [-292, -190], [-246, -428]];
 const AWAY_PHONE: readonly Spot[] = [[250, -346], [288, -128], [272, 128], [246, 350], [16, 520], [-250, 392], [-288, 150], [-274, -128], [-256, -318]];
-/** What is found stands as near to the words as it can: above first, then down on both sides. On a phone nothing has room beside the sparkle itself. */
+/** What is found stands as near to the words as it can: above first, then down on both sides, by its place in the ring. On a phone nothing has room beside the sparkle itself. */
 const NEAR: Record<Kind, readonly number[]> = { phone: [0, 1, 10, 2, 9, 4, 7], middle: [0, 1, 10, 2, 9, 3, 8, 4, 7], wide: [0, 1, 10, 2, 9, 3, 8, 4, 7, 5, 6] };
 export const most = (kind: Kind) => NEAR[kind].length;
+/** Names are longer than headings. Where the ring is too narrow for them they have places of their own, in hundredths of the map, so that no line runs under another name: on a phone the second and the third leave its middle free and the next two stand as far out as they can, and on a page in between each is lower and further out than the one before. */
+const FAN: Partial<Record<Kind, readonly Spot[]>> = { phone: [[48, 10], [50, 19.5, 1], [48, 22.5, -1], [100, 39.5], [0, 43], [81, 67], [20, 71]], middle: [[46, 18], [66, 25], [34, 32], [72, 40], [27, 45], [71, 54], [27, 57], [68, 69], [33, 67]] };
 /** Some of the places of a ring, as far from each other as they can be. */
 const some = (ring: readonly Spot[], n: number) => (n >= ring.length ? ring : n === 2 && ring === AWAY ? [ring[3], ring[8]] : Array.from({ length: n }, (_, i) => ring[Math.floor(((i + 0.5) * ring.length) / n)]));
 
@@ -62,7 +92,7 @@ export type Plan = { root: Spot; /** How large the sparkle is, beside what it is
 export function plan(kind: Kind, open: string | null = null, found: number | null = null): Plan {
   const phone = kind === 'phone'; const from = ([x, y]: Spot, ring: readonly Spot[], across: number, down: number): Spot[] => ring.map(([a, b]) => [x + a * across, y + b * down]);
   const root: Spot = phone ? [50, 52.47] : [50, 50]; const ring = phone ? from(root, RING_PHONE, 1 / 9.6, 1 / 16.2) : from(root, RING, 1.32 / 27.6, 1.22 / 15.6); const none = SUBJECTS.map(() => null);
-  if (found !== null) return { root, size: 1, ring: none, docs: [], found: NEAR[kind].slice(0, found).map((i) => ring[i]) };
+  if (found !== null) return { root, size: 1, ring: none, docs: [], found: ((kind === 'middle' || found > 3) && FAN[kind] || NEAR[kind].map((i) => ring[i])).slice(0, found) };
   const at = SUBJECTS.findIndex((one) => one.id === open && one.docs); if (at < 0) return { root, size: 1, ring, docs: [], found: [] };
   const n = SUBJECTS[at].docs?.length ?? 0; const alone = (here: Spot) => SUBJECTS.map((_, i) => (i === at ? here : null));
   if (phone) return { root: [50, 12.35], size: 0.655, ring: alone([50, 48.15]), docs: from([50, 48.15], some(AWAY_PHONE, n), 1 / 9.6, 1 / 16.2), found: [] };

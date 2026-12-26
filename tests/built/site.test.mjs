@@ -24,6 +24,8 @@ test('public documents are rendered as HTML and contain no operational explanati
   assert.doesNotMatch(home, /Explore Garden|spotlight|on your own phones/i);
   // The docs are his map, whole before any script has run: eleven headings, and every document behind them.
   assert.match(docs, /<h1 aria-label="Docs">/); assert.equal((docs.match(/class="slip"/g) || []).length, 37); assert.equal((docs.match(/href="https:\/\/github\.com\/budlum-xyz\/budlum\/blob\/main\/docs\/[^"]+\.md" target="_blank" rel="noopener noreferrer"/g) || []).length, 30); assert.doesNotMatch(docs, /Build on Budlum|Architecture|Specification/i);
+  // What the documents speak of is a file of its own, and no page brings it along.
+  assert.equal((await readdir(dist + 'assets')).filter((name) => /docs-words/.test(name)).length, 1); for (const page of [home, docs, garden]) assert.doesNotMatch(page, /docs-words/);
   assert.match(garden, /<h1 aria-label="Garden">/);
   assert.ok(garden.includes('package=com.budlum.garden'), 'the connect link opens the app by its package');
   // The short address of an invite is the same page, and no search finds it.

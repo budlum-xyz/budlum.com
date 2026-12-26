@@ -290,6 +290,7 @@
   "docs.testnet": "Testnet",
   "docs.questions": "Sorular",
   "docs.contributing": "Katkı",
+  "docs.words": "açık vulnerability, adres address, ağ network, akıllı contract, anahtar key, bakiye balance, başla start, bellek memory, blok block, ceza slash, cüzdan wallet, çek unbond, depola storage, derle build, donanım hardware, dönem epoch, dosya file, düğüm node, eşler peer, fiyat price, gaz gas, gereksinim requirements, gezgin explorer, gizlilik privacy, güncelle upgrade, hata bug, hesap account, imza signature, işlem transaction, izle monitor, jeton token, kanıt proof, katıl join, kazan reward, kesinlik finality, kesinti slash, kod code, köprü bridge, kur setup, lisans license, maliyet cost, masraf fee, musluk faucet, nesne object, ödül reward, oy vote, sakla storage, saldırı attack, seçim election, şifre encryption, sözleşme contract, standart standard, sunucu server, tarayıcı explorer, tehdit threat, telefon phone, topluluk community, uygulama app, ücret fee, veri data, yedek backup, yönetişim governance, yükselt upgrade",
   "error.error": "Olmadı. Yeniden dene.",
   "error.offline": "Telefonuna ulaşılamıyor.",
   "error.unpaired": "Bu sayfayı uygulamadan aç.",

@@ -117,6 +117,15 @@ test('what is asked for comes out round the sparkle, the best of it first', asyn
   await ask.press('Escape'); await expect(ask).toHaveValue(''); await expect(map.getByRole('link', { name: 'Validators' })).toHaveAttribute('aria-expanded', 'true'); await page.keyboard.press('Escape'); await expect(map.getByRole('link')).toHaveCount(11);
 });
 
+test('a word that nothing is called leads to the documents that speak of it, and is fetched only when somebody searches', async ({ page, context }) => {
+  const fetched: string[] = []; page.on('request', (request) => { if (/docs-words/.test(request.url())) fetched.push(request.url()); }); await page.goto('docs/'); const ask = page.getByRole('searchbox', { name: 'Search the docs' }); const map = page.getByRole('navigation', { name: 'Subjects' });
+  await map.getByRole('link', { name: 'Networks' }).click(); await expect(map.getByRole('link', { name: 'Solana' })).toBeVisible(); expect(fetched).toEqual([]);
+  await ask.fill('slashing'); await expect(map.getByRole('link', { name: 'Shared security' })).toHaveAttribute('href', /\/docs\/SHARED_SECURITY\.md#slashing$/); await expect(map.getByRole('link', { name: 'Delegation' })).toHaveAttribute('href', /\/docs\/DELEGATION\.md#5-slashing$/); expect(fetched).toHaveLength(1);
+  await ask.fill('how to run a node'); await expect(map.getByRole('link').first()).toHaveText('Running a node'); await expect(map.getByRole('status')).toHaveText('3 found');
+  // Where it cannot be had, what is called so is found all the same, and nothing else is said to be there.
+  await context.route(/docs-words/, (route) => route.abort()); await page.goto('about:blank'); await page.goto('docs/'); await ask.fill('bridge'); await expect(map.getByRole('link')).toHaveText(['Bridge']); await ask.fill('slashing'); await expect(map.getByText('Not found')).toBeVisible();
+});
+
 test('nothing on the map lies over anything else, whatever is open, in either language', async ({ page }) => {
   test.slow();
   const lies = () => page.evaluate(() => {
@@ -129,7 +138,7 @@ test('nothing on the map lies over anything else, whatever is open, in either la
   for (const [width, height] of [[320, 640], [360, 780], [390, 844], [700, 900], [820, 1180], [1024, 768], [1280, 720], [1440, 900], [1920, 1080]]) for (const spoken of ['', '?lang=tr']) {
     await page.setViewportSize({ width, height }); await page.goto(`docs/${spoken}`); const where = `${width} by ${height} ${spoken}`; await expect.poll(lies, { message: where }).toEqual([]);
     for (const name of ['consensus', 'validators', 'contracts', 'budzero', 'ai', 'security', 'networks']) { await page.evaluate((hash) => { location.hash = hash; }, name); await expect(slip(page, name)).toHaveAttribute('aria-expanded', 'true'); await expect.poll(lies, { message: `${where}, ${name}` }).toEqual([]); }
-    for (const word of ['a', 'e']) { await page.getByRole('searchbox').fill(word); await expect.poll(lies, { message: `${where}, ${word}` }).toEqual([]); }
+    for (const word of ['a', 'e', 'slash']) { await page.getByRole('searchbox').fill(word); await expect.poll(lies, { message: `${where}, ${word}` }).toEqual([]); }
   }
 });
 

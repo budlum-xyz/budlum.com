@@ -43,7 +43,7 @@ The page `garden 1.2` of the Budlum Figma file is the design, and it is made of 
 - At most two tabs are seen, one on a phone. What is opened out of a tab stands beside it, and the button it came from closes all of them.
 - What somebody shared has their picture on its upper left corner and its sparkle on the upper right one; the name and what others said lie along the edge between them, and what can be done with it comes out of three dots.
 - A sign shows its own state: lines at rest, a soft body when it is on. In a garden everybody is a flower of the land, open while their phone is here.
-- The docs are a map: a sparkle in the middle, a heading at the end of each line, and round a heading that is opened its own documents. `src/lib/docs.ts` says what is on it and where it stands. The documents are those of `protocol/docs/`, and open where the protocol keeps them.
+- The docs are a map: a sparkle in the middle, a heading at the end of each line, and round a heading that is opened its own documents. `src/lib/docs.ts` says what is on it and where it stands. The documents are those of `protocol/docs/`, and open where the protocol keeps them. What they speak of is read out of them when the site is built (`src/lib/docs-words.ts`), and the page asks for it when somebody searches: a word that nothing is called leads to the documents that say it, at the heading where they do.
 - What moves was made to move in the file first. `docs/garden/figma-map.json` names the timeline of each movement, and ties every frame to the address that shows it; `garden_screens_match_figma` compares the page with the frames.
 
 ### Building and testing it

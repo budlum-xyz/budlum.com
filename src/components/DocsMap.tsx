@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent, type PointerEvent } from 'react';
 import { LANGUAGES, translate, type Key } from '../garden/l10n';
-import { find, most, plain, plan, SPARK, subjectOf, SUBJECTS, type Found, type Kind, type Spot } from '../lib/docs';
+import { find, most, plain, plan, SPARK, subjectOf, SUBJECTS, type Found, type Kind, type Speech, type Spot } from '../lib/docs';
 import { useSite } from '../lib/site';
 import { useHref } from '../look/look';
 import { pageHref, site } from '../metadata';
@@ -60,7 +60,7 @@ class Stage {
     for (const [name, one] of this.all) if (name.startsWith('found-') && !one.el.isConnected) { one.tie?.remove(); this.all.delete(name); }
     const from = open ? this.piece(open, middle) : middle; const heads = SUBJECTS.map(({ id }) => this.piece(id, middle)); const docs = (subjectOf(open ?? '')?.docs ?? []).map(({ id }) => this.piece(id, from)); const hits = (found ?? []).map((id) => this.piece(`found-${id}`, middle)); this.measure([...(open ? heads : []), ...docs, ...hits]);
     /** What is so wide that it would leave the map stands a little further in. */
-    const within = ({ half }: Piece, [x, y]: Spot): Spot => [Math.min(100 - half, Math.max(half, x)), y];
+    const within = ({ half }: Piece, [x, y, side]: Spot): Spot => [Math.min(100 - half, Math.max(half, x + (side ?? 0) * half)), y];
     let late = 0; heads.forEach((one, i) => {
       const at = want.ring[i]; if (!at) { goes(one, 0, 0.36); return; } const [x, y] = open ? within(one, at) : at; comes(one, [x - want.root[0], y - want.root[1]], one.on.end ? wait : wait + 0.06 + 0.03 * late++, one.on.end ? 0.7 : 0.6);
     });
@@ -89,16 +89,19 @@ const WIDE = plan('wide'); const PHONE = plan('phone');
 const spot = (wide: Spot | null, phone: Spot | null, i = 0) => { const [[x, y], [px, py]] = [wide ?? WIDE.root, phone ?? PHONE.root]; return { '--x': x.toFixed(2), '--y': y.toFixed(2), '--px': px.toFixed(2), '--py': py.toFixed(2), '--i': i } as CSSProperties; };
 
 export function DocsMap() {
-  const { t, language } = useSite(); const href = useHref(); const [open, setOpen] = useState<string | null>(null); const [text, setText] = useState(''); const [kind, setKind] = useState<Kind>('wide');
+  const { t, language } = useSite(); const href = useHref(); const [open, setOpen] = useState<string | null>(null); const [text, setText] = useState(''); const [kind, setKind] = useState<Kind>('wide'); const [speech, setSpeech] = useState<Speech | null>(null);
   const box = useRef<HTMLElement>(null); const ties = useRef<SVGGElement>(null); const stage = useRef<Stage | null>(null);
   const said = useCallback((name: string) => [language, ...LANGUAGES.filter((one) => one !== language)].map((one) => translate(one, `docs.${name}` as Key)), [language]);
-  const found = useMemo<Found[] | null>(() => (plain(text).trim() ? find(text, said, most(kind)) : null), [text, said, kind]); const away = open !== null || found !== null;
+  const found = useMemo<Found[] | null>(() => (plain(text).trim() ? find(text, said, most(kind), speech) : null), [text, said, kind, speech]); const away = open !== null || found !== null;
   const name = (id: string, whole = false) => t(`docs.${id}${whole ? '.whole' : ''}` as Key);
 
   useEffect(() => { const read = () => { const said = asked(); if (said !== undefined) { setOpen(said); setText(''); } }; const size = () => setKind(kindOf()); const all = NARROW.map(([query]) => window.matchMedia(query)); size(); read();
     window.addEventListener('popstate', read); window.addEventListener('hashchange', read); all.forEach((one) => one.addEventListener('change', size)); return () => { window.removeEventListener('popstate', read); window.removeEventListener('hashchange', read); all.forEach((one) => one.removeEventListener('change', size)); }; }, []);
   useLayoutEffect(() => { if (!box.current || !ties.current) return; const made = new Stage(box.current, ties.current); stage.current = made; const wide = new ResizeObserver(() => made.again(true)); wide.observe(box.current); void document.fonts?.ready.then(() => made.again()); return () => { wide.disconnect(); made.leave(); stage.current = null; }; }, []);
   useLayoutEffect(() => stage.current?.go({ kind, open: found ? null : open, found: found && found.map(({ id }) => id) }), [kind, open, found, language]);
+
+  /** What the documents speak of is asked for when somebody begins to search. Without it their names are found all the same. */
+  const asks = useRef(false); const listen = () => { if (asks.current) return; asks.current = true; void import('virtual:docs-words').then((all) => setSpeech(all.default), () => { asks.current = false; setSpeech({}); }); };
 
   /** As soon as it is there to be focused. */
   const focus = (id: string, left = 40) => { requestAnimationFrame(() => { const one = box.current?.querySelector<HTMLElement>(`[data-spot="${id}"]`); if (one?.getClientRects().length) one.focus({ preventScroll: true }); else if (left) focus(id, left - 1); }); };
@@ -116,13 +119,13 @@ export function DocsMap() {
     : <a className="slip" {...spots} href={open === id ? href(pageHref('docs/')) : `#${id}`} aria-expanded={open === id} onClick={touch(open === id ? null : id)}>{label}<Sign name="fold" size={12} /></a>);
   return <section className="docs" data-hole="">
     <div className="docs-name"><h1 aria-label={t('heading.docs')}>{away ? <a href={href(pageHref('docs/'))} aria-label={t('heading.docs')} onClick={(event) => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); back(); }}>docs</a> : <span aria-hidden="true">docs</span>}</h1>{open && !found && <span>{`/ ${name(open)}`}</span>}</div>
-    <form className="docs-find" role="search" onSubmit={first}><label><Sign name="lens" size={19} /><input type="search" value={text} maxLength={60} aria-label={t('docs.find')} placeholder={t('docs.find')} enterKeyHint="go" autoComplete="off" spellCheck={false} onChange={(event) => setText(event.target.value)} /></label>
+    <form className="docs-find" role="search" onSubmit={first}><label><Sign name="lens" size={19} /><input type="search" value={text} maxLength={60} aria-label={t('docs.find')} placeholder={t('docs.find')} enterKeyHint="go" autoComplete="off" spellCheck={false} onFocus={listen} onChange={(event) => { listen(); setText(event.target.value); }} /></label>
       <button type="submit" aria-label={t('docs.first')} disabled={!found?.length}><Duo name="send" on={Boolean(found?.length)} size={19} /></button></form>
     <nav ref={box} className="map" aria-label={t('docs.subjects')} onPointerOver={lit} onPointerLeave={lit}>
       <svg className="map-ties" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">{([['wide', WIDE], ['phone', PHONE]] as const).map(([size, { root: [x, y], ring }]) => <g key={size} className={`is-${size}`} style={{ '--from': `${x}px ${y}px` } as CSSProperties}>{ring.map((at, i) => at && <line key={i} data-tie={SUBJECTS[i].id} x1={x} y1={y} x2={at[0].toFixed(2)} y2={at[1].toFixed(2)} style={{ '--i': i } as CSSProperties} />)}</g>)}<g ref={ties} /></svg>
       <ul className="map-list">{SUBJECTS.map(({ id, file, docs }, i) => <li key={id}>{slip(id, { 'data-spot': id, style: spot(WIDE.ring[i], PHONE.ring[i], i) }, name(id), file)}{docs && <ul className="map-list">{docs.map((doc) => <li key={doc.id} hidden>{slip(doc.id, { 'data-spot': doc.id }, name(doc.id), doc.file)}</li>)}</ul>}</li>)}</ul>
-      {found && <ul className="map-list">{found.map(({ id, file, whole }) => <li key={id}>{slip(id, { 'data-spot': `found-${id}` }, name(id, whole), file)}</li>)}</ul>}
+      {found && <ul className="map-list">{found.map(({ id, file, at, whole }) => <li key={id}>{slip(id, { 'data-spot': `found-${id}` }, name(id, whole), at ? `${file}#${at}` : file)}</li>)}</ul>}
       <button type="button" className="map-spark" data-spot="root" style={spot(null, null)} aria-label={t('docs.all')} aria-hidden={away ? undefined : true} disabled={!away} onClick={back}><svg viewBox="0 0 100 100" aria-hidden="true"><path d={SPARK} /></svg></button>
-      <p className={found && !found.length ? 'map-none' : 'sr-only'} role="status">{found ? (found.length ? t('search.found', { count: found.length }) : t('search.none')) : ''}</p>
+      <p className={found && !found.length && speech ? 'map-none' : 'sr-only'} role="status">{found?.length ? t('search.found', { count: found.length }) : found && speech ? t('search.none') : ''}</p>
     </nav></section>;
 }

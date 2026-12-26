@@ -290,6 +290,7 @@
   "docs.testnet": "Testnet",
   "docs.questions": "Questions",
   "docs.contributing": "Contributing",
+  "docs.words": "android phone, apy reward, coin token, compile build, earn reward, exploit attack, fork reorg, hack attack, interest reward, ios phone, iphone phone, knowledge proof, llm inference, miner validator, mining validator, mnemonic key, penalty slash, solidity evm, unstake unbond, update upgrade, withdraw unbond, yield reward",
   "error.error": "That did not work. Try again.",
   "error.offline": "Your phone cannot be reached.",
   "error.unpaired": "Open this page from the app.",
