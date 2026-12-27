@@ -283,7 +283,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="$(cd "$RUNNER_TEMP/publish" && ls | sed -nE 's/^budlum-garden-([0-9]+\.[0-9]+\.[0-9]+)-.*/\1/p' | sort -u)"
+          version="$(find "$RUNNER_TEMP/publish" -maxdepth 1 -type f -printf '%f\n' | sed -nE 's/^budlum-garden-([0-9]+\.[0-9]+\.[0-9]+)-.*/\1/p' | sort -u)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           find garden/release -type f -name 'budlum-garden-*-*' ! -name "budlum-garden-$version-*" -delete
           # A file that is signed now was not always.
