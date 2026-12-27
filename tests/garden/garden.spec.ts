@@ -379,13 +379,37 @@ test('garden_picture_stands_over_the_page_in_cubes_of_its_own', async ({ page })
 
 test('garden_sparkle_fills_in_four_and_empties', async ({ page }) => {
   await pair(page); await key(page, 'Mix').click();
-  const mark = post(page, 'The first tomatoes').getByRole('button', { name: /^Sparkle/ }); const full = mark.locator('.quarter.is-full');
+  const mark = post(page, 'The first tomatoes').getByRole('button', { name: /^Sparkle/ }); const level = mark.locator('.level');
   // Three gave eleven quarters: beside it stands what that is for each, and one's own counts as soon as there is something of it.
-  await expect(full).toHaveCount(0); await expect(mark).toHaveText('3.7'); await expect(mark).toHaveAccessibleName('Sparkle, 0 of 4, 3.7 on average');
-  for (const [step, mean] of [[1, '3'], [2, '3.3'], [3, '3.5'], [4, '3.8']] as const) { await mark.click(); await expect(full).toHaveCount(step); await expect(mark).toHaveText(mean); }
-  await mark.click(); await expect(full).toHaveCount(0); await expect(mark).toHaveText('3.7');
+  await expect(level).toHaveAttribute('data-step', '0'); await expect(mark).toHaveText('3.7'); await expect(mark).toHaveAccessibleName('Sparkle, 0 of 4, 3.7 on average');
+  for (const [step, mean] of [[1, '3'], [2, '3.3'], [3, '3.5'], [4, '3.8']] as const) { await mark.click(); await expect(level).toHaveAttribute('data-step', String(step)); await expect(mark).toHaveText(mean);
+    // It fills from below: where the full one begins, the edges end.
+    const [box, over, under] = await Promise.all([level, level.locator('.level-over'), level.locator('.level-under')].map(async (one) => { const at = await one.boundingBox(); if (!at) throw new Error('not there'); return at; })); expect(Math.abs(over.y + over.height - under.y)).toBeLessThan(0.6); expect((under.y - box.y) / box.height).toBeCloseTo([0.75, 0.5, 0.283, -0.1][step - 1], 1); }
+  await mark.click(); await expect(level).toHaveAttribute('data-step', '0'); await expect(mark).toHaveText('3.7');
   // Only what it comes to is told to the others.
   await mark.click(); await mark.click(); await expect.poll(async () => (await asked()).filter((one) => one === 'mark').length).toBe(1);
+});
+
+/** Where the foot of one's own flower is on the page. */
+const foot = (page: Page) => page.locator('canvas.own').evaluate((one) => { const at = new DOMMatrix(getComputedStyle(one).transform); return { x: at.e + 120, y: at.f + 224, there: !one.classList.contains('is-gone') }; });
+const rests = async (page: Page) => { let before = await foot(page); for (let i = 0; i < 40; i++) { await page.waitForTimeout(350); const now = await foot(page); if (Math.hypot(now.x - before.x, now.y - before.y) < 0.5) return now; before = now; } throw new Error('it never stands still'); };
+test('garden_flower_falls_under_the_tabs_and_comes_up_again', async ({ page, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' }); await pair(page); const { chain, chat: id } = await phone(); const view = page.viewportSize() ?? { width: 0, height: 0 }; const { row } = plan(view.width, view.height);
+  if (!isMobile) { await open(page, 'chats'); await expect(tab(page, 'chats')).toBeVisible(); } await page.waitForTimeout(1500); const first = await rests(page); expect(first.there).toBe(true); expect(first.y).toBeLessThan(view.height);
+  // It goes down for the tab that needs its place, and it is not gone on the way.
+  await page.evaluate(() => { const own = document.querySelector('canvas.own'); const seen: string[] = []; Object.assign(window, { seen }); if (own) new MutationObserver(() => seen.push(own.className)).observe(own, { attributes: true, attributeFilter: ['class'] }); });
+  await open(page, isMobile ? 'chats' : `chats/chat=${chain}.${id}`); await expect(tab(page, isMobile ? 'chats' : 'chat')).toBeVisible(); await page.waitForTimeout(700); const second = await rests(page); expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]); expect(second.y - first.y).toBeGreaterThan(row * 3);
+  // On a wide page there is ground under the first tab. On a phone the tab has the page, and the flower fell out of it.
+  if (isMobile) expect(second.y).toBeGreaterThan(view.height + row * 6); else { expect(second.y).toBeLessThan(view.height); const taken = await tab(page, 'chats').getAttribute('data-hole'); if (!taken) throw new Error('no tab'); const [, top, , high] = taken.split(' ').map(Number); expect(second.y).toBeGreaterThan((top + high + 6) * row); }
+  await open(page, isMobile ? '' : 'chats'); await expect(tab(page, isMobile ? 'chats' : 'chat')).toHaveCount(0); await page.waitForTimeout(700); const back = await rests(page); expect(Math.abs(back.y - first.y)).toBeLessThan(2); expect(Math.abs(back.x - first.x)).toBeLessThan(2);
+});
+
+test('garden_flower_follows_a_finger_and_the_mouse', async ({ page, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' }); await pair(page); await page.waitForTimeout(1800); const { x, y } = await foot(page); const view = page.viewportSize() ?? { width: 0, height: 0 };
+  /** On which side of its foot most of the flower is. */
+  const side = () => page.locator('canvas.own').evaluate((one) => { const canvas = one as HTMLCanvasElement; const { data } = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, Math.round(canvas.height * 0.62)) ?? { data: new Uint8ClampedArray() }; let sum = 0; let count = 0; for (let i = 3; i < data.length; i += 4) if (data[i] > 120) { sum += ((i - 3) / 4) % canvas.width; count += 1; } return count ? sum / count / canvas.width : 0; });
+  const cdp = isMobile ? await page.context().newCDPSession(page) : null; const point = async (to: number) => { if (!cdp) { await page.mouse.move(to, y - 90, { steps: 6 }); return; } for (const type of ['touchStart', 'touchMove'] as const) await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: [{ x: to, y: y - 90 }] }); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); };
+  await point(Math.max(8, x - 300)); await page.waitForTimeout(500); const left = await side(); await point(Math.min(view.width - 8, x + 300)); await page.waitForTimeout(500); const right = await side(); expect(right - left).toBeGreaterThan(0.03);
 });
 
 /** Where something is, seen from what it stands on. */

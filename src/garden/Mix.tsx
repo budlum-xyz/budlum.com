@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { calm } from '../own/paint';
+import { useGoing } from '../own/going.ts';
 import { Dots, Duo, Quarters, Sign } from '../own/Sign.tsx';
 import { Field, FileLine, Line, Nothing, Row, Shown, Twice, Waits } from './bits';
 import { Codes } from './Codes';
@@ -25,12 +26,19 @@ const LONG = 420;
 
 /** The sparkle fills a quarter with every touch; held, it empties again. Beside it stands what everybody gave on average, and nothing where nobody did. */
 export function Spark({ garden, post }: { garden: string; post: One }) {
-  const { t, language } = useWords(); const [step, setStep] = useState(post.marks.mine); const [beat, setBeat] = useState(0); const sent = useRef(post.marks.mine); const timer = useRef(0); const held = useRef(0); const emptied = useRef(false); const now = useRef(step); now.current = step;
+  const { t, language } = useWords(); const [step, setStep] = useState(post.marks.mine); const [beat, setBeat] = useState(0); const sent = useRef(post.marks.mine); const timer = useRef(0); const held = useRef(0); const emptied = useRef(false); const now = useRef(step); now.current = step; const drawn = useRef<HTMLSpanElement>(null); const last = useRef(step);
   useEffect(() => { if (!timer.current) { setStep(post.marks.mine); sent.current = post.marks.mine; } }, [post.marks.mine]);
+  // It gives way under each touch. What was given is taken back with the last: it empties, turns to a cross, and is a sparkle again.
+  useEffect(() => {
+    const before = last.current; last.current = step; const one = drawn.current; if (!beat || !one || calm()) return; const back = 'cubic-bezier(.3, 1.9, .5, 1)';
+    const runs = [one.animate([{ transform: 'none', easing: 'cubic-bezier(.65, 0, .35, 1)' }, { transform: 'scale(.88)', offset: 0.18, easing: back }, { transform: 'none' }], 440)];
+    if (!step && before && one.firstElementChild) runs.push(one.firstElementChild.animate([{ rotate: '0deg', opacity: 1, easing: 'cubic-bezier(.32, .72, 0, 1)' }, { rotate: '-45deg', offset: 0.22 }, { rotate: '-45deg', opacity: 1, offset: 0.83 }, { rotate: '-45deg', opacity: 0, offset: 0.91 }, { rotate: '0deg', opacity: 0, offset: 0.911 }, { rotate: '0deg', opacity: 1 }], 2080));
+    return () => { for (const run of runs) run.cancel(); };
+  }, [beat]);
   const go = (next: number) => { setStep(next); now.current = next; setBeat((n) => n + 1); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { timer.current = 0; if (now.current === sent.current) return; const before = sent.current; sent.current = now.current; void call('mark', { garden, post: post.id, step: now.current }).catch(() => { sent.current = before; setStep(before); }); }, 520); };
   const empties = () => { held.current = window.setTimeout(function less() { emptied.current = true; if (now.current > 0) { go(now.current - 1); held.current = window.setTimeout(less, 200); } }, 480); }; const stop = () => window.clearTimeout(held.current);
   const { sum, count, mine } = post.marks; const gave = count - Number(mine > 0) + Number(step > 0); const mean = gave > 0 ? average((sum - mine + step) / gave, language) : '';
-  return <button type="button" className="mark is-spark" aria-label={`${t('spark.give', { step })}${mean && `, ${t('spark.mean', { mean })}`}`} title={t('spark.title')} onPointerDown={empties} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onContextMenu={(event) => event.preventDefault()} onClick={() => { if (emptied.current) { emptied.current = false; return; } go(step >= 4 ? 0 : step + 1); }}><span key={`${mean} `} className={beat ? 'rolls' : undefined}>{mean}</span><span key={beat} className={beat ? 'beats' : undefined}><Quarters step={step} size={30} /></span></button>;
+  return <button type="button" className="mark is-spark" aria-label={`${t('spark.give', { step })}${mean && `, ${t('spark.mean', { mean })}`}`} title={t('spark.title')} onPointerDown={empties} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onContextMenu={(event) => event.preventDefault()} onClick={() => { if (emptied.current) { emptied.current = false; return; } go(step >= 4 ? 0 : step + 1); }}><span key={`${mean} `} className={beat ? 'rolls' : undefined}>{mean}</span><span ref={drawn} className="spark"><Quarters step={step} size={30} /></span></button>;
 }
 /** Who shared something, in which group, and on which day, or how far it is. */
 function By({ garden, author, at, note }: { garden: string; author: One['author']; at: number; note?: ReactNode }) {
@@ -39,8 +47,6 @@ function By({ garden, author, at, note }: { garden: string; author: One['author'
 }
 /** What was written, as far as one reads at once. */
 function Written({ title, text, whole = false }: { title: string; text: string; whole?: boolean }) { const { t } = useWords(); const [all, setAll] = useState(whole); const cut = !all && text.length > LONG + 60; return <>{title && <p className="post-title">{title}</p>}{text && <p className="post-text">{cut ? `${text.slice(0, LONG).trimEnd()}\u2026 ` : text}{cut && <button type="button" className="link" onClick={() => setAll(true)}>{t('post.whole')}</button>}</p>}</>; }
-/** Whether something is there, and for how long after it went it is still seen going. */
-function useGoing(on: boolean, long: number): 'here' | 'goes' | null { const [there, setThere] = useState(on); useEffect(() => { if (on) { setThere(true); return; } const timer = window.setTimeout(() => setThere(false), calm() ? 0 : long); return () => window.clearTimeout(timer); }, [on, long]); return on ? 'here' : there ? 'goes' : null; }
 export function Post({ garden, post, whole = false }: Placed & { whole?: boolean }) {
   const { t, language } = useWords(); const here = useHere(); const reason = useReason(); const at = pair(garden, post.id); const tabs = useTabs(); const among = (kind: 'words' | 'pick') => tabs.some((tab) => tab.kind === kind && tab.rest === at); const says = among('words'); const picks = among('pick');
   const [big, setBig] = useState<string | null>(null); const [asked, setAsked] = useState(false); const [codes, setCodes] = useState(false); const [wrong, setWrong] = useState<string | null>(null); const signs = useRef<HTMLDivElement>(null);

@@ -58,15 +58,17 @@ export function Ground({ long = false, bare, stepped = true }: Props) {
     };
     let asked = 0; const ask = () => { if (!asked) asked = requestAnimationFrame(() => { asked = 0; if (long) sized(); read(); }); };
     const at = (event: { clientX: number; clientY: number }) => { const own = box.getBoundingClientRect(); return size ? [(event.clientX - own.left) / size.cell, (event.clientY - own.top) / size.row] as const : null; };
-    const move = (event: PointerEvent) => { if (event.pointerType === 'touch') return; const p = at(event); if (p) { cubes.touch(p[0], p[1], seconds()); go(); } };
+    /** The mouse, and a finger as long as it does not move the page. */
+    const move = (event: PointerEvent) => { const p = at(event); if (p) { cubes.touch(p[0], p[1], seconds()); go(); } };
     const out = (event: PointerEvent | Event) => { if ('relatedTarget' in event && event.relatedTarget) return; cubes.leave(seconds()); go(); };
+    const lift = (event: PointerEvent) => { if (event.pointerType === 'touch') out(event); };
     const press = (event: PointerEvent) => { if (event.target instanceof Element && event.target.closest('[data-hole], a, button, input, textarea, [role="slider"]')) return; const p = at(event); if (p) { cubes.wave(p[0], p[1], seconds()); go(); } };
     sized(); dress(); box.classList.add('is-there');
     const watched = new MutationObserver((all) => { if (all.some((one) => !(one.target instanceof Element && one.target.closest('.ground')))) ask(); }); watched.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-hole', 'hidden', 'open'] });
     const wide = new ResizeObserver(() => { sized(); ask(); }); wide.observe(box); window.addEventListener('resize', sized); void document.fonts?.ready.then(ask);
-    if (!quiet) { window.addEventListener('pointermove', move, { passive: true }); window.addEventListener('pointerdown', press, { passive: true }); document.addEventListener('pointerout', out); window.addEventListener('blur', out); }
+    if (!quiet) { window.addEventListener('pointermove', move, { passive: true }); window.addEventListener('pointerdown', press, { passive: true }); for (const name of ['pointerup', 'pointercancel'] as const) window.addEventListener(name, lift, { passive: true }); document.addEventListener('pointerout', out); window.addEventListener('blur', out); }
     stage.rest = (list) => { cubes.rest(list); go(); }; stage.open = (column, row, part = 1, wait = 0) => { if (!quiet) { cubes.bloom(Math.floor(column), Math.floor(row), seconds() + wait, part, 0, true); go(); } }; stage.wave = (column, row) => { if (!quiet) { cubes.wave(column, row, seconds()); go(); } }; stage.stand = (column, row) => { cubes.stand(column, row, quiet ? -9 : seconds()); cubes.all(); go(); }; stage.size = () => size;
-    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(asked); watched.disconnect(); wide.disconnect(); window.removeEventListener('resize', sized); window.removeEventListener('pointermove', move); window.removeEventListener('pointerdown', press); document.removeEventListener('pointerout', out); window.removeEventListener('blur', out); stage.rest = () => undefined; stage.open = () => undefined; stage.wave = () => undefined; stage.stand = () => undefined; stage.size = () => null; };
+    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(asked); watched.disconnect(); wide.disconnect(); window.removeEventListener('resize', sized); window.removeEventListener('pointermove', move); window.removeEventListener('pointerdown', press); for (const name of ['pointerup', 'pointercancel'] as const) window.removeEventListener(name, lift); document.removeEventListener('pointerout', out); window.removeEventListener('blur', out); stage.rest = () => undefined; stage.open = () => undefined; stage.wave = () => undefined; stage.stand = () => undefined; stage.size = () => null; };
     // The colours are read again when any of the three changes.
   }, [long, ground, ink, hue]);
   return <div ref={place} className={`ground${long ? ' is-long' : ''}`} aria-hidden="true" data-testid="background-grid"><canvas /></div>;

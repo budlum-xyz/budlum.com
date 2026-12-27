@@ -23,14 +23,14 @@ function sheet(scene: Scene, which: number, [r, g, b]: readonly number[], alpha:
   const made = document.createElement('canvas'); made.width = scene.side; made.height = scene.side; const brush = made.getContext('2d'); if (!brush) return made; const picture = brush.createImageData(scene.side, scene.side); apart(scene, which).forEach((dark, i) => { if (!dark) return; picture.data.set([r, g, b, Math.round(alpha * 255)], i * 4); }); brush.putImageData(picture, 0, 0); return made;
 }
 /** A word becomes nine codes, the nine become three, and the three one picture. */
-export function Nine({ words, size = 104, label, onJoined }: { words: string; size?: number; label: string; onJoined?: () => void }) {
+export function Nine({ words, size = 104, label, wait = 0, onJoined }: { words: string; size?: number; label: string; /** How long it is still seen as what it is, in seconds. */ wait?: number; onJoined?: () => void }) {
   const place = useRef<HTMLCanvasElement>(null); const done = useRef(onJoined); done.current = onJoined;
   useEffect(() => {
     const canvas = place.current; const brush = canvas?.getContext('2d'); if (!canvas || !brush) return; const ratio = Math.min(3, window.devicePixelRatio || 1); canvas.width = Math.round(size * ratio); canvas.height = canvas.width; const scene = ninefold(new TextEncoder().encode(words)); const whole = document.createElement('canvas'); show(whole, scene, 2);
     const plain = Array.from({ length: TOGETHER }, (_, k) => sheet(scene, k, [6, 7, 5], 1)); const inked = Array.from({ length: TOGETHER }, (_, k) => sheet(scene, k, INK[Math.floor(k / 3)], STRENGTH[k % 3])); const go = (t: number, from: number, long: number, a: number, b: number, e: Curve) => mix(a, b, curve(e, clamp((t - from) / long)));
     let frame = 0; let told = false; const began = performance.now(); const quiet = calm();
     const draw = () => {
-      const t = quiet ? 9 : (performance.now() - began) / 1000; brush.setTransform(ratio, 0, 0, ratio, 0, 0); brush.clearRect(0, 0, size, size); brush.imageSmoothingEnabled = false; const all = size * 0.94; const gap = size * 0.028; const small = (all - 2 * gap) / 3; const middle = size / 2; brush.globalAlpha = go(t, 0, 0.2, 0, 1, 'l'); brush.fillStyle = PLATE; brush.beginPath(); brush.roundRect(0, 0, size, size, size * 0.04); brush.fill(); brush.globalAlpha = 1;
+      const t = quiet ? 9 : (performance.now() - began) / 1000 - wait; brush.setTransform(ratio, 0, 0, ratio, 0, 0); brush.clearRect(0, 0, size, size); brush.imageSmoothingEnabled = false; const all = size * 0.94; const gap = size * 0.028; const small = (all - 2 * gap) / 3; const middle = size / 2; brush.globalAlpha = go(t, 0, 0.2, 0, 1, 'l'); brush.fillStyle = PLATE; brush.beginPath(); brush.roundRect(0, 0, size, size, size * 0.04); brush.fill(); brush.globalAlpha = 1;
       if (t < JOINED) {
         brush.globalCompositeOperation = 'multiply';
         for (let k = 0; k < TOGETHER; k++) {
@@ -42,7 +42,7 @@ export function Nine({ words, size = 104, label, onJoined }: { words: string; si
       if (t >= JOINED && !told) { told = true; done.current?.(); } if (t < JOINED) frame = requestAnimationFrame(draw);
     };
     draw(); return () => cancelAnimationFrame(frame);
-  }, [words, size]);
+  }, [words, size, wait]);
   return <canvas ref={place} className="codes" style={{ width: size, height: size }} role="img" aria-label={label} />;
 }
 

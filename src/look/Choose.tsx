@@ -5,6 +5,7 @@
  * ring, on which his flower goes round.
  */
 import { useRef, useState, type CSSProperties } from 'react';
+import { useGoing } from '../own/going.ts';
 import { Bloom } from '../own/Sign.tsx';
 import { snap, STEP, turnGround, turnInk, type Look } from './look.ts';
 
@@ -14,10 +15,10 @@ const between = (from: 0 | 1, value: number) => { const to = from ? 0 : 1; let v
 export const degreesOf = (hue: number) => between(0, hue);
 export const hueAt = (degrees: number) => snap(between(1, degrees));
 
-export function Ring({ hue, label, onHue }: { hue: number; label: string; onHue: (hue: number) => void }) {
+export function Ring({ hue, label, goes = false, onHue }: { hue: number; label: string; /** It is on its way out. */ goes?: boolean; onHue: (hue: number) => void }) {
   const place = useRef<HTMLDivElement>(null); const held = useRef(false);
   const take = (event: { clientX: number; clientY: number }) => { const box = place.current?.getBoundingClientRect(); if (!box) return; const next = hueAt((Math.atan2(event.clientX - box.left - box.width / 2, box.top + box.height / 2 - event.clientY) * 180) / Math.PI); if (next !== hue) onHue(next); };
-  return <div ref={place} className="ring" data-figma="ring" role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={360 - STEP} aria-valuenow={hue}
+  return <div ref={place} className={`ring${goes ? ' is-going' : ''}`} inert={goes} data-figma="ring" role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={360 - STEP} aria-valuenow={hue}
     onPointerDown={(event) => { held.current = true; event.currentTarget.setPointerCapture(event.pointerId); take(event); }} onPointerMove={(event) => { if (held.current) take(event); }} onPointerUp={() => { held.current = false; }} onPointerCancel={() => { held.current = false; }}
     onKeyDown={(event) => { const step = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? STEP : event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -STEP : 0; if (step) { event.preventDefault(); onHue(snap(hue + step)); } }}>
     <span className="ring-colours" /><span className="ring-way" style={{ '--turn': `${degreesOf(hue)}deg` } as CSSProperties}><Bloom on={false} /></span></div>;
@@ -30,6 +31,6 @@ export function CubesOf({ look, onLook, names, shown, onShown }: { look: Look; o
     <button type="button" className="choose-cube" data-of="hue" aria-label={names.ring} title={names.ring} aria-expanded={shown} onClick={() => onShown(!shown)} /></span>;
 }
 export function Choose({ look, onLook, names, open = false }: { look: Look; onLook: (look: Partial<Look>) => void; names: Names; /** Whether the ring is there before anybody asks for it. */ open?: boolean }) {
-  const [shown, setShown] = useState(open);
-  return <div className={`choose${shown ? ' is-open' : ''}`}><CubesOf look={look} onLook={onLook} names={names} shown={shown} onShown={setShown} />{shown && <Ring hue={look.hue} label={names.hue} onHue={(hue) => onLook({ hue })} />}</div>;
+  const [shown, setShown] = useState(open); const going = useGoing(shown, 240);
+  return <div className={`choose${shown ? ' is-open' : ''}`}><CubesOf look={look} onLook={onLook} names={names} shown={shown} onShown={setShown} />{going && <Ring goes={going === 'goes'} hue={look.hue} label={names.hue} onHue={(hue) => onLook({ hue })} />}</div>;
 }
