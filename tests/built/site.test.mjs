@@ -106,6 +106,10 @@ test('every page connects only to the site and the loopback listener', async () 
   }
 });
 
+test('the built Garden page does not say the app is unpublished before it has read the release', async () => {
+  assert.doesNotMatch(await text('garden/index.html'), /not published yet/);
+});
+
 test('the site serves the Garden APK its release file describes, or says there is none', async () => {
   const release = JSON.parse(await text('garden/release.json'));
   const files = (await readdir(dist + 'garden')).filter((name) => name.endsWith('.apk'));
