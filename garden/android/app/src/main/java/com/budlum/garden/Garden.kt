@@ -4,9 +4,14 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Person
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
+import com.budlum.garden.drawing.Look
+import com.budlum.garden.drawing.Tone
 import com.budlum.garden.ffi.AppHost
+import com.budlum.garden.ffi.Deed
 import com.budlum.garden.ffi.GardenApp
 import com.budlum.garden.ffi.HttpAnswer
 import java.io.File
@@ -34,40 +39,63 @@ object Garden {
         return made
     }
 
-    /** The label for a testnet step code from the native half. */
-    fun testnetLabel(context: Context, code: String): String = context.getString(
-        when (code) {
-            "joining" -> R.string.testnet_joining
-            "full" -> R.string.testnet_full
-            "off", "exited" -> R.string.testnet_off
-            "unreachable" -> R.string.testnet_unreachable
-            "waiting_faucet" -> R.string.testnet_waiting_faucet
-            "registering" -> R.string.testnet_registering
-            "validator" -> R.string.testnet_validator
-            "suspended" -> R.string.testnet_suspended
-            "exiting" -> R.string.testnet_exiting
-            else -> R.string.testnet_looking
-        },
-    )
+    /** What the page asks the user to confirm, in words. */
+    fun deedText(context: Context, deed: Deed): String = when (deed.kind) {
+        "send" -> {
+            // Turkish bends the name, and an address cannot be bent.
+            val turkish = context.resources.configuration.locales[0].language == "tr"
+            val whom = if (turkish) toWhom(deed.name) else deed.name.takeUnless { ',' in it }
+            if (whom == null) context.getString(R.string.deed_send_plain, deed.amount, deed.name) else context.getString(R.string.deed_send, deed.amount, whom)
+        }
+        "restore" -> context.getString(R.string.deed_restore)
+        "exit" -> context.getString(R.string.deed_exit)
+        else -> context.getString(R.string.deed_words)
+    }
 
-    /** What the native half asks of Android: the confirmation window, a notification and HTTPS. */
+    /** What the native half asks of Android: the user's yes, a notification and HTTPS. */
     private class Host(private val context: Context) : AppHost {
-        override fun authenticate() {
-            context.startActivity(Intent(context, AuthActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        private val manager get() = context.getSystemService(NotificationManager::class.java)
+
+        private fun channel(id: String, name: Int, importance: Int) {
+            manager.createNotificationChannel(NotificationChannel(id, context.getString(name), importance))
         }
 
+        /**
+         * Something waits for the user. Android lets no app come to the front
+         * by itself, so a notification says it, over whatever is on the
+         * screen, and a tap on it leads to the confirmation. Where this app is
+         * in front already the way is shorter.
+         */
+        override fun authenticate(deed: Deed) {
+            channel(CONFIRM, R.string.channel_confirm, NotificationManager.IMPORTANCE_HIGH)
+            val open = PendingIntent.getActivity(context, 0, AuthActivity.of(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val notification = Notification.Builder(context, CONFIRM)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setColor(look().of(Tone.MAIN))
+                .setContentTitle(deedText(context, deed))
+                .setContentText(context.getString(R.string.confirm_tap))
+                .setContentIntent(open)
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setTimeoutAfter(CONFIRM_MS)
+                .build()
+            manager.notify(CONFIRM, CONFIRM_ID, notification)
+            if (MainActivity.front) context.startActivity(AuthActivity.of(context))
+        }
+
+        override fun settled() {
+            manager.cancel(CONFIRM, CONFIRM_ID)
+            AuthActivity.close()
+        }
+
+        /** The look the user chose on the page. */
+        private fun look(): Look = context.look(runCatching { app(context).shown().look }.getOrNull())
+
         /** A message or a call while no page is open. A tap opens the page at that chat. */
-        override fun notify(session: String, from: String, kind: String, text: String) {
-            val manager = context.getSystemService(NotificationManager::class.java)
+        override fun notify(session: String, who: String, from: String, kind: String, text: String) {
             val call = kind == "call"
             val channel = if (call) "calls" else "messages"
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    channel,
-                    context.getString(if (call) R.string.channel_calls else R.string.channel_messages),
-                    if (call) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT,
-                ),
-            )
+            channel(channel, if (call) R.string.channel_calls else R.string.channel_messages, if (call) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT)
             val open = PendingIntent.getActivity(
                 context,
                 session.hashCode(),
@@ -81,13 +109,20 @@ object Garden {
                 "call" -> context.getString(R.string.message_call)
                 else -> context.getString(R.string.message_file)
             }
+            val look = look()
+            val face = Icon.createWithBitmap(Face(context, who, from, group = false).picture(look, (FACE_DP * context.resources.displayMetrics.density).toInt()))
+            val person = Person.Builder().setKey(who).setName(from).setIcon(face).build()
+            val me = Person.Builder().setName(context.getString(R.string.app_name)).build()
             manager.notify(
                 session,
                 MESSAGE_ID,
                 Notification.Builder(context, channel)
                     .setSmallIcon(R.drawable.ic_notification)
+                    .setColor(look.of(Tone.MAIN))
+                    .setLargeIcon(face)
                     .setContentTitle(from)
                     .setContentText(body)
+                    .setStyle(Notification.MessagingStyle(me).addMessage(body, System.currentTimeMillis(), person))
                     .setContentIntent(open)
                     .setAutoCancel(true)
                     // On a locked phone only that something came is shown.
@@ -126,6 +161,10 @@ object Garden {
     }
 
     private const val MESSAGE_ID = 2
+    private const val CONFIRM_ID = 3
+    private const val CONFIRM = "confirm"
+    private const val CONFIRM_MS = 300_000L
+    private const val FACE_DP = 48
     private const val CALL_MS = 45_000L
     private const val TIMEOUT_MS = 15_000
     private const val MAX_BODY = 64 * 1024

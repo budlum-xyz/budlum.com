@@ -1,8 +1,8 @@
-//! The open garden as this phone lives in it: what its members share, who is
-//! here, what is being said. The chain and the node are the record; this is
-//! the reading of them, kept in memory and made again at every start.
+//! A garden as this phone lives in it: what its members share, who is here,
+//! what is being said. The chain and the node are the record; this is the
+//! reading of them, kept in memory and made again at every start.
 //!
-//! Three threads work for one open garden. One looks at the chain and the
+//! Three threads work for each garden that runs. One looks at the chain and the
 //! chats and tells the page what changed. One plants: it takes what the user
 //! shares, seals it, registers it, mints the record over it and hands every
 //! member's phone its share, and goes on until all of them have it. One keeps:
@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
+use crate::blocks::Blocks;
 use crate::methods::{refuse, Refusal};
 use crate::rpc::Rpc;
 use crate::soil::{number, Soil, Unread};
@@ -46,6 +47,9 @@ const RING_SECS: u64 = 45;
 /// Between two looks while someone waits for what they show, and while
 /// nobody does.
 const LOOK_OPEN: Duration = Duration::from_millis(900);
+/// The same for a garden the open page asked nothing of for a while.
+const LOOK_NEAR: Duration = Duration::from_secs(2);
+const ASKED_FOR: u64 = 30_000;
 const LOOK_IDLE: Duration = Duration::from_secs(6);
 /// How long a phone that asks to be let in hears nothing before it says so.
 const ASKED_LONG: Duration = Duration::from_secs(90);
@@ -333,8 +337,19 @@ pub struct Message {
     pub media_type: String,
     /// The message it answers, as the page names one.
     pub to: Option<String>,
+    /// Its number, when it was said to the whole garden.
+    pub group: Option<u64>,
     /// The bytes it carries.
     pub body: Vec<u8>,
+}
+
+impl Message {
+    /// What the page names it by: its sender, and its place in their chain or
+    /// its number in the garden.
+    fn id(&self) -> String {
+        let sender = self.sender.trim_start_matches("0x");
+        format!("{sender}-{}", self.group.unwrap_or(self.seq))
+    }
 }
 
 /// The head line of a message on the wire: one line of JSON, then its bytes.
@@ -348,6 +363,11 @@ struct MessageHead {
     t: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     r: Option<String>,
+    /// Said to the whole garden, and its number there. A garden of more than
+    /// eight has several sessions for that, so its place in a chain names it
+    /// in one of them alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    g: Option<u64>,
 }
 
 /// Whether `id` names a message: its sender, and its place in their chain.
@@ -360,13 +380,15 @@ pub fn is_message_id(id: &str) -> bool {
     })
 }
 
-/// The wire form of a message. `to` is the one it answers.
+/// The wire form of a message. `to` is the one it answers, and `group` its
+/// number when it is said to the whole garden.
 #[must_use]
 pub fn write_message(
     kind: &str,
     name: &str,
     media_type: &str,
     to: Option<String>,
+    group: Option<u64>,
     body: &[u8],
 ) -> Vec<u8> {
     let head = MessageHead {
@@ -375,6 +397,7 @@ pub fn write_message(
         n: name.to_string(),
         t: media_type.to_string(),
         r: to,
+        g: group,
     };
     let mut out = serde_json::to_vec(&head).unwrap_or_default();
     out.push(b'\n');
@@ -406,6 +429,7 @@ pub fn read_message(sender: &str, seq: u64, raw: &[u8]) -> Option<Message> {
         text,
         media_type: head.t,
         to: head.r.filter(|id| is_message_id(id)),
+        group: head.g,
     })
 }
 
@@ -414,6 +438,11 @@ pub fn read_message(sender: &str, seq: u64, raw: &[u8]) -> Option<Message> {
 struct Chat {
     parties: Vec<String>,
     call: bool,
+    /// This phone opened it for the whole garden. Whether it is for that is
+    /// said by what is said in it; until then only its opener knows.
+    talk: bool,
+    /// How a call rings, for a page that is opened by its notification.
+    rung: Option<Value>,
     opener: String,
     /// Links in all its parties' chains: it moves when anything is said.
     links: u64,
@@ -428,12 +457,40 @@ struct Chat {
     touched: Option<Instant>,
 }
 
+impl Chat {
+    /// Whether it is one of those in which the whole garden talks.
+    fn is_talk(&self) -> bool {
+        self.talk || self.messages.iter().any(|m| m.group.is_some())
+    }
+
+    /// What was said to its parties alone.
+    fn own(&self) -> impl DoubleEndedIterator<Item = &Message> {
+        self.messages.iter().filter(|m| m.group.is_none())
+    }
+
+    /// The messages `me` sent that not everybody has taken yet.
+    fn waits(&self, me: &str) -> BTreeSet<(String, u64)> {
+        let mine: Vec<&Message> = self.messages.iter().filter(|m| m.sender == me).collect();
+        let waiting = usize::try_from(self.waiting).unwrap_or(usize::MAX);
+        mine.iter()
+            .rev()
+            .take(waiting)
+            .map(|m| (m.sender.clone(), m.seq))
+            .collect()
+    }
+}
+
+/// The parties of a session at most, the node's own bound.
+const MOST_PARTIES: usize = 8;
+
 /// Something for the user while no page is open to show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
-    /// The chat it belongs to.
+    /// The chat it belongs to, or the garden when everybody in it was told.
     pub session: String,
-    /// Who it is from: a name, or the start of an address.
+    /// The address of whoever it is from.
+    pub who: String,
+    /// What they are called: a name, or the start of that address.
     pub from: String,
     /// `text`, `voice`, `image`, `file` or `call`.
     pub kind: String,
@@ -472,42 +529,68 @@ struct State {
     join_refused: Option<String>,
 }
 
-/// The open garden.
+/// Where a garden is kept: its name, its own directory, and the one a page's
+/// uploads come to, whichever garden they are for.
+pub struct Place {
+    /// Its chain id as it is written, `0x` and sixteen digits.
+    pub garden: String,
+    /// Its own directory.
+    pub dir: PathBuf,
+    /// Where uploads arrive.
+    pub uploads: PathBuf,
+}
+
+/// A garden this phone lives in.
 pub struct Life {
     /// Its objects.
     pub soil: Soil,
+    garden: String,
+    uploads: PathBuf,
     rpc: Rpc,
     operator: Rpc,
     me: String,
     dir: PathBuf,
     state: Mutex<State>,
     events: broadcast::Sender<String>,
+    /// Whether it is the one that was opened last.
+    shown: AtomicBool,
+    /// When a page last asked something of it, in milliseconds since 1970.
+    asked_at: AtomicU64,
     bell: Bell,
     stop: AtomicBool,
     work: Condvar,
     asked: Mutex<bool>,
     /// The symbols of the calls going on, by call and by who shows them.
     lives: Mutex<BTreeMap<(String, String), crate::film::Live>>,
+    /// The last blocks, each as it was read once.
+    blocks: Blocks,
 }
 
 impl Life {
-    /// Begin living in the garden whose node answers at `rpc` and `operator`.
-    /// `dir` is the garden's own directory; what changes goes to `events`, and
-    /// what the user should know while no page listens there to `bell`.
+    /// Begin living in the garden whose node answers at `rpc` and `operator`
+    /// and that is kept at `place`; what changes goes to `events`, and what
+    /// the user should know while no page listens there to `bell`.
     pub fn begin(
         soil: Soil,
         rpc: Rpc,
         operator: Rpc,
-        dir: PathBuf,
+        place: Place,
         events: broadcast::Sender<String>,
         bell: Bell,
     ) -> Arc<Self> {
         let me = format!("0x{}", soil.me().to_hex());
+        let Place {
+            garden,
+            dir,
+            uploads,
+        } = place;
         for name in ["pending", "uploads"] {
             let _ = std::fs::create_dir_all(dir.join(name));
         }
         let life = Arc::new(Self {
             soil,
+            garden,
+            uploads,
             rpc,
             operator,
             me,
@@ -517,11 +600,14 @@ impl Life {
             }),
             dir,
             events,
+            shown: AtomicBool::new(false),
+            asked_at: AtomicU64::new(0),
             bell,
             stop: AtomicBool::new(false),
             work: Condvar::new(),
             asked: Mutex::new(false),
             lives: Mutex::default(),
+            blocks: Blocks::default(),
         });
         for (name, run) in [
             ("garden-look", Self::look_on as fn(&Self)),
@@ -561,9 +647,66 @@ impl Life {
         &self.me
     }
 
-    /// Say something to every page that listens.
+    /// Say something to every page, with the garden it is about.
     pub fn tell(&self, event: &Value) {
+        let mut event = event.clone();
+        if let Some(map) = event.as_object_mut() {
+            map.insert("garden".into(), json!(self.garden));
+        }
         let _ = self.events.send(event.to_string());
+    }
+
+    /// Whether a page is open: it shows every garden that runs.
+    fn watched(&self) -> bool {
+        self.events.receiver_count() > 0
+    }
+
+    /// Whether what happens here should be seen at once: a page is open, and
+    /// it asked something of this garden a moment ago.
+    fn close_by(&self) -> bool {
+        let asked = self.asked_at.load(Ordering::SeqCst);
+        self.watched()
+            && (self.shown.load(Ordering::SeqCst) || now_ms().saturating_sub(asked) < ASKED_FOR)
+    }
+
+    /// This garden was opened last, or another one.
+    pub fn set_shown(&self, shown: bool) {
+        self.shown.store(shown, Ordering::SeqCst);
+    }
+
+    /// A page asks something of this garden.
+    pub fn asked(&self) {
+        self.asked_at.store(now_ms(), Ordering::SeqCst);
+    }
+
+    /// The name of this garden, `0x` and sixteen digits.
+    #[must_use]
+    pub fn garden(&self) -> &str {
+        &self.garden
+    }
+
+    /// What `session` is, when this phone is a party of it: whether the whole
+    /// garden talks there, and how it rings when it is a call.
+    #[must_use]
+    pub fn has_chat(&self, session: &str) -> Option<(bool, Option<Value>)> {
+        let st = self.lock();
+        let chat = st.chats.get(session)?;
+        // An old ring is over: nobody waits at the other end.
+        let rings = |ring: &&Value| {
+            let at = ring.get("at").and_then(Value::as_u64).unwrap_or(0);
+            now().saturating_sub(at / 1000) <= RING_SECS
+        };
+        Some((chat.is_talk(), chat.rung.as_ref().filter(rings).cloned()))
+    }
+
+    /// In how many chats something was said that was not `read` here yet.
+    pub fn news(&self, read: &dyn Fn(&str) -> u64) -> usize {
+        let st = self.lock();
+        let theirs = |c: &Chat| c.own().filter(|m| m.sender != self.me).count() as u64;
+        st.chats
+            .iter()
+            .filter(|(id, c)| !c.call && theirs(c) > read(id))
+            .count()
     }
 
     /// Wake the planting thread: there is something to do.
@@ -601,11 +744,17 @@ impl Life {
             news = self.listen(news) || news;
             // Close by while someone looks or waits for something: a page is
             // open, the garden is only being entered, a share is growing.
-            let close = self.events.receiver_count() > 0 || {
+            let close = self.close_by() || {
                 let st = self.lock();
                 !st.members.contains(&self.me) || !st.pending.is_empty()
             };
-            self.pause(if close { LOOK_OPEN } else { LOOK_IDLE });
+            self.pause(if close {
+                LOOK_OPEN
+            } else if self.watched() {
+                LOOK_NEAR
+            } else {
+                LOOK_IDLE
+            });
         }
     }
 
@@ -993,8 +1142,13 @@ impl Life {
             let count = |field: &str| -> u64 {
                 parties.iter().filter_map(|p| p.get(field)?.as_u64()).sum()
             };
-            let (links, waiting) = (count("objects"), count("pending"));
-            let withdrawn = count("withdrawn");
+            let (links, withdrawn) = (count("objects"), count("withdrawn"));
+            // What one of them has not taken waits, however many have not.
+            let waiting = parties
+                .iter()
+                .filter_map(|p| p.get("pending")?.as_u64())
+                .max()
+                .unwrap_or(0);
             let known = self.lock().chats.get(&session).cloned();
             let new = known.is_none();
             if let Some(known) = &known {
@@ -1019,7 +1173,7 @@ impl Life {
             chat.parties = parties.iter().map(|p| text_of(p, "address")).collect();
             if chat.call {
                 if new && chat.opener != self.me {
-                    self.ring(&session, &chat);
+                    chat.rung = self.ring(&session, &chat);
                 }
             } else if said {
                 let new = self.read_chat(&session, &mut chat);
@@ -1030,22 +1184,35 @@ impl Life {
             let call = chat.call;
             self.lock().chats.insert(session.clone(), chat);
             if !call {
-                self.tell(&json!({ "type": "chat", "session": session }));
+                self.said_in(&session);
             }
         }
         true
     }
 
+    /// Tell the page that a chat changed, or what the whole garden says.
+    fn said_in(&self, session: &str) {
+        let talk = self.lock().chats.get(session).is_some_and(Chat::is_talk);
+        let kind = if talk { "talk" } else { "chat" };
+        self.tell(&json!({ "type": kind, "session": session }));
+    }
+
     /// Tell the user of the newest of `messages` that another member said,
     /// unless a page is open and shows it.
     fn notice(&self, session: &str, messages: &[Message]) {
-        if self.events.receiver_count() > 0 {
+        if self.watched() {
             return;
         }
         if let Some(m) = messages.iter().rev().find(|m| m.sender != self.me) {
             let from = called(&self.lock(), &m.sender);
+            let place = if m.group.is_some() {
+                &self.garden
+            } else {
+                session
+            };
             (self.bell)(Notice {
-                session: session.to_string(),
+                session: place.to_string(),
+                who: m.sender.clone(),
                 from,
                 kind: m.kind.clone(),
                 text: m.text.chars().take(160).collect(),
@@ -1098,14 +1265,15 @@ impl Life {
 
     /// The video a message came as, as the session keeps it.
     fn message_film(&self, session: &str, id: &str) -> Option<Vec<u8>> {
-        let (sender, seq) = id.split_once('-')?;
-        let first: u64 = seq.parse().ok()?;
+        let (sender, first) = {
+            let st = self.lock();
+            let messages = &st.chats.get(session)?.messages;
+            let m = messages.iter().find(|m| m.id() == id)?;
+            (m.sender.clone(), m.seq)
+        };
         let answer = self
             .operator
-            .call_sync(
-                "bud_partyRead",
-                json!([session, with_prefix(sender), first]),
-            )
+            .call_sync("bud_partyRead", json!([session, sender, first]))
             .ok()?;
         let message = answer.get("message")?;
         if message.get("first_seq")?.as_u64()? != first {
@@ -1115,36 +1283,41 @@ impl Life {
     }
 
     /// Someone opened a call with this phone: its first frame says so and
-    /// when. An old one is not rung.
-    fn ring(&self, session: &str, chat: &Chat) {
+    /// when. An old one is not rung. Returns how it rings.
+    fn ring(&self, session: &str, chat: &Chat) -> Option<Value> {
         for _ in 0..10 {
             let frames = self.call_frames(session, 1).unwrap_or_default();
             for frame in frames {
                 if frame.control.get("k").and_then(Value::as_str) == Some("ring") {
                     let at = frame.control.get("at").and_then(Value::as_u64).unwrap_or(0);
                     if now().saturating_sub(at / 1000) <= RING_SECS {
-                        self.tell(&json!({
+                        let ring = json!({
                             "type": "ring",
                             "session": session,
                             "from": chat.opener,
                             "with": chat.parties,
                             "video": frame.control.get("video"),
-                        }));
-                        if self.events.receiver_count() == 0 {
+                            "at": at,
+                        });
+                        self.tell(&ring);
+                        if !self.watched() {
                             let from = called(&self.lock(), &chat.opener);
                             (self.bell)(Notice {
                                 session: session.to_string(),
+                                who: chat.opener.clone(),
                                 from,
                                 kind: "call".into(),
                                 text: String::new(),
                             });
                         }
+                        return Some(ring);
                     }
-                    return;
+                    return None;
                 }
             }
             self.pause(Duration::from_millis(200));
         }
+        None
     }
 
     // Planting.
@@ -1427,16 +1600,27 @@ impl Life {
             .insert(pending.id.clone(), pending.clone());
     }
 
-    /// Where the page's upload `name` is kept.
-    ///
-    /// # Errors
-    ///
-    /// `bad_request` for a name this phone did not give.
-    pub fn upload_path(&self, name: &str) -> Result<PathBuf, Refusal> {
+    /// Where the page's upload `name` is kept once this garden has it.
+    fn upload_path(&self, name: &str) -> Result<PathBuf, Refusal> {
         if name.is_empty() || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(refuse("bad_request", "upload"));
         }
         Ok(self.dir.join("uploads").join(name))
+    }
+
+    /// Take the page's upload `name`. It came before anybody said which
+    /// garden it is for: from here on this one alone has it, unless another
+    /// one takes it after (`shared`). What is left where it came would stand
+    /// there in the open.
+    ///
+    /// # Errors
+    ///
+    /// `bad_request` for a name this phone did not give, `storage` when it is
+    /// there no longer.
+    pub fn take_upload(&self, name: &str, shared: bool) -> Result<PathBuf, Refusal> {
+        let own = self.upload_path(name)?;
+        take(&self.uploads.join(name), &own, shared).map_err(|e| refuse("storage", e))?;
+        Ok(own)
     }
 
     // Keeping.
@@ -1548,6 +1732,34 @@ impl Life {
             .iter()
             .map(|address| person_of(&st, address, &self.me))
             .collect()
+    }
+
+    /// Everybody in the garden, the user first, and whether they are here now.
+    #[must_use]
+    pub fn people(&self) -> Vec<(String, bool)> {
+        let st = self.lock();
+        let others = st.members.iter().filter(|m| **m != self.me);
+        std::iter::once((self.me.clone(), true))
+            .chain(others.map(|m| (m.clone(), st.here.contains(m))))
+            .collect()
+    }
+
+    /// What the member with this address is called, if it is one.
+    #[must_use]
+    pub fn member_name(&self, address: &str) -> Option<String> {
+        let st = self.lock();
+        let address = address.to_ascii_lowercase();
+        let known = st.members.contains(&address);
+        known.then(|| called(&st, &address))
+    }
+
+    /// Whether another member than `address` is called `name` as well.
+    #[must_use]
+    pub fn has_twin(&self, address: &str, name: &str) -> bool {
+        let st = self.lock();
+        let name = name.trim().to_lowercase();
+        let mut others = st.members.iter().filter(|m| **m != address);
+        others.any(|m| called(&st, m).trim().to_lowercase() == name)
     }
 
     /// The posts of the garden, newest first: of `author` alone when one is
@@ -1722,7 +1934,7 @@ impl Life {
             to,
             text: text.to_string(),
         };
-        self.share(doc, Vec::new())?;
+        self.share(doc, Vec::new(), false)?;
         self.tell(&json!({ "type": "words", "post": post }));
         Ok(())
     }
@@ -1879,12 +2091,23 @@ impl Life {
         one
     }
 
-    /// Take something to share. It is on disk when this returns.
+    /// The picture this user has in this garden.
+    #[must_use]
+    pub fn face(&self) -> Option<Media> {
+        let one = profile_of(&self.lock(), &self.me);
+        serde_json::from_value(one.get("avatar")?.clone()).ok()
+    }
+
+    /// Take something to share. It is on disk when this returns. Files that
+    /// another garden takes after this one are `shared`.
     ///
     /// # Errors
     ///
     /// `storage` when it cannot be kept.
-    pub fn share(&self, doc: Doc, seeds: Vec<Seed>) -> Result<String, Refusal> {
+    pub fn share(&self, doc: Doc, seeds: Vec<Seed>, shared: bool) -> Result<String, Refusal> {
+        for seed in &seeds {
+            self.take_upload(&seed.upload, shared)?;
+        }
         self.begin_share(doc, seeds, None)
     }
 
@@ -2228,10 +2451,12 @@ impl Life {
         let mut all: Vec<(u64, Value)> = st
             .chats
             .iter()
-            .filter(|(id, c)| !c.call && (!c.messages.is_empty() || opened(id)))
+            .filter(|(id, c)| {
+                !c.call && (c.own().next().is_some() || (opened(id) && !c.is_talk()))
+            })
             .map(|(id, c)| {
-                let theirs = c.messages.iter().filter(|m| m.sender != self.me).count() as u64;
-                let last = c.messages.last();
+                let theirs = c.own().filter(|m| m.sender != self.me).count() as u64;
+                let last = c.own().last();
                 (
                     last.map_or(0, |m| m.at),
                     json!({
@@ -2260,29 +2485,14 @@ impl Life {
             .get(session)
             .filter(|c| !c.call)
             .ok_or_else(|| refuse("no_chat", session))?;
-        let theirs = chat.messages.iter().filter(|m| m.sender != self.me).count() as u64;
-        let mine = chat.messages.iter().filter(|m| m.sender == self.me).count() as u64;
-        let mut own = 0;
+        let theirs = chat.own().filter(|m| m.sender != self.me).count() as u64;
+        // The newest of this phone's messages wait while a party is away.
+        let waits = chat.waits(&self.me);
         let messages: Vec<Value> = chat
-            .messages
-            .iter()
+            .own()
             .map(|m| {
-                let mine_now = m.sender == self.me;
-                own += u64::from(mine_now);
-                json!({
-                    "id": format!("{}-{}", m.sender.trim_start_matches("0x"), m.seq),
-                    "sender": m.sender,
-                    "mine": mine_now,
-                    "at": m.at,
-                    "kind": m.kind,
-                    "text": m.text,
-                    "type": m.media_type,
-                    "bytes": m.body.len(),
-                    "to": m.to,
-                    // The newest of this phone's messages wait while a party
-                    // is away.
-                    "waiting": mine_now && mine.saturating_sub(own) < chat.waiting,
-                })
+                let waiting = waits.contains(&(m.sender.clone(), m.seq));
+                self.message_json(m, session, waiting)
             })
             .collect();
         let with = others(&st, &chat.parties, &self.me);
@@ -2290,6 +2500,125 @@ impl Life {
             json!({ "session": session, "with": with, "messages": messages }),
             theirs,
         ))
+    }
+
+    /// One message as the page reads it.
+    fn message_json(&self, m: &Message, session: &str, waiting: bool) -> Value {
+        json!({
+            "id": m.id(),
+            "session": session,
+            "sender": m.sender,
+            "mine": m.sender == self.me,
+            "at": m.at,
+            "kind": m.kind,
+            "text": m.text,
+            "type": m.media_type,
+            "bytes": m.body.len(),
+            "to": m.to,
+            "waiting": waiting,
+        })
+    }
+
+    // What the whole garden says. The node's sessions hold eight at most and
+    // the same ones for good, so this is what was said to everybody in all of
+    // them: those of the members there were, and of those there are.
+
+    /// Everything said to the whole garden, oldest first: the message, where
+    /// it stands, and whether somebody has not taken it. What went out in
+    /// several sessions stands once, and nothing of `without`.
+    fn talked<'a>(
+        &self,
+        st: &'a State,
+        without: &[String],
+    ) -> Vec<(&'a Message, &'a String, bool)> {
+        let mut once: BTreeMap<_, (&'a Message, &'a String, bool)> = BTreeMap::new();
+        for (session, chat) in st.chats.iter().filter(|(_, c)| !c.call) {
+            let waits = chat.waits(&self.me);
+            for m in &chat.messages {
+                if m.group.is_none() || without.contains(&m.sender) {
+                    continue;
+                }
+                let waiting = waits.contains(&(m.sender.clone(), m.seq));
+                once.entry((m.at, &m.sender, m.group))
+                    .and_modify(|one| one.2 |= waiting)
+                    .or_insert((m, session, waiting));
+            }
+        }
+        once.into_values().collect()
+    }
+
+    /// What the whole garden says, without what the members of `without` do,
+    /// and how many of the messages are the others'.
+    #[must_use]
+    pub fn talk(&self, without: &[String]) -> (Value, u64) {
+        let st = self.lock();
+        let said = self.talked(&st, without);
+        let theirs = said.iter().filter(|(m, ..)| m.sender != self.me).count() as u64;
+        let messages: Vec<Value> = said
+            .iter()
+            .map(|(m, session, waiting)| self.message_json(m, session, *waiting))
+            .collect();
+        let with = others(&st, &st.members, &self.me);
+        (json!({ "with": with, "messages": messages }), theirs)
+    }
+
+    /// The garden in a list: what was said last, how much of it is not `read`
+    /// yet, and how much was shared in it.
+    #[must_use]
+    pub fn line(&self, read: u64, without: &[String]) -> Value {
+        let st = self.lock();
+        let said = self.talked(&st, without);
+        let theirs = said.iter().filter(|(m, ..)| m.sender != self.me).count() as u64;
+        let last = said.last().map(|(m, ..)| {
+            let mine = m.sender == self.me;
+            json!({
+                "at": m.at,
+                "kind": m.kind,
+                "text": m.text,
+                "mine": mine,
+                "from": (!mine).then(|| profile_of(&st, &m.sender)),
+            })
+        });
+        let posts = st.shared.values();
+        json!({
+            "said": last,
+            "unread": theirs.saturating_sub(read),
+            "posts": posts.filter(|s| matches!(s.doc, Some(Doc::Post { .. }))).count(),
+        })
+    }
+
+    /// What was said that holds `query`, the newest first and `most` at most:
+    /// to the whole garden, and in chats with nobody of `without`.
+    #[must_use]
+    pub fn heard(&self, query: &str, without: &[String], most: usize) -> Vec<Value> {
+        let st = self.lock();
+        let holds = |m: &Message| m.text.to_lowercase().contains(query);
+        let mut found: Vec<(u64, Value)> = self
+            .talked(&st, without)
+            .into_iter()
+            .filter(|(m, ..)| holds(m))
+            .map(|(m, session, waiting)| {
+                let message = self.message_json(m, session, waiting);
+                let one =
+                    json!({ "session": session, "group": true, "with": [], "message": message });
+                (m.at, one)
+            })
+            .collect();
+        let chats = st
+            .chats
+            .iter()
+            .filter(|(_, c)| !c.call && !c.parties.iter().any(|p| without.contains(p)));
+        for (session, chat) in chats {
+            let with = others(&st, &chat.parties, &self.me);
+            for m in chat.own().filter(|m| holds(m)) {
+                let message = self.message_json(m, session, false);
+                let one =
+                    json!({ "session": session, "group": false, "with": with, "message": message });
+                found.push((m.at, one));
+            }
+        }
+        found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        found.into_iter().take(most).map(|(_, one)| one).collect()
     }
 
     /// The symbols a message came as, from the `from`th on.
@@ -2306,14 +2635,12 @@ impl Life {
     /// The bytes a message carries, with their media type.
     #[must_use]
     pub fn message_body(&self, session: &str, id: &str) -> Option<(String, Vec<u8>)> {
-        let (sender, seq) = id.split_once('-')?;
-        let seq: u64 = seq.parse().ok()?;
         let st = self.lock();
         st.chats
             .get(session)?
             .messages
             .iter()
-            .find(|m| m.seq == seq && m.sender.trim_start_matches("0x") == sender)
+            .find(|m| m.id() == id)
             .map(|m| (m.media_type.clone(), m.body.clone()))
     }
 
@@ -2337,7 +2664,7 @@ impl Life {
                 .find(|(_, c)| {
                     let mut parties = c.parties.clone();
                     parties.sort();
-                    !c.call && parties == wanted
+                    !c.call && !c.is_talk() && parties == wanted
                 })
                 .map(|(id, _)| id.clone())
         };
@@ -2345,6 +2672,52 @@ impl Life {
             Some(session) => Ok(session),
             None => self.open_session(with, "message"),
         }
+    }
+
+    /// The sessions that reach everybody in the garden but `without`: one
+    /// while they are few enough, as many as it takes otherwise. Those there
+    /// are are used again, and what is missing is opened.
+    fn talk_sessions(&self, without: &[String]) -> Result<Vec<String>, Refusal> {
+        let (mut sessions, left) = {
+            let st = self.lock();
+            let mut left: BTreeSet<&String> = st
+                .members
+                .iter()
+                .filter(|m| **m != self.me && !without.contains(m))
+                .collect();
+            if left.is_empty() {
+                return Err(refuse("alone", "nobody else is in the garden"));
+            }
+            let whole = left.len() < MOST_PARTIES;
+            let mut known: Vec<(BTreeSet<&String>, &String)> = st
+                .chats
+                .iter()
+                .filter(|(_, c)| !c.call && c.is_talk())
+                .map(|(id, c)| (c.parties.iter().filter(|p| **p != self.me).collect(), id))
+                .collect();
+            known.sort_by_key(|(parties, id)| (std::cmp::Reverse(parties.len()), *id));
+            let mut sessions = Vec::new();
+            for (parties, id) in known {
+                let fits = if whole {
+                    parties == left
+                } else {
+                    !parties.is_empty() && parties.is_subset(&left)
+                };
+                if fits {
+                    sessions.push(id.clone());
+                    left.retain(|m| !parties.contains(m));
+                }
+            }
+            (sessions, left.into_iter().cloned().collect::<Vec<_>>())
+        };
+        for some in left.chunks(MOST_PARTIES - 1) {
+            let session = self.open_session(some, "message")?;
+            if let Some(chat) = self.lock().chats.get_mut(&session) {
+                chat.talk = true;
+            }
+            sessions.push(session);
+        }
+        Ok(sessions)
     }
 
     fn open_session(&self, with: &[String], kind: &str) -> Result<String, Refusal> {
@@ -2389,6 +2762,36 @@ impl Life {
         Ok(())
     }
 
+    /// Say something to the whole garden but `without`. `message` writes it
+    /// with the number it has there.
+    ///
+    /// # Errors
+    ///
+    /// `alone`, or the node's refusal when nobody can be told.
+    pub fn say_to_all(
+        &self,
+        without: &[String],
+        message: &dyn Fn(u64) -> Vec<u8>,
+    ) -> Result<(), Refusal> {
+        let sessions = self.talk_sessions(without)?;
+        let mut number = [0u8; 8];
+        getrandom::fill(&mut number).map_err(|e| refuse("storage", e))?;
+        // Small enough for every reader of JSON.
+        let message = message(u64::from_le_bytes(number) >> 11);
+        let video = hex::encode(crate::film::film(&message).map_err(|e| refuse("coding", e))?);
+        let mut told = Err(refuse("node", "nobody"));
+        for session in sessions {
+            let sent = self
+                .operator
+                .call_sync("bud_partySend", json!([session, video, false]))
+                .map(|_| ())
+                .map_err(|e| refuse("node", e));
+            self.look_at(&session);
+            told = told.or(sent);
+        }
+        told
+    }
+
     /// Read a chat now, and not at the next look.
     fn look_at(&self, session: &str) {
         let Some(mut chat) = self.lock().chats.get(session).cloned() else {
@@ -2399,7 +2802,7 @@ impl Life {
             known.messages = chat.messages;
             known.next = chat.next;
         }
-        self.tell(&json!({ "type": "chat", "session": session }));
+        self.said_in(session);
     }
 
     /// Take a message of this phone's own back. Its bytes go here at once and
@@ -2409,15 +2812,27 @@ impl Life {
     ///
     /// `not_yours`, or the node's refusal.
     pub fn unsay(&self, session: &str, id: &str) -> Result<(), Refusal> {
-        let first = id
-            .split_once('-')
-            .filter(|(sender, _)| with_prefix(sender) == self.me)
-            .and_then(|(_, seq)| seq.parse::<u64>().ok())
-            .ok_or_else(|| refuse("not_yours", id))?;
-        self.operator
-            .call_sync("bud_partyWithdraw", json!([session, first]))
-            .map_err(|e| refuse("node", e))?;
-        self.look_at(session);
+        // Said to the whole garden it may stand in several sessions.
+        let places: Vec<(String, u64)> = {
+            let st = self.lock();
+            st.chats
+                .iter()
+                .flat_map(|(at, c)| c.messages.iter().map(move |m| (at, m)))
+                .filter(|(at, m)| {
+                    m.sender == self.me && m.id() == id && (m.group.is_some() || *at == session)
+                })
+                .map(|(at, m)| (at.clone(), m.seq))
+                .collect()
+        };
+        if places.is_empty() {
+            return Err(refuse("not_yours", id));
+        }
+        for (session, first) in places {
+            self.operator
+                .call_sync("bud_partyWithdraw", json!([session, first]))
+                .map_err(|e| refuse("node", e))?;
+            self.look_at(&session);
+        }
         Ok(())
     }
 
@@ -2581,24 +2996,11 @@ impl Life {
     #[must_use]
     pub fn node(&self) -> Value {
         let height = self.lock().height;
-        let mut blocks = Vec::new();
-        if let Some(height) = height {
-            for block_number in (height.saturating_sub(9)..=height).rev() {
-                let Ok(block) = self
-                    .rpc
-                    .call_sync("bud_getBlockByNumber", json!([block_number]))
-                else {
-                    continue;
-                };
-                let producer = text_of(&block, "producer");
-                blocks.push(json!({
-                    "number": block_number,
-                    "hash": block.get("hash"),
-                    "producer": (!producer.is_empty()).then(|| profile_of(&self.lock(), &with_prefix(&producer))),
-                    "at": block.get("timestamp").and_then(number),
-                    "transactions": block.get("transactions").and_then(Value::as_array).map_or(0, Vec::len),
-                }));
-            }
+        let mut blocks = height.map_or_else(Vec::new, |h| self.blocks.read(&self.rpc, h));
+        for block in &mut blocks {
+            let producer = text_of(block, "producer");
+            block["producer"] =
+                json!((!producer.is_empty()).then(|| profile_of(&self.lock(), &producer)));
         }
         let st = self.lock();
         json!({
@@ -2897,6 +3299,21 @@ fn person_of(st: &State, address: &str, me: &str) -> Value {
     one
 }
 
+/// Make `own` of what `came`, which stays only when it is `shared`.
+fn take(came: &std::path::Path, own: &std::path::Path, shared: bool) -> std::io::Result<()> {
+    match (own.exists(), shared) {
+        (true, true) => Ok(()),
+        (true, false) => {
+            let _ = std::fs::remove_file(came);
+            Ok(())
+        }
+        (false, true) => {
+            std::fs::hard_link(came, own).or_else(|_| std::fs::copy(came, own).map(|_| ()))
+        }
+        (false, false) => std::fs::rename(came, own),
+    }
+}
+
 /// What a member is called: the name they gave, or the start of the address.
 fn called(st: &State, address: &str) -> String {
     let one = profile_of(st, address);
@@ -3015,11 +3432,11 @@ mod tests {
 
     #[test]
     fn garden_messages_come_back_as_they_were_said() {
-        let raw = write_message("text", "", "", None, "merhaba".as_bytes());
+        let raw = write_message("text", "", "", None, None, "merhaba".as_bytes());
         let m = read_message("0xaa", 3, &raw);
         assert_eq!(m.as_ref().map(|m| m.text.as_str()), Some("merhaba"));
         assert_eq!(m.as_ref().map(|m| m.seq), Some(3));
-        let voice = write_message("voice", "", "audio/webm", None, &[0, 10, 255]);
+        let voice = write_message("voice", "", "audio/webm", None, None, &[0, 10, 255]);
         let m = read_message("0xaa", 0, &voice);
         assert_eq!(
             m.map(|m| (m.kind, m.body)),
@@ -3029,6 +3446,73 @@ mod tests {
         assert!(read_message("0xaa", 0, b"{\"k\":\"poll\",\"at\":1}\nx").is_none());
         // A message that ends in the middle of a character is no text.
         assert!(read_message("0xaa", 0, b"{\"k\":\"text\",\"at\":1}\n\xff").is_none());
+    }
+
+    /// An upload stands in the open until a garden seals it. The last garden
+    /// that takes it leaves nothing where it came.
+    #[test]
+    fn garden_an_upload_is_left_nowhere_once_it_is_taken() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("came"), b"a picture").expect("written");
+        take(&at("came"), &at("first"), true).expect("the first garden has it");
+        assert!(at("came").exists(), "another garden takes it as well");
+        take(&at("came"), &at("last"), false).expect("the last garden has it");
+        assert!(!at("came").exists(), "it was left where it came");
+        for own in ["first", "last"] {
+            assert_eq!(std::fs::read(at(own)).expect("read"), b"a picture");
+        }
+        // Asked again, it is where it is; what is nowhere is said to be.
+        take(&at("came"), &at("last"), false).expect("it has it already");
+        assert!(take(&at("came"), &at("late"), false).is_err());
+        assert!(take(&at("came"), &at("late"), true).is_err());
+    }
+
+    /// A garden of more than eight is told in several sessions, and hears it
+    /// once: the message has a number there, whatever its place in each chain.
+    #[test]
+    fn garden_what_is_said_to_all_is_one_message_in_every_session() {
+        let said = |seq: u64, group: Option<u64>| {
+            let raw = write_message("text", "", "", None, group, "selam".as_bytes());
+            read_message(&format!("0x{}", "aa".repeat(32)), seq, &raw)
+        };
+        let id = |seq, group| said(seq, group).map(|m| m.id()).unwrap_or_default();
+        assert_eq!(id(3, Some(7)), id(9, Some(7)));
+        assert_eq!(id(3, Some(7)), format!("{}-7", "aa".repeat(32)));
+        // What was said to its parties alone is named by its place.
+        assert_ne!(id(3, None), id(9, None));
+        for one in [id(3, Some(7)), id(3, None)] {
+            assert!(is_message_id(&one), "{one}");
+        }
+    }
+
+    #[test]
+    fn garden_a_chat_is_the_gardens_by_what_is_said_in_it() {
+        let said = |sender: &str, seq: u64, group: Option<u64>| {
+            let raw = write_message("text", "", "", None, group, b"selam");
+            read_message(sender, seq, &raw)
+        };
+        let mut chat = Chat::default();
+        chat.messages.extend(said("0xaa", 0, None));
+        assert!(!chat.is_talk(), "two who talk are no garden");
+        chat.messages.extend(said("0xbb", 0, Some(1)));
+        chat.messages.extend(said("0xaa", 1, Some(1)));
+        assert!(chat.is_talk());
+        assert_eq!(
+            chat.own().count(),
+            1,
+            "and it shows nothing of the garden's"
+        );
+        // Of what this phone sent, the last ones are those that still wait.
+        assert!(chat.waits("0xaa").is_empty());
+        chat.waiting = 1;
+        assert_eq!(
+            chat.waits("0xaa"),
+            BTreeSet::from([("0xaa".to_string(), 1)])
+        );
+        chat.waiting = 9;
+        assert_eq!(chat.waits("0xaa").len(), 2);
+        assert_eq!(chat.waits("0xbb").len(), 1);
     }
 
     #[test]

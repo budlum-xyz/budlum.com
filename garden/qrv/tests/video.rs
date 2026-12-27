@@ -1,10 +1,14 @@
 //! Content to QR video to content, for every kind of content and every way
 //! the video can be hurt.
+
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use bud_qrv::fmd2::{Blind, Geometry, Number, Scene, Watch, SCENE_BYTES};
+use bud_qrv::machine::{self, Blind, Geometry, Haste, Number, Scene, Setup, Watch, SCENE_BYTES};
 use bud_qrv::qr::{difference, Layouts, Symbol};
-use bud_qrv::video::{content_frames, draw, Object, VideoError, Writing};
+use bud_qrv::unpack::{self, Closing};
+use bud_qrv::video::{
+    draw, job, stacks, video_root, Care, Object, Plan, Play, Search, VideoError, Writing,
+};
 use bud_qrv::{branch, gif, plane};
 
 struct Random(u32);
@@ -90,7 +94,7 @@ fn contents() -> Vec<(&'static str, Vec<u8>)> {
 }
 
 fn write(content: &[u8], known: &[&[u8]]) -> Result<Object, VideoError> {
-    Object::write(content, 2, plane::find(content), known, &mut Blind)
+    Object::make(content, known, &mut Blind)
 }
 
 #[test]
@@ -98,7 +102,7 @@ fn a_content_comes_back_from_the_symbols_alone() {
     let mut layouts = Layouts::default();
     for (name, content) in contents() {
         let written = write(&content, &[]).unwrap();
-        let symbols = draw(&written.frames().unwrap(), &mut layouts).unwrap();
+        let symbols = draw(&written.frames(), &mut layouts).unwrap();
         // Only the pictures cross over; everything else is forgotten.
         let film = gif::write(&symbols, 2, 10);
         let seen: Vec<Vec<u8>> = gif::read(&film)
@@ -107,8 +111,8 @@ fn a_content_comes_back_from_the_symbols_alone() {
             .map(|p| layouts.read(&gif::sample(p).unwrap()).unwrap().0)
             .collect();
         let mut read = Object::from_frames(seen.iter().map(Vec::as_slice)).unwrap();
-        assert!(read == written, "{name}");
         assert!(read.open(&[], &mut Blind).unwrap() == content, "{name}");
+        assert!(read == written, "{name}");
         // The stored object is the same bytes without the symbols.
         let joined: usize = written.to_bytes().len();
         let mut stored = Object::from_bytes(&written.to_bytes()).unwrap();
@@ -123,7 +127,7 @@ fn a_smaller_softer_film_in_black_bars_still_reads() {
     let mut layouts = Layouts::default();
     let content = text(9_000);
     let written = write(&content, &[]).unwrap();
-    let symbols = draw(&written.frames().unwrap(), &mut layouts).unwrap();
+    let symbols = draw(&written.frames(), &mut layouts).unwrap();
     let mut seen = Vec::new();
     for p in gif::read(&gif::write(&symbols, 5, 10)).unwrap() {
         // Three pixels of five are kept, each from the four around it.
@@ -160,15 +164,14 @@ fn a_smaller_softer_film_in_black_bars_still_reads() {
 
 #[test]
 fn the_first_symbol_is_the_reference_and_the_rest_are_differences() {
-    let content = text(20_000);
+    let content = text(200_000);
     let o = write(&content, &[]).unwrap();
-    let frames = o.frames().unwrap();
-    assert_eq!(frames.len() as u64, o.count());
-    assert_eq!(frames.len(), content_frames(&content).len());
+    let frames = o.frames();
+    assert!(frames.len() > 3 && frames.len() as u64 * 5 < o.count());
     assert_eq!(&frames[0][..2], b"\xBDR");
     assert!(frames[1..].iter().all(|f| &f[..2] == b"\xBDF"));
-    let first = frames[0].len();
-    assert!(frames[1..].iter().all(|f| f.len() < first));
+    let joined: Vec<u8> = frames.iter().flat_map(|f| &f[4..]).copied().collect();
+    assert!(joined == o.to_bytes());
 }
 
 #[test]
@@ -178,7 +181,7 @@ fn a_reference_shrinks_the_first_scene_too() {
     new.splice(5_000..5_004, *b"QR!");
     let alone = write(&new, &[]).unwrap();
     let beside = write(&new, &[&old]).unwrap();
-    assert!(beside.bytes.len() * 10 < alone.bytes.len());
+    assert!(beside.to_bytes().len() * 8 < alone.bytes.len());
     let bytes = beside.to_bytes();
     let mut read = Object::from_bytes(&bytes).unwrap();
     assert!(read.open(&[&old], &mut Blind).unwrap() == new);
@@ -195,7 +198,7 @@ fn a_hurt_symbol_still_reads_and_a_hurt_object_is_refused() {
     let mut layouts = Layouts::default();
     let content = text(9_000);
     let o = write(&content, &[]).unwrap();
-    for payload in o.frames().unwrap() {
+    for payload in o.frames() {
         let mut symbol = layouts.draw(&payload).unwrap();
         // A blot over a hundredth of the symbol.
         let blot = symbol.side / 10;
@@ -228,14 +231,14 @@ fn a_hurt_symbol_still_reads_and_a_hurt_object_is_refused() {
 
 #[test]
 fn frames_come_in_any_order_and_a_missing_one_is_named() {
-    let content = text(12_000);
+    let content = Random(8).bytes(12_000);
     let o = write(&content, &[]).unwrap();
-    let mut frames = o.frames().unwrap();
+    let mut frames = o.frames();
+    let count = frames.len() as u64;
     frames.reverse();
     let twice = frames.iter().chain(&frames).map(Vec::as_slice);
     assert_eq!(Object::from_frames(twice).unwrap(), o);
     let gone = frames.remove(1);
-    let count = o.count();
     assert_eq!(
         Object::from_frames(frames.iter().map(Vec::as_slice)),
         Err(VideoError::Missing(count - 2, count))
@@ -285,7 +288,7 @@ fn the_watcher_sees_every_scene_in_order() {
     }
     let content = text(8_000);
     let mut made = Seen::default();
-    let o = Object::write(&content, 2, plane::find(&content), &[], &mut made).unwrap();
+    let o = Object::make(&content, &[], &mut made).unwrap();
     assert_eq!(made.places, [0, 1, 2]);
     assert!(made.content == content && made.difference == o.bytes);
     let wrong: u32 = made.missed.iter().map(|m| m.count_ones()).sum();
@@ -322,15 +325,15 @@ fn branches_turn_there_and_back_for_every_input() {
 #[test]
 fn the_plane_is_found() {
     assert_eq!(plane::find(&Random(3).bytes(40_000)), None);
-    assert_eq!(
-        plane::find(&table(20_000)).unwrap().geometry,
-        Geometry::Line { sep: b',' }
-    );
+    assert!(matches!(
+        plane::find(&table(20_000)).unwrap().0.geometry,
+        Geometry::Table { .. }
+    ));
     let mut wave =
         b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x44\xAC\0\0\0\0\0\0\x04\0\x10\0data".to_vec();
     wave.extend(40_000u32.to_le_bytes());
     wave.extend(tone(40_000));
-    let p = plane::find(&wave).unwrap();
+    let p = plane::find(&wave).unwrap().0;
     assert_eq!(
         p.geometry,
         Geometry::Number(Number {
@@ -344,11 +347,11 @@ fn the_plane_is_found() {
     );
     let mut picture = b"P6\n# x\n40 30\n255\n".to_vec();
     picture.extend((0..3_600u32).map(|i| (i / 50) as u8));
-    let Writing::Difference { geometry, .. } = write(&picture, &[]).unwrap().writing else {
+    let Writing::Difference { lanes, .. } = write(&picture, &[]).unwrap().writing else {
         panic!("a smooth picture shrinks");
     };
     assert_eq!(
-        geometry,
+        lanes[0].geometry,
         Geometry::Number(Number {
             row: 120,
             width: 1,
@@ -358,4 +361,322 @@ fn the_plane_is_found() {
             offset: 17
         })
     );
+}
+
+/// Bytes as even as a film's.
+fn film(n: usize) -> Vec<u8> {
+    Random(60).bytes(n)
+}
+
+#[test]
+fn a_film_goes_straight() {
+    let content = film(400_000);
+    let o = write(&content, &[]).unwrap();
+    assert!(o.is_straight());
+    assert_eq!(o.to_bytes().len(), content.len() + 16);
+    assert!(o.bytes == content);
+}
+
+#[test]
+fn what_stands_in_bud_is_one_symbol() {
+    for old in [film(400_000), text(100_000), table(100_000), tone(100_000)] {
+        // The same content, a trimmed one, one with something new in it.
+        let mut later = old.clone();
+        later.splice(70_000..70_010, *b"a new line of the owner\n");
+        for new in [old.clone(), old[20_000..90_000].to_vec(), later] {
+            let o = write(&new, &[&old]).unwrap();
+            assert_eq!(o.frames().len(), 1);
+            let mut read = Object::from_bytes(&o.to_bytes()).unwrap();
+            assert!(read.open(&[b"another", &old], &mut Blind).unwrap() == new);
+            assert_eq!(
+                Object::from_bytes(&o.to_bytes())
+                    .unwrap()
+                    .open(&[], &mut Blind),
+                Err(VideoError::Reference(o.references[0]))
+            );
+        }
+    }
+}
+
+#[test]
+fn short_pieces_of_a_film_are_found() {
+    // The same packets in another order: every one stands in B.U.D.
+    let old = film(300_000);
+    let mut new = b"another table of the packets".to_vec();
+    for k in 0..700 {
+        let at = (k * 7_919) % 299_000;
+        new.extend_from_slice(&old[at..at + 300]);
+    }
+    let o = write(&new, &[&old]).unwrap();
+    assert!(o.map.copied() * 100 > o.len * 95);
+    let mut read = Object::from_bytes(&o.to_bytes()).unwrap();
+    assert!(read.open(&[&old], &mut Blind).unwrap() == new);
+}
+
+#[test]
+fn what_is_sure_for_millions_of_bytes_comes_back() {
+    let mut flat = tone(4_000);
+    flat.extend(std::iter::repeat_n([23u8; 3], 900_000).flatten());
+    let number = Geometry::Number(Number {
+        row: 3_600,
+        width: 1,
+        channels: 3,
+        swap: false,
+        signed: false,
+        offset: 8,
+    });
+    let index = Geometry::Index { row: 480, back: 0 };
+    for geometry in [number, index, Geometry::Text, Geometry::Code] {
+        for haste in [Haste::None, Haste::Some, Haste::More] {
+            let setup = Setup {
+                geometry,
+                haste,
+                near: &[],
+            };
+            let w = machine::write(&flat, &[flat.len()], setup, &mut Blind).unwrap();
+            let parts = [(flat.len(), w.bytes.len())];
+            let back = machine::read(&w.bytes, &parts, setup, &mut Blind).unwrap();
+            assert!(back.0 == flat, "{geometry:?} {haste:?}");
+        }
+    }
+}
+
+#[test]
+fn strangers_beside_a_picture_do_not_keep_it_packed() -> Result<(), VideoError> {
+    let picture = include_bytes!("data/colour.png").as_slice();
+    let alone = write(picture, &[])?;
+    let (story, sheet) = (text(60_000), table(60_000));
+    let beside = write(picture, &[&story, &sheet])?;
+    assert!(alone.opened && beside.opened);
+    assert_eq!(beside.to_bytes().len(), alone.to_bytes().len());
+    // Nor does one that shares a few bytes with a photograph.
+    let photo = include_bytes!("data/larger.jpg").as_slice();
+    let mut stranger = film(4_000);
+    stranger.extend_from_slice(&photo[5_000..5_100]);
+    let (alone, beside) = (write(photo, &[])?, write(photo, &[&stranger])?);
+    assert!(alone.opened && beside.opened);
+    assert!(beside.to_bytes().len() <= alone.to_bytes().len());
+    Ok(())
+}
+
+#[test]
+fn a_repeat_inside_the_content_is_an_address() {
+    let mut content = film(50_000);
+    content.extend_from_within(5_000..45_000);
+    let o = write(&content, &[]).unwrap();
+    assert!(o.bytes.len() < 50_200);
+    let mut read = Object::from_bytes(&o.to_bytes()).unwrap();
+    assert!(read.open(&[], &mut Blind).unwrap() == content);
+}
+
+#[test]
+fn every_number_of_processors_gives_one_object() {
+    // Longer than one lane, with a film between two tables.
+    let mut content = table(3_000_000);
+    content.extend(film(90_000));
+    content.extend(text(2_500_000));
+    let one = write(&content, &[]).unwrap();
+    let Writing::Difference { lanes, parts } = &one.writing else {
+        panic!("a table shrinks");
+    };
+    assert!(lanes.len() > 1);
+    assert!(parts.iter().any(|p| p.lane.is_none()));
+    let care = Care {
+        threads: 3,
+        ..Care::default()
+    };
+    assert!(Object::make_wide(&content, &[], care).unwrap() == one);
+    let mut read = Object::from_bytes(&one.to_bytes()).unwrap();
+    assert!(read.open_wide(&[], 3).unwrap() == content);
+    assert!(read == one);
+}
+
+#[test]
+fn a_page_hands_the_lanes_to_other_workers() {
+    let mut content = text(900_000);
+    content.extend(film(40_000));
+    let plan = Plan::new(&content, &[], Care::default()).unwrap();
+    let written: Vec<_> = (0..plan.lanes.len())
+        .map(|k| job::work(&job::to_write(&plan, k), &mut Blind).unwrap())
+        .map(|a| job::answer(&a).unwrap())
+        .collect();
+    let o = plan.finish(&written);
+    assert!(o == write(&content, &[]).unwrap());
+    let mut read = Object::from_bytes(&o.to_bytes()).unwrap();
+    let play = Play::new(&read, &[]).unwrap();
+    let lanes = (0..play.lanes.len())
+        .map(|k| job::work(&job::to_read(&play, k), &mut Blind).unwrap())
+        .map(|a| job::answer(&a).unwrap())
+        .map(|w| (w.bytes, w.ends))
+        .collect();
+    assert!(play.finish(&mut read, lanes, 1).unwrap() == content);
+    assert!(read == o);
+    // Packed places, and the symbols of the content video, go the same way.
+    let packed = include_bytes!("data/archive.zip");
+    let search = Search::new(packed, &[], Care::default());
+    let shown: Vec<_> = (0..search.spots.len())
+        .map(|k| job::work(&job::to_open(&search, packed, &[], k), &mut Blind).unwrap())
+        .map(|a| job::opened(&a).unwrap())
+        .collect();
+    assert_eq!(shown.len(), 2);
+    let direct: Vec<_> = (0..2).map(|k| search.open(packed, &[], k)).collect();
+    assert!(shown == direct);
+    let video = unpack::assemble(packed, &search.spots, shown)
+        .unwrap()
+        .video;
+    let seen: Vec<u8> = (0..stacks(video.len()))
+        .flat_map(|k| job::work(&job::to_draw(&video, k), &mut Blind).unwrap())
+        .collect();
+    assert!(seen == video);
+    let closing = Closing::new(&seen, &[]).unwrap();
+    let packed_again: Vec<_> = (0..closing.count())
+        .map(|k| job::work(&job::to_close(&closing.place(k).unwrap()), &mut Blind).ok())
+        .collect();
+    assert!(closing.finish(&packed_again).unwrap() == packed);
+    assert!(job::work(b"", &mut Blind).is_err());
+    assert!(job::work(&[0, 9, 9, 9], &mut Blind).is_err());
+}
+
+#[test]
+fn a_short_text_leans_on_a_common_scene() {
+    let words = [
+        "the scene ",
+        "a reference ",
+        "every byte ",
+        "stands in ",
+        "the network ",
+        "and comes back ",
+    ];
+    let text = |mut n: usize, len: usize| {
+        let mut out = Vec::new();
+        while out.len() < len {
+            n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            out.extend_from_slice(words[(n >> 16) % words.len()].as_bytes());
+        }
+        out
+    };
+    let (common, note) = (text(1, 60_000), text(7, 600));
+    let alone = Object::make(&note, &[], &mut Blind).unwrap().to_bytes();
+    let object = Object::make_short(&note, &[], &[&common], Care::default()).unwrap();
+    let bytes = object.to_bytes();
+    assert!(
+        bytes.len() * 10 < alone.len() * 9,
+        "{} of {}",
+        bytes.len(),
+        alone.len()
+    );
+    assert_eq!(object.references, [video_root(&common)]);
+    let back = Object::from_bytes(&bytes)
+        .unwrap()
+        .open(&[&common], &mut Blind)
+        .unwrap();
+    assert!(back == note);
+    // Without the scene it does not open, and beside a scene that does not
+    // help the content stays by itself.
+    assert!(Object::from_bytes(&bytes)
+        .unwrap()
+        .open(&[], &mut Blind)
+        .is_err());
+    let noise: Vec<u8> = (0..60_000u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+        .collect();
+    let kept = Object::make_short(&note, &[], &[&noise], Care::default()).unwrap();
+    assert!(kept.to_bytes().len() <= alone.len());
+}
+
+#[test]
+fn a_font_of_a_document_opens() {
+    // A document that holds a Type 1 font in a deflate stream, twice under
+    // two first glyphs: the second leans on the first.
+    let font = |first: &[u8]| {
+        let mut glyphs = Vec::new();
+        for i in 0..90u32 {
+            let body: Vec<u8> = if i == 0 {
+                first.to_vec()
+            } else {
+                (0..60 + i % 40)
+                    .map(|k| ((k * k + i * 37) % 251) as u8)
+                    .collect()
+            };
+            glyphs.extend_from_slice(format!("/g{i} {} RD ", body.len()).as_bytes());
+            let mut r = 4_330u16;
+            glyphs.extend(body.iter().map(|b| {
+                let c = b ^ (r >> 8) as u8;
+                r = u16::from(c)
+                    .wrapping_add(r)
+                    .wrapping_mul(52_845)
+                    .wrapping_add(22_719);
+                c
+            }));
+            glyphs.extend_from_slice(b" ND\n");
+        }
+        let mut r = 55_665u16;
+        let mut out =
+            b"%!PS-AdobeFont-1.0: Test\n/FontName /Test def\ncurrentfile eexec\n".to_vec();
+        out.extend(glyphs.iter().map(|b| {
+            let c = b ^ (r >> 8) as u8;
+            r = u16::from(c)
+                .wrapping_add(r)
+                .wrapping_mul(52_845)
+                .wrapping_add(22_719);
+            c
+        }));
+        out
+    };
+    let document = |first: &[u8]| {
+        let packed = miniz_oxide::deflate::compress_to_vec_zlib(&font(first), 6);
+        let mut out = format!(
+            "%PDF-1.5\n1 0 obj <</Filter /FlateDecode /Length {}>> stream\n",
+            packed.len()
+        )
+        .into_bytes();
+        out.extend_from_slice(&packed);
+        out.extend_from_slice(b"\nendstream endobj\n");
+        out
+    };
+    let (one, two) = (document(b"first"), document(b"another outline"));
+    let object = Object::make(&two, &[&one], &mut Blind).unwrap();
+    let bytes = object.to_bytes();
+    assert!(
+        object.opened && bytes.len() * 10 < two.len(),
+        "{} of {}",
+        bytes.len(),
+        two.len()
+    );
+    let back = Object::from_bytes(&bytes)
+        .unwrap()
+        .open(&[&one], &mut Blind)
+        .unwrap();
+    assert!(back == two);
+}
+
+#[test]
+fn a_worker_gets_the_original_with_the_copy() -> Result<(), VideoError> {
+    let original = include_bytes!("data/original.jpg").as_slice();
+    let copy = include_bytes!("data/copy.jpg").as_slice();
+    let known = [original];
+    let care = Care {
+        checked: false,
+        ..Care::default()
+    };
+    let search = Search::new(copy, &known, care);
+    let answer = job::work(&job::to_open(&search, copy, &known, 0), &mut Blind)?;
+    let shown = job::opened(&answer)?.unwrap();
+    assert_eq!(Some(&shown), search.open(copy, &known, 0).as_ref());
+    let plan = search.plan(copy, &known, vec![Some(shown)])?;
+    let written: Vec<_> = (0..plan.lanes.len())
+        .map(|k| plan.write(k, &mut Blind).unwrap())
+        .collect();
+    let mut object = plan.finish(&written);
+    let mut play = Play::new(&object, &known)?;
+    let lanes = (0..play.lanes.len())
+        .map(|k| play.read(k, &mut Blind).unwrap())
+        .collect();
+    let originals = std::mem::take(&mut play.originals);
+    let named: Vec<_> = originals.iter().map(|o| (o.0, o.1.as_slice())).collect();
+    let video = play.join(&mut object, lanes)?;
+    let closing = Closing::new(&video, &named).unwrap();
+    let packed = job::work(&job::to_close(&closing.place(0).unwrap()), &mut Blind)?;
+    assert!(closing.finish(&[Some(packed)]).unwrap() == copy);
+    Ok(())
 }

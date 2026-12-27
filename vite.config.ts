@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { SUBJECTS } from './src/lib/docs.ts';
+import { spoken } from './src/lib/docs-words.ts';
 
 function staticPreview(): Plugin {
   return {
@@ -32,12 +34,26 @@ function staticPreview(): Plugin {
   };
 }
 
+/** What the documents of the map speak of, by their files: read when the site is built, and a file of its own that the page asks for. */
+function docsWords(): Plugin {
+  const name = 'virtual:docs-words';
+  return {
+    name: 'docs-words',
+    resolveId: (id) => (id === name ? `\0${name}` : undefined),
+    load(id) {
+      if (id !== `\0${name}`) return undefined;
+      const files = SUBJECTS.flatMap(({ file, docs = [] }) => [...(file ? [file] : []), ...docs.map((one) => one.file)]);
+      return `export default ${JSON.stringify(Object.fromEntries(files.map((file) => [file, spoken(readFileSync(resolve('protocol/docs', file), 'utf8'))])))}`;
+    },
+  };
+}
+
 export default defineConfig(({ isPreview }) => {
   const path = (process.env.PAGES_BASE_PATH || '').replace(/^\/+|\/+$/g, '');
   return {
     base: path ? `/${path}/` : '/',
     appType: isPreview ? 'mpa' : 'spa',
-    plugins: [react(), staticPreview()],
+    plugins: [react(), docsWords(), staticPreview()],
     server: {
       host: '0.0.0.0', port: 5173, strictPort: true,
       allowedHosts: ['.e2b.app', 'localhost', '127.0.0.1'],

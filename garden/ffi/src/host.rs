@@ -4,6 +4,8 @@
 
 use serde::Deserialize;
 
+use crate::yes::Deed;
+
 /// One HTTPS answer.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct HttpAnswer {
@@ -16,18 +18,51 @@ pub struct HttpAnswer {
 /// The app around the native half.
 #[uniffi::export(callback_interface)]
 pub trait AppHost: Send + Sync {
-    /// Ask Android's own confirmation window (fingerprint or screen lock).
-    /// The app later calls `GardenApp::authenticated` when the user confirms.
-    fn authenticate(&self);
+    /// Say on the phone that `deed` waits for the user, whatever is on its
+    /// screen now. From there the way leads to Android's own confirmation
+    /// window (fingerprint or screen lock), and the app calls
+    /// `GardenApp::authenticated` when the user has confirmed.
+    fn authenticate(&self, deed: Deed);
+    /// Nothing waits for the user any longer.
+    fn settled(&self);
     /// An HTTPS GET. The app refuses any address that is not `https://`.
     fn get(&self, url: String) -> HttpAnswer;
     /// An HTTPS POST of a JSON body.
     fn post(&self, url: String, body: String) -> HttpAnswer;
-    /// Tell the user of a message or a call while no page is open. `kind` is
-    /// `text`, `voice`, `image`, `file` or `call`; `text` is the start of a
-    /// text message.
-    fn notify(&self, session: String, from: String, kind: String, text: String);
+    /// Tell the user of a message or a call while no page is open. `who` is
+    /// the address of whoever it is from, `from` what they are called, `kind`
+    /// is `text`, `voice`, `image`, `file` or `call`, and `text` is the start
+    /// of a text message.
+    fn notify(&self, session: String, who: String, from: String, kind: String, text: String);
 }
+
+/// What the app shows of itself.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Shown {
+    /// The look the user chose on the page, `light-96`; empty when none is.
+    pub look: String,
+    /// The user's own address, from which their flower follows; empty while
+    /// no garden runs.
+    pub me: String,
+    /// How many people are here now, the user among them and each once.
+    pub here: u32,
+    /// The groups this phone is in, and Budlum itself behind them.
+    pub groups: Vec<Group>,
+}
+
+/// One of the groups the app shows.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Group {
+    /// Its chain id, or [`BUDLUM`].
+    pub id: String,
+    /// What it is called.
+    pub name: String,
+    /// Whether this phone is one of its validators.
+    pub validates: bool,
+}
+
+/// What the app calls Budlum's own network among the groups.
+pub const BUDLUM: &str = "budlum";
 
 /// The testnet as the APK describes it. No value is written in code: an
 /// empty list of peers means the public testnet has not opened, and the app

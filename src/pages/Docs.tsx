@@ -1,35 +1,23 @@
-import { Header } from '../components/Header';
-import { PageFooter } from '../components/Footer';
-import { site } from '../metadata';
+import { useCallback } from 'react';
+import { DocsMap } from '../components/DocsMap';
+import { Header, useMenu } from '../components/Header';
+import type { Cells } from '../own/cells';
+import type { Hole } from '../own/ground';
+import { Ground } from '../own/Ground';
+import { Pointers } from '../own/Pointers';
+import { Light } from '../own/Sign';
 
-const reference = `${site.protocolRepository}/blob/${site.protocolBranch}/docs`;
-const resources = [
-  { title: 'Getting started', label: 'YOUR FIRST STEP', href: `${site.protocolRepository}#getting-started`, description: 'Set up your development environment and explore the protocol.' },
-  { title: 'Architecture', label: 'THE BIG PICTURE', href: `${reference}/ARCHITECTURE.md`, description: 'Discover how independent networks share a common settlement layer.' },
-  { title: 'Protocol reference', label: 'THE DETAILS', href: `${reference}/SPECIFICATION.md`, description: 'Explore interfaces, data structures and protocol specifications.' },
-  { title: 'Security', label: 'THE FOUNDATIONS', href: `${reference}/SECURITY.md`, description: 'Understand the security model and its trust boundaries.' },
-  { title: 'Contributing', label: 'BUILD TOGETHER', href: `${reference}/CONTRIBUTING.md`, description: 'Help shape Budlum through code, ideas and collaboration.' },
-  { title: 'Source code', label: 'EXPLORE THE CODE', href: site.protocolRepository, description: 'Browse the implementation and follow the project on GitHub.' },
-];
+/** Cubes that are missing only for the pattern: at the left edge of the map, at its right one and under it, and at both edges of the page. The rows are those of a page of thirty-six. */
+const LEFT: readonly Hole[] = [[-2, 3, 2, 4], [-3, 4, 1, 2], [-2, 22, 2, 3]]; const RIGHT: readonly Hole[] = [[0, 4, 2, 3], [2, 5, 1, 1], [0, 19, 3, 5], [3, 20, 1, 2]];
+const EDGES: readonly Hole[] = [[0, 7, 3, 9], [3, 9, 2, 4], [-3, 11, 3, 9], [-5, 13, 2, 4]]; const PHONE: readonly Hole[] = [[0, 6, 1, 4], [17, 14, 1, 5], [0, 21, 1, 3]];
+function beside({ columns, rows, phone }: Cells): Hole[] {
+  const [top, high] = phone ? [6, rows - 7] : [5, rows - 7]; const down = ([c, r, w, h]: Hole, by = 0): Hole => [c + by, top + Math.round((r * high) / (phone ? 32 : 29)), w, h]; const inside = (all: Hole[]) => all.filter(([, r, , h]) => r + h <= top + high);
+  if (phone) return [...inside(PHONE.map((one) => down(one))), [4, rows - 1, 6, 1]];
+  if (columns < 60) return []; const left = columns / 2 - 23;
+  return [...inside([...LEFT.map((one) => down(one, left)), ...RIGHT.map((one) => down(one, left + 46)), ...EDGES.map((one) => down(one, one[0] < 0 ? columns : 0))]), [left + 11, rows - 2, 9, 1], [left + 14, rows - 1, 4, 1]];
+}
 
 export function Docs() {
-  return <div className="inner-page">
-    <Header section="docs" />
-    <main id="main-content" tabIndex={-1} className="page-content docs-content">
-      <div className="page-intro">
-        <p className="eyebrow">BUDLUM / DEVELOPERS</p>
-        <h1>Build with Budlum<br /><em>Start here</em></h1>
-        <p className="intro-copy">Developer guides and protocol references.<br />Find your next step.</p>
-      </div>
-      <section id="start" className="resource-grid" aria-label="Developer resources">
-        {resources.map((resource) => <a className="resource-card" key={resource.title} href={resource.href} target="_blank" rel="noopener noreferrer">
-          <span className="eyebrow">{resource.label}</span>
-          <h2>{resource.title}</h2>
-          <p>{resource.description}</p>
-          <span className="resource-action">Explore <span aria-hidden="true">↗</span></span>
-        </a>)}
-      </section>
-      <PageFooter />
-    </main>
-  </div>;
+  const open = useMenu(); const bare = useCallback((size: Cells) => beside(size), []);
+  return <div className={`page is-docs${open ? ' has-menu' : ''}`}><Ground long bare={bare} stepped={false} /><Pointers /><Light /><Header here="docs" /><main id="main-content" tabIndex={-1}><DocsMap /></main></div>;
 }

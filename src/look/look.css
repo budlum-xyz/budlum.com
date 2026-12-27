@@ -1,0 +1,56 @@
+/*
+ * The colours of the site and of the garden, as the design file has them. One
+ * number is the user's own: the hue, taken from the ring of the brand page.
+ * Every colour keeps its distance from it, so that turning the ring turns
+ * them all. What does not turn is his: the grass and the soil, the white of
+ * the petals, the purple of a second flower. A test holds each colour that is
+ * written with against its ground at every place of the ring.
+ */
+@property --hue { syntax: '<number>'; inherits: true; initial-value: 96; }
+
+/* How many cubes there are, where look.js does not count them. */
+:root { --columns: 64; --rows: 36; --c: calc(100vw / 64); --r: var(--c); }
+@media (max-width: 699px) { :root { --columns: 18; --rows: 39; --c: calc(100vw / 18); } }
+:root, [data-ground='light'] {
+  color-scheme: light;
+  --ground: #fbfcfa; --glow-1: hsl(var(--hue) 18.6% 61% / 0.259); --glow-2: hsl(var(--hue) 18.6% 61% / 0.361); --glow-3: hsl(var(--hue) 18.6% 61% / 0.22); --glow-4: hsl(var(--hue) 18.6% 61% / 0.4); --grid: hsl(var(--hue) 16.1% 30.4% / 0.129); --opened: hsl(var(--hue) 18.6% 61% / 0.439); --full: hsl(var(--hue) 18.6% 61%);
+  --full-line: rgb(0 0 0 / 0.2); --full-shade: rgb(6 7 5 / 0.302); --ink: hsl(var(--hue) 23.8% 4.12%); --ink-2: hsl(calc(var(--hue) - 0.7) 13% 33%); --ink-3: hsl(calc(var(--hue) - 4.1) 9.4% 35.4%); --sign: hsl(calc(var(--hue) - 1.4) 18.9% 7.25%); --sign-in: rgb(251 252 250 / 0); --main: hsl(var(--hue) 18.6% 61%); --rest: hsl(var(--hue) 18.6% 61%);
+  --on-main: hsl(calc(var(--hue) - 1.4) 30.4% 4.51%); --main-deep: hsl(calc(var(--hue) + 0.6) 15.3% 51.4%); --well: hsl(var(--hue) 18.6% 61% / 0.149); --edge: hsl(var(--hue) 13.3% 45%); --mine: hsl(var(--hue) 18.6% 61%); --on-mine: hsl(calc(var(--hue) - 1.4) 30.4% 4.51%);
+  --tie: hsl(var(--hue) 18.6% 61%); --slip: #fbfcfa; --on-slip: hsl(calc(var(--hue) - 4.1) 9.4% 35.4%); --warn: #8f463e; --qr: #060705; --shine: rgb(255 255 255 / 0); --shade: hsl(var(--hue) 16.7% 23.5% / 0.22); --press-1: hsl(calc(var(--hue) - 3.4) 23.6% 89.2%); --press-2: hsl(calc(var(--hue) - 1.1) 19.8% 67.3%); --press-3: hsl(calc(var(--hue) - 1.4) 14.9% 46.1%);
+  --ribbon: #9d89ae; --bloom: hsl(var(--hue) 18.6% 61%); --bloom-line: hsl(calc(var(--hue) - 11.1) 11.7% 36.9%); --bloom-bare: hsl(calc(var(--hue) - 2.9) 8.66% 50.2%); --stone: #ffffff; --word: hsl(calc(var(--hue) + 0.6) 15.3% 51.4%);
+  --face-1: hsl(var(--hue) 18.6% 61%); --on-face-1: hsl(calc(var(--hue) - 1.4) 23.1% 17.8%); --face-2: #9d89ae; --on-face-2: #fbfcfa; --face-3: hsl(calc(var(--hue) - 11.1) 11.7% 36.9%); --on-face-3: #fbfcfa; --face-4: #585369; --on-face-4: #fbfcfa; --face-5: hsl(calc(var(--hue) - 37.3) 18.4% 60.6%);
+  --on-face-5: hsl(calc(var(--hue) - 30.2) 26.2% 16.5%); --face-6: hsl(calc(var(--hue) - 11.1) 22% 19.6%); --on-face-6: #fbfcfa; --white-petal: #fbfcfa; --white-foot: hsl(calc(var(--hue) - 2.9) 17.5% 87.6%); --white-line: hsl(calc(var(--hue) - 95.7) 0% 41.2%); --green-petal: hsl(var(--hue) 18.6% 61%);
+  --green-foot: hsl(var(--hue) 14.6% 50.4%); --green-line: hsl(calc(var(--hue) - 11.1) 11.7% 36.9%); --purple-petal: #9d89ae; --purple-foot: #8571a0; --purple-line: #585369; --deep-petal: #585369; --deep-foot: #47425a; --deep-line: #312d40;
+}
+[data-ground='dark'] {
+  color-scheme: dark;
+  --ground: #060705; --glow-1: hsl(var(--hue) 18.6% 61% / 0.22); --glow-2: hsl(var(--hue) 18.6% 61% / 0.278); --glow-3: hsl(var(--hue) 18.6% 61% / 0.2); --glow-4: hsl(var(--hue) 18.6% 61% / 0.322); --grid: hsl(calc(var(--hue) - 3.9) 25.4% 86.9% / 0.102); --opened: hsl(var(--hue) 18.6% 61% / 0.322);
+  --full: hsl(var(--hue) 18.6% 61%); --full-line: rgb(0 0 0 / 0.2); --full-shade: hsl(calc(var(--hue) - 1.1) 24.1% 78.8% / 0.341); --ink: #fbfcfa; --ink-2: hsl(calc(var(--hue) - 1.4) 12.1% 66.1%); --ink-3: hsl(var(--hue) 9% 58%); --sign: #fbfcfa; --sign-in: rgb(6 7 5 / 0); --main: hsl(var(--hue) 18.6% 61%); --rest: hsl(var(--hue) 18.6% 61%);
+  --on-main: hsl(calc(var(--hue) - 1.4) 30.4% 4.51%); --main-deep: hsl(calc(var(--hue) + 0.6) 15.3% 51.4%); --well: hsl(var(--hue) 18.6% 61% / 0.141); --edge: hsl(calc(var(--hue) + 1.5) 12.1% 48%); --mine: hsl(var(--hue) 18.6% 61%); --on-mine: hsl(calc(var(--hue) - 1.4) 30.4% 4.51%);
+  --tie: hsl(var(--hue) 18.6% 61%); --slip: #060705; --on-slip: hsl(var(--hue) 9% 58%); --warn: #de9a90; --qr: #fbfcfa; --shine: rgb(251 252 250 / 0.502); --shade: rgb(0 0 0 / 0.502); --press-1: hsl(calc(var(--hue) - 1.4) 24.7% 83.3%); --press-2: hsl(var(--hue) 18.6% 61%); --press-3: hsl(calc(var(--hue) - 1.7) 16% 36.9%);
+  --ribbon: #9d89ae; --bloom: hsl(var(--hue) 18.6% 61%); --bloom-line: hsl(calc(var(--hue) - 7.1) 13.7% 30%); --bloom-bare: hsl(calc(var(--hue) - 1.4) 8.5% 48.4%); --stone: #ffffff; --word: hsl(var(--hue) 18.6% 61%); --face-1: hsl(var(--hue) 18.6% 61%);
+  --on-face-1: hsl(calc(var(--hue) - 1.4) 23.1% 17.8%); --face-2: #9d89ae; --on-face-2: #fbfcfa; --face-3: hsl(calc(var(--hue) - 11.1) 11.7% 36.9%); --on-face-3: #fbfcfa; --face-4: #585369; --on-face-4: #fbfcfa; --face-5: hsl(calc(var(--hue) - 37.3) 18.4% 60.6%); --on-face-5: hsl(calc(var(--hue) - 30.2) 26.2% 16.5%);
+  --face-6: hsl(calc(var(--hue) - 11.1) 22% 19.6%); --on-face-6: #fbfcfa; --white-petal: #fbfcfa; --white-foot: hsl(calc(var(--hue) - 1.4) 17.1% 83.9%); --white-line: hsl(calc(var(--hue) - 95.7) 0% 41.2%); --green-petal: hsl(var(--hue) 18.6% 61%); --green-foot: hsl(var(--hue) 14.6% 50.4%);
+  --green-line: hsl(calc(var(--hue) - 7.1) 13.7% 30%); --purple-petal: #9d89ae; --purple-foot: #8571a0; --purple-line: #4d4860; --deep-petal: #6c6681; --deep-foot: #58526c; --deep-line: #312d40;
+}
+[data-ground='colored'] {
+  color-scheme: light;
+  --ground: hsl(var(--hue) 18.6% 61%); --glow-1: hsl(calc(var(--hue) + 2.3) 32.6% 82% / 0.62); --glow-2: hsl(calc(var(--hue) - 7.3) 16.8% 42% / 0.4); --glow-3: hsl(calc(var(--hue) + 2.3) 32.6% 82% / 0.439); --glow-4: hsl(calc(var(--hue) - 7.4) 16.7% 40% / 0.42); --grid: hsl(calc(var(--hue) - 11) 23.9% 13.9% / 0.169);
+  --opened: rgb(251 252 250 / 0.361); --full: #fbfcfa; --full-line: hsl(calc(var(--hue) - 8.7) 19.6% 20% / 0.239); --full-shade: hsl(calc(var(--hue) - 12.3) 22% 16.1% / 0.42); --ink: hsl(calc(var(--hue) - 12.6) 31.7% 5%); --ink-2: hsl(calc(var(--hue) - 10) 26% 8.6%); --ink-3: hsl(calc(var(--hue) - 10.4) 22% 9.2%);
+  --sign: hsl(calc(var(--hue) - 13.6) 26.8% 9%); --sign-in: #fbfcfa; --main: #fbfcfa; --rest: #fbfcfa; --on-main: hsl(calc(var(--hue) - 11.7) 29.4% 10%); --main-deep: hsl(calc(var(--hue) - 1.9) 19.5% 83.9%); --well: rgb(251 252 250 / 0.239); --edge: hsl(calc(var(--hue) - 13.2) 19.7% 20%);
+  --mine: hsl(calc(var(--hue) - 11.1) 19.6% 22%); --on-mine: #fbfcfa; --tie: hsl(calc(var(--hue) - 13.2) 19.7% 20%); --slip: #fbfcfa; --on-slip: hsl(calc(var(--hue) - 4.1) 9.4% 35.4%); --warn: #2a0505; --qr: #fbfcfa; --shine: rgb(255 255 255 / 0.549); --shade: hsl(calc(var(--hue) - 11) 23.9% 13.9% / 0.341); --press-1: #ffffff; --press-2: hsl(calc(var(--hue) + 4.3) 24.6% 88%); --press-3: hsl(calc(var(--hue) - 0.5) 20.3% 72%);
+  --ribbon: hsl(calc(var(--hue) - 13.6) 26.8% 13.9%); --bloom: #fbfcfa; --bloom-line: hsl(calc(var(--hue) - 11.7) 21.7% 18%); --bloom-bare: hsl(calc(var(--hue) - 12.1) 20.3% 27.1%);
+  --stone: hsl(calc(var(--hue) + 2.2) 31.1% 88%); --word: #fbfcfa; --face-1: hsl(calc(var(--hue) - 11.1) 19.6% 22%); --on-face-1: #fbfcfa; --face-2: #fbfcfa; --on-face-2: hsl(calc(var(--hue) - 11.7) 21.7% 18%); --face-3: hsl(calc(var(--hue) - 11.7) 13% 37.8%); --on-face-3: #fbfcfa;
+  --face-4: hsl(calc(var(--hue) - 11.7) 16.3% 30%); --on-face-4: #fbfcfa; --face-5: hsl(calc(var(--hue) + 2.7) 25.8% 81%); --on-face-5: hsl(calc(var(--hue) - 11.7) 21.7% 18%); --face-6: hsl(calc(var(--hue) - 11) 23.9% 13.9%); --on-face-6: #fbfcfa; --white-petal: #fbfcfa; --white-foot: hsl(calc(var(--hue) + 1.2) 21.3% 88%);
+  --white-line: hsl(calc(var(--hue) - 11) 9.83% 33.9%); --green-petal: hsl(calc(var(--hue) - 1.1) 28.3% 82%); --green-foot: hsl(calc(var(--hue) + 1.1) 21.7% 72%); --green-line: hsl(calc(var(--hue) - 12.2) 14.1% 32%); --purple-petal: hsl(calc(var(--hue) + 8) 24.4% 91.2%); --purple-foot: hsl(var(--hue) 21.6% 80%);
+  --purple-line: hsl(calc(var(--hue) - 12.8) 12.1% 33.9%); --deep-petal: hsl(calc(var(--hue) - 10.3) 14.9% 34.1%); --deep-foot: hsl(calc(var(--hue) - 12.2) 17.3% 26.1%); --deep-line: hsl(calc(var(--hue) - 9.4) 22.2% 14.1%);
+}
+/* Where the writing has another colour than the ground gives it. White on the colour stands on a deeper step of it. */
+[data-ground='light'][data-ink='colored'] { --rest: #060705; --ink: hsl(calc(var(--hue) - 10) 26% 24%); --ink-2: hsl(calc(var(--hue) - 6) 16% 32%); --sign: hsl(calc(var(--hue) - 10) 26% 24%); }
+[data-ground='dark'][data-ink='colored'] { --rest: #fbfcfa; --ink: hsl(calc(var(--hue) + 2) 26% 78%); --ink-2: hsl(var(--hue) 18.6% 67%); --sign: hsl(calc(var(--hue) + 2) 26% 78%); }
+[data-ground='colored'][data-ink='light'] {
+  color-scheme: dark;
+  --ground: hsl(calc(var(--hue) - 4) 17% 27%); --glow-1: hsl(calc(var(--hue) + 2.3) 30% 60% / 0.34); --glow-2: hsl(calc(var(--hue) - 8) 22% 15% / 0.5); --glow-3: hsl(calc(var(--hue) + 2.3) 30% 60% / 0.24); --glow-4: hsl(calc(var(--hue) - 8) 22% 13% / 0.56); --grid: rgb(251 252 250 / 0.12); --opened: rgb(251 252 250 / 0.24);
+  --ink: #fbfcfa; --ink-2: hsl(var(--hue) 22% 93%); --ink-3: hsl(var(--hue) 18% 92%); --sign: #fbfcfa; --sign-in: rgb(251 252 250 / 0); --well: rgb(251 252 250 / 0.055); --edge: rgb(251 252 250 / 0.62); --mine: #fbfcfa; --on-mine: hsl(calc(var(--hue) - 11.7) 29.4% 10%); --warn: #fbdcd7;
+  --tie: rgb(251 252 250 / 0.62); --slip: hsl(calc(var(--hue) - 4) 17% 27%); --on-slip: hsl(var(--hue) 18% 92%); --rest: #060705; --ribbon: #fbfcfa; --bloom-bare: hsl(var(--hue) 14% 76%);
+}

@@ -4,6 +4,8 @@ import tr from './l10n/tr-TR/strings.json';
 export const LANGUAGES = ['en', 'tr-TR'] as const;
 export type Language = (typeof LANGUAGES)[number];
 export type Key = keyof typeof en;
+/** How each writes a time and a number: English counts the hours to twenty-four as well. */
+export const WRITTEN: Record<Language, string> = { en: 'en-GB', 'tr-TR': 'tr-TR' };
 
 const tables: Record<Language, Record<Key, string>> = { en, 'tr-TR': tr };
 

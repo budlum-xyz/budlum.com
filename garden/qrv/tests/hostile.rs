@@ -1,9 +1,9 @@
 //! Objects nobody wrote: whatever the bytes, reading ends in an answer.
+
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use bud_qrv::fmd2::{Blind, Geometry, Number};
-use bud_qrv::plane::Plane;
-use bud_qrv::video::{Object, Writing};
+use bud_qrv::machine::{self, Blind, Geometry, Haste, Number, Setup};
+use bud_qrv::video::{Lane, Object, Writing};
 use bud_qrv::{gif, qr};
 
 struct Random(u32);
@@ -29,10 +29,11 @@ fn rounds() -> usize {
 }
 
 fn geometry(r: &mut Random) -> Geometry {
-    match r.below(4) {
-        0 => Geometry::Line {
+    match r.below(6) {
+        0 => Geometry::Table {
             sep: r.next() as u8,
         },
+        3 => Geometry::Text,
         1 => Geometry::Record {
             step: 1 + r.next() % [4, 40, 65_535][r.below(3)],
             band: r.next() % [1, 8, 65_536][r.below(3)],
@@ -48,6 +49,10 @@ fn geometry(r: &mut Random) -> Geometry {
                 offset: r.next() % [1, 60, 9_000][r.below(3)],
             })
         }
+        4 => Geometry::Index {
+            row: 1 + r.next() % [8, 700, 65_535][r.below(3)],
+            back: r.next() % [1, 9_000, 1 << 28][r.below(3)],
+        },
         _ => Geometry::Code,
     }
 }
@@ -78,64 +83,69 @@ fn bytes(r: &mut Random, n: usize) -> Vec<u8> {
         .collect()
 }
 
+fn haste(r: &mut Random) -> Haste {
+    [Haste::None, Haste::Some, Haste::More][r.below(3)]
+}
+
 #[test]
 fn every_plane_carries_every_content() {
     let mut r = Random(77);
     for _ in 0..rounds() {
-        let n = r.below(700);
+        let n = r.below(9_000);
         let content = bytes(&mut r, n);
-        let geometry = geometry(&mut r);
-        let plane = Plane {
-            geometry,
-            branches: r.next().is_multiple_of(3),
-        };
         let n = r.below(300);
         let old = bytes(&mut r, n);
-        let known: Vec<&[u8]> = match geometry {
-            Geometry::Number(_) => Vec::new(),
-            _ if r.next().is_multiple_of(2) => vec![&old],
-            _ => Vec::new(),
+        let geometry = geometry(&mut r);
+        let near = match geometry {
+            Geometry::Number(_) => &[][..],
+            _ => &old,
         };
-        let o = Object::write(&content, 1, Some(plane), &known, &mut Blind).unwrap();
-        let mut read = Object::from_bytes(&o.to_bytes()).unwrap();
-        assert!(
-            read.open(&known, &mut Blind).unwrap() == content,
-            "{plane:?}"
-        );
-        assert!(read == o, "{plane:?}");
+        let setup = Setup {
+            geometry,
+            haste: haste(&mut r),
+            near,
+        };
+        // Whole scenes, then the rest.
+        let first = r.below(content.len() / 2_911 + 1) * 2_911;
+        let mut parts = vec![first, content.len() - first];
+        parts.retain(|p| *p > 0);
+        let w = machine::write(&content, &parts, setup, &mut Blind).unwrap();
+        let sizes: Vec<_> = parts.iter().copied().zip(w.parts.iter().copied()).collect();
+        let (back, ends) = machine::read(&w.bytes, &sizes, setup, &mut Blind).unwrap();
+        assert!(back == content, "{geometry:?}");
+        assert!(ends == w.ends, "{geometry:?}");
     }
 }
 
 #[test]
 fn a_made_up_object_is_refused_or_read_but_never_breaks() {
     let mut r = Random(5);
-    for _ in 0..rounds() {
-        let n = r.below(400);
+    for round in 0..rounds() {
+        let n = r.below(9_000);
         let content = bytes(&mut r, n);
-        let mut o = Object::write(
-            &content,
-            1,
-            Some(Plane {
-                geometry: geometry(&mut r),
-                branches: false,
-            }),
-            &[],
-            &mut Blind,
-        )
-        .unwrap();
+        let n = r.below(4_000);
+        let old = bytes(&mut r, n);
+        let known: &[&[u8]] = if round % 2 == 0 { &[] } else { &[&old] };
+        let mut o = Object::make(&content, known, &mut Blind).unwrap();
         // A cover that promises other things about the same bytes.
-        if let Writing::Difference { geometry: g, .. } = &mut o.writing {
-            *g = geometry(&mut r);
+        if let Writing::Difference { lanes, .. } = &mut o.writing {
+            if r.below(2) == 0 {
+                lanes[0] = Lane {
+                    geometry: geometry(&mut r),
+                    haste: haste(&mut r),
+                };
+            }
         }
         o.shown = o.shown.saturating_sub(3) + u64::from(r.next() % 7);
+        o.opened ^= r.below(4) == 0;
         let mut bytes = o.to_bytes();
         for _ in 0..r.below(3) {
             let at = r.below(bytes.len());
             bytes[at] = r.next() as u8;
         }
         if let Ok(mut read) = Object::from_bytes(&bytes) {
-            if read.shown < 20_000 {
-                let _ = read.open(&[], &mut Blind);
+            if read.shown < 40_000 {
+                let _ = read.open(known, &mut Blind);
             }
         }
     }

@@ -175,6 +175,8 @@ jobs:
         run: cargo install cargo-audit --locked --version 0.22.2
       - name: Advisories against garden/ffi/Cargo.lock
         run: cargo audit --file garden/ffi/Cargo.lock
+      - name: Advisories against garden/desktop/Cargo.lock
+        run: cargo audit --file garden/desktop/Cargo.lock
 
   garden-gradle:
     name: Garden app (Gradle wrapper and dependency checksums)
