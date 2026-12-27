@@ -151,7 +151,7 @@ test('garden_file_that_is_not_signed_says_how_it_is_opened', async ({ page, isMo
     for (const now of [true, false]) {
       unsigned = now; await page.goto('garden/'); await expect(code).toContainText('Scan it with your phone'); await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: `Download for ${name}`, exact: true }).click()]);
       if (!now) { await expect(code).toContainText('Scan it with your phone'); continue; }
-      await expect(code).toContainText(how); const [text, ways] = await Promise.all([code.locator('p').boundingBox(), page.locator('.entry-ways').boundingBox()]); expect(text!.y + text!.height).toBeLessThanOrEqual(ways!.y + 0.5);
+      await expect(code).toContainText(how); await expect(code.locator('.code')).toHaveCount(0); const [text, ways] = await Promise.all([code.locator('p').boundingBox(), page.locator('.entry-ways').boundingBox()]); expect(text!.y + text!.height).toBeLessThanOrEqual(ways!.y + 0.5);
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name}.png` });
     }
   }
