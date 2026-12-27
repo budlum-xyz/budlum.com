@@ -120,7 +120,7 @@ test('under the star stands the name of the brand, upright and built of cubes, a
 test('nobody walks through a wall: they are held before it, can stand under it, and no flower grows in it', () => {
   const town = new Town(false); const [name] = town.first; const at = (col, off) => [name.x + name.along[0] * (col * name.size - name.wide), name.z + off]; const front = -name.deep / 2; const [x, z] = at(1.5, front - 3); const hit = town.hit(x, z, 0, 10); assert.ok(hit); assert.equal(hit.wall, name); assert.ok(hit.from[1] < -0.99 && Math.abs(hit.z - (name.z + front - 10)) < 1e-6); assert.equal(town.hit(hit.x, hit.z - 0.01, 0, 10), null);
   assert.equal(town.hit(...at(33, 0), 0, 10), null, 'between two letters there is a way'); assert.equal(town.hit(x, z, name.rows * name.size + 1, 10), null, 'and over them'); assert.equal(town.hit(0, 0, 0, 10), null); assert.ok(town.taken(...at(1.5, 0)) && !town.taken(0, 0));
-  assert.equal(town.free([0, 40, 0], [0, 60, -150]), 1); assert.ok(town.free([x, 40, name.z - 60], [x, 40, name.z + 60]) < 0.5, 'and the eye does not stand behind one');
+  assert.equal(town.free([0, 40, 0], [0, 60, -150]), 1); assert.ok(town.free([x, 40, name.z - 60], [x, 40, name.z + 60]) < 0.5, 'and the eye does not stand behind one'); const close = town.free([x, 40, name.z + front - 10], [x, 40, name.z + front + 146]); assert.ok(close * 156 < 10, `nor in one: ${close}`);
   const walker = walkerOf('green'); walker.place(x, name.z - 160, 0); let thrown = 0; go(walker, 3, { x: 0, z: RUN }, () => { const wall = town.hit(walker.x, walker.z, walker.y, 10); if (!wall) return; const fast = walker.speed; walker.x = wall.x; walker.z = wall.z; if (fast > WALK) { thrown += 1; walker.bump(wall.from[0], wall.from[1], fast / RUN); } assert.ok(walker.z <= name.z + front - 9.99); }); assert.ok(thrown > 0 && walker.acts === 'bump');
 });
 
@@ -158,6 +158,13 @@ test('they gather round whoever stands still, look at them, and never stand in t
 test('nobody stands in a wall, and new ones come up where something fell', () => {
   const taken = (x) => x > 12; const meadow = garden(taken); const t = live(meadow, 1, 14, () => guest({ seen: Math.PI })); for (const { rig } of roamers(meadow)) assert.ok(!taken(rig.x.end)); for (const bed of meadow.round(0, 0)) if (bed.x > 100) assert.ok(bits(bed.never) > 80);
   const other = garden(); const before = other.along; other.sprout(1.2, 90, 60, 7); assert.equal(other.along, before + 7); for (const { rig } of roamers(other).slice(-7)) assert.ok(Math.hypot(rig.x.end - 90, rig.z.end - 60) < 30); assert.ok(t > 0);
+});
+
+test('two never have one cube, however they are thrown about, and there are never too many of them', () => {
+  const meadow = garden(); let t = live(meadow, 1, 5, () => guest({ seen: Math.PI })); const apart = () => { const all = roamers(meadow); for (const one of all) for (const two of all) if (one !== two) assert.ok(Math.hypot(one.rig.x.end - two.rig.x.end, one.rig.z.end - two.rig.z.end) > CELL * 0.85); };
+  for (let i = 0; i < 14; i++) { meadow.landed(t, 0, 0, 1.2); apart(); meadow.sprout(t, 60 + i, 70, 7); apart(); t = live(meadow, t, 3, () => guest({ seen: Math.PI })); apart(); } t = live(meadow, t, 12, () => guest({ seen: Math.PI })); assert.ok(meadow.along <= meadow.crowd + 3, `${meadow.along}`);
+  // The floor is made again, and still flowers where somebody stands.
+  meadow.calm = true; t = live(meadow, t, 3, () => guest({ seen: Math.PI })); const cubes = new Cubes(); meadow.lie(cubes, t); cubes.read(t + 2); let blooms = 0; for (let i = 2; i < cubes.now.length; i += 4) blooms += cubes.now[i] === 255 ? 1 : 0; assert.equal(blooms, roamers(meadow).length);
 });
 
 test('whoever walks through them takes the flowers along, and they stand up again', () => {

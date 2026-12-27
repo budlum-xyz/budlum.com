@@ -63,7 +63,7 @@ export class Town {
     } return null;
   }
   /** How much of the way from one place to another is free, from nothing to one: for an eye that stands behind somebody. */
-  free(a: V3, b: V3): number { for (let i = 1; i <= 14; i++) { const k = i / 14; const [x, y, z] = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]; if (this.hit(x, z, y - 4, 5, 8)) return Math.max(0.12, (i - 1.2) / 14); } return 1; }
+  free(a: V3, b: V3): number { const far = Math.hypot(b[0] - a[0], b[2] - a[2]); if (!this.round(a[0], a[2], far + 40).some((one) => Math.hypot(one.x - a[0], one.z - a[2]) < one.wide + one.deep + far + 40)) return 1; const steps = Math.max(14, Math.ceil(far / 5)); for (let i = 1; i <= steps; i++) { const k = i / steps; if (this.hit(a[0] + (b[0] - a[0]) * k, a[2] + (b[2] - a[2]) * k, a[1] + (b[1] - a[1]) * k - 4, 5, 8)) return Math.max(0.02, (i - 1.2) / steps); } return 1; }
 }
 
 const TOWER_V = `layout(location=0) in vec4 aCell; layout(location=1) in vec4 aBeside; uniform mat4 view; uniform vec3 eye; uniform vec4 place, axes, sizes, face; uniform vec4 looks; uniform float grown;
