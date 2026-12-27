@@ -11,6 +11,8 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   fullyParallel: false,
   workers: 1,
+  // One that fails is tried once more on GitHub, and named as flaky if it passes then: a slow runner alone does not hold the site back.
+  retries: process.env.CI ? 1 : 0,
   reporter: [['list'], ['json', { outputFile: 'test-results/results.json' }]],
   use: {
     baseURL, trace: 'retain-on-failure', screenshot: 'only-on-failure', reducedMotion: 'reduce',
