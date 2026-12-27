@@ -45,8 +45,8 @@ A garden is a blockchain network that belongs to the people in it. One device is
 | Platform | Needs | Package | State of 1.2 |
 | --- | --- | --- | --- |
 | Android | Android 10 or newer, 64-bit ARM | `.apk` | Released, signed. The site serves it |
-| Windows | Windows 10 or 11, x64 | `.exe` installer | New. Not signed or published yet |
-| macOS | macOS 12 or newer, Apple silicon or Intel | `.dmg`, universal | New. Not signed or published yet |
+| Windows | Windows 10 or 11, x64 | `.exe` installer | New. Not signed yet: Windows asks before it opens it. The site serves it |
+| macOS | macOS 12 or newer, Apple silicon or Intel | `.dmg`, universal | New. Not signed yet: opened once through System Settings. The site serves it |
 | Linux | x64, glibc 2.35 or newer, WebKitGTK 4.1, a keyring | `.deb`, `.rpm`, `.AppImage` | Released as `.deb` and `.rpm`. The site serves them |
 | iPhone, iPad | | | Not available. See below |
 
@@ -242,13 +242,15 @@ Without the secrets the APK waits unsigned on the branch `garden-unsigned`. Add 
 
 ### Windows, macOS and Linux
 
-Start the **Garden desktop** workflow with `release` on, after the Android release of the same version. It builds and tests the app on all three systems and commits what may be published to `garden/release/`:
+Start the **Garden desktop** workflow with `release` on, after the Android release of the same version. It builds and tests the app on all three systems and commits the files to `garden/release/`:
 
 - **Linux** needs no certificate. The `.deb` and `.rpm` always go.
-- **macOS** goes when Apple's own check accepts the app on the runner. That takes a Developer ID Application certificate and notarization: the secrets `APPLE_CERTIFICATE` (the `.p12` in base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` (an app-specific one) and `APPLE_TEAM_ID`.
-- **Windows** goes when Windows finds the installer's signature valid. That takes a code signing certificate kept with SSL.com's eSigner: the secrets `ES_USERNAME`, `ES_PASSWORD`, `ES_CREDENTIAL_ID` and `ES_TOTP_SECRET`.
+- **macOS** is signed when Apple's own check accepts the app on the runner. That takes a Developer ID Application certificate and notarization: the secrets `APPLE_CERTIFICATE` (the `.p12` in base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` (an app-specific one) and `APPLE_TEAM_ID`.
+- **Windows** is signed when Windows finds the installer's signature valid. That takes a code signing certificate kept with SSL.com's eSigner: the secrets `ES_USERNAME`, `ES_PASSWORD`, `ES_CREDENTIAL_ID` and `ES_TOTP_SECRET`.
 
-What has no valid signature is built, tested and left out, and the run says so. The page then offers that system the phone's app. The project has neither certificate yet, so neither way of signing has been tried with a real one.
+What has no valid signature goes with a `.unsigned` file beside it, and the run says so. The page then tells whoever fetched it how it is opened: on Windows **More info**, then **Run anyway**; on a Mac **Open Anyway** in System Settings under Privacy & Security. The project has neither certificate yet, so neither way of signing has been tried with a real one.
+
+To publish files that are built already, start the workflow with `from_run` set to the number of a run on this branch that passed. Its files for Windows and macOS are checked against their digests, marked as not signed and committed; nothing is built.
 
 GitHub takes no file over 100 MiB into a repository. The AppImage carries its own WebKit and is 108 MB, so it stays among the artifacts.
 

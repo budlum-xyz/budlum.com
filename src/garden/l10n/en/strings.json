@@ -9,6 +9,8 @@
   "get.facts": "Android 10 \u00b7 {size} \u00b7 {version}",
   "get.none": "The app is on its way",
   "get.after": "Touch the file when it has arrived",
+  "get.unsigned.windows": "If Windows stops it, choose More info, then Run anyway",
+  "get.unsigned.macos": "If the Mac stops it, choose Open Anyway in System Settings under Privacy & Security",
   "get.iphone": "Not for iPhone yet",
   "get.scan": "Scan it with your phone",
   "get.show": "Show it to a friend",

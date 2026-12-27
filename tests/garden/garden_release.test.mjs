@@ -40,6 +40,8 @@ test('garden_site_serves_the_files_for_computers', async () => {
   const found = desktopOf([...all('1.9.0'), ...all('1.10.0'), name, `${name}.sha256`, 'budlum-garden-2.0.0-windows-x64.exe', 'budlum-garden-3.0.0-amiga.lha', 'budlum-garden-3.0.0-amiga.lha.sha256']);
   assert.equal(found.version, '1.10.0'); assert.deepEqual(found.files.map((one) => one.kind), ['exe', 'dmg', 'AppImage', 'deb', 'rpm']);
   assert.equal(desktopOf([name, `${name}.sha256`]), null);
+  // One that its system does not know is marked, and the mark reaches the page.
+  assert.deepEqual(desktopOf([...all('1.10.0'), 'budlum-garden-1.10.0-windows-x64.exe.unsigned']).files.map((one) => one.unsigned), [true, undefined, undefined, undefined, undefined]);
   const files = found.files.map((one) => checkDesktop(one, apk, digest)); assert.throws(() => checkDesktop(found.files[0], Buffer.from('other'), digest), /digest/);
   // The page takes what the script writes, file by file, with the phone's app or without it.
   const answer = globalThis.fetch; const told = async (body) => { globalThis.fetch = async () => new Response(JSON.stringify(body), { status: 200 }); return loadRelease('/'); };
