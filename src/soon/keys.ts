@@ -6,8 +6,8 @@ import { ease } from './math.ts';
 
 /** Where each lies, in cubes from the middle: to the left as one looks at it, ahead, and how wide and deep. */
 const LIE: readonly (readonly [code: string, text: string, left: number, ahead: number, wide: number, deep: number])[] = [['up', 'W', 8, 5, 2, 2], ['left', 'A', 10, 3, 2, 2], ['down', 'S', 8, 3, 2, 2], ['right', 'D', 6, 3, 2, 2], ['run', 'SHIFT', -6, 5, 5, 2], ['leap', 'SPACE', -6, 3, 5, 2]];
-/** How far behind the middle the eye stands that reads them. */
-const EYE = 145;
+/** How far behind the middle the eye stands that reads them, and how high. */
+const EYE = 145; const HIGH = 62;
 /** Letters that lie on the ground are written long, as they are on a road: seen from where one stands they then look as they should. */
 const LONG = 1.75;
 const V = `layout(location=0) in vec4 aAt; layout(location=1) in vec4 aCut; layout(location=2) in vec2 aHow; uniform mat4 view; out vec2 on; out vec2 p; out vec2 size; out vec2 how; void main() { vec2 q = vec2(gl_VertexID % 2, gl_VertexID / 2); p = q; size = aAt.zw; how = aHow; on = mix(aCut.xy, aCut.zw, vec2(q.x, 1. - q.y)); gl_Position = view * vec4(aAt.x - q.x * aAt.z, .02, aAt.y + q.y * aAt.w, 1.); gl_Position.z -= .0003 * gl_Position.w; }`;
@@ -21,7 +21,12 @@ export class Keys {
     this.art = picture(gl, paper, { fine: true }); this.list = numbers(gl, this.data, true); this.mesh = form(gl, [[this.list, [{ at: 0, size: 4, step: 40, each: true }, { at: 1, size: 4, step: 40, from: 16, each: true }, { at: 2, size: 2, step: 40, from: 32, each: true }]]]);
   }
   /** Whether somebody who stands there would hide a key from whoever looks over the shoulder of the one in the middle: seen from there a place lies before all that is behind it. */
-  readonly covers = (x: number, z: number): boolean => { const [dx, dz] = [x - this.at[0], z - this.at[1]]; if (dz < -46 || dz > 50) return false; const k = (dz + EYE) / (32 + EYE); return LIE.some(([, , left, ahead, wide]) => { const to = left * CELL + 4; const from = (left - wide) * CELL - 4; return dz < (ahead + 2) * CELL + 5 && dx > from * k - 6 && dx < to * k + 6; }); };
+  readonly covers = (x: number, z: number, s = 0.08): boolean => {
+    const [dx, dz] = [x - this.at[0], z - this.at[1]]; if (dz < 12 - EYE || dz > 50) return false; const k = (dz + EYE) / (32 + EYE);
+    // The taller somebody is, the more of the floor behind them is hidden. Who stands before the one in the middle bows aside, and hides a key then.
+    const top = 420 * s; if (top < HIGH - 1 && ((dz + EYE) * HIGH) / (HIGH - top) - EYE < 3 * CELL) return false; if (dz < -8 && dx > -11 * CELL * k && dx < 10 * CELL * k) return true;
+    return LIE.some(([, , left, ahead, wide]) => { const to = left * CELL + 4; const from = (left - wide) * CELL - 4; return dz < (ahead + 2) * CELL + 5 && dx > from * k - 6 && dx < to * k + 6; });
+  };
   step(dt: number, held: ReadonlySet<string>) { this.there += ((this.shown ? 1 : 0) - this.there) * ease(this.shown ? 5 : 3.2, dt); LIE.forEach(([code], i) => { this.pressed[i] += ((held.has(code) ? 1 : 0) - this.pressed[i]) * ease(18, dt); this.data[i * 10 + 8] = this.there; this.data[i * 10 + 9] = this.pressed[i]; }); }
   paint(view: M44Like, colours: Floor, ink: RGBA) { if (this.there < 0.01) return; const { gl, paintIt: p } = this; p.use(); gl.bindVertexArray(this.mesh); gl.bindBuffer(gl.ARRAY_BUFFER, this.list); gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.data); show(gl, 0, this.art, p.at('art')); gl.uniformMatrix4fv(p.at('view'), false, view); gl.uniform4fv(p.at('fill'), colours.open); gl.uniform4fv(p.at('ink'), ink); gl.enable(gl.BLEND); gl.depthMask(false); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, LIE.length); gl.depthMask(true); gl.disable(gl.BLEND); }
 }

@@ -94,7 +94,7 @@ function begin(gl: WebGL2RenderingContext) {
   /** Whoever would stand before something that is to be read: the keys on the floor, and whatever of the corner can be seen. */
   let sight: ReturnType<Eyes['step']> | null = null; let boxes: readonly DOMRect[] = []; let boxed = -1;
   function covers(x: number, z: number, s = 0.08): boolean {
-    if (stage?.keys.shown && stage.keys.covers(x, z)) return true; if (!sight) return false; if (t > boxed) { boxed = t + 0.25; boxes = menu.signs().map((one) => one.getBoundingClientRect()); } const { view: v, fov } = sight; const one = innerHeight / 2 / Math.tan(fov / 2);
+    if (stage?.keys.shown && stage.keys.covers(x, z, s)) return true; if (!sight) return false; if (t > boxed) { boxed = t + 0.25; boxes = menu.signs().map((one) => one.getBoundingClientRect()); } const { view: v, fov } = sight; const one = innerHeight / 2 / Math.tan(fov / 2);
     return PARTS.some(([high, wide]) => { const y = high * s; const d = v[3] * x + v[7] * y + v[11] * z + v[15]; if (d < 5) return false; const [px, py] = [((v[0] * x + v[4] * y + v[8] * z + v[12]) / d + 1) * innerWidth / 2, (1 - (v[1] * x + v[5] * y + v[9] * z + v[13]) / d) * innerHeight / 2]; const r = (wide * s * one) / d; return boxes.some((box) => Math.hypot(Math.max(box.left - px, 0, px - box.right), Math.max(box.top - py, 0, py - box.bottom)) < r); });
   }
   const spots = new Float32Array(32);
@@ -113,7 +113,7 @@ function begin(gl: WebGL2RenderingContext) {
     if (next !== null && figures[next] && !walker.air && t - spin > 1 && landed) { want.leap = true; spin = t; } walker.step(dt, want); if (next !== null && walker.air && t - spin > 0.2) swap(); const turn = t - spin < 0.62 && t - spin > 0.09 ? TAU * curve('io', (t - spin - 0.09) / 0.53) : 0;
     for (const one of walker.steps) ground.cubes.step(one.x, one.z, t, 0.62 + 0.38 * smooth(WALK, RUN, walker.speed));
     if (walker.landed) { const hard = clamp(walker.landed); ground.cubes.wave(walker.x, walker.z, t, landed ? 3.4 + 4.6 * hard : 13); if (landed) meadow.landed(t, walker.x, walker.z, hard); else { landed = true; root.dataset.state = 'there'; keys.shown = matchMedia('(any-pointer: fine)').matches; meadow.begin(t, walker.x, walker.z, still ? t - 9 : t); } }
-    if (landed && walker.speed > 6) went += dt; if (went > 1.6 || (landed && t > start + 40)) keys.shown = false; keys.step(dt, hands.held);
+    if (landed && walker.speed > 6) went += dt; if (went > 1.6) keys.shown = false; keys.step(dt, hands.held);
     const watch = eyes.step(dt, walker, aspect); watch.pixel = (2 * Math.tan(watch.fov / 2)) / canvas.height; const { view, eye } = watch; sight = watch;
     if (landed) meadow.step(t, dt, { x: walker.x, z: walker.z, y: walker.y, eye: 37, room: eyes.view === 'eyes' ? 16 : 0, seen: eyes.own > 0.5 || eyes.pitch > 0.45 ? null : Math.atan2(eye[0] - walker.x, eye[2] - walker.z), far: Math.hypot(eye[0] - walker.x, eye[2] - walker.z), ahead: eyes.yaw, speed: walker.speed, way: [Math.sin(walker.yaw) * walker.speed, Math.cos(walker.yaw) * walker.speed], rest: walker.rest });
 
