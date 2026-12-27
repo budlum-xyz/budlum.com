@@ -867,5 +867,43 @@
       "id": "2810:55789",
       "image": "docs/garden/figma/app-notification.webp"
     }
+  },
+  "desktop": {
+    "closed": {
+      "id": "2890:59812",
+      "image": "docs/garden/figma/desktop-closed.webp"
+    },
+    "opening": {
+      "id": "2890:60974",
+      "image": "docs/garden/figma/desktop-opening.webp"
+    },
+    "open": {
+      "id": "2890:62137",
+      "image": "docs/garden/figma/desktop-open.webp"
+    },
+    "open-mac": {
+      "id": "2890:61262",
+      "image": "docs/garden/figma/desktop-open-mac.webp"
+    },
+    "confirm": {
+      "id": "2890:61416",
+      "image": "docs/garden/figma/desktop-confirm.webp"
+    },
+    "windows": {
+      "id": "2891:60985",
+      "image": "docs/garden/figma/desktop-windows.webp"
+    },
+    "macos": {
+      "id": "2891:61261",
+      "image": "docs/garden/figma/desktop-macos.webp"
+    },
+    "linux": {
+      "id": "2891:61532",
+      "image": "docs/garden/figma/desktop-linux.webp"
+    },
+    "download": {
+      "id": "2891:61808",
+      "image": "docs/garden/figma/desktop-download.webp"
+    }
   }
 }

@@ -42,6 +42,9 @@ export function pairingIntent(invite?: string | null): string {
   return `intent://pair${query}#Intent;scheme=budlum-garden;package=${APP_PACKAGE};S.browser_fallback_url=${encodeURIComponent('https://budlum.com/garden/')};end`;
 }
 
+/** The same for the app on a computer, which its system knows by this address. */
+export const pairingLink = (invite?: string | null): string => `budlum-garden://pair${invite ? `?invite=${invite}` : ''}`;
+
 /** The intent that brings the app to the front, where it asks what is still to be confirmed. */
 export const approvalIntent = () => `intent://yes#Intent;scheme=budlum-garden;package=${APP_PACKAGE};end`;
 

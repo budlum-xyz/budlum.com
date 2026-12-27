@@ -28,3 +28,8 @@ garden/android/app/build/
 garden/android/local.properties
 garden/android/app/src/main/jniLibs/
 __pycache__/
+
+# The desktop app: what its window is built into, and what its build writes.
+garden/desktop/ui/dist/
+garden/desktop/target/
+garden/desktop/gen/

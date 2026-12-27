@@ -1,10 +1,24 @@
+import { isSystem, type Device, type System } from './device.ts';
 import { hello, loopbackPermissionState, type LoopbackPermission } from './local.ts';
 
-/** The signed APK this site carries, as garden/release.json describes it. */
-export type Release = { published: boolean; version?: string; file?: string; bytes?: number; sha256?: string; certificate?: string };
+/** The app for a computer: one file for each kind of it, all of one version. */
+export type Kind = 'exe' | 'dmg' | 'AppImage' | 'deb' | 'rpm';
+export type DesktopFile = { system: System; kind: Kind; file: string; bytes: number; sha256: string };
+export type Desktop = { version: string; files: DesktopFile[] };
+/** The signed APK this site carries, as garden/release.json describes it, and the files for computers where there are any. */
+export type Release = { published: boolean; version?: string; file?: string; bytes?: number; sha256?: string; certificate?: string; desktop?: Desktop };
 /** The app this page talks to: an older one does not know what it is asked. */
 export const NEEDS = '1.2.0';
 export type DownloadState = 'download' | 'unpublished' | 'installed' | 'update';
+
+/** What each file is called, and for which computer it is. The first of a system is the one its button gives. */
+export const KINDS: Record<Kind, { system: System; end: string }> = { exe: { system: 'windows', end: 'windows-x64.exe' }, dmg: { system: 'macos', end: 'macos-universal.dmg' }, AppImage: { system: 'linux', end: 'linux-x64.AppImage' }, deb: { system: 'linux', end: 'linux-x64.deb' }, rpm: { system: 'linux', end: 'linux-x64.rpm' } };
+/** Of the files for computers those that are whole: one that is not is not offered, and the others are. */
+function wholeDesktop(said: Desktop | undefined): Desktop | undefined {
+  if (!said || !/^\d+(?:\.\d+){2}$/.test(said.version ?? '') || !Array.isArray(said.files)) return undefined;
+  const files = said.files.filter((one) => one.kind in KINDS && one.system === KINDS[one.kind].system && one.file === `budlum-garden-${said.version}-${KINDS[one.kind].end}` && /^[0-9a-f]{64}$/.test(one.sha256 ?? '') && Number.isSafeInteger(one.bytes) && one.bytes > 0);
+  return files.length ? { version: said.version, files } : undefined;
+}
 
 /** A release is offered only when every part of it is there and the file is the site's own. */
 export async function loadRelease(base: string): Promise<Release> {
@@ -14,8 +28,15 @@ export async function loadRelease(base: string): Promise<Release> {
     const body = await response.json() as Release;
     const whole = body.published === true && /^\d+(?:\.\d+){2}$/.test(body.version ?? '') && body.file === `budlum-garden-${body.version}.apk`
       && /^[0-9a-f]{64}$/.test(body.sha256 ?? '') && /^[0-9a-f]{64}$/.test(body.certificate ?? '') && Number.isSafeInteger(body.bytes) && (body.bytes ?? 0) > 0;
-    return whole ? body : { published: false };
+    const desktop = wholeDesktop(body.desktop); if (!whole) return { published: false, ...(desktop && { desktop }) };
+    const { desktop: _, ...apk } = body; return { ...apk, ...(desktop && { desktop }) };
   } catch { return { published: false }; }
+}
+
+/** The app this device runs, where the site has it: a computer's own file, and the APK everywhere else. */
+export function fileFor(release: Release, device: Device): { version: string; file: string; bytes: number } | null {
+  if (isSystem(device)) { const mine = release.desktop?.files.find((one) => one.system === device); return mine && release.desktop ? { version: release.desktop.version, file: mine.file, bytes: mine.bytes } : null; }
+  return release.published && release.version && release.file ? { version: release.version, file: release.file, bytes: release.bytes ?? 0 } : null;
 }
 
 /** Compare dotted versions; a part that is not a number counts as zero. */
