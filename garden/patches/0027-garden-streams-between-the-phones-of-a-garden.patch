@@ -10,13 +10,47 @@ through the chain, the custody of others or a request that has to be answered
 within seconds. The node opens such streams for whoever runs it in process and
 hands over those the others open, for each garden by itself.
 ---
+ Cargo.lock            | 15 +++++++++
  Cargo.toml            |  2 ++
  src/garden/mod.rs     |  2 ++
  src/garden/streams.rs | 71 +++++++++++++++++++++++++++++++++++++++++++
  src/network/node.rs   |  9 ++++++
- 4 files changed, 84 insertions(+)
+ 5 files changed, 99 insertions(+)
  create mode 100644 src/garden/streams.rs
 
+diff --git a/Cargo.lock b/Cargo.lock
+index 438d3cb..1938037 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -571,6 +571,7 @@ dependencies = [
+  "k256",
+  "libcrux-ml-dsa",
+  "libp2p",
++ "libp2p-stream",
+  "loom",
+  "ml-dsa",
+  "p192",
+@@ -3110,6 +3111,20 @@ dependencies = [
+  "tracing",
+ ]
+ 
++[[package]]
++name = "libp2p-stream"
++version = "0.5.0-alpha"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f601608210b097bfd4433de5fd262fdfddc89b70ebdb00fb7f2f10c2f5ffb677"
++dependencies = [
++ "futures",
++ "libp2p-core",
++ "libp2p-identity",
++ "libp2p-swarm",
++ "rand 0.10.4",
++ "tracing",
++]
++
+ [[package]]
+ name = "libp2p-swarm"
+ version = "0.48.0"
 diff --git a/Cargo.toml b/Cargo.toml
 index e164e5d..407d843 100644
 --- a/Cargo.toml

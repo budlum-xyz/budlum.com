@@ -29,6 +29,8 @@ unused_import_braces = "deny"
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+# A place in a table is a number of the format, and is written as one.
+needless_range_loop = "allow"
 
 # The checks cost the machine nothing that can be measured.
 [profile.release]
