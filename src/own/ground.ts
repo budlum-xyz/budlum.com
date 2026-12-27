@@ -73,7 +73,7 @@ export class Cubes {
         const i = y * columns + x; const want = gone[i] === 1; if (this.cells[i].gone === want) { y += 1; continue; }
         let end = y; while (end + 1 < rows && (gone[(end + 1) * columns + x] === 1) === want && this.cells[(end + 1) * columns + x].gone !== want) end += 1;
         const above = y > 0 && gone[(y - 1) * columns + x] === 1; const below = end + 1 < rows && gone[(end + 1) * columns + x] === 1; const down = want ? !below || above : !(above && !below);
-        const wait = waits(y, want); for (let k = y; k <= end; k++) { const n = k * columns + x; const late = now ? 0 : wait + (down ? k - y : end - k) * ROW; this.cells[n] = { gone: want, at: now ? -1 : t + late }; if (now) this.dirty.add(n); else this.last = Math.max(this.last, t + late + 0.05); }
+        const wait = waits(y, want); for (let k = y; k <= end; k++) { const n = k * columns + x; const late = now ? 0 : wait + (down ? k - y : end - k) * ROW; this.cells[n] = { gone: want, at: now ? -1 : t + late }; if (now) this.mark(n); else this.last = Math.max(this.last, t + late + 0.05); }
         y = end + 1;
       }
     }
