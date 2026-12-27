@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Three phones on one Wi-Fi: a garden from its founding to its founder's absence.
 
-    sudo python3 garden/tests/phones.py <garden-dev> [scenario ...]
+    sudo python3 garden/tests/phones.py <garden-dev>
 
 Each phone is the app's native half in a network namespace of its own, on one
 bridge. The ports are the phone's own (127.0.0.1:47613 for the page), the nodes
@@ -208,8 +208,10 @@ class Phone:
         """The chat whose last words are `text`."""
         return next((c["session"] for c in self.ask("chats")["chats"] if (c["last"] or {}).get("text") == text), None)
 
-    def here(self):
-        return sorted(str(member["name"]) for member in self.ask("members")["members"] if member["here"])
+    def here(self, garden=None):
+        """Who is here, in the garden that is open or in another one."""
+        which = {"garden": garden} if garden else {}
+        return sorted(str(member["name"]) for member in self.ask("members", **which)["members"] if member["here"])
 
     def gathered(self, folder):
         """The posts of a list, once nothing of it is on its way any more."""
@@ -267,8 +269,8 @@ def main():
         until("the garden is there after a restart", lambda: rosa.open() and len(rosa.feed()) == 2, 60)
 
         # Her phone meets his in a garden of his own before he is invited into
-        # hers. A phone has one node for all its gardens, and it is not held
-        # against it where it has been.
+        # hers. A phone has one name for all its gardens, and it is not held
+        # against it where else it is.
         milo = Phone(2, "Milo", program, home)
         PHONES.append(milo)
         milo.ask("garden.found", name="His own")
@@ -329,10 +331,27 @@ def main():
             p.post("Not this one") or p.http("GET", path)[0] == 200 or p.has_in_the_open(regret[1000:1040]) for p in PHONES), 120)
         until("a garden with nothing to do makes no blocks", lambda: quiet(PHONES), 60)
 
+        # The three have another garden together. A phone has a node for each of
+        # its gardens and one name for all of them: whoever looks for it has to
+        # find the right one, and is not kept out of it by the others.
+        hers = rosa.ask("status")["current"]
+        rosa.ask("garden.found", name="The orchard")
+        until("Rosa founds a second garden", rosa.open, 60)
+        orchard = rosa.ask("status")["current"]
+        for phone in (milo, ines):
+            phone.ask("garden.join", invite=rosa.ask("garden.invite", garden=orchard)["invite"])
+        until("and the other two join it", lambda: all(p.line(orchard)["state"] == "open" for p in (milo, ines)), 150)
+        for phone in PHONES:
+            phone.ask("profile.set", garden=orchard, name=f"{phone.name} of the orchard")
+            phone.ask("garden.open", chain_id=hers)
+        among = [f"{name} of the orchard" for name in everyone]
+        until("where everyone is as well", lambda: all(p.here(orchard) == among and p.here() == everyone for p in PHONES), 120)
+
         sh("ip", "link", "set", "gv2", "down")
-        until("Milo walks out of the Wi-Fi", lambda: all(p.here() == ["Ines", "Rosa"] for p in (rosa, ines)), 120)
+        until("Milo walks out of the Wi-Fi", lambda: all(p.here() == ["Ines", "Rosa"] and len(p.here(orchard)) == 2 for p in (rosa, ines)), 120)
         sh("ip", "link", "set", "gv2", "up")
-        until("and is here again when he is back in it", lambda: all(p.here() == everyone for p in PHONES), 120)
+        until("and is here again when he is back in it", lambda: all(p.here() == everyone for p in PHONES), 90)
+        until("and in the second one too", lambda: all(p.here(orchard) == among for p in PHONES), 60)
 
         address = milo.ask("status")["address"]
         chat = rosa.ask("chat.open", **{"with": [address]})["session"]
@@ -374,7 +393,6 @@ def main():
 
         # What is said to the whole garden: it is read on every phone, rings
         # under the garden's own name, and is no chat of anybody's.
-        hers = rosa.ask("status")["current"]
         ines.ask("chat.send", group=True, text="Who has the long ladder?")
         until("Ines asks everybody something", lambda: all(p.line(hers)["unread"] == 1 for p in (rosa, milo)), 60)
         until("and their phones told them", lambda: all(any(
@@ -418,7 +436,8 @@ def main():
         milo.ask("profile.set", garden=hers, name="Milo")
         until("which he takes back", lambda: rosa.names() == ["Ines", "Milo", "Rosa"], 120)
         milo.ask("garden.leave", chain_id=his)
-        assert [g["chain_id"] for g in milo.ask("status")["gardens"]] == [hers] and milo.ask("status")["current"] == hers
+        left = milo.ask("status")
+        assert {g["chain_id"] for g in left["gardens"]} == {hers, orchard} and left["current"] == hers
         until("and leaves it without leaving hers", milo.open, 30)
 
         call = rosa.ask("call.start", **{"with": [address], "video": False})["session"]
