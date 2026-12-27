@@ -72,7 +72,7 @@ const TURKISH_WORDS = [
 /** English words that begin with a word of the list above. */
 const ENGLISH_COLLISIONS = ['satire', 'satires', 'satirical', 'satirically', 'satirist', 'satirists', 'satirize', 'satirized', 'icing', 'hanging', 'hangings'];
 const DASHES = /[\u2010-\u2015\u2212\u2e3a\u2e3b\ufe58\ufe63\uff0d]/;
-const BINARY = /\.(icns|png|jpe?g|webp|gif|ico|woff2?|ttf|otf|pdf|zip|gz|apk)$/i;
+const BINARY = /\.(icns|png|jpe?g|webp|gif|ico|woff2?|ttf|otf|pdf|zip|gz|apk|deb|rpm|exe|dmg)$/i;
 /** The Garden acceptance tests, each in the layer that proves it. */
 const ACCEPTANCE = {
   web: [
