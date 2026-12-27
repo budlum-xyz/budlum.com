@@ -169,7 +169,7 @@ jobs:
             Linux) ready=true ;;
             Windows)
               file="$(find out -name '*.exe' -print -quit)"
-              said="$(FILE="$file" powershell -NoProfile -Command '(Get-AuthenticodeSignature $env:FILE).Status')"
+              said="$(FILE="$file" powershell -NoProfile -Command "(Get-AuthenticodeSignature \$env:FILE).Status")"
               echo "signature: $said"
               case "$said" in Valid*) ready=true ;; esac ;;
             macOS)
