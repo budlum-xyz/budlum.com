@@ -28,7 +28,7 @@ export type Pose = {
   x: number; z: number; yaw: number; s: number; n: Kind['n']; petals: readonly Petal[]; /** How far each petal is bent forwards, in degrees. */ bends: Float32Array;
   /** Where it looks: up and to the right are more. */ rx: number; ry: number; head: number; there: number; heart: number;
   /** How much of the stem is there, how long it is and how it leans at the top. */ up: number; stem: number; bend: number; leafAt: number; leafA: number; leafB: number; turnA: number; turnB: number;
-  /** The whole of it round its foot: to its side and forwards. */ side: number; fore: number; wide: number; high: number; shade: number; /** How far it is over the floor. */ lift: number;
+  /** The whole of it round its foot: to its side and forwards. */ side: number; fore: number; wide: number; high: number; shade: number; /** How far it is over what it stands on, and how high that is. */ lift: number; base: number;
 };
 
 export class Rig {
@@ -109,7 +109,7 @@ export class Rig {
     const { rx = 0, ry = 0, side = 0, fore = 0, leaf = 0, shut = 0 } = more; for (let i = 0; i < this.held.length; i++) { const now = this.bends[i].now(t); this.held[i] = shut ? mix(now, SHUT, shut) : now; }
     return {
       x: this.x.now(t), z: this.z.now(t), yaw: this.yaw.now(t), s: this.s.now(t), n: this.kind.n, petals: this.petals, bends: this.held, rx: this.rx.now(t) + rx, ry: this.ry.now(t) + ry, head: this.head.now(t), there: this.there.now(t), heart: this.heart.now(t), up: this.up.now(t), stem: this.stem.now(t), bend: this.bend.now(t), leafAt: this.leafAt,
-      leafA: this.grownA.now(t), leafB: this.grownB.now(t), turnA: this.leafA.now(t) + leaf, turnB: this.leafB.now(t) + leaf, side: this.side.now(t) + side, fore: this.fore.now(t) + fore, wide: this.wide.now(t), high: this.high.now(t), shade: this.shade.now(t), lift: this.lift.now(t),
+      leafA: this.grownA.now(t), leafB: this.grownB.now(t), turnA: this.leafA.now(t) + leaf, turnB: this.leafB.now(t) + leaf, side: this.side.now(t) + side, fore: this.fore.now(t) + fore, wide: this.wide.now(t), high: this.high.now(t), shade: this.shade.now(t), lift: this.lift.now(t), base: 0,
     };
   }
 }

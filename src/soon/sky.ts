@@ -1,130 +1,112 @@
 /**
- * The sky is the ground of the site, folded up round the floor: his cubes from
- * the horizon to straight above, with the four petals in each. Some are open,
- * in his three strengths, and lie together in one band that goes over the whole
- * of it. The sparkles sit in the cubes, the large ones where cubes are missing,
- * and fill in four steps. On each side the open cubes make one of the signs of
- * the brand. Whoever lands sends a wave through all of it, from the horizon up,
- * and behind the wave there are other signs. The stones drift before it, and
- * now and then the key falls.
+ * The sky. The brand's sparkle stands in it as a moon does, with its stones
+ * going round it, and all the stars are the same sparkle in the ten colours of
+ * the ring: most of them so far away that only their light is left, some near
+ * enough to be seen as they are drawn. They lie closest together along a band
+ * that rises behind the large one. Now and then a key falls. Every picture in
+ * it comes out of the design file; here is only where each of them is.
  */
-import { PETAL_AT, NOTED } from './floor.ts';
 import { form, numbers, picture, program, show, WHOLE, type GL, type M44Like, type Program } from './gl.ts';
-import { hsl, main, type Sky as Colours } from './look.ts';
-import { chance, clamp, cross, dot, unit, type V3 } from './math.ts';
-import { KEY } from './shapes.ts';
+import { LIGHT, shine, type Light } from './light.ts';
+import type { RGBA, Sky as Colours } from './look.ts';
+import { chance, clamp, cross, dot, RAD, smooth, unit, type V3 } from './math.ts';
 
-/** Across the band of open cubes, and the middle of it, where it is the widest: it stands high over the place one starts at. */
-const POLE = unit([0.62, 0.36, -0.7]); const HEART = unit(cross(POLE, unit(cross([0.18, 0.9, 0.42], POLE)))); const FLOWS = cross(POLE, HEART);
-/** So many cubes lie side by side on each of the six sides, a quarter of the way round: one is as large as a cube on the site. */
-export const SIDE = 48;
-/** The signs, each a row of cubes after another from above, 25 wide and 21 high: the flower of eight, the heart of cubes, the sparkle and the key. */
-const WIDE = 25; const HIGH = 21; const SIGNS = 4;
-const ROWS = '4096u,14336u,31744u,1849456u,2046448u,2079728u,1038304u,513984u,257920u,4139512u,8367100u,4139512u,257920u,513984u,1038304u,2079728u,2046448u,1849456u,31744u,14336u,4096u,0u,492480u,1034208u,2093040u,4194296u,8388604u,8388604u,8388604u,8388604u,8388604u,4194296u,2097136u,1048544u,524224u,262016u,130816u,65024u,31744u,14336u,4096u,0u,0u,4096u,4096u,14336u,14336u,14336u,31744u,65024u,130816u,1048544u,4194296u,1048544u,130816u,65024u,31744u,14336u,14336u,14336u,4096u,4096u,0u,0u,0u,0u,0u,96u,96u,96u,240u,504u,33554431u,33554431u,6291960u,2097392u,96u,96u,96u,0u,0u,0u,0u,0u';
-/** How many cubes are remembered that a pointer opened. */
-const TOUCHED = 12;
-/** The side of the world a direction lies on, and where on it: to the right and up as one looks at it. */
-export function cubeOf(d: V3): [side: number, column: number, row: number] {
-  const [x, y, z] = d; const [a, b, c] = [Math.abs(x), Math.abs(y), Math.abs(z)]; const at = (v: number) => Math.min(SIDE - 1, Math.floor((Math.atan(v) / (Math.PI / 4) * 0.5 + 0.5) * SIDE));
-  if (b > a && b > c) return [y > 0 ? 4 : 5, at(x / b), at(z / b)]; if (a > c) return [x > 0 ? 0 : 1, at((z * Math.sign(x)) / a), at(y / a)]; return [z > 0 ? 2 : 3, at((-x * Math.sign(z)) / c), at(y / c)];
-}
-/** A sparkle's outline as a distance: four round bites out of a square, and round tips. */
-export const SPARKLE = `float sparkle(vec2 p) { p = abs(p); if (p.x < p.y) p = p.yx; return p.x > .9163 ? length(p - vec2(.9163, 0.)) - .0837 : .8326 - length(p - .9163); }`;
-const DOME = `in vec2 at; out vec4 colour; uniform vec3 across, upward, ahead; uniform vec4 steps[4], line, open, glows[4], press[4], under[${TOUCHED}]; uniform vec3 reach, pole, heart, flows; uniform vec2 wave; uniform float t, pixel, still, pale, hue; uniform int now; uniform sampler2D dust;
-const float N = ${SIDE}.; const uint ROWS[${HIGH * SIGNS}] = uint[](${ROWS});
-${NOTED}
-${PETAL_AT}
-${SPARKLE}
-vec3 hsl(float h, float s, float l) { vec3 k = mod(vec3(0., 8., 4.) + h / 30., 12.); return l - s * min(l, 1. - l) * max(vec3(-1.), min(min(k - 3., 9. - k), vec3(1.))); }
-vec3 way(int f, vec2 u) { u = tan(u * .785398); vec3 d = f == 0 ? vec3(1., u.y, u.x) : f == 1 ? vec3(-1., u.y, -u.x) : f == 2 ? vec3(-u.x, u.y, 1.) : f == 3 ? vec3(u.x, u.y, -1.) : vec3(u.x, f == 4 ? 1. : -1., u.y); return normalize(d); }
-/** A cube that opens and closes again: how open, and how large its petals are. The timing is the one of the site. */
-vec2 opens(float u) { if (u < 0. || u > 1.1) return vec2(0.); float x = min(u / .36, 1.) - 1.; float big = mix(.2, 1., 1. + 2.7 * x * x * x + 1.7 * x * x); return vec2(smoothstep(0., .12, u) * (1. - smoothstep(.36, 1.06, u)), mix(big, .3, smoothstep(.5, 1.06, u))); }
-float petals(vec2 f, float size, float w) { vec2 g = (f - .5) / max(size, .05); return max(abs(g.x), abs(g.y)) > .5 ? 0. : clamp(petalAt(g) / (w / max(size, .05)) + .5, 0., 1.); }
-/** Which cubes are part of a sign: 0 or 1. */
-float signAt(int which, ivec2 i) { return i.x < 0 || i.y < 0 || i.x >= ${WIDE} || i.y >= ${HIGH} ? 0. : float((ROWS[which * ${HIGH} + ${HIGH - 1} - i.y] >> uint(i.x)) & 1u); }
+/** A direction, from how far round it is and how high. */
+export const toward = (round: number, high: number): V3 => [Math.sin(round * RAD) * Math.cos(high * RAD), Math.sin(high * RAD), Math.cos(round * RAD) * Math.cos(high * RAD)];
+/** Where the large sparkle stands, how high in degrees, and how far its tips are from its middle as somebody on the floor sees it. */
+export const HIGH = 16.5; export const MOON = toward(0, HIGH); export const TIP = 0.148;
+/** The band: it goes through the large sparkle and up to the right. */
+const POLE = unit(cross(toward(7, HIGH + 3), toward(-62, 50)));
+
+/** Where each picture lies on its sheet of 1280: the ten sparkles, a star with its light, a soft light, a large body and its edge. */
+const SHEET = 1280; const cut = (x: number, y: number, w: number, h = w): readonly [number, number, number, number] => [x / SHEET, y / SHEET, (x + w) / SHEET, (y + h) / SHEET];
+const PUFF = (i: number) => cut((i % 5) * 256, Math.floor(i / 5) * 256, 256); const STAR = cut(768, 1024, 256); const SOFT = cut(1024, 1024, 256); const BODY = cut(0, 512, 768); const EDGE = cut(768, 512, 512);
+/** The signs lie in ten columns and three rows: which one the key is. */
+const KEY = 3;
+
+const DOME = `in vec2 at; out vec4 colour; uniform vec3 across, upward, ahead; uniform vec4 half_, top;
+${LIGHT}
+float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
+void main() { vec3 d = normalize(ahead + across * at.x + upward * at.y); float e = asin(clamp(d.y, 0., 1.)) / 1.5708; vec3 c = mix(horizon(d.xz), half_.rgb, 1. - exp(-e * 8.)); c = mix(c, top.rgb, smoothstep(.12, .75, e)); c += (grain(gl_FragCoord.xy) - .5) / 255. * 1.4; colour = vec4(c, 1.); }`;
+/** Many small ones: a place, how large, how it beats, which picture, and of what kind it is: 0 is only light, 1 is as it is drawn, 2 is a soft light. */
+const MANY_V = `layout(location=0) in vec4 aAt; layout(location=1) in vec4 aHow; layout(location=2) in vec4 aCut; layout(location=3) in vec4 aKind; uniform mat4 view; uniform vec3 eye, moon, pole; uniform vec4 small[10], veil[2], point; uniform vec3 wave; uniform float t, still, come; out vec2 on; out vec4 tint; out float low; flat out float kind;
+vec3 turned(vec3 d, vec3 axis, float a) { float c = cos(a), s = sin(a); return d * c + cross(axis, d) * s + axis * dot(axis, d) * (1. - c); }
 void main() {
-  vec3 d = normalize(ahead + across * at.x + upward * at.y); float e = asin(clamp(d.y, 0., 1.)) / 1.5708;
-  vec3 c = mix(steps[0].rgb, steps[1].rgb, smoothstep(reach.x, reach.y, e)); c = mix(c, steps[2].rgb, smoothstep(reach.y * .6, reach.z, e)); c = mix(c, steps[3].rgb, smoothstep(reach.z * .8, 1., e));
-  // The light in the corners of a page, here in the four directions between the signs.
-  for (int i = 0; i < 4; i++) { float a = .7854 + 1.5708 * float(i); vec3 to = vec3(sin(a) * .8, .6, cos(a) * .8); float far = acos(clamp(dot(d, to), -1., 1.)) / .85; c = mix(c, glows[i].rgb, glows[i].a * .55 * (1. - smoothstep(0., 1., far))); }
-  vec3 b = abs(d); int f; vec2 u; if (b.y > b.x && b.y > b.z) { f = d.y > 0. ? 4 : 5; u = d.xz / b.y; } else if (b.x > b.z) { f = d.x > 0. ? 0 : 1; u = vec2(d.z * sign(d.x), d.y) / b.x; } else { f = d.z > 0. ? 2 : 3; u = vec2(-d.x * sign(d.z), d.y) / b.z; }
-  vec2 p = (atan(u) / .785398 * .5 + .5) * N; vec2 cell = min(floor(p), N - 1.); vec2 q = p - cell; ivec2 i = ivec2(cell) + f * 101; vec3 m = way(f, (cell + .5) / N * 2. - 1.); float up = asin(clamp(m.y, -1., 1.)) * N / 1.5708; float w = max(pixel * N / 1.5708 * 192., .01);
-  // One of the signs of the brand on each side. A wave goes over them, and behind it there is the next one.
-  float late = wave.x - .22 - max(up, 0.) * .034; float moved = late > .16 ? 0. : 1.; int which = (f + now - int(moved) + 8) % ${SIGNS}; float part = 0.; if (f < 4) part = signAt(which, ivec2(cell) - ivec2(int(N) / 2 - ${(WIDE - 1) / 2}, int(N) / 2 + 3)); vec2 room = abs(cell - vec2(N * .5, N * .5 + 13.)); bool sign_ = f < 4 && room.x < 14. && room.y < 12.;
-  // The band: more cubes are open towards its middle, and a light runs along it, cube by cube.
-  float lat = dot(m, pole), mid = dot(m, heart); float many = exp(-pow(lat / .20, 2.)) * (.62 + .38 * mid); if (sign_) many *= .25; float near = (noted(i + ivec2(1, 0), 0) + noted(i + ivec2(0, 1), 0) + noted(i, 0)) / 3.; float rest = near < many * .56 ? many > .72 ? 1. : many > .42 ? .62 : .32 : 0.;
-  float run = fract(t * .11 - atan(dot(m, flows), mid) / 6.2832 * 4. + noted(i, 6) * .05) * 9.; vec2 lit = opens(run) * vec2(near < many * .64 ? .9 * still : 0., 1.);
-  vec2 gone = opens(late) * vec2(wave.y * (1. - .5 * clamp(up / 48., 0., 1.)), 1.); if (gone.x > lit.x) lit = gone;
-  for (int k = 0; k < ${TOUCHED}; k++) if (int(under[k].x) == f && under[k].yz == cell) { vec2 one = opens(t - under[k].w); if (one.x > lit.x) lit = one; }
-  // Large sparkles stand where cubes are missing, and those round them are missing here and there as well.
-  vec2 wide = floor(cell / 8.); vec2 big = p - (wide + .5) * 8.; ivec2 g = ivec2(wide) + f * 37; float there = step(noted(g, 71), .20) * (sign_ || length(max(abs((wide + .5) * 8. - vec2(N * .5, N * .5 + 13.)) - vec2(10., 8.), 0.)) < 3. && f < 4 ? 0. : 1.); float size = 1.2 + 1.7 * pow(noted(g, 72), 2.); float out_ = max(abs(cell.x + .5 - (wide.x + .5) * 8.), abs(cell.y + .5 - (wide.y + .5) * 8.)) - ceil(size); float bare = there * step(out_ - step(noted(i, 73), .22), 0.);
-  float fades = smoothstep(.0, .035, e) * (1. - bare);
-  // The lines of the cubes, their petals, and those that are open.
-  float edge = min(min(q.x, 1. - q.x), min(q.y, 1. - q.y)) * 192.; float at_ = petalAt(q - .5); float thin = max(3.6, w * .5); float rim = clamp((thin - edge) / w + .5, 0., 1.); float vein = clamp(at_ / w + .5, 0., 1.) * clamp((thin * 1.3 - at_) / w + .5, 0., 1.);
-  c = mix(c, line.rgb, min(1., line.a * 1.15) * max(rim, vein) * fades);
-  float body = petals(q, 1., w); c = mix(c, open.rgb, open.a * rest * body * fades * (1. - part)); if (lit.x > .004) c = mix(c, open.rgb, min(1., open.a * 1.7) * (lit.x - rest * lit.x * .5) * petals(q, lit.y, w) * fades);
-  // A sign is made of cubes that are full.
-  float grown = f < 4 ? clamp(.86 + .14 * sin(t * 1.4 * still + noted(i, 9) * 6.28), 0., 1.) : 0.; vec3 full = pale < 60. ? mix(press[1].rgb, press[2].rgb, .55 * body) : mix(press[1].rgb, press[0].rgb, .55 * body); c = mix(c, full, part * (.16 + .74 * body) * grown * (1. - .75 * rim) * smoothstep(.02, .16, e));
-  // The small sparkles sit in the middle of cubes that are closed.
-  float dice = noted(i, 21); if (rest == 0. && part == 0. && dice < .045 + .11 * many) { float h = noted(i, 22); float r = .13 + .30 * h * h * h; float beat = sin(t * (1.1 + noted(i, 23) * 1.7) + h * 40.) * still; r *= 1. + .16 * beat; float s = sparkle((q - .5) / r) * r; float px = w / 192.; float a = clamp(.5 - s / px, 0., 1.); float tone = noted(i, 24); vec3 own = tone < .5 ? press[3].rgb : hsl(hue + floor(tone * 30.) * 12., pale < 60. ? .19 : .34, pale / 100.); c = mix(c, own, a * fades * (.72 + .28 * beat)); }
-  // The large ones fill in four steps, stay full, and are empty again.
-  if (there > 0.) { float s = sparkle(big / size) * size; float px = w / 192.; float a = clamp(.5 - s / px, 0., 1.); float beat = still > .5 ? mod(t + noted(g, 75) * 17., 17.) : 9.; float level = beat < 4. ? floor(beat) + smoothstep(0., .34, fract(beat)) : beat < 15. ? 4. : 4. * (1. - smoothstep(15., 15.6, beat)); float y = mix(-1.02, 1.02, level / 4.) * size; float shine = dot(big / size, vec2(-.6, .8)); vec3 own = noted(g, 76) < .3 ? mix(vec3(.522, .443, .627), vec3(.80, .74, .85), smoothstep(-.5, .8, shine)) : shine > 0. ? mix(press[1].rgb, press[0].rgb, smoothstep(0., .7, shine)) : mix(press[1].rgb, press[2].rgb, smoothstep(0., .8, -shine));
-    float ring = a * clamp((s + .085 * size) / px + .5, 0., 1.); float full_ = clamp((y - big.y) / px + .5, 0., 1.); vec3 one = mix(mix(c, press[3].rgb, ring), own, full_ * a); c = mix(c, one, a * smoothstep(.02, .10, e)); }
-  c += (texture(dust, gl_FragCoord.xy / 128.).r - .5) / 255. * 2.; colour = vec4(c, 1.);
-}`;
-const STONE_V = `layout(location=0) in vec4 aAt; layout(location=1) in vec4 aCut; layout(location=2) in vec4 aTurn; uniform mat4 view; uniform vec3 eye, axis, first, second; uniform float t; out vec2 on; out float e; out float far; out vec3 way;
+  kind = aKind.x; vec3 d = turned(aAt.xyz, pole, t * aKind.w * still); vec3 m = normalize(moon); float far = acos(clamp(dot(d, m), -1., 1.)) / 3.1416; float there = smoothstep(0., .22, come * 1.5 - far); float e = d.y;
+  float beat = sin(t * aHow.w + aHow.z) * still; float size = aAt.w * (kind < .5 ? 1. + .22 * beat : 1. + .05 * beat) * there; float up = 1.;
+  // Somebody landed: it goes through all of them from the horizon up.
+  float late = wave.x - max(e, 0.) * 1.15 - .1; float w = late > 0. && late < .7 ? sin(3.1416 * pow(late / .7, .7)) * wave.y : 0.; size *= 1. + w * (kind > 1.5 ? .1 : .85); if (point.w > .5) size *= 1. + 1.1 * exp(-pow(acos(clamp(dot(d, point.xyz), -1., 1.)) / .075, 2.)) * (kind > 1.5 ? 0. : 1.);
+  if (e < -.06 || size < 1e-5) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  vec2 q = vec2(gl_VertexID % 2, gl_VertexID / 2); on = mix(aCut.xy, aCut.zw, vec2(q.x, 1. - q.y)); q = q * 2. - 1.; float a = aHow.y + (kind < 1.5 ? .06 * beat : 0.); q = vec2(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a)); vec3 r = normalize(cross(vec3(0., 1., 0.), d)), u = cross(d, r);
+  tint = kind > 1.5 ? veil[int(aKind.y)] : vec4(small[int(aKind.y)].rgb, clamp(aKind.z * (.80 + .20 * beat) + w, 0., 1.) * smoothstep(-.01, .16, e)); if (kind > 1.5) tint.a *= there; vec3 to = d + (r * q.x + u * q.y) * size; low = to.y; gl_Position = (view * vec4(eye + to * 1000., 1.)).xyww; }`;
+const MANY_F = `in vec2 on; in vec4 tint; in float low; flat in float kind; out vec4 colour; uniform sampler2D art; uniform float shines; void main() { vec4 s = texture(art, on); if (kind > .5 && kind < 1.5) { colour = s * tint.a; return; } float a = s.a * tint.a * (kind > 1.5 ? smoothstep(0., .34, low) : 1.); colour = vec4(tint.rgb * a, a * (1. - shines)); }`;
+/** One picture anywhere: its middle, and how far it reaches to its side and up. */
+const ONE_V = `uniform mat4 view; uniform vec3 eye, middle, side, high; uniform vec4 cut; out vec2 on; out vec2 q; out float low; void main() { q = vec2(gl_VertexID % 2, gl_VertexID / 2); on = mix(cut.xy, cut.zw, vec2(q.x, 1. - q.y)); vec2 p = q * 2. - 1.; vec3 to = middle + side * p.x + high * p.y; low = to.y; gl_Position = (view * vec4(eye + to * 1000., 1.)).xyww; }`;
+/** What shines is none at the horizon: there the air is as light as it says itself, and the floor has the same. */
+const ONE_F = `in vec2 on; in float low; out vec4 colour; uniform sampler2D art; uniform vec4 tint; uniform float asDrawn, shines; void main() { vec4 s = texture(art, on); float a = s.a * tint.a * smoothstep(-.01, .30, low); colour = asDrawn > .5 ? s * tint.a : vec4(tint.rgb * a, a * (1. - shines)); }`;
+/** The large one: full up to a line that rises, as on the loading sign of the site, and above it only its edge. */
+const FULL_F = `in vec2 q; out vec4 colour; uniform sampler2D art; uniform vec4 body, rim, grade[3], edge; uniform float level;
+void main() { vec4 b = texture(art, mix(body.xy, body.zw, vec2(q.x, 1. - q.y))); float e = texture(art, mix(rim.xy, rim.zw, vec2(q.x, 1. - q.y))).a; float y = (q.y * 2. - 1.) / .927; float full = clamp((mix(-1.04, 1.04, level) - y) / fwidth(y) + .5, 0., 1.);
+  float l = dot(b.rgb / max(b.a, .001), vec3(.2126, .7152, .0722)); float u = clamp((l - .655) / .345, 0., 1.); vec3 c = u > .5 ? mix(grade[1].rgb, grade[0].rgb, u * 2. - 1.) : mix(grade[2].rgb, grade[1].rgb, u * 2.); colour = vec4(c, 1.) * b.a * full + vec4(edge.rgb, 1.) * e * (1. - full) * .92; }`;
+/** The stones: those of the ring go round the large sparkle, before it and behind it, and the others far out round everything. */
+const STONE_V = `layout(location=0) in vec4 aAt; layout(location=1) in vec4 aCut; layout(location=2) in vec4 aTurn; uniform mat4 view; uniform vec3 eye, moon, sideways, forwards, axis, first, second; uniform float t, half_, come; out vec2 on; out float dim; out float e;
 void main() {
-  float a = aAt.x + t * .0016; float lift = aAt.y + sin(t * .05 * aTurn.w + aTurn.z) * .012; vec3 d = normalize((first * cos(a) + second * sin(a)) * cos(lift) + axis * sin(lift)); e = asin(clamp(d.y, -1., 1.)) / 1.5708; far = aAt.w;
-  vec3 r = normalize(cross(d, axis)); vec3 u = cross(r, d); float w = aTurn.z + sin(t * .021 * aTurn.w + aTurn.z * 3.) * .22 + t * .004 * aTurn.w; vec2 q = vec2(gl_VertexID % 2, gl_VertexID / 2); on = mix(aCut.xy, aCut.zw, vec2(q.x, 1. - q.y)); vec2 s = (q * 2. - 1.) * aTurn.xy; s = vec2(s.x * cos(w) - s.y * sin(w), s.x * sin(w) + s.y * cos(w));
-  way = d + r * s.x + u * s.y; gl_Position = e < -.12 ? vec4(2., 2., 2., 1.) : (view * vec4(eye + way * 1000., 1.)).xyww; }`;
-/** A stone from its darkest to its lightest. Far ones take the colour of the air, most of all low over the ground. */
-const STONE_F = `in vec2 on; in float e; in float far; in vec3 way; out vec4 colour; uniform sampler2D art; uniform vec4 steps[4], stone[2]; uniform vec3 reach; uniform float dim;
-void main() {
-  vec4 s = texture(art, on); if (s.a < .01) discard; vec3 c = mix(stone[0].rgb, stone[1].rgb, s.rgb); vec3 air = mix(steps[0].rgb, steps[1].rgb, smoothstep(reach.x, reach.y, e)); air = mix(air, steps[2].rgb, smoothstep(reach.y * .6, reach.z, e));
-  float low = asin(clamp(normalize(way).y, -1., 1.)) / 1.5708; float k = clamp(dim + (1. - far) * .34 + exp(-max(low, 0.) * 9.) * .75, 0., .97); colour = vec4(mix(c, air, k), s.a * smoothstep(.012, .13, low));
-}`;
-const FALL_V = `uniform mat4 view; uniform vec3 eye, from, way; uniform vec2 size; out vec2 p; void main() { vec2 q = vec2(gl_VertexID % 2, gl_VertexID / 2); p = q; vec3 u = normalize(cross(from, way)); vec3 d = from + way * (.5 - q.x) * size.x + u * (q.y - .5) * size.y; gl_Position = (view * vec4(eye + d * 1000., 1.)).xyww; }`;
-/** The key, and after it the light of a sign that is pressed, getting thinner. */
-const FALL_F = `in vec2 p; out vec4 colour; uniform sampler2D key; uniform vec4 tint, ink; uniform float shape; void main() {
-  float head = shape; vec2 k = vec2(p.x / head, p.y); float a = texture(key, vec2(min(k.x, 1.), k.y)).a * step(k.x, 1.); float y = abs(p.y - .5) * 2.; float tail = step(head * .3, p.x) * exp(-(p.x - head * .3) * 3.) * (1. - smoothstep(.05, .13, y + p.x * .05)) * .7;
-  colour = vec4(mix(tint.rgb, ink.rgb, a), max(a, tail) * tint.a); }`;
+  bool ring = aAt.z > .5; float a = aAt.x + t * (ring ? .034 / aAt.w : .0011); vec3 to; float k = 1.; float s = sin(a);
+  if (ring) { float r = aAt.w * mix(.35, 1., come) * 1000.; vec3 up = normalize(cross(forwards, sideways)); to = normalize(moon) * 1000. + (sideways * cos(a) + forwards * s) * r + up * (aAt.y + sin(t * .21 * aTurn.w + aTurn.z) * .006) * 1000.; if ((s > 0.) != (half_ > 0.)) { gl_Position = vec4(2., 2., 2., 1.); return; } dim = mix(.42, 0., smoothstep(-1., .5, s)); }
+  else { float lift = aAt.y + sin(t * .05 * aTurn.w + aTurn.z) * .010; to = normalize((first * cos(a) + second * sin(a)) * cos(lift) + axis * sin(lift)) * 1000.; dim = aAt.w; if (half_ > 0.) { gl_Position = vec4(2., 2., 2., 1.); return; } }
+  vec3 d = normalize(to); e = d.y; vec3 r = normalize(cross(vec3(0., 1., 0.), d)), u = cross(d, r); float w = aTurn.z + t * .03 * (aTurn.w - .9); vec2 q = vec2(gl_VertexID % 2, gl_VertexID / 2); on = mix(aCut.xy, aCut.zw, vec2(q.x, 1. - q.y)); vec2 p = (q * 2. - 1.) * aTurn.xy * smoothstep(0., .6, come); p = vec2(p.x * cos(w) - p.y * sin(w), p.x * sin(w) + p.y * cos(w));
+  gl_Position = e < -.1 ? vec4(2., 2., 2., 1.) : (view * vec4(eye + to + (r * p.x + u * p.y) * 1000., 1.)).xyww; }`;
+const STONE_F = `in vec2 on; in float dim; in float e; out vec4 colour; uniform sampler2D art; uniform vec4 stone[2], air; void main() { vec4 s = texture(art, on); if (s.a < .01) discard; vec3 c = mix(stone[0].rgb, stone[1].rgb, s.rgb); colour = vec4(mix(c, air.rgb, clamp(dim + exp(-max(e, 0.) * 13.) * .8, 0., .96)), s.a * smoothstep(-.005, .06, e)); }`;
 
 /** Where each of the stones lies on their sheet of 1024. */
 const CUTS: readonly (readonly [number, number, number, number])[] = [[2, 335, 327, 261], [237, 600, 221, 214], [422, 818, 190, 176], [208, 820, 210, 198], [681, 173, 200, 161], [2, 600, 231, 216], [2, 2, 243, 329], [249, 2, 257, 231], [333, 237, 245, 210], [590, 447, 135, 118], [510, 2, 167, 172], [2, 820, 202, 202], [681, 2, 147, 167], [462, 596, 165, 137], [832, 2, 161, 167], [729, 447, 157, 112], [890, 447, 129, 108], [333, 451, 141, 141], [885, 173, 131, 135], [582, 338, 133, 104], [478, 451, 108, 133], [890, 559, 122, 92], [885, 312, 104, 131], [719, 338, 153, 104]];
-const STONES = 46;
+/** The large ones among the stars, each where there is room for it: how far round, how high, how large, and which of the ten. */
+const LARGE: readonly (readonly [round: number, high: number, size: number, which: number])[] = [[-33, 15, 0.052, 5], [41, 31, 0.046, 2], [70, 17, 0.078, 6], [-74, 29, 0.066, 3], [112, 27, 0.05, 8], [158, 18, 0.09, 5], [-118, 17, 0.058, 1], [-154, 36, 0.045, 7], [20, 62, 0.07, 4], [-70, 62, 0.05, 9], [150, 58, 0.055, 0]];
 
 export type Watch = { view: M44Like; eye: V3; across: V3; upward: V3; ahead: V3; /** How much of the sky one point of the picture covers. */ pixel: number };
+/** How much of the sky is there: the stars and the stones come out from behind the large sparkle, and that fills up. */
+export type There = { come: number; level: number; glow: number; still: boolean; row: 0 | 1 | 2 };
 export class Sky {
-  private readonly gl: GL; private readonly none: WebGLVertexArrayObject; private readonly dome: Program; private readonly stone: Program; private readonly fall: Program; private readonly rocks: WebGLVertexArrayObject; private readonly art: WebGLTexture; private readonly key: WebGLTexture; private readonly dust: WebGLTexture;
-  /** A key that falls: when, from where and which way. */ private falling: { from: number; long: number; at: V3; way: V3; far: number; hue: number } | null = null; private next = 9; private readonly luck = chance(77);
-  /** The last wave, how strong it is, and which signs are behind it. */ private waved = -99; private hard = 0; private signs = 0; private readonly under = new Float32Array(TOUCHED * 4).fill(-9); private touched = 0; private last = '';
-  constructor(gl: GL, dust: WebGLTexture, stones: TexImageSource) {
-    this.gl = gl; this.dust = dust; this.none = form(gl, []); this.dome = program(gl, WHOLE, DOME); this.stone = program(gl, STONE_V, STONE_F); this.fall = program(gl, FALL_V, FALL_F);
-    this.art = picture(gl, stones, { least: 5 }); const next = chance(4181); const rocks = new Float32Array(STONES * 12);
-    // They lie along a belt of their own, in groups: large ones with small ones round them, and no two on each other.
-    const places = [0.62, 1.12, 1.75, 2.35, 3.05, 4.1, 5.0, 5.8]; const laid: [number, number, number][] = [];
-    for (let i = 0; i < STONES; i++) {
-      const [x, y, w, h] = CUTS[(i * 7 + Math.floor(i / 24)) % CUTS.length]; const kind = i < 9 ? 0 : i < 22 ? 1 : 2; const size = [0.08 + next() * 0.062, 0.028 + next() * 0.024, 0.008 + next() * 0.012][kind]; const wide = Math.max(w, h); let at = 0; let lift = 0;
-      for (let k = 0; k < 40; k++) { at = places[i % places.length] + (next() - 0.5) * (kind ? 0.74 : 0.2) + k * 0.011; lift = (next() - 0.5) * (kind ? 0.5 : 0.2); if (laid.every(([p, q, r]) => Math.hypot(p - at, q - lift) > (r + size) * 1.12)) break; } laid.push([at, lift, size]);
-      rocks.set([at, lift, 0, [1, 0.72, 0.42][kind], x / 1024, y / 1024, (x + w) / 1024, (y + h) / 1024, (size * w) / wide, (size * h) / wide, (next() - 0.5) * 1.5, 0.6 + next() * 0.9], (STONES - 1 - i) * 12);
-    }
-    this.rocks = form(gl, [[numbers(gl, rocks), [{ at: 0, size: 4, step: 48, each: true }, { at: 1, size: 4, step: 48, from: 16, each: true }, { at: 2, size: 4, step: 48, from: 32, each: true }]]]);
-    const paper = document.createElement('canvas'); paper.width = 512; paper.height = 256; const pen = paper.getContext('2d'); if (!pen) throw new Error('No canvas.'); pen.translate(8, 10); pen.scale(4.96, 4.92); pen.fillStyle = '#fff'; pen.fill(new Path2D(KEY)); this.key = picture(gl, paper);
+  private readonly gl: GL; private readonly none: WebGLVertexArrayObject; private readonly dome: Program; private readonly many: Program; private readonly one: Program; private readonly full: Program; private readonly stone: Program; private readonly stars: WebGLVertexArrayObject; private readonly count: number; private readonly rocks: WebGLVertexArrayObject; private readonly rockCount: number; private readonly art: WebGLTexture; private readonly signs: WebGLTexture; private readonly stones: WebGLTexture;
+  /** A key that falls: when, from where, and to which side. */ private falling: { from: number; long: number; at: V3; side: 1 | -1; far: number } | null = null; private next = 14; private readonly luck = chance(77); private waved = -99; private hard = 0; private point: [number, number, number, number] = [0, 0, 0, 0];
+  constructor(gl: GL, art: WebGLTexture, signs: WebGLTexture, stones: TexImageSource) {
+    this.gl = gl; this.art = art; this.signs = signs; this.stones = picture(gl, stones, { least: 5 }); this.none = form(gl, []); this.dome = program(gl, WHOLE, DOME); this.many = program(gl, MANY_V, MANY_F); this.one = program(gl, ONE_V, ONE_F); this.full = program(gl, ONE_V, FULL_F); this.stone = program(gl, STONE_V, STONE_F);
+    const next = chance(20261); const list: number[] = []; const lay = (d: V3, size: number, turn: number, speed: number, box: readonly number[], kind: number, which: number, bright: number, drift: number) => list.push(d[0], d[1], d[2], size, 0, turn, next() * 6.283, speed, ...box, kind, which, bright, drift);
+    // Two soft lights after each other along the band, and then everything that shines in them.
+    const heart = unit(cross(POLE, cross(MOON, POLE))); const along = cross(POLE, heart); for (let i = 0; i < 9; i++) { const a = -0.12 + i * 0.36; const off = (next() - 0.5) * 0.14; lay(unit([0, 1, 2].map((k) => heart[k] * Math.cos(a) - along[k] * Math.sin(a) + POLE[k] * off) as unknown as V3), 0.36 + next() * 0.2, 0, 0.1, SOFT, 2, i % 2, 1, 0); }
+    const any = (): V3 => { const y = next() * 1.03 - 0.03; const a = next() * Math.PI * 2; const r = Math.sqrt(1 - y * y); return [Math.sin(a) * r, y, Math.cos(a) * r]; }; const close = (d: V3) => Math.exp(-((dot(d, POLE) / 0.17) ** 2));
+    let made = 0; while (made < 3000) { const d = any(); const k = close(d); if (next() > 0.16 + 0.84 * k) continue; made += 1; const u = next(); lay(d, (0.0032 + 0.0128 * u ** 8) * (k > 0.4 && u < 0.7 ? 0.82 : 1), 0, 0.6 + next() * 2.2, STAR, 0, Math.floor(next() * 10), 0.3 + 0.7 * Math.sqrt(u), -0.0011); }
+    const laid: [V3, number][] = [[MOON, 0.2], ...LARGE.map(([a, e, r]): [V3, number] => [toward(a, e), r])]; for (let i = 0; i < 74;) { const d = any(); const size = 0.0075 + 0.021 * next() ** 2.6; if (d[1] < 0.07 || next() > 0.3 + 0.7 * close(d) || laid.some(([o, r]) => Math.acos(clamp(dot(o, d), -1, 1)) < (r + size) * 1.5 + 0.02)) continue; laid.push([d, size]); lay(d, size, (next() - 0.5) * 0.3, 0.4 + next() * 0.8, PUFF(Math.floor(next() * 10)), 1, 0, 0.55 + size * 16, -0.0007); i += 1; }
+    for (const [a, e, r, which] of LARGE) lay(toward(a, e), r, (next() - 0.5) * 0.24, 0.3 + next() * 0.3, PUFF(which), 1, 0, 1, 0);
+    this.count = list.length / 16; this.stars = form(gl, [[numbers(gl, new Float32Array(list)), [0, 1, 2, 3].map((at) => ({ at, size: 4, step: 64, from: at * 16, each: true }))]]);
+    // The ring: large ones, and small ones between them. And a few that have gone far away.
+    const rocks: number[] = []; const ring = 66; const apart: [number, number, number][] = []; for (let i = 0; i < ring; i++) { const [x, y, w, h] = CUTS[(i * 5 + 3) % CUTS.length]; const kind = i < 8 ? 0 : i < 24 ? 1 : 2; const size = [0.021 + next() * 0.013, 0.0095 + next() * 0.007, 0.0026 + next() * 0.0042][kind]; let a = 0; let r = 0; for (let k = 0; k < 80; k++) { a = kind ? next() * 6.283 : (i / 8) * 6.283 + next() * 0.4; r = 0.262 + (next() - 0.5) * (kind ? 0.1 : 0.03); if (apart.every(([p, q, o]) => Math.hypot(Math.sin(p) * q - Math.sin(a) * r, Math.cos(p) * q - Math.cos(a) * r) > (o + size) * 1.35)) break; } apart.push([a, r, size]); const wide = Math.max(w, h); rocks.push(a, (next() - 0.5) * (kind ? 0.024 : 0.008), 1, r, x / 1024, y / 1024, (x + w) / 1024, (y + h) / 1024, (size * w) / wide, (size * h) / wide, next() * 6.283, 0.5 + next()); }
+    const spread: [number, number, number][] = []; for (let i = 0; i < 22; i++) { const [x, y, w, h] = CUTS[(i * 7 + 1) % CUTS.length]; const kind = i < 5 ? 0 : i < 12 ? 1 : 2; const size = [0.036 + next() * 0.024, 0.015 + next() * 0.012, 0.005 + next() * 0.006][kind]; let a = 0; let lift = 0; for (let k = 0; k < 60; k++) { a = next() * 6.283; lift = (next() - 0.5) * 0.5; if (spread.every(([p, q, o]) => Math.hypot(p - a, q - lift) > (o + size) * 1.4 + 0.05)) break; } spread.push([a, lift, size]); const wide = Math.max(w, h); rocks.push(a, lift, 0, [0.22, 0.38, 0.5][kind], x / 1024, y / 1024, (x + w) / 1024, (y + h) / 1024, (size * w) / wide, (size * h) / wide, (next() - 0.5) * 1.5, 0.6 + next() * 0.9); }
+    this.rockCount = rocks.length / 12; this.rocks = form(gl, [[numbers(gl, new Float32Array(rocks)), [0, 1, 2].map((at) => ({ at, size: 4, step: 48, from: at * 16, each: true }))]]);
   }
-  /** Somebody came down: it goes through the cubes from the horizon up. Where it is hard enough, other signs come out behind it. */
-  wave(t: number, hard: number) { if (t - this.waved < 1.9) return; this.waved = t; this.hard = clamp(0.35 + hard * 0.65); this.signs = (this.signs + 1) % SIGNS; }
-  /** The pointer is on a cube of the sky: it opens, as one of the page does. */
-  touch(t: number, d: V3) { const [side, c, r] = cubeOf(d); const name = `${side} ${c} ${r}`; if (name === this.last) return; this.last = name; this.under.set([side, c, r, t], this.touched * 4); this.touched = (this.touched + 1) % TOUCHED; }
+  /** Somebody came down: it goes through the stars from the horizon up. */
+  wave(t: number, hard: number) { if (t - this.waved < 0.9) return; this.waved = t; this.hard = clamp(0.3 + hard * 0.7); }
+  /** The pointer is somewhere among the stars: those there come a little nearer. */
+  touch(d: V3 | null) { if (!d) { this.point[3] = 0; return; } const l = unit(d); this.point = [l[0], l[1], l[2], 1]; }
   /** Lets a key fall now, somewhere before the eyes. */
-  drop(t: number, ahead: V3) { const { luck } = this; const a = Math.atan2(ahead[0], ahead[2]) + (luck() - 0.5) * 1.1; const e = clamp(Math.asin(clamp(ahead[1], -1, 1)) + 0.1 + luck() * 0.35, 0.42, 1.25); const at: V3 = [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)]; const side = unit(cross([0, 1, 0], at)); const up = cross(at, side); const s = luck() < 0.5 ? -1 : 1; this.falling = { from: t, long: 1.5 + luck() * 0.6, at, way: unit([side[0] * s - up[0] * 0.45, side[1] * s - up[1] * 0.45, side[2] * s - up[2] * 0.45]), far: 0.7 + luck() * 0.35, hue: Math.floor(luck() * 30) * 12 }; this.next = t + 16 + luck() * 26; }
-  paint({ view, eye, across, upward, ahead, pixel }: Watch, t: number, colours: Colours, hue: number, still: boolean) {
-    const { gl, dome, stone, fall } = this; const steps = colours.steps.flat(); const reach = colours.at; const { cubes, press } = colours;
-    dome.use(); gl.bindVertexArray(this.none); show(gl, 1, this.dust, dome.at('dust')); gl.uniform3f(dome.at('across'), ...across); gl.uniform3f(dome.at('upward'), ...upward); gl.uniform3f(dome.at('ahead'), ...ahead); gl.uniform4fv(dome.at('steps'), steps); gl.uniform3f(dome.at('reach'), ...reach); gl.uniform4fv(dome.at('line'), cubes.line); gl.uniform4fv(dome.at('open'), cubes.open); gl.uniform4fv(dome.at('glows'), cubes.glows.flat()); gl.uniform4fv(dome.at('press'), press.flat()); gl.uniform4fv(dome.at('under'), this.under);
-    gl.uniform3f(dome.at('pole'), ...POLE); gl.uniform3f(dome.at('heart'), ...HEART); gl.uniform3f(dome.at('flows'), ...FLOWS); gl.uniform2f(dome.at('wave'), still ? 99 : t - this.waved, this.hard); gl.uniform1f(dome.at('t'), t); gl.uniform1f(dome.at('pixel'), pixel); gl.uniform1f(dome.at('still'), still ? 0 : 1); gl.uniform1f(dome.at('pale'), colours.pale); gl.uniform1f(dome.at('hue'), hue); gl.uniform1i(dome.at('now'), this.signs);
-    gl.depthMask(false); gl.depthFunc(gl.LEQUAL); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    if (!still && t > this.next) this.drop(t, ahead); const f = this.falling; if (f && t > f.from) { const u = (t - f.from) / f.long; if (u >= 1) this.falling = null; else { const go = (u * 1.25 - 0.25) * f.far; const at = unit([f.at[0] + f.way[0] * go, f.at[1] + f.way[1] * go, f.at[2] + f.way[2] * go]); const way = unit([f.way[0] - at[0] * dot(f.way, at), f.way[1] - at[1] * dot(f.way, at), f.way[2] - at[2] * dot(f.way, at)]); const long = 0.62; const high = 0.052; const tint = f.hue % 24 ? main(hue) : hsl(f.hue, 18.6, 61); const [, , , ink] = press;  fall.use(); gl.bindVertexArray(this.none); show(gl, 0, this.key, fall.at('key')); gl.uniformMatrix4fv(fall.at('view'), false, view); gl.uniform3f(fall.at('eye'), ...eye); gl.uniform3f(fall.at('from'), ...at); gl.uniform3f(fall.at('way'), ...way); gl.uniform2f(fall.at('size'), long, high); gl.uniform1f(fall.at('shape'), (high * 2) / long); gl.uniform4f(fall.at('tint'), tint[0], tint[1], tint[2], Math.sin(Math.PI * clamp(u)) ** 0.6); gl.uniform4fv(fall.at('ink'), ink); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); } }
-    const axis = unit([-0.34, 0.62, -0.71]); const first = unit(cross(axis, [0, 1, 0])); const second = cross(axis, first);
-    stone.use(); gl.bindVertexArray(this.rocks); show(gl, 0, this.art, stone.at('art')); gl.uniformMatrix4fv(stone.at('view'), false, view); gl.uniform3f(stone.at('eye'), ...eye); gl.uniform3f(stone.at('axis'), ...axis); gl.uniform3f(stone.at('first'), ...first); gl.uniform3f(stone.at('second'), ...second); gl.uniform1f(stone.at('t'), t); gl.uniform4fv(stone.at('steps'), steps); gl.uniform3f(stone.at('reach'), ...reach); gl.uniform4fv(stone.at('stone'), colours.stone.flat()); gl.uniform1f(stone.at('dim'), 0.08); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, STONES);
+  drop(t: number, ahead: V3) { const { luck } = this; const a = Math.atan2(ahead[0], ahead[2]) / RAD + (luck() - 0.5) * 56; const e = clamp(Math.asin(clamp(ahead[1], -1, 1)) / RAD + 14 + luck() * 16, 24, 72); this.falling = { from: t, long: 1.25 + luck() * 0.5, at: toward(a, e), side: luck() < 0.5 ? 1 : -1, far: 0.62 + luck() * 0.3 }; this.next = t + 13 + luck() * 22; }
+  /** Whether one has just begun to fall. */
+  falls(t: number) { return this.falling !== null && t > this.falling.from && t - this.falling.from < 0.3; }
+  private single(watch: Watch, middle: V3, side: V3, high: V3, box: readonly number[], art: WebGLTexture, tint: RGBA, asDrawn: boolean, shines: number) { const { gl, one: p } = this; p.use(); gl.bindVertexArray(this.none); show(gl, 0, art, p.at('art')); gl.uniformMatrix4fv(p.at('view'), false, watch.view); gl.uniform3f(p.at('eye'), ...watch.eye); gl.uniform3f(p.at('middle'), ...middle); gl.uniform3f(p.at('side'), ...side); gl.uniform3f(p.at('high'), ...high); gl.uniform4f(p.at('cut'), box[0], box[1], box[2], box[3]); gl.uniform4fv(p.at('tint'), tint); gl.uniform1f(p.at('asDrawn'), asDrawn ? 1 : 0); gl.uniform1f(p.at('shines'), shines); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+  paint(watch: Watch, t: number, colours: Colours, light: Light, { come, level, glow, still, row }: There) {
+    const { gl, dome, many, full, stone } = this; const { view, eye, across, upward, ahead } = watch; gl.depthMask(false); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND);
+    dome.use(); gl.bindVertexArray(this.none); gl.uniform3f(dome.at('across'), ...across); gl.uniform3f(dome.at('upward'), ...upward); gl.uniform3f(dome.at('ahead'), ...ahead); gl.uniform4fv(dome.at('half_'), colours.half); gl.uniform4fv(dome.at('top'), colours.top); shine(gl, dome, light); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const right = unit(cross([0, 1, 0], MOON)); const up = cross(MOON, right); const by = (v: V3, k: number): V3 => [v[0] * k, v[1] * k, v[2] * k]; const g = colours.glow; const soft = still ? 1 : 1 + 0.03 * Math.sin(t * 0.7); this.single(watch, MOON, by(right, 0.86 * soft), by(up, 0.7 * soft), SOFT, this.art, [g[0], g[1], g[2], g[3] * 0.3 * glow], false, colours.shines);
+    many.use(); gl.bindVertexArray(this.stars); show(gl, 0, this.art, many.at('art')); gl.uniformMatrix4fv(many.at('view'), false, view); gl.uniform3f(many.at('eye'), ...eye); gl.uniform3f(many.at('moon'), ...MOON); gl.uniform3f(many.at('pole'), ...POLE); gl.uniform4fv(many.at('small'), colours.small.flat()); gl.uniform4fv(many.at('veil'), colours.veil.flat()); gl.uniform4f(many.at('point'), ...this.point); gl.uniform3f(many.at('wave'), still ? 99 : t - this.waved, this.hard, 0); gl.uniform1f(many.at('t'), t); gl.uniform1f(many.at('still'), still ? 0 : 1); gl.uniform1f(many.at('come'), come); gl.uniform1f(many.at('shines'), colours.shines); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.count);
+    // The ring is seen from a little above, and leans to one side.
+    const lean = -0.26; const sideways = unit([right[0] * Math.cos(lean) + up[0] * Math.sin(lean), right[1] * Math.cos(lean) + up[1] * Math.sin(lean), right[2] * Math.cos(lean) + up[2] * Math.sin(lean)]); const high = cross(MOON, sideways); const tilt = 0.24; const forwards: V3 = [0, 1, 2].map((i) => -MOON[i] * Math.cos(tilt) - high[i] * Math.sin(tilt)) as unknown as V3; const axis = unit([-0.34, 0.62, -0.71]); const first = unit(cross(axis, [0, 1, 0])); const second = cross(axis, first); const rock = (half: 1 | -1) => { gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); stone.use(); gl.bindVertexArray(this.rocks); show(gl, 0, this.stones, stone.at('art')); gl.uniformMatrix4fv(stone.at('view'), false, view); gl.uniform3f(stone.at('eye'), ...eye); gl.uniform3f(stone.at('moon'), ...MOON); gl.uniform3f(stone.at('sideways'), ...sideways); gl.uniform3f(stone.at('forwards'), ...forwards); gl.uniform3f(stone.at('axis'), ...axis); gl.uniform3f(stone.at('first'), ...first); gl.uniform3f(stone.at('second'), ...second); gl.uniform1f(stone.at('t'), still ? 40 : t); gl.uniform1f(stone.at('half_'), half); gl.uniform1f(stone.at('come'), smooth(0.05, 0.75, come)); gl.uniform4fv(stone.at('stone'), colours.stone.flat()); gl.uniform4fv(stone.at('air'), half < 0 ? colours.air : colours.half); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.rockCount); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); };
+    this.single(watch, MOON, by(right, 0.46 * soft), by(up, 0.44 * soft), SOFT, this.art, [g[0], g[1], g[2], g[3] * 0.42 * glow], false, colours.shines); rock(-1); this.single(watch, MOON, by(right, 0.235 * soft), by(up, 0.235 * soft), SOFT, this.art, [g[0], g[1], g[2], g[3] * 0.85 * glow], false, colours.shines);
+    const size = (TIP / 0.927) * (still ? 1 : 1 + 0.008 * Math.sin(t * 0.9)); full.use(); gl.bindVertexArray(this.none); show(gl, 0, this.art, full.at('art')); gl.uniformMatrix4fv(full.at('view'), false, view); gl.uniform3f(full.at('eye'), ...eye); gl.uniform3f(full.at('middle'), ...MOON); gl.uniform3f(full.at('side'), ...by(right, -size)); gl.uniform3f(full.at('high'), ...by(up, size)); gl.uniform4f(full.at('body'), BODY[0], BODY[1], BODY[2], BODY[3]); gl.uniform4f(full.at('rim'), EDGE[0], EDGE[1], EDGE[2], EDGE[3]); gl.uniform4fv(full.at('grade'), colours.moon.flat()); gl.uniform4fv(full.at('edge'), colours.edge); gl.uniform1f(full.at('level'), level); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    rock(1);
+    if (!still && t > this.next && come >= 1) this.drop(t, ahead); const f = this.falling; if (f && t > f.from) { const u = (t - f.from) / f.long; if (u >= 1) this.falling = null; else {
+      // It falls the way it is drawn, its sparkle first, and leaves its light behind.
+      const r = unit(cross([0, 1, 0], f.at)); const h = cross(f.at, r); const way = [0, 1, 2].map((i) => (r[i] * f.side - h[i]) * Math.SQRT1_2) as unknown as V3; const go = (u * 1.2 - 0.3) * f.far; const at = unit([f.at[0] + way[0] * go, f.at[1] + way[1] * go, f.at[2] + way[2] * go]); const bright = Math.sin(Math.PI * clamp(u)) ** 0.6; const long = 0.24 * smooth(0, 0.4, u); const [s0, s1, s2] = colours.small[f.side > 0 ? 0 : 4]; const cross_ = [0, 1, 2].map((i) => (r[i] * f.side + h[i]) * Math.SQRT1_2) as unknown as V3; const back: V3 = [at[0] - way[0] * long * 0.95, at[1] - way[1] * long * 0.95, at[2] - way[2] * long * 0.95];
+      this.single(watch, back, by(way, long), by(cross_, 0.012), SOFT, this.art, [s0, s1, s2, bright * 0.85], false, colours.shines); this.single(watch, at, by(r, 0.05 * f.side), by(h, 0.05), [KEY / 10, row / 3, (KEY + 1) / 10, (row + 1) / 3], this.signs, [1, 1, 1, bright], true, 0); } }
     gl.disable(gl.BLEND); gl.depthMask(true); gl.depthFunc(gl.LESS);
   }
 }

@@ -42,15 +42,33 @@ export function floorOf(floor: Ground, h: number): Floor {
   return { ground: main(h), line: hsl(h - 11, 23.9, 13.9, 0.169), open: hex(WHITE, 0.361), shade: hsl(h - 11, 23.9, 13.9, 0.42), shine: [1, 1, 1, 0.24], glows: [hsl(h + 2.3, 32.6, 82, 0.62), hsl(h - 7.3, 16.8, 42, 0.4), hsl(h + 2.3, 32.6, 82, 0.439), hsl(h - 7.4, 16.7, 40, 0.42)] };
 }
 /**
- * The sky is the same ground, folded up behind the floor: the cubes of the garden
- * from the horizon to straight above, in one of the three grounds the site has.
+ * The sky is deep, and nothing lies in it but what the brand has: its sparkle,
+ * its stones, its light. The air is lighter at the horizon, lightest under the
+ * large sparkle, and on the other side it has the brand's other colour.
  */
-export type Sky = { /** At the horizon, a little over it, half way, and above. */ steps: readonly [RGBA, RGBA, RGBA, RGBA]; /** How high the first three reach, in parts of the way up. */ at: readonly [number, number, number]; /** Its cubes, as those of the floor. */ cubes: Floor; /** A sign that is pressed, from its light side to its dark one, and its edge at rest. */ press: readonly [RGBA, RGBA, RGBA, RGBA]; /** The darkest and the lightest of a stone. */ stone: readonly [RGBA, RGBA]; /** How light the small sparkles are. */ pale: number };
+export type Sky = {
+  /** At the horizon: everywhere, under the large sparkle, and on the side it does not reach. */ air: RGBA; under: RGBA; away: RGBA; /** Half way up, and above. */ half: RGBA; top: RGBA;
+  /** The light round the large sparkle, and the two that lie among the stars. */ glow: RGBA; veil: readonly [RGBA, RGBA];
+  /** A large sparkle from its lightest to its darkest, and its edge where it is not full. */ moon: readonly [RGBA, RGBA, RGBA]; edge: RGBA;
+  /** The darkest and the lightest of a stone. */ stone: readonly [RGBA, RGBA]; /** The ten colours of the ring as the small sparkles have them. */ small: readonly RGBA[]; /** 1 where what shines is added to what is behind it, 0 where it covers it. */ shines: number;
+};
+/** The ten colours of the brand's ring, each as strong and as light as its green. */
+export const RING = [96, 131, 169, 204, 240, 276, 311, 349, 24, 60] as const;
+const VIOLET = '#9d89ae';
 export function skyOf(sky: Ground, h: number): Sky {
-  const cubes = floorOf(sky, h); const top = cubes.ground; const at = [0, 0.17, 0.5] as const; const press = (a: RGBA, b: RGBA, c: RGBA, d: RGBA) => [a, b, c, d] as const;
-  if (sky === 'light') return { steps: [over(hsl(h, 18.6, 61, 0.4), top), over(hsl(h, 18.6, 61, 0.15), top), top, top], at, cubes, press: press(hsl(h - 3.4, 23.6, 89.2), hsl(h - 1.1, 19.8, 67.3), hsl(h - 1.4, 14.9, 46.1), hsl(h - 1.4, 18.9, 7.25)), stone: [hsl(h, 3, 50), hex(WHITE)], pale: 58 };
-  if (sky === 'colored') return { steps: [over(hsl(h + 2.3, 32.6, 82, 0.62), top), over(hsl(h + 2.3, 32.6, 82, 0.25), top), top, top], at, cubes, press: press(hex(WHITE), hsl(h + 1.1, 24, 90), hsl(h + 1.1, 21.7, 74), hsl(h - 12.6, 31.7, 5)), stone: [hsl(h - 7.3, 12, 42), hsl(h + 2.2, 31.1, 88)], pale: 92 };
-  return { steps: [over(hsl(h, 18.6, 61, 0.24), top), over(hsl(h, 18.6, 61, 0.08), top), top, top], at, cubes, press: press(hsl(h - 1.4, 24.7, 83.3), main(h), hsl(h - 1.7, 16, 36.9), hex(WHITE)), stone: [hex('#000000'), hex('#ffffff')], pale: 84 };
+  const { ground } = floorOf(sky, h); const at = (a: RGBA) => over(a, ground); const g = (a: number) => at(hsl(h, 18.6, 61, a)); const violet = (a: number) => at(hex(VIOLET, a));
+  if (sky === 'light') return { air: g(0.3), under: g(0.5), away: violet(0.26), half: g(0.1), top: ground, glow: hsl(h, 18.6, 61, 0.5), veil: [hsl(h, 18.6, 61, 0.22), hex(VIOLET, 0.16)], moon: [hsl(h - 3.4, 23.6, 89.2), hsl(h - 1.1, 19.8, 67.3), hsl(h - 1.4, 14.9, 46.1)], edge: hsl(h - 1.4, 18.9, 7.25), stone: [hsl(h, 3, 46), hex(WHITE)], small: RING.map((one) => hsl(one, 20, 52)), shines: 0 };
+  if (sky === 'colored') return { air: at(hsl(h + 2.3, 32.6, 82, 0.56)), under: at(hsl(h + 2.3, 36, 90, 0.86)), away: at(hsl(h - 7.3, 16.8, 42, 0.34)), half: at(hsl(h + 2.3, 32.6, 82, 0.16)), top: at(hsl(h - 7.3, 16.8, 42, 0.3)), glow: hsl(h + 2.3, 40, 93, 0.6), veil: [hsl(h + 2.3, 32.6, 82, 0.3), hsl(h - 7.4, 16.7, 40, 0.24)], moon: [hex(WHITE), hsl(h + 1.1, 24, 90), hsl(h + 1.1, 21.7, 74)], edge: hsl(h - 12.6, 31.7, 5), stone: [hsl(h - 7.3, 12, 38), hsl(h + 2.2, 31.1, 90)], small: RING.map((one) => hsl(one, 40, 92)), shines: 0.35 };
+  return { air: g(0.17), under: g(0.62), away: violet(0.3), half: g(0.05), top: at([0, 0, 0, 0.45]), glow: hsl(h + 2, 30, 78, 0.6), veil: [hsl(h, 22, 56, 0.24), hsl(271, 30, 58, 0.36)], moon: [hex(WHITE), hsl(h - 1.4, 24.7, 83.3), main(h)], edge: hex(WHITE), stone: [hex('#000000'), hex('#ffffff')], small: RING.map((one) => hsl(one, 42, 84)), shines: 1 };
+}
+/** What is built of cubes: its top, its line, its side where it is light and at its foot, as the heart has them. */
+export type Built = { full: RGBA; line: RGBA; side: RGBA; foot: RGBA };
+export type Garden = { /** Every other bed has the other colour. */ beds: readonly [Built, Built]; /** What lies in the middle of a place. */ sign: Built; /** The cubes of the floor when they rise. */ loose: Built; /** The flower on a cube, and how much of it is seen from far away. */ white: RGBA; ink: RGBA };
+export function gardenOf(floor: Ground, h: number): Garden {
+  const of = floorOf(floor, h); const full = main(h); const line: RGBA = [0, 0, 0, 0.2]; const violet = hex(VIOLET);
+  if (floor === 'colored') { const pale = hex(WHITE); const side = hsl(h, 21.6, 80); return { beds: [{ full: pale, line: hsl(h - 11, 23.9, 13.9, 0.24), side, foot: hsl(h - 7, 16.8, 46) }, { full: hsl(276, 26, 88), line: hsl(276, 23.9, 13.9, 0.24), side: hsl(276, 20, 76), foot: hsl(h - 7, 16.8, 46) }], sign: { full: pale, line: hsl(h - 11, 23.9, 13.9, 0.24), side, foot: hsl(h - 7, 16.8, 46) }, loose: { full: of.ground, line: of.line, side: hsl(h - 7.3, 16.8, 48), foot: hsl(h, 21.6, 84) }, white: [1, 1, 1, 0.16], ink: hsl(h - 12.6, 31.7, 12) }; }
+  const dark = floor === 'dark'; const foot = dark ? hsl(h - 6, 17, 13) : hsl(h - 1.4, 14.9, 40);
+  return { beds: [{ full, line, side: dark ? hsl(h - 4, 15.5, 41) : hsl(h - 1.4, 14.9, 50), foot }, { full: violet, line, side: dark ? hsl(272, 15, 41) : hsl(272, 15, 51), foot: dark ? hsl(268, 14, 14) : hsl(270, 14, 40) }], sign: { full, line, side: dark ? hsl(h - 4, 15.5, 41) : hsl(h - 1.4, 14.9, 50), foot }, loose: { full: of.ground, line: of.line, side: over([...main(h).slice(0, 3), dark ? 0.22 : 0.42] as RGBA, of.ground), foot: main(h) }, white: [1, 1, 1, 0.12], ink: hsl(h - 1.4, 18.9, 7.25) };
 }
 /** The ring as it is painted: the green stands above on the right, and the others follow it clockwise. Where each colour is on it, in degrees from above. */
 const ON_RING: readonly (readonly [hue: number, degrees: number])[] = [[96, 45], [168, 110], [204, 165], [272, 235], [350, 305], [405, 360], [456, 405]];

@@ -21,12 +21,12 @@ export function form(gl: GL, lists: readonly (readonly [WebGLBuffer, readonly Pa
   gl.bindVertexArray(null); return made;
 }
 
-type Kept = { repeat?: boolean; small?: boolean; sharp?: boolean; /** The smallest copies that are made of it. */ least?: number; fine?: boolean };
+type Kept = { repeat?: boolean; /** Every point is already as strong as it can be seen: so its smaller copies are right at the edges. */ thin?: boolean; small?: boolean; sharp?: boolean; /** The smallest copies that are made of it. */ least?: number; fine?: boolean };
 export function dress(gl: GL, { repeat = false, small = true, sharp = false, least, fine = false }: Kept = {}) {
   const T = gl.TEXTURE_2D; const wrap = repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE; gl.texParameteri(T, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(T, gl.TEXTURE_WRAP_T, wrap); gl.texParameteri(T, gl.TEXTURE_MAG_FILTER, sharp ? gl.NEAREST : gl.LINEAR); gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, small ? gl.LINEAR_MIPMAP_LINEAR : sharp ? gl.NEAREST : gl.LINEAR); if (least !== undefined) gl.texParameteri(T, gl.TEXTURE_MAX_LEVEL, least);
   if (small) gl.generateMipmap(T); const more = fine ? gl.getExtension('EXT_texture_filter_anisotropic') : null; if (more) gl.texParameterf(T, more.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(12, gl.getParameter(more.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number));
 }
-export function picture(gl: GL, source: TexImageSource, kept: Kept = {}): WebGLTexture { const made = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, made); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source); dress(gl, kept); return made; }
+export function picture(gl: GL, source: TexImageSource, kept: Kept = {}): WebGLTexture { const made = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, made); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, kept.thin ?? false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); dress(gl, kept); return made; }
 export function sheet(gl: GL, width: number, height: number, data: Uint8Array | null, kept: Kept = {}): WebGLTexture { const made = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, made); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); dress(gl, kept); return made; }
 /** A picture that is painted here before it is used. */
 export type Easel = { sheet: WebGLTexture; frame: WebGLFramebuffer; width: number; height: number };

@@ -1,12 +1,12 @@
 /**
- * The only thing on the page beside the world: a sparkle in the corner. It
+ * The only thing on the page beside the world: the sparkle in the corner. It
  * turns into a cross, and then the four stand to its left, above it is from
  * where one sees, and off its corner lie three cubes for the colours. Nothing
  * has a paper behind it. The signs, how they are pressed, the cubes and the
  * ring are those of the garden.
  */
 import { hueAt, degreesOf, STEP, snap, type Look } from './look.ts';
-import { BLOOM, CUBE, HEART, PETALS, SIGNS, THOUGHT, type SignName } from './shapes.ts';
+import { BLOOM, CUBE, HEART, PETALS, SIGNS, type SignName } from './shapes.ts';
 import { VIEWS, type View } from './eyes.ts';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -32,13 +32,17 @@ export function pad(): { pad: HTMLElement; knob: HTMLElement } {
   return { pad: tag('div', { class: 'pad', 'aria-hidden': 'true' }, draw('svg', { class: 'pad-petals', viewBox: `0 0 ${CUBE} ${CUBE}` }, draw('path', { d: PETALS })), knob), knob };
 }
 
-/** Bud thinks, as he does in the garden while something is on its way. Who does not wait never sees him. */
-export function thinks(): { waits: HTMLElement; think: () => void } {
-  const petals = [0, 1, 2, 3].map(() => draw('path', { d: THOUGHT })); const bud = draw('g', { class: 'bud' }, ...petals.map((petal, i) => draw('g', { transform: `rotate(${i * 90} 92 92)` }, petal)));
-  const over = (one: Element, long: number, of: string, ...steps: [at: number, to: string, bend?: string][]) => { one.animate(steps.map(([at, to, easing = 'linear']) => ({ [of]: to, offset: at / long, easing })), { duration: long * 1000, iterations: Infinity }); };
-  // The petals open one after another, he turns a quarter, and they close again.
-  const think = () => { const [turn, open, close] = ['cubic-bezier(.32, .72, 0, 1)', 'cubic-bezier(.34, 1.45, .5, 1)', 'cubic-bezier(.65, 0, .35, 1)']; over(bud, 3.6, 'transform', [0, 'rotate(0deg)'], [0.72, 'rotate(0deg)', turn], [1.32, 'rotate(90deg)'], [2.52, 'rotate(90deg)', turn], [3.12, 'rotate(180deg)'], [3.6, 'rotate(180deg)']); petals.forEach((petal, i) => { const [a, z] = [0.14 * i, 1.1 + 0.1 * i]; over(petal, 1.8, 'transform', [0, 'scale(.34)'], [a, 'scale(.34)', open], [a + 0.42, 'scale(1)'], [z, 'scale(1)', close], [z + 0.32, 'scale(.34)'], [1.8, 'scale(.34)']); over(petal, 1.8, 'opacity', [0, '.3'], [a, '.3'], [a + 0.2, '1'], [z + 0.1, '1'], [z + 0.32, '.3'], [1.8, '.3']); }); };
-  return { waits: tag('div', { class: 'thinks', 'aria-hidden': 'true' }, draw('svg', { viewBox: '0 0 184 184' }, bud)), think };
+/** A soft body that turns into another: the sparkle in the corner and its cross. Neither is ever only an edge. */
+function turns(name: SignName, as: SignName): HTMLElement {
+  const body = (of: SignName, how: string) => draw('svg', { class: `sign ${how}`, viewBox: '0 0 100 100' }, ...((SIGNS[of] as { body?: readonly string[] }).body ?? []).map((d) => draw('path', { d, fill: 'url(#light-body)', filter: 'url(#light-soft)' }))); return tag('span', { class: 'turns', 'aria-hidden': 'true' }, body(name, 'turns-from'), body(as, 'turns-to'));
+}
+
+/** How high the sparkle is full after each of the four steps, as the design file has them: from above, in parts of its paper. */
+const LEVELS = [100, 75, 50, 28.3, 0] as const;
+/** While the world is on its way the sparkle fills, in four steps: an edge above, a soft body below. It stands where the large one stands in the sky, and is as large: that one takes its place. */
+export function fills(): { waits: HTMLElement; fill: (step: 0 | 1 | 2 | 3 | 4) => void } {
+  const [d] = SIGNS.sparkle.body; const [empty, full] = [draw('rect', { x: '-20', y: '-140', width: '140', height: '140' }), draw('rect', { x: '-20', y: '0', width: '140', height: '140' })]; const lines = [draw('clipPath', { id: 'fills-empty' }, empty), draw('clipPath', { id: 'fills-full' }, full)];
+  const waits = tag('div', { class: 'fills', 'aria-hidden': 'true' }, draw('svg', { viewBox: '0 0 100 100' }, draw('defs', {}, ...lines), draw('g', { 'clip-path': 'url(#fills-empty)' }, draw('path', { class: 'fills-edge', d })), draw('g', { 'clip-path': 'url(#fills-full)' }, draw('path', { d, fill: 'url(#light-body)', filter: 'url(#light-soft)' })))); const fill = (step: 0 | 1 | 2 | 3 | 4) => { for (const one of [empty, full]) one.style.transform = `translateY(${LEVELS[step]}px)`; waits.dataset.step = `${step}`; }; fill(0); return { waits, fill };
 }
 
 export type Whom = { key: string; label: string };
@@ -48,7 +52,7 @@ export class Menu {
   readonly root: HTMLElement; private readonly button: HTMLButtonElement; readonly people: HTMLButtonElement[]; private readonly views: Record<View, HTMLButtonElement>; private readonly cubes: Record<'floor' | 'sky' | 'ring', HTMLButtonElement>; private readonly ring: HTMLElement; private readonly groups: HTMLElement[]; open = false; private ringed = false; private hue = 0; private readonly asked: Asked;
   constructor(people: readonly Whom[], asked: Asked) {
     this.asked = asked; const press = (more: Record<string, string>, act: () => void, ...kids: Kids) => { const one = tag('button', { type: 'button', ...more }, ...kids); one.addEventListener('click', (event) => { act(); if (event.detail > 0) one.blur(); }); return one; };
-    this.button = press({ class: 'open', 'aria-label': 'Choose', 'aria-expanded': 'false', 'aria-controls': 'choices' }, () => this.show(!this.open), duo('sparkle', 'cross'));
+    this.button = press({ class: 'open', 'aria-label': 'Choose', 'aria-expanded': 'false', 'aria-controls': 'choices' }, () => this.show(!this.open), turns('sparkle', 'cross'));
     this.people = people.map(({ key, label }, i) => press({ class: 'person', 'data-who': key, 'aria-label': label, title: label, 'aria-pressed': 'false' }, () => asked.who(i)));
     this.views = Object.fromEntries(VIEWS.map((view) => [view, press({ class: 'view', 'data-view': view, 'aria-label': SEES[view].label, title: SEES[view].label, 'aria-pressed': 'false' }, () => asked.view(view), duo(SEES[view].sign))])) as Record<View, HTMLButtonElement>;
     const cube = (of: string, label: string, act: () => void, ...kids: Kids) => press({ class: 'cube', 'data-of': of, 'aria-label': label, title: label }, act, ...kids);
