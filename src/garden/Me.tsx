@@ -2,6 +2,7 @@
 import { isSystem, thisDevice } from './device.ts';
 import { useEffect, useRef, useState } from 'react';
 import { CubesOf, Ring } from '../look/Choose.tsx';
+import { useGoing } from '../own/going.ts';
 import { useLook, type Look } from '../look/look.ts';
 import { CUBE, PETALS } from '../own/ground.ts';
 import { Bloom, Eye, Sign } from '../own/Sign.tsx';
@@ -41,9 +42,9 @@ export function Edit() {
 }
 
 export function Settings({ putOn, language, setLanguage }: Looks) {
-  const { t } = useWords(); const here = useHere(); const look = useLook(); const { status } = useSession(); const { data, again } = use<Choices>('settings'); const space = use<{ quota_bytes: number; used_bytes: number }>('data', {}, (event) => event.type === 'posts' || event.type === 'chat'); const [ring, setRing] = useState(false); const [turned, setTurned] = useState<Partial<Choices>>({}); const now = { ...data, ...turned } as Partial<Choices>; const set = (what: Partial<Choices>) => { setTurned((all) => ({ ...all, ...what })); void call('settings.set', what).then(again).then(() => setTurned({})).catch(() => setTurned({})); };
+  const { t } = useWords(); const here = useHere(); const look = useLook(); const { status } = useSession(); const { data, again } = use<Choices>('settings'); const space = use<{ quota_bytes: number; used_bytes: number }>('data', {}, (event) => event.type === 'posts' || event.type === 'chat'); const [ring, setRing] = useState(false); const ringed = useGoing(ring, 240); const [turned, setTurned] = useState<Partial<Choices>>({}); const now = { ...data, ...turned } as Partial<Choices>; const set = (what: Partial<Choices>) => { setTurned((all) => ({ ...all, ...what })); void call('settings.set', what).then(again).then(() => setTurned({})).catch(() => setTurned({})); };
   const next = LANGUAGES[(LANGUAGES.indexOf(language) + 1) % LANGUAGES.length];
-  return <Tab name={t('tab.settings')}><div className="lines"><Line sign="flower" label={t('settings.hue')} end={<CubesOf look={look} onLook={putOn} names={{ ground: t('settings.ground'), ink: t('settings.ink'), ring: t('settings.ring'), hue: t('settings.hue') }} shown={ring} onShown={setRing} />} />{ring && <div className="settings-ring"><Ring hue={look.hue} label={t('settings.hue')} onHue={(hue) => putOn({ hue })} /></div>}
+  return <Tab name={t('tab.settings')}><div className="lines"><Line sign="flower" label={t('settings.hue')} end={<CubesOf look={look} onLook={putOn} names={{ ground: t('settings.ground'), ink: t('settings.ink'), ring: t('settings.ring'), hue: t('settings.hue') }} shown={ring} onShown={setRing} />} />{ringed && <div className="settings-ring"><Ring goes={ringed === 'goes'} hue={look.hue} label={t('settings.hue')} onHue={(hue) => putOn({ hue })} /></div>}
     <Line sign="word" label={t('settings.language')} value={t(`language.${language}`)} go onClick={() => setLanguage(next)} /><Line sign="power" label={t('settings.boot')} on={now.start_on_boot ?? false} disabled={!data} onClick={() => set({ start_on_boot: !now.start_on_boot })} />{!isSystem(thisDevice()) && <Line sign="wifi" label={t('settings.wifi')} on={now.wifi_only ?? false} disabled={!data} onClick={() => set({ wifi_only: !now.wifi_only })} />}
     <Line sign="page" label={t('data.quota')} value={space.data ? between(size(space.data.used_bytes, language), size(space.data.quota_bytes, language)) : undefined} go onClick={() => here.open('space')} /><Line sign="key" label={t('tab.keys')} go onClick={() => here.open('keys')} /></div>
     <div className="settings-foot"><button type="button" className="link is-warning" onClick={leaveApp}>{t('way.forget')}</button><span>{status?.version}</span></div></Tab>;

@@ -9,6 +9,7 @@
  * address from page to page, and in the garden the app keeps it.
  */
 import { useSyncExternalStore } from 'react';
+import { calm } from '../own/paint.ts';
 
 export type Ground = 'light' | 'dark' | 'colored';
 /** The brand's own green on its ring, and the two that have no place there. */
@@ -44,7 +45,7 @@ const FIRST: Look = { ground: 'light', ink: 'dark', hue: GREEN };
 let look = FIRST; let chosen = false; const watchers = new Set<() => void>();
 
 function wear(next: Look) {
-  look = next; const root = document.documentElement; root.dataset.ground = next.ground; root.dataset.ink = next.ink;
+  const root = document.documentElement; root.dataset.ground = next.ground; root.dataset.ink = next.ink;
   if (next.hue === GREEN) root.style.removeProperty('--hue'); else root.style.setProperty('--hue', String(next.hue));
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next.ground === 'dark' ? BLACK : next.ground === 'light' ? WHITE : ring(next.hue));
   watchers.forEach((watch) => watch());
@@ -58,7 +59,9 @@ if (typeof window !== 'undefined') {
 
 /** Put a look on. `keep` says it in the address too, so the next page and the way back have it. */
 export function putOn(next: Partial<Look>, keep = false): Look {
-  chosen = true; wear({ ...look, ...next });
+  const before = look; chosen = true; look = { ...look, ...next };
+  // From one ground, or one writing, to the next the page goes over; the ring turns it as one turns it.
+  if ((before.ground !== look.ground || before.ink !== look.ink) && navigator.userActivation?.isActive && 'startViewTransition' in document && !calm()) { const goes = document.startViewTransition(() => wear(look)); for (const end of [goes.ready, goes.updateCallbackDone, goes.finished]) end.catch(() => undefined); } else wear(look);
   if (!keep) return look;
   const address = new URL(window.location.href); address.searchParams.set('look', writeLook(look));
   window.history.replaceState(window.history.state, '', address); return look;

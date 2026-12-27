@@ -5,7 +5,7 @@
  * those of look.css, so that a sign follows the ground and the ring.
  */
 import { memo, type CSSProperties } from 'react';
-import { BLOOM, SIGNS, SPARKLE, type SignName } from './signs.ts';
+import { BLOOM, SIGNS, type SignName } from './signs.ts';
 
 const box = (size: number): CSSProperties => ({ width: size, height: size });
 
@@ -56,11 +56,9 @@ export const Eye = memo(function Eye({ open, size = 22 }: { open: boolean; size?
 export const Bloom = memo(function Bloom({ on, size = 28, className = '' }: { on: boolean; size?: number; className?: string }) {
   return <svg className={`bloom${on ? ' is-on' : ''} ${className}`} viewBox="-3 -3 106 106" style={box(size)} aria-hidden="true"><g className="bloom-rest">{BLOOM.petals.map((d) => <path key={d} d={d} />)}</g><g className="bloom-open">{BLOOM.petals.map((d) => <path key={d} d={d} />)}<path className="bloom-heart" d={BLOOM.heart} /></g></svg>;
 });
-/** The sparkle that fills in four: with each touch one quarter more, from above on the right. */
-const QUARTERS = [[50, 0], [50, 50], [0, 50], [0, 0]] as const;
+/** The sparkle that fills in four, from below: over the level it is its edges, and under it a soft body. */
 export const Quarters = memo(function Quarters({ step, size = 20 }: { step: number; size?: number }) {
-  return <svg className="sign quarters" viewBox="0 0 100 100" style={box(size)} data-step={step} aria-hidden="true"><g className="quarters-rest"><path className="sign-body is-bare" d={SPARKLE} /><path className="sign-full is-rest" d={SIGNS.sparkle.rest} fillRule="evenodd" /></g>
-    {QUARTERS.map(([x, y], i) => <svg key={i} x={x} y={y} width="50" height="50" viewBox={`${x} ${y} 50 50`} className={`quarter${step > i ? ' is-full' : ''}`}><path d={SPARKLE} fill="url(#light-body)" filter="url(#light-soft)" /></svg>)}</svg>;
+  return <span className="level" data-step={step} style={{ ...box(size), '--s': `${size}px` } as CSSProperties} aria-hidden="true"><span className="level-over"><Sign name="sparkle" size={size} /></span><span className="level-under"><Pressed name="sparkle" size={size} /></span></span>;
 });
 /** Bud thinks: his four petals, one after another. */
 export const Thinks = memo(function Thinks({ size = 17, className = '' }: { size?: number; className?: string }) {

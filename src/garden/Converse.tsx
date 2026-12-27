@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { writeHoles, type Hole } from '../own/ground.ts';
+import { calm } from '../own/paint.ts';
 import { placed } from '../own/place.ts';
 import { aim, type Rig } from '../own/living.ts';
 import { HEAD, Meadow } from '../own/Meadow.tsx';
@@ -26,6 +27,8 @@ import { clockOf, dayOf, sameDay, useReason, useWords } from './words';
 /** Something this page has just sent, until it is there. */
 type Flying = { key: number; kind: Message['kind']; text: string; url: string | null; before: ReadonlySet<string>; joined: boolean; sent: boolean; failed: string | null; to: string | null; file: File | Blob | null };
 let numbered = 0;
+/** How long a word is still a word before it becomes its codes, in seconds. */
+const FLIES = 0.5;
 const LINK = /(https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]])/g;
 /** Words, and the addresses in them as links. */
 const said = (text: string): ReactNode => { const parts = text.split(LINK); return parts.length === 1 ? text : parts.map((part, i) => (i % 2 ? <a key={i} href={part} target="_blank" rel="noopener noreferrer">{part.replace(/^https?:\/\//, '')}</a> : part)); };
@@ -42,6 +45,8 @@ type Props = { garden: string; /** The session of two; a group has one for whoev
 function Conversing({ garden, session, group, over, title, sub, name, face, signs, onTitle, onSaid, draft }: Props) {
   const { t, language } = useWords(); const reason = useReason(); const known = useKnown(); const members = useMembers(garden); const scroller = useRef<HTMLDivElement>(null); const [flying, setFlying] = useState<Flying[]>([]); const [touched, setTouched] = useState<string | null>(null); const [codes, setCodes] = useState<string | null>(null); const [answers, setAnswers] = useState<Message | null>(null); const [big, setBig] = useState<string | null>(null);
   const { data, error, loading, again } = use<Conversation>(group ? 'talk' : 'chat.messages', group ? { garden } : { garden, session }, (event) => (event.type === 'chat' || event.type === 'talk') && (group ? !event.garden || event.garden === garden : event.session === session)); const messages = data?.messages ?? []; const people = new Map((data?.with ?? []).map((one) => [one.address, one])); const who = (address: string): Person => members.get(address) ?? people.get(address) ?? known.get(address) ?? { address, name: null, about: '', avatar: null };
+  // What was there when one came is not new.
+  const old = useRef<Set<string> | null>(null); if (data && !old.current) old.current = new Set(data.messages.map((message) => message.id));
   const at = (message: Message) => message.session;
   // What flies is there already when the app has it: it is shown once.
   const hidden = useMemo(() => { const out = new Set<string>(); for (const one of flying) { const found = messages.find((message) => message.mine && !one.before.has(message.id) && !out.has(message.id) && message.kind === one.kind && (one.kind !== 'text' || message.text === one.text)); if (found) out.add(found.id); } return out; }, [flying, messages]);
@@ -73,11 +78,11 @@ function Conversing({ garden, session, group, over, title, sub, name, face, sign
     <div className="talk">{over}{!data && loading && !over && <Waits />}{!data && error && <Nothing again={t('again')} onAgain={() => void again()}>{reason(error)}</Nothing>}{data && !messages.length && !flying.length && !over && <p className="quiet talk-empty">{t('chat.begin')}</p>}
       <ol className="talk-list" aria-live="polite" onKeyDown={(event) => { if (event.key === 'Escape' && (touched || codes)) { event.preventDefault(); setTouched(null); setCodes(null); } }}>{shown.map((message, i) => {
         const before = shown[i - 1]; const next = shown[i + 1]; const first = !before || !sameDay(before.at, message.at); const goesOn = next && next.sender === message.sender && sameDay(next.at, message.at) && next.at - message.at < 600_000; const from = who(message.sender); const open = touched === message.id;
-        return <FragmentOf key={message.id} day={first && !(over && i === 0 && sameDay(message.at, Date.now())) ? dayOf(message.at, language, t) : null}><Bubble id={message.id} own={message.mine} among={group} close={goesOn} face={goesOn ? null : <Face who={from} size={23} />} quote={quoteOf(message)} kind={codes === message.id ? 'codes' : message.kind === 'image' ? 'picture' : message.kind} label={`${message.mine ? t('member.you') : called(from)}, ${clockOf(message.at, language)}: ${message.kind === 'text' ? message.text : t(`chat.${message.kind}`)}`} acts={open ? acts(message) : null} onTouch={() => { if (codes === message.id) setCodes(null); else setTouched(open ? null : message.id); }}
+        return <FragmentOf key={message.id} day={first && !(over && i === 0 && sameDay(message.at, Date.now())) ? dayOf(message.at, language, t) : null}><Bubble id={message.id} fresh={!old.current?.has(message.id)} own={message.mine} among={group} close={goesOn} face={goesOn ? null : <Face who={from} size={23} />} quote={quoteOf(message)} kind={codes === message.id ? 'codes' : message.kind === 'image' ? 'picture' : message.kind} label={`${message.mine ? t('member.you') : called(from)}, ${clockOf(message.at, language)}: ${message.kind === 'text' ? message.text : t(`chat.${message.kind}`)}`} acts={open ? acts(message) : null} onTouch={() => { if (codes === message.id) setCodes(null); else setTouched(open ? null : message.id); }}
           note={waits?.id === message.id && other ? <><Sign name="clock" size={15} />{t('chat.waits', { name: called(other) })}</> : undefined}>
           {codes === message.id ? <Codes of={{ session: at(message), message: message.id }} onTouch={() => setCodes(null)} /> : message.kind === 'text' ? said(message.text) : <Carried message={message} session={at(message)} onOpen={() => setBig(message.id)} />}</Bubble></FragmentOf>;
       })}{flying.map((one) => <Bubble key={one.key} own kind={one.failed ? (one.kind === 'text' ? 'text' : 'file') : 'codes'} note={one.failed ? <button type="button" className="link is-warning" onClick={() => { const next = { ...one, failed: null, joined: false }; setFlying((all) => all.map((other_) => (other_.key === one.key ? next : other_))); void send(next); }}>{reason(one.failed)}</button> : undefined}>
-        {one.failed ? one.text || t(`chat.${one.kind}`) : <Nine words={one.text || one.kind} label={t('chat.waiting')} onJoined={() => window.setTimeout(() => change(one.key, { joined: true }), 380)} />}</Bubble>)}</ol></div>
+        {one.failed ? one.text || t(`chat.${one.kind}`) : <span className="flies"><Nine words={one.text || one.kind} label={t('chat.waiting')} wait={one.kind === 'text' ? FLIES : 0} onJoined={() => window.setTimeout(() => change(one.key, { joined: true }), 380)} />{one.kind === 'text' && !calm() && <span className="bubble" aria-hidden="true">{one.text}</span>}</span>}</Bubble>)}</ol></div>
     {big && <Large of={pictures} at={big} pathOf={(message) => messagePath(at(message), message.id)} onAt={setBig} onClose={() => setBig(null)} />}</Tab>;
 }
 const FragmentOf = ({ day, children }: { day: string | null; children: ReactNode }) => <>{day && <DayLine>{day}</DayLine>}{children}</>;

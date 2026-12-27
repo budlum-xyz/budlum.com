@@ -10,7 +10,7 @@ import { draw, shine } from './flower.ts';
 import { grain } from './grain.ts';
 import { LAID, layers, MOST, paintLand, type Land } from './land.ts';
 import { Flowers, onLand, type Pointer, type Rig, type Somebody, type Stand } from './living.ts';
-import { calm, fit, seconds } from './paint.ts';
+import { calm, fit, follow, seconds } from './paint.ts';
 
 /** Where the land lies on the canvas and how wide it is, and where everybody stands on the canvas. */
 export type Scene = { land?: { x: number; y: number; wide: number }; stands: readonly Stand[] };
@@ -54,11 +54,11 @@ export function Meadow({ people, scene = whole, className = '', label, small = 1
     const watched = new IntersectionObserver((looks) => { seen = looks[looks.length - 1].isIntersecting; anew(); }, { rootMargin: '40px' }); watched.observe(canvas);
     void layers(grows && !quiet).then((land) => { if (left) return; state.land = land; if (grows && !quiet && state.flowers && seconds() - state.began < 0.8 && layout.land) { state.began = seconds(); state.flowers = null; lay(); } go(); if (quiet) paint(seconds() + 9); }).catch(() => undefined);
     const at = (event: { clientX: number; clientY: number }) => { const box = canvas.getBoundingClientRect(); return { x: ((event.clientX - box.left) * width) / (box.width || 1), y: ((event.clientY - box.top) * height) / (box.height || 1) }; };
-    const move = (event: PointerEvent) => { touched = seconds(); if (event.pointerType === 'touch') return; const p = at(event); const t = seconds(); const dt = pointer ? Math.max(0.008, t - pointer.at) : 1; const fast = pointer ? Math.hypot(p.x - pointer.x, p.y - pointer.y) / dt : 0; pointer = { ...p, speed: pointer ? pointer.speed * 0.6 + fast * 0.4 : 0, at: t }; canvas.classList.toggle('is-over', Boolean(state.onPick && state.flowers?.hit(p.x, p.y, t))); go(); };
+    const move = (event: { clientX: number; clientY: number }) => { touched = seconds(); const p = at(event); const t = seconds(); const dt = pointer ? Math.max(0.008, t - pointer.at) : 1; const fast = pointer ? Math.hypot(p.x - pointer.x, p.y - pointer.y) / dt : 0; pointer = { ...p, speed: pointer ? pointer.speed * 0.6 + fast * 0.4 : 0, at: t }; canvas.classList.toggle('is-over', Boolean(state.onPick && state.flowers?.hit(p.x, p.y, t))); go(); };
     const press = (event: MouseEvent) => { const p = at(event); const t = seconds(); const id = state.flowers?.hit(p.x, p.y, t); if (!id) return; if (!quiet) { const rig = state.flowers?.find(id); if (rig && rig.until < t) { if (rig.amount > 0.5) rig.laugh(t); else rig.leaf(t, 0.2, 8, -8, 's').leaf(t + 0.2, 0.3, 0, 0, 's'); } touched = t; go(); } if (state.onPick) { event.stopPropagation(); state.onPick(id); } };
     const shown = () => { here = document.visibilityState !== 'hidden'; touched = seconds(); go(); }; const alive = () => { touched = seconds(); go(); };
-    window.addEventListener('pointermove', move, { passive: true }); window.addEventListener('pointerdown', alive, { passive: true }); window.addEventListener('scroll', alive, { passive: true, capture: true }); document.addEventListener('visibilitychange', shown); canvas.addEventListener('click', press); void last;
-    return () => { left = true; cancelAnimationFrame(frame); sized.disconnect(); watched.disconnect(); window.removeEventListener('pointermove', move); window.removeEventListener('pointerdown', alive); window.removeEventListener('scroll', alive, { capture: true }); document.removeEventListener('visibilitychange', shown); canvas.removeEventListener('click', press); wake.current = () => undefined; };
+    const followed = follow(move); window.addEventListener('pointerdown', alive, { passive: true }); window.addEventListener('scroll', alive, { passive: true, capture: true }); document.addEventListener('visibilitychange', shown); canvas.addEventListener('click', press); void last;
+    return () => { left = true; cancelAnimationFrame(frame); sized.disconnect(); watched.disconnect(); followed(); window.removeEventListener('pointerdown', alive); window.removeEventListener('scroll', alive, { capture: true }); document.removeEventListener('visibilitychange', shown); canvas.removeEventListener('click', press); wake.current = () => undefined; };
   }, [ground, ink, hue, grows, shadow]);
   const who = people.map((one) => `${one.id} ${one.here} ${one.kind.n}${one.kind.tint}`).join();
   useEffect(() => { wake.current(true); }, [who, scene]); useEffect(() => { wake.current(); }, [small, voices !== undefined, rings]);

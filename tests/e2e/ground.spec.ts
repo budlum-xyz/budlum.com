@@ -51,3 +51,17 @@ test('a cube opens under the mouse and closes behind it, and a finger leaves it 
 test('whoever wants no movement has a ground that lies still', async ({ page, isMobile }) => {
   test.skip(isMobile, 'a finger never moves it'); await page.goto('docs/'); await page.waitForTimeout(300); const { cell, row } = await measure(page); const before = await painted(page, 6, 26); expect(before[1], 'there is a cube').toBeGreaterThan(0); await page.mouse.move(5 * cell, 26 * row); await page.mouse.move(6.5 * cell, 26.5 * row, { steps: 4 }); await page.waitForTimeout(400); expect(await painted(page, 6, 26)).toEqual(before);
 });
+
+test('the pointer is the drawing of the brand, in its two colours, and gives way when it presses', async ({ page, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('./'); const pointer = page.locator('.pointer'); const root = page.locator('html'); await expect(pointer).toBeHidden();
+  if (isMobile) { await page.touchscreen.tap(100, 200); await expect(pointer).toBeHidden(); await expect(root).not.toHaveClass(/has-pointer/); return; }
+  await page.mouse.move(300, 300); await page.mouse.move(420, 260); await expect(pointer).toHaveCSS('translate', '420px 260px'); await expect(root).toHaveClass(/has-pointer/); await expect(page.locator('body')).toHaveCSS('cursor', 'none'); await expect(pointer).toHaveAttribute('data-kind', 'point');
+  const colours = () => pointer.locator('.pointer-body').evaluate((one) => { const { fill, stroke } = getComputedStyle(one); return [fill, stroke]; }); const [fill, line] = await colours(); expect(fill).not.toBe(line); expect(fill).not.toBe('none');
+  // Its tip is where it touches, and nothing under it is kept from being pressed.
+  const tip = await pointer.locator('.pointer-body').boundingBox(); expect(Math.abs((tip?.x ?? 0) - 420)).toBeLessThan(5); expect(Math.abs((tip?.y ?? 0) - 260)).toBeLessThan(5); expect(await page.evaluate(() => document.elementFromPoint(424, 264)?.closest('.pointer') === null)).toBe(true);
+  await page.locator('.top-flower').hover(); await expect(pointer).toHaveAttribute('data-kind', 'press'); const wide = () => pointer.locator('svg').first().evaluate((one) => new DOMMatrix(getComputedStyle(one).transform).a);
+  await page.mouse.down(); await expect.poll(wide).toBeCloseTo(0.82, 2); await page.mouse.up(); await expect.poll(wide).toBe(1); await expect(page.locator('.top')).toHaveClass(/is-open/);
+  // On every ground it has two colours.
+  for (let i = 0; i < 3; i++) { await page.locator(".choose-cube[data-of='ground']").click(); await page.waitForTimeout(450); const [body, rim] = await colours(); expect(body).not.toBe(rim); }
+  await page.goto('docs/'); await page.locator('.docs-find input').hover(); await expect(pointer).toHaveAttribute('data-kind', 'text');
+});
