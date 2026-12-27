@@ -7,7 +7,11 @@ on:
     paths:
       - 'garden/desktop/**'
       - 'garden/ffi/**'
+      - 'garden/codec/**'
+      - 'garden/mix/**'
       - 'garden/qrv/**'
+      - 'garden/qrv1/**'
+      - 'garden/qrv2/**'
       - 'garden/patches/**'
       - 'src/own/**'
       - 'src/look/**'

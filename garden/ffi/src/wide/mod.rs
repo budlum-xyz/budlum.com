@@ -13,7 +13,13 @@
 //! * **The way.** A phone whose router lets it be reached is dialed
 //!   directly. Otherwise the two begin over a relay, any of the many the
 //!   network has, and use it to open a direct way through both routers at
-//!   once. Where that cannot be done they go on over relays.
+//!   once. Where that cannot be done, a phone of the same garden that both
+//!   have a direct way to passes on what goes between them, for as long as it
+//!   takes; and where there is none they go on over relays, one circuit after
+//!   the other.
+//! * **Who is there.** Whoever has met two phones of a garden tells each of
+//!   them where the other is: two that came at the same moment need not find
+//!   each other's word first.
 //! * **What travels.** The two nodes' own connection, encrypted from end to
 //!   end with the members' keys. Whoever passes it on sees its size.
 //!
@@ -67,6 +73,8 @@ pub struct Far {
     pub door: Option<u16>,
     /// Whether the way there is direct and not over a relay.
     pub direct: bool,
+    /// Whether a friend's phone passes on what goes there.
+    pub passed: bool,
     /// Whether there is a way there now.
     pub open: bool,
     /// Whether the two nodes are connected over it.

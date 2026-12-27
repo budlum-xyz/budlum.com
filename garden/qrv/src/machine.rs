@@ -22,6 +22,9 @@
 //!
 //! Everything is integer arithmetic. The same bytes, haste, geometry and
 //! near bytes give the same differences on every target.
+use bud_mix::pixel::{self, Shape};
+
+mod deep;
 
 /// Content bytes of one scene: the payload of one version 40-L symbol after
 /// its 26 byte frame header.
@@ -37,6 +40,9 @@ pub enum Haste {
     Some,
     /// Where it is right 87 times in 100.
     More,
+    /// Never; twice as many contexts are weighed for every bit instead. For
+    /// contents that are written once and are short enough to wait for.
+    Deep,
 }
 
 impl Haste {
@@ -45,6 +51,7 @@ impl Haste {
             Self::None => 0,
             Self::Some => 1,
             Self::More => 2,
+            Self::Deep => 3,
         }
     }
 
@@ -53,6 +60,7 @@ impl Haste {
             0 => Self::None,
             1 => Self::Some,
             2 => Self::More,
+            3 => Self::Deep,
             _ => return None,
         })
     }
@@ -61,7 +69,7 @@ impl Haste {
     /// a whole byte up.
     const fn bound(self) -> i32 {
         match self {
-            Self::None => 65_536,
+            Self::None | Self::Deep => 65_536,
             Self::Some => 60_000,
             Self::More => 52_000,
         }
@@ -70,7 +78,7 @@ impl Haste {
     /// How sure of the byte it must be then to ask for it.
     const fn sure(self) -> i32 {
         match self {
-            Self::None => 65_536,
+            Self::None | Self::Deep => 65_536,
             Self::Some => 62_000,
             Self::More => 57_000,
         }
@@ -107,6 +115,11 @@ pub enum Geometry {
         /// How far back the same pixel of the picture before is; 0 for none.
         back: u32,
     },
+    /// Pixels of one bit, eight in a byte, every row filled up to a whole one.
+    Ink {
+        /// Pixels in a row.
+        width: u32,
+    },
 }
 
 /// The layout of a stream of numbers.
@@ -124,6 +137,8 @@ pub struct Number {
     pub signed: bool,
     /// Where the first sample starts.
     pub offset: u32,
+    /// Bytes of its row that stood before the first sample.
+    pub phase: u32,
 }
 
 /// Why a stream was refused.
@@ -135,6 +150,8 @@ pub enum MachineError {
     Near,
     /// The differences are shorter or longer than their lane.
     Short,
+    /// The deep reader reads texts and tables alone.
+    Deep,
 }
 
 impl std::fmt::Display for MachineError {
@@ -143,6 +160,7 @@ impl std::fmt::Display for MachineError {
             Self::Geometry => write!(f, "the geometry contradicts itself"),
             Self::Near => write!(f, "a stream of numbers takes no near bytes"),
             Self::Short => write!(f, "the differences do not hold the lane"),
+            Self::Deep => write!(f, "the deep reader reads texts and tables alone"),
         }
     }
 }
@@ -159,6 +177,7 @@ impl Geometry {
         let ok = match *self {
             Self::Text | Self::Table { .. } | Self::Code => true,
             Self::Record { step, band } => (1..=65_535).contains(&step) && band <= 65_535,
+            Self::Ink { width } => (1..=65_535).contains(&width),
             Self::Index { row, back } => (1..=65_535).contains(&row) && back <= 1 << 28,
             Self::Number(n) => {
                 (1..=4).contains(&n.width)
@@ -402,6 +421,7 @@ struct Tail {
 }
 
 /// The line, its fields, the words and the brackets around the next byte.
+#[derive(Clone)]
 struct Lines {
     sep: u32,
     line: u32,
@@ -623,7 +643,7 @@ impl Lines {
 }
 
 /// Where the next byte of machine code stands in its instruction.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Instruction {
     stage: u32,
     left: u32,
@@ -835,6 +855,7 @@ fn apart(a: i32, b: i32) -> i32 {
 }
 
 /// Samples of sound or pixels: what the neighbours say of the next one.
+#[derive(Clone)]
 struct Samples {
     n: Number,
     /// A one dimensional signal: the machine reads how far the guess was off.
@@ -1264,6 +1285,8 @@ fn alike(buf: &[u8], a: usize, b: usize) -> u32 {
 
 /// Room for the contexts any geometry sets.
 const SEATS: usize = 16;
+/// What stands for the contexts of the deep reader, who keeps them himself.
+const DEEP: usize = 1;
 /// The shortest repeats the two match finders follow.
 const REPEAT: [u32; 2] = [6, 20];
 /// How fast the shares learn, in 1/256.
@@ -1297,6 +1320,7 @@ trait Coder {
 struct Line([[u8; 16]; 4]);
 
 /// A machine of `K` contexts.
+#[derive(Clone)]
 struct Machine<const K: usize> {
     geometry: Geometry,
     bound: i32,
@@ -1329,6 +1353,7 @@ struct Machine<const K: usize> {
     lines: Lines,
     code: Instruction,
     samples: Samples,
+    deep: Option<Box<deep::Deep>>,
 }
 
 impl<const K: usize> Machine<K> {
@@ -1347,7 +1372,7 @@ impl<const K: usize> Machine<K> {
             let (n0, n1) = (u32::from(seen[state][0]), u32::from(seen[state][1]));
             let p = ((14 * n1 + 4) * 65_536) / (14 * (n0 + n1) + 8);
             let fair = odds(&squash, p) * (4096 * 4 / (2 * K as i32));
-            for i in 0..SEATS {
+            for i in 0..16 {
                 for selector in 0..16 {
                     shares[(i << 12) | (selector << 8) | state] = fair;
                     ask_shares[(i << 12) | (selector << 8) | state] = fair;
@@ -1407,7 +1432,9 @@ impl<const K: usize> Machine<K> {
                 swap: false,
                 signed: false,
                 offset: u32::MAX,
+                phase: 0,
             })),
+            deep: (K == DEEP).then(deep::Deep::new),
         };
         m.look_ahead();
         Ok(m)
@@ -1549,6 +1576,27 @@ impl<const K: usize> Machine<K> {
                 c[8] = mix(same, up | one << 8);
                 c[9] = mix(up | one << 8 | right_up << 16 | left_up << 24, west(1));
                 c[10] = mix(near, past1);
+            }
+            Geometry::Ink { width } => {
+                let row = width.div_ceil(8) as usize;
+                // The three bytes above, and the three above those.
+                let over = |n: usize| {
+                    let (up, right) = (self.back(n), self.back(n - 1));
+                    (up, up | right << 8 | self.back(n + 1) << 16)
+                };
+                let ((up, three), (up2, three2)) = (over(row), over(2 * row));
+                let edges = (three >> 14 & 3) | (three >> 14 & 12);
+                c[0] = up | one << 8;
+                c[1] = mix(up | (three >> 12 & 15) << 8 | (three >> 16 & 15) << 12, one);
+                c[2] = mix(up | up2 << 8 | one << 16, 1);
+                c[3] = mix(three | one << 24, 2);
+                c[4] = mix(three | one << 24, up2);
+                c[5] = mix(up | edges << 8 | (one & 7) << 12, 3);
+                c[6] = mix(up | edges << 8 | (one & 7) << 12, up2 | 256);
+                c[7] = mix(near, up | one << 8);
+                c[8] = mix(t.c4 & 0xFFFF, up | 512);
+                c[9] = mix(three | one << 24, three2);
+                c[10] = mix(near, past & 255);
             }
             Geometry::Code => {
                 let i = &self.code;
@@ -1803,6 +1851,9 @@ impl<const K: usize> Machine<K> {
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn byte<C: Coder>(&mut self, byte: u32, coder: &mut C) -> (u32, u8) {
+        if K == DEEP {
+            return self.byte_deep(byte, coder);
+        }
         let mut sources = [self.expected(0), self.expected(1)];
         match self.ask(byte, coder) {
             Answer::NotAsked => {}
@@ -1967,7 +2018,7 @@ impl<const K: usize> Machine<K> {
         match self.geometry {
             Geometry::Text | Geometry::Table { .. } => self.lines.read(b, t.c4 & 255, pos),
             Geometry::Code => self.code.step(b),
-            Geometry::Record { .. } | Geometry::Index { .. } => {}
+            Geometry::Record { .. } | Geometry::Index { .. } | Geometry::Ink { .. } => {}
             Geometry::Number(n) => {
                 repeats = n.row > 0;
                 self.read_number(pos);
@@ -1976,7 +2027,9 @@ impl<const K: usize> Machine<K> {
         if repeats {
             self.find_repeats(pos);
         }
-        self.look_ahead();
+        if K != DEEP {
+            self.look_ahead();
+        }
     }
 
     fn read_number(&mut self, pos: u32) {
@@ -2183,8 +2236,60 @@ pub struct Setup<'a> {
     pub geometry: Geometry,
     /// How readily it asks for whole bytes.
     pub haste: Haste,
-    /// The nearest bytes of other contents, read first.
+    /// What it reads and does not write: the nearest bytes of other
+    /// contents.
     pub near: &'a [u8],
+    /// Where in the lane it reads which of them; the ones no turn takes come
+    /// first of all.
+    pub turns: &'a [Turn],
+}
+
+/// A machine stops before a byte it is to write and reads what is known of
+/// the bytes around it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Turn {
+    /// The byte of the lane.
+    pub at: usize,
+    /// How many bytes it reads.
+    pub len: usize,
+}
+
+/// The known bytes of a lane that are still to be read.
+struct Later<'a> {
+    near: &'a [u8],
+    turns: &'a [Turn],
+}
+
+impl<'a> Setup<'a> {
+    /// The known bytes that come first, and the others.
+    fn split(&self) -> Result<(&'a [u8], Later<'a>), MachineError> {
+        let later = self.turns.iter().map(|t| t.len).sum::<usize>();
+        let first = self.near.len().checked_sub(later);
+        let (first, near) = self.near.split_at(first.ok_or(MachineError::Near)?);
+        let turns = self.turns;
+        Ok((first, Later { near, turns }))
+    }
+}
+
+impl Later<'_> {
+    /// Read what is to be read before byte `at`.
+    #[inline(always)]
+    fn read<const K: usize>(&mut self, at: usize, m: &mut Machine<K>) -> bool {
+        self.turns.first().is_some_and(|t| t.at == at) && self.turn(m)
+    }
+
+    #[cold]
+    fn turn<const K: usize>(&mut self, m: &mut Machine<K>) -> bool {
+        let Some((t, later)) = self.turns.split_first() else {
+            return false;
+        };
+        let (now, near) = self.near.split_at(t.len.min(self.near.len()));
+        for &b in now {
+            m.byte(u32::from(b), &mut Known);
+        }
+        (self.near, self.turns) = (near, later);
+        true
+    }
 }
 
 /// The bytes of a lane as differences.
@@ -2218,13 +2323,16 @@ impl Geometry {
         };
         let offset = u64::from(n.offset);
         let frame = u64::from(n.width) * u64::from(n.channels);
-        let offset = if start <= offset {
-            offset - start
-        } else {
-            (frame - (start - offset) % frame) % frame
-        };
+        if start <= offset {
+            let offset = (offset - start) as u32;
+            return Self::Number(Number { offset, ..n });
+        }
+        let passed = start - offset;
+        let offset = (frame - passed % frame) % frame;
+        let row = u64::from(n.row.max(1));
         Self::Number(Number {
             offset: offset as u32,
+            phase: ((u64::from(n.phase) + passed + offset) % row) as u32,
             ..n
         })
     }
@@ -2246,10 +2354,73 @@ fn start<const K: usize>(setup: Setup<'_>, len: usize) -> Result<Machine<K>, Mac
     }
     let room_for = len + setup.near.len();
     let mut m = Machine::new(setup.geometry, setup.haste, room_for, lines_for(room_for))?;
-    for &b in setup.near {
+    for &b in setup.split()?.0 {
         m.byte(u32::from(b), &mut Known);
     }
     Ok(m)
+}
+
+/// The shape of pixels whose samples are bytes: the pixel model reads those.
+fn pixels(geometry: Geometry) -> Option<Shape> {
+    let Geometry::Number(n) = geometry else {
+        return None;
+    };
+    let shape = Shape {
+        offset: n.offset as usize,
+        row: n.row as usize,
+        channels: usize::from(n.channels),
+        phase: n.phase as usize,
+    };
+    (n.width == 1 && n.row > 0 && shape.fits()).then_some(shape)
+}
+
+/// Show the scenes of a lane of pixels.
+fn show_pixels(
+    lane: &[u8],
+    differences: &[u8],
+    missed: &[u8],
+    ends: &[usize],
+    watch: &mut dyn Watch,
+) {
+    let mut before = 0;
+    for (index, (scene, &end)) in lane.chunks(SCENE_BYTES).zip(ends).enumerate() {
+        let from = index * SCENE_BYTES;
+        watch.scene(Scene {
+            index,
+            content: scene,
+            difference: &differences[before.min(end)..end],
+            missed: &missed[from..from + scene.len()],
+        });
+        before = end;
+    }
+}
+
+/// A lane of pixels goes in one stretch: the first part says all of it.
+fn write_pixels(lane: &[u8], parts: &[usize], shape: Shape, watch: &mut dyn Watch) -> Written {
+    let w = pixel::write(lane, shape, SCENE_BYTES);
+    show_pixels(lane, &w.differences, &w.missed, &w.ends, watch);
+    let mut stored = vec![0; parts.len()];
+    if let Some(first) = stored.first_mut() {
+        *first = w.differences.len();
+    }
+    Written {
+        bytes: w.differences,
+        parts: stored,
+        ends: w.ends,
+    }
+}
+
+fn read_pixels(
+    differences: &[u8],
+    parts: &[(usize, usize)],
+    shape: Shape,
+    watch: &mut dyn Watch,
+) -> Result<(Vec<u8>, Vec<usize>), MachineError> {
+    let len = parts.iter().map(|s| s.0).sum();
+    let r = pixel::read(differences, len, shape, SCENE_BYTES).ok_or(MachineError::Short)?;
+    watch.passed(len);
+    show_pixels(&r.lane, differences, &r.missed, &r.ends, watch);
+    Ok((r.lane, r.ends))
 }
 
 /// Write the bytes of a lane as differences. `parts` are the lengths that
@@ -2269,20 +2440,28 @@ pub fn write(
     if parts.iter().sum::<usize>() != lane.len() {
         return Err(MachineError::Short);
     }
+    if let Some(shape) = pixels(setup.geometry) {
+        if !setup.near.is_empty() {
+            return Err(MachineError::Near);
+        }
+        return Ok(write_pixels(lane, parts, shape, watch));
+    }
     if matches!(setup.geometry, Geometry::Number(_)) {
-        write_with::<9>(lane, parts, setup, watch)
+        write_with(start::<9>(setup, lane.len())?, lane, parts, setup, watch)
+    } else if setup.haste == Haste::Deep {
+        write_with(deep::start(setup)?, lane, parts, setup, watch)
     } else {
-        write_with::<11>(lane, parts, setup, watch)
+        write_with(start::<11>(setup, lane.len())?, lane, parts, setup, watch)
     }
 }
 
 fn write_with<const K: usize>(
+    mut m: Machine<K>,
     lane: &[u8],
     parts: &[usize],
     setup: Setup<'_>,
     watch: &mut dyn Watch,
 ) -> Result<Written, MachineError> {
-    let mut m = start::<K>(setup, lane.len())?;
     let turned = match setup.geometry {
         Geometry::Number(n) if n.swap => {
             let mut turned = lane.to_vec();
@@ -2302,6 +2481,7 @@ fn write_with<const K: usize>(
     let width = usize::from(m.samples.n.width);
     let signal = matches!(setup.geometry, Geometry::Number(n) if n.row == 0);
     let mut folded = None;
+    let mut later = setup.split()?.1;
     let (mut index, mut at) = (0, 0);
     for part in parts {
         let (from, end) = (out.bytes.len(), at + part);
@@ -2310,6 +2490,7 @@ fn write_with<const K: usize>(
             let before = out.bytes.len();
             missed.clear();
             for i in scene.clone() {
+                later.read(i, &mut m);
                 let mut c = bytes[i];
                 if signal && m.numbers() {
                     let j = m.samples.byte_of as usize;
@@ -2360,22 +2541,34 @@ pub fn read(
     if parts.iter().map(|s| s.1).sum::<usize>() != differences.len() {
         return Err(MachineError::Short);
     }
+    if let Some(shape) = pixels(setup.geometry) {
+        if !setup.near.is_empty() {
+            return Err(MachineError::Near);
+        }
+        return read_pixels(differences, parts, shape, watch);
+    }
+    let len = parts.iter().map(|s| s.0).sum();
     if matches!(setup.geometry, Geometry::Number(_)) {
-        read_with::<9>(differences, parts, setup, watch)
+        read_with(start::<9>(setup, len)?, differences, parts, setup, watch)
+    } else if setup.haste == Haste::Deep {
+        read_with(deep::start(setup)?, differences, parts, setup, watch)
     } else {
-        read_with::<11>(differences, parts, setup, watch)
+        read_with(start::<11>(setup, len)?, differences, parts, setup, watch)
     }
 }
 
 fn read_with<const K: usize>(
+    mut m: Machine<K>,
     differences: &[u8],
     parts: &[(usize, usize)],
     setup: Setup<'_>,
     watch: &mut dyn Watch,
 ) -> Result<(Vec<u8>, Vec<usize>), MachineError> {
     let len = parts.iter().map(|s| s.0).sum();
-    let mut m = start::<K>(setup, len)?;
-    let known = m.buf.len();
+    let mut later = setup.split()?.1;
+    // The lane so far, and where in what the machine has read it goes on.
+    let mut lane = Vec::with_capacity(len);
+    let mut known = m.buf.len();
     let mut missed = Vec::with_capacity(len);
     let mut ends = Vec::new();
     let mut at = 0;
@@ -2386,6 +2579,11 @@ fn read_with<const K: usize>(
             let n = left.min(SCENE_BYTES);
             left -= n;
             for _ in 0..n {
+                let read = m.buf.len();
+                if later.read(missed.len(), &mut m) {
+                    lane.extend_from_slice(&m.buf[known..read]);
+                    known = m.buf.len();
+                }
                 missed.push(m.byte(0, &mut r).1);
             }
             if r.at > stored + UNSAID {
@@ -2399,7 +2597,7 @@ fn read_with<const K: usize>(
         }
         at += stored;
     }
-    let mut lane = m.buf.split_off(known);
+    lane.extend_from_slice(&m.buf[known..]);
     if let Geometry::Number(n) = setup.geometry {
         turn_samples(&mut lane, n);
     }

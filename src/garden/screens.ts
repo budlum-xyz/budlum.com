@@ -21,7 +21,7 @@ export const METHODS: Record<string, string> = {
   lists: 'bud_vaultFolders', list: 'bud_vaultFolders and what this phone has opened', 'list.create': 'VaultTx RegisterFolder', 'list.add': 'VaultTx AddMember', 'list.remove': 'VaultTx ExtractMember',
   chats: 'bud_partyList', talk: 'bud_partyRead of the sessions everybody is in', 'talk.prefs': 'the device file', 'chat.open': 'bud_partyOpen', 'chat.messages': 'bud_partyRead', 'chat.send': 'bud_partySend', 'chat.attach': 'bud_partySend', 'chat.prefs': 'the device file', 'chat.unsay': 'bud_partyWithdraw', 'chat.delete': 'bud_partyClear', 'chat.where': 'bud_partyList of the gardens this phone keeps',
   'call.start': 'bud_partyOpen', 'call.say': 'bud_partyCallPush', 'call.push': 'bud_partyCallPush', 'call.next': 'bud_partyCallNext', 'call.end': 'bud_partyDelete',
-  node: 'bud_getBlock, bud_nodeInfo', data: 'the store of the node', 'data.quota': 'the device file', settings: 'the device file', 'settings.set': 'the device file',
+  node: 'bud_getBlock, bud_nodeInfo', scan: 'bud_getBlockByNumber, bud_getBlockByHash, bud_getTransactionByHash and bud_getBalance of the testnet node', data: 'the store of the node', 'data.quota': 'the device file', settings: 'the device file', 'settings.set': 'the device file',
   wallet: 'wallet-core, bud_getBalance on the testnet node', 'wallet.send': 'Transfer, once Android confirmed it', 'wallet.words': 'wallet-core, once Android confirmed it', 'wallet.restore': 'wallet-core, once Android confirmed it',
   'confirm.stop': 'the question Android was given',
   'testnet.set': 'the testnet duty', 'testnet.exit': 'the testnet duty, once Android confirmed it',

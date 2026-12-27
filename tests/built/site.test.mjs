@@ -10,7 +10,7 @@ const text = (path) => readFile(dist + path, 'utf8');
 const readdir = async (path) => (await list(path)).filter((name) => name !== 'soon');
 
 test('the deployable tree contains only website and Garden application files', async () => {
-  const allowed = new Set(['index.html', '404.html', 'docs', 'garden', 'g', 'assets', 'licenses', 'favicon.svg', 'fonts', 'robots.txt', 'sitemap.xml', 'CNAME', '.nojekyll']);
+  const allowed = new Set(['index.html', '404.html', 'docs', 'garden', 'scan', 'g', 'assets', 'licenses', 'favicon.svg', 'fonts', 'robots.txt', 'sitemap.xml', 'CNAME', '.nojekyll']);
   for (const name of await readdir(dist)) assert.ok(allowed.has(name), `Unexpected public file: ${name}`);
   for (const name of ['verification', 'server', 'deploy', 'src', 'healthz.json', 'package.json']) await assert.rejects(access(dist + name));
 });

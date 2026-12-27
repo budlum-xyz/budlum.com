@@ -28,5 +28,5 @@ export function Home() {
         <span className="hero-tint" /><Stones picture={hero} /><Buds />
       </div>
       <a className="grow" href={href(pageHref('docs/'))} aria-label={t('site.start')}><span /></a>
-    </main><footer><a className="to-soon" data-hole="" href={href(pageHref('soon/'))}>Soon</a></footer></div>;
+    </main><footer><a className="to-scan" data-hole="" href={href(pageHref('scan/'))}>Scan</a><a className="to-soon" data-hole="" href={href(pageHref('soon/'))}>Soon</a></footer></div>;
 }

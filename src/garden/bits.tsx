@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { chance, numberOf } from '../own/shapes.ts';
 import { Bloom, Sign, Thinks } from '../own/Sign.tsx';
 import type { SignName } from '../own/signs.ts';
+import { useComing, useFilm, useTaking, waitsFor } from './Coming';
 import { objectPath } from './local';
 import { size } from './media';
 import { useContent } from './People';
@@ -82,12 +83,22 @@ export function FileLine({ name, bytes, url, error }: { name: string; bytes: num
   const { t, language } = useWords(); const inside = <><Sign name="page" size={22} /><span className="file-words"><span>{name}</span><small>{error ? t(error === 'gone' ? 'media.gone' : 'media.away') : size(bytes, language)}</small></span>{url && <Sign name="down" size={20} />}</>;
   return url ? <a className="file" href={url} download={name || 'file'}>{inside}</a> : <span className="file">{inside}</span>;
 }
+/** A file that comes when it is touched, and goes to this device's own files. */
+export function TakenLine({ path, object, name, bytes }: { path: string; object?: string | null; name: string; bytes: number }) {
+  const { t, language } = useWords(); const { state, code, take } = useTaking(path, name); const part = useComing(object);
+  return <button type="button" className={`file is-taken${state === 'comes' ? ' is-coming' : ''}`} aria-label={`${name}, ${t('media.take')}`} aria-busy={state === 'comes'} onClick={take} style={{ '--part': part ?? 0 } as CSSProperties}><Sign name="page" size={22} /><span className="file-words"><span>{name}</span><small role="status">{state === 'failed' ? t(code === 'gone' ? 'media.gone' : code === 'later' ? 'error.later' : 'media.away') : state === 'comes' && part !== null ? `${size(part * bytes, language)} / ${size(bytes, language)}` : size(bytes, language)}</small></span>{state === 'comes' ? <Thinks size={20} /> : <Sign name="down" size={20} />}</button>;
+}
+/** A film. A large one that is still with its author waits for a touch; the others are there at once. */
+export function Film({ path, object, bytes, away, className = '', style }: { path: string; object?: string | null; bytes: number; away?: boolean; className?: string; style?: CSSProperties }) {
+  const { t, language } = useWords(); const [wanted, setWanted] = useState(false); const waits = waitsFor(bytes, away) && !wanted; const { url, error, fail } = useFilm(path, !waits); const part = useComing(object); const [there, setThere] = useState(false);
+  return <span className={`${className} is-film`} style={style}>{url && <video src={url} crossOrigin={url.startsWith('blob:') ? undefined : 'anonymous'} controls playsInline preload="metadata" autoPlay={wanted} onLoadedMetadata={() => setThere(true)} onError={fail} />}
+    {!there && (error ? <span className="film-says">{t(error === 'gone' ? 'media.gone' : error === 'later' ? 'error.later' : 'media.away')}</span> : waits ? <button type="button" className="film-says" aria-label={`${t('sound.play')}, ${size(bytes, language)}`} onClick={() => setWanted(true)}><Sign name="tip" size={30} /><span>{size(bytes, language)}</span></button> : <span className="film-says" role="status"><Thinks size={22} />{part !== null && <span>{size(part * bytes, language)} / {size(bytes, language)}</span>}</span>)}</span>;
+}
 /** A picture, a film, a voice or a file of a post. Its place is there before it is. */
 export function Shown({ media, onOpen }: { media: Media; onOpen?: () => void }) {
-  const { t } = useWords(); const { url, error } = useContent(objectPath(media.object)); const picture = media.type.startsWith('image/'); const video = media.type.startsWith('video/'); const ratio = media.width && media.height ? Math.min(2.6, Math.max(0.72, media.width / media.height)) : 1.6;
-  if (media.type.startsWith('audio/')) return url ? <span className="bubble is-voice"><Voice url={url} of={media.object} /></span> : <FileLine name={t('chat.voice')} bytes={media.bytes} url={null} error={error} />;
-  if (!picture && !video) return <FileLine name={media.name || t('media.file')} bytes={media.bytes} url={url} error={error} />;
-  const style = { '--ratio': ratio } as CSSProperties; if (!url) return <span className="picture is-empty" style={style}>{error && <span>{t(error === 'gone' ? 'media.gone' : 'media.away')}</span>}</span>;
-  if (video) return <span className="picture" style={style}><video src={url} controls playsInline preload="metadata" /></span>;
+  const { t } = useWords(); const picture = media.type.startsWith('image/'); const video = media.type.startsWith('video/'); const sound = media.type.startsWith('audio/'); const { url, error } = useContent(picture || sound ? objectPath(media.object) : null); const ratio = media.width && media.height ? Math.min(2.6, Math.max(0.72, media.width / media.height)) : 1.6;
+  if (sound) return url ? <span className="bubble is-voice"><Voice url={url} of={media.object} /></span> : <FileLine name={t('chat.voice')} bytes={media.bytes} url={null} error={error} />;
+  if (!picture && !video) return <TakenLine path={objectPath(media.object)} object={media.object} name={media.name || t('media.file')} bytes={media.bytes} />;
+  const style = { '--ratio': ratio } as CSSProperties; if (video) return <Film path={objectPath(media.object)} object={media.object} bytes={media.bytes} away={media.away} className="picture" style={style} />; if (!url) return <span className="picture is-empty" style={style}>{error && <span>{t(error === 'gone' ? 'media.gone' : 'media.away')}</span>}</span>;
   return <button type="button" className="picture" style={style} aria-label={t('media.open')} onClick={onOpen}><img src={url} alt={media.name ?? ''} /></button>;
 }

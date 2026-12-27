@@ -8,7 +8,7 @@ const page = () => readFile(`${dist}soon/index.html`, 'utf8');
 
 test('the world at /soon/ is a page of its own, and only the first page leads to it, with one quiet word in its last corner', async () => {
   const html = await page(); assert.match(html, /<meta name="robots" content="noindex, nofollow" \/>/); assert.doesNotMatch(html, /<a\b|rel="canonical"|og:/);
-  const first = await readFile(`${dist}index.html`, 'utf8'); assert.equal([...first.matchAll(/href="\/soon\/"/g)].length, 1); assert.match(first, /<footer><a class="to-soon" data-hole="" href="\/soon\/">Soon<\/a><\/footer>/);
+  const first = await readFile(`${dist}index.html`, 'utf8'); assert.equal([...first.matchAll(/href="\/soon\/"/g)].length, 1); assert.match(first, /<footer><a class="to-scan" data-hole="" href="\/scan\/">Scan<\/a><a class="to-soon" data-hole="" href="\/soon\/">Soon<\/a><\/footer>/);
   for (const name of ['404.html', 'docs/index.html', 'garden/index.html', 'sitemap.xml', 'robots.txt']) assert.doesNotMatch(await readFile(dist + name, 'utf8'), /\/soon\b/, name);
 });
 

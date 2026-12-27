@@ -20,7 +20,7 @@
     "tabs open, move over and close": "2779:94453",
     "the five buttons on three grounds": "2765:40660",
     "a pencil and a file come out of the sparkle": "2779:99363",
-    "a message becomes nine codes and passes the difference machine": "2765:41702",
+    "a message becomes twenty-four codes and passes the difference machine": "2765:41702",
     "from phone to phone, cube by cube": "2765:42244",
     "a call, and a screen that is shown": "2765:43559",
     "money goes once the phone confirmed it": "2809:88884",
@@ -36,11 +36,14 @@
     "Bud thinks": "2765:53653",
     "something new: a ribbon falls into the book": "2765:54546",
     "a button says its name": "2774:39686",
-    "a sparkle fills in four touches": "2774:39974",
+    "a sparkle fills out of four, goes to nought, and is taken back": "2774:39974",
     "a sign shows its own state": "2774:40729",
     "what can be done with a message comes beside it": "2809:86970",
     "what can be done with a post comes out of its three dots": "2838:57791",
-    "the docs open out of the sparkle": "2862:60957"
+    "the docs open out of the sparkle": "2862:60957",
+    "a flower follows the pointer by hops, and the ground lights round each landing": "3120:62936",
+    "the ground breathes under a pointer held down": "3120:67305",
+    "a flower turns its head away from the search": "3120:144616"
   },
   "frames": {
     "entry/desktop/light": {
@@ -789,11 +792,19 @@
         "chat"
       ]
     },
+    "picture/desktop/light": {
+      "id": "3117:128136",
+      "image": "docs/garden/figma/picture-desktop-light.webp",
+      "shows": [
+        "mix",
+        "picture"
+      ]
+    },
     "picture/phone/light": {
-      "id": "2778:57829",
+      "id": "3117:128415",
       "image": "docs/garden/figma/picture-phone-light.webp",
       "shows": [
-        "mix"
+        "picture"
       ]
     },
     "mix-scrolled/phone/light": {

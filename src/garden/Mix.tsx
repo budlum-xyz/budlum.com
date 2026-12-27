@@ -10,9 +10,9 @@ import { useGoing } from '../own/going.ts';
 import { Dots, Duo, Quarters, Sign } from '../own/Sign.tsx';
 import { Field, FileLine, Line, Nothing, Row, Shown, Twice, Waits } from './bits';
 import { Codes } from './Codes';
-import { Large } from './Converse';
 import { drop, ready, setDraft, share, take, useDraft } from './draft';
-import { call, LocalError, objectPath } from './local';
+import { call, isRenewed, LocalError, objectPath } from './local';
+import { pictured } from './Picture';
 import { called, Face, GroupFace, useContent, useGarden, useMembers, useRunning } from './People';
 import { use, useEach, useEvents, useSession } from './session';
 import { Bubble, Composer } from './Speak';
@@ -24,21 +24,35 @@ import { average, brief, dateOf, moment, useReason, useWords, wholeDate } from '
 export type Placed = { garden: string; post: One };
 const LONG = 420;
 
-/** The sparkle fills a quarter with every touch; held, it empties again. Beside it stands what everybody gave on average, and nothing where nobody did. */
+/**
+ * What is given is a part of four: one of four, two of four, three of four,
+ * and four of four, which is one whole point. The next touch gives a nought,
+ * which is something given as well, and the one after it takes all of it
+ * back: then nothing was given, as before the first touch. Beside it stand
+ * the points of everybody together; while one gives, what one gives.
+ */
+type Given = 0 | 1 | 2 | 3 | 4 | null;
+export const after = (now: Given): Given => (now === null ? 1 : now === 0 ? null : now === 4 ? 0 : ((now + 1) as Given));
+const givenOf = ({ mine, given }: One['marks']): Given => (mine > 0 ? (Math.min(4, mine) as Given) : given ? 0 : null);
+/** An app from before knows no nought: there it is nothing at all. */
+const TURN = 'cubic-bezier(.32, .72, 0, 1)';
 export function Spark({ garden, post }: { garden: string; post: One }) {
-  const { t, language } = useWords(); const [step, setStep] = useState(post.marks.mine); const [beat, setBeat] = useState(0); const sent = useRef(post.marks.mine); const timer = useRef(0); const held = useRef(0); const emptied = useRef(false); const now = useRef(step); now.current = step; const drawn = useRef<HTMLSpanElement>(null); const last = useRef(step);
-  useEffect(() => { if (!timer.current) { setStep(post.marks.mine); sent.current = post.marks.mine; } }, [post.marks.mine]);
-  // It gives way under each touch. What was given is taken back with the last: it empties, turns to a cross, and is a sparkle again.
+  const { t, language } = useWords(); const mine = givenOf(post.marks); const [step, setStep] = useState<Given>(mine); const [beat, setBeat] = useState(0); const [says, setSays] = useState(false); const sent = useRef<Given>(mine); const timer = useRef(0); const quiet = useRef(0); const now = useRef(step); now.current = step; const drawn = useRef<HTMLSpanElement>(null); const last = useRef(step);
+  useEffect(() => { if (!timer.current) { setStep(mine); sent.current = mine; } }, [mine]); useEffect(() => () => window.clearTimeout(quiet.current), []);
+  // It gives way under each touch. Emptied it lies down as a cross, which is the nought; taken back it stands up again.
   useEffect(() => {
     const before = last.current; last.current = step; const one = drawn.current; if (!beat || !one || calm()) return; const back = 'cubic-bezier(.3, 1.9, .5, 1)';
-    const runs = [one.animate([{ transform: 'none', easing: 'cubic-bezier(.65, 0, .35, 1)' }, { transform: 'scale(.88)', offset: 0.18, easing: back }, { transform: 'none' }], 440)];
-    if (!step && before && one.firstElementChild) runs.push(one.firstElementChild.animate([{ rotate: '0deg', opacity: 1, easing: 'cubic-bezier(.32, .72, 0, 1)' }, { rotate: '-45deg', offset: 0.22 }, { rotate: '-45deg', opacity: 1, offset: 0.83 }, { rotate: '-45deg', opacity: 0, offset: 0.91 }, { rotate: '0deg', opacity: 0, offset: 0.911 }, { rotate: '0deg', opacity: 1 }], 2080));
+    const runs = [one.animate([{ transform: 'none', easing: 'cubic-bezier(.65, 0, .35, 1)' }, { transform: 'scale(.86)', offset: 0.18, easing: back }, { transform: 'none' }], 440)]; const inner = one.firstElementChild;
+    if (inner && step === 0) runs.push(inner.animate([{ rotate: '0deg', easing: TURN }, { rotate: '-45deg' }], 360)); if (inner && step === null && before === 0) runs.push(inner.animate([{ rotate: '-45deg', easing: TURN }, { rotate: '0deg' }], 360));
+    if (step === 4 && inner) runs.push(inner.animate([{ rotate: '0deg', easing: 'cubic-bezier(.3, 1.5, .5, 1)' }, { rotate: '90deg' }], 560));
     return () => { for (const run of runs) run.cancel(); };
   }, [beat]);
-  const go = (next: number) => { setStep(next); now.current = next; setBeat((n) => n + 1); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { timer.current = 0; if (now.current === sent.current) return; const before = sent.current; sent.current = now.current; void call('mark', { garden, post: post.id, step: now.current }).catch(() => { sent.current = before; setStep(before); }); }, 520); };
-  const empties = () => { held.current = window.setTimeout(function less() { emptied.current = true; if (now.current > 0) { go(now.current - 1); held.current = window.setTimeout(less, 200); } }, 480); }; const stop = () => window.clearTimeout(held.current);
-  const { sum, count, mine } = post.marks; const gave = count - Number(mine > 0) + Number(step > 0); const mean = gave > 0 ? average((sum - mine + step) / gave, language) : '';
-  return <button type="button" className="mark is-spark" aria-label={`${t('spark.give', { step })}${mean && `, ${t('spark.mean', { mean })}`}`} title={t('spark.title')} onPointerDown={empties} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onContextMenu={(event) => event.preventDefault()} onClick={() => { if (emptied.current) { emptied.current = false; return; } go(step >= 4 ? 0 : step + 1); }}><span key={`${mean} `} className={beat ? 'rolls' : undefined}>{mean}</span><span ref={drawn} className="spark"><Quarters step={step} size={30} /></span></button>;
+  const go = (next: Given) => {
+    setStep(next); now.current = next; setBeat((n) => n + 1); setSays(true); window.clearTimeout(quiet.current); quiet.current = window.setTimeout(() => setSays(false), 1700); window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => { timer.current = 0; if (now.current === sent.current) return; const before = sent.current; const gives = now.current; sent.current = gives; void call('mark', { garden, post: post.id, step: gives ?? 0, ...(isRenewed() ? { given: gives !== null } : {}) }).catch(() => { sent.current = before; setStep(before); }); }, 620);
+  };
+  const { sum, count } = post.marks; const gave = count - Number(mine !== null) + Number(step !== null); const points = gave > 0 ? average((sum - post.marks.mine + (step ?? 0)) / 4, language) : ''; const own = step === null ? '' : `${step}/4`; const shown = says ? own : points;
+  return <button type="button" className={`mark is-spark${says ? ' is-giving' : ''}`} aria-label={`${step === null ? t('spark.none') : t('spark.give', { step })}${points && `, ${t('spark.points', { points })}`}`} title={t('spark.title')} onClick={() => go(after(now.current))}><span key={`${says} ${shown}`} className={beat ? 'rolls' : undefined}>{shown}</span><span ref={drawn} className={`spark${step === 0 ? ' is-nought' : ''}`}><Quarters step={step ?? 0} size={30} /></span></button>;
 }
 /** Who shared something, in which group, and on which day, or how far it is. */
 function By({ garden, author, at, note }: { garden: string; author: One['author']; at: number; note?: ReactNode }) {
@@ -49,7 +63,7 @@ function By({ garden, author, at, note }: { garden: string; author: One['author'
 function Written({ title, text, whole = false }: { title: string; text: string; whole?: boolean }) { const { t } = useWords(); const [all, setAll] = useState(whole); const cut = !all && text.length > LONG + 60; return <>{title && <p className="post-title">{title}</p>}{text && <p className="post-text">{cut ? `${text.slice(0, LONG).trimEnd()}\u2026 ` : text}{cut && <button type="button" className="link" onClick={() => setAll(true)}>{t('post.whole')}</button>}</p>}</>; }
 export function Post({ garden, post, whole = false }: Placed & { whole?: boolean }) {
   const { t, language } = useWords(); const here = useHere(); const reason = useReason(); const at = pair(garden, post.id); const tabs = useTabs(); const among = (kind: 'words' | 'pick') => tabs.some((tab) => tab.kind === kind && tab.rest === at); const says = among('words'); const picks = among('pick');
-  const [big, setBig] = useState<string | null>(null); const [asked, setAsked] = useState(false); const [codes, setCodes] = useState(false); const [wrong, setWrong] = useState<string | null>(null); const signs = useRef<HTMLDivElement>(null);
+  const [asked, setAsked] = useState(false); const [codes, setCodes] = useState(false); const [wrong, setWrong] = useState<string | null>(null); const signs = useRef<HTMLDivElement>(null);
   // What the dots brought out stays as long as the lists it leads to are open; otherwise a touch anywhere else takes it away.
   const open = asked || picks; const going = useGoing(open, 320); const more = (on: boolean) => { setAsked(on); if (!on && picks) close({ kind: 'pick', rest: at }); };
   useEffect(() => { if (!asked) return; const away = (event: PointerEvent) => { if (!signs.current?.contains(event.target as Node)) setAsked(false); }; const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); setAsked(false); } }; document.addEventListener('pointerdown', away); document.addEventListener('keydown', key, true); return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key, true); }; }, [asked]);
@@ -61,8 +75,8 @@ export function Post({ garden, post, whole = false }: Placed & { whole?: boolean
       <button type="button" className="press is-more" aria-label={t('post.more')} title={t('post.more')} aria-expanded={open} onClick={() => more(!open)}><Dots on={open} /></button>
       <button type="button" className="mark is-words" aria-label={t('post.words', { count: post.words })} title={t('tab.words')} aria-pressed={says} onClick={() => (says ? close({ kind: 'words', rest: at }) : here.open('words', at))}><span>{post.words > 0 && brief(post.words, language)}</span><Duo name="word" on={says} size={30} /></button>
       <Spark garden={garden} post={post} /></div></div>
-    {codes ? <div className="post-well is-codes"><Codes of={{ object: post.media[0]?.object ?? post.object }} size={here.plan.phone ? 173 : 220} /></div> : seen.length ? <><div className={`post-media${seen.length > 1 ? ' is-many' : ''}`}>{seen.map((one) => <Shown key={one.object} media={one} onOpen={() => setBig(one.object)} />)}</div>{(post.title || post.text || rest.length > 0) && <div className="post-under">{words}</div>}</> : <div className="post-well">{words}</div>}
-    {wrong && <p className="wrong" role="alert">{reason(wrong)}</p>}{big && <Large of={seen.filter((one) => one.type.startsWith('image/'))} at={big} pathOf={(one) => objectPath(one.object)} onAt={setBig} onClose={() => setBig(null)} />}</article>;
+    {codes ? <div className="post-well is-codes"><Codes of={{ object: post.media[0]?.object ?? post.object }} size={here.plan.phone ? 173 : 220} /></div> : seen.length ? <><div className={`post-media${seen.length > 1 ? ' is-many' : ''}`}>{seen.map((one) => <Shown key={one.object} media={one} onOpen={() => here.open('picture', pictured(garden, { post: post.id }, seen.filter((each) => each.type.startsWith('image/')).map((each) => ({ name: each.object.replace(/^0x/, ''), title: each.name, ratio: each.width && each.height ? each.width / each.height : undefined })), one.object.replace(/^0x/, '')))} />)}</div>{(post.title || post.text || rest.length > 0) && <div className="post-under">{words}</div>}</> : <div className="post-well">{words}</div>}
+    {wrong && <p className="wrong" role="alert">{reason(wrong)}</p>}</article>;
 }
 /** What can be done with a post: it comes out of the three dots, one sign beside the other, and goes back into them. */
 function Doings({ post, goes, codes, onCodes, onList, onDone, onBack }: { post: One; goes: boolean; codes: boolean; onCodes: () => void; onList: () => void; onDone: () => void; onBack: () => void }) {

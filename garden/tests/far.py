@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two phones that are not on one Wi-Fi, and nobody's server between them.
 
-    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|code|apart|leave|three|outage|crowd]
+    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|code|apart|leave|three|outage|crowd|large|together]
     sudo python3 garden/tests/far.py <garden-dev> <meeting.json> world
 
 A small internet of its own stands in network namespaces: a few peers of the
@@ -32,6 +32,12 @@ With `crowd` the open network is as full as the real one: three hundred peers,
 and more than a third of whom they tell are gone without a word. A phone that
 asks its way through them has room for the other phone all the same. In the end
 three in five of those that were there go at once.
+
+With `large` something large goes from one home to the other, which has nothing
+but relays; then a friend comes who both reach, and it goes through that phone.
+
+With `together` two phones take the same invite at the same moment, and know of
+each other as soon as whoever has met both tells them.
 
 With `world` nothing is made up but the homes: their routers go out through this
 computer into the open network itself, and the phones ask those the app is
@@ -122,6 +128,19 @@ def home_of(n, every_connection_another_port, through=None):
     for chain in ("FORWARD", "INPUT"):
         sh(*inside, "iptables", "-A", chain, "-i", "wan", "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT")
         sh(*inside, "iptables", "-A", chain, "-i", "wan", "-j", "DROP")
+
+
+def in_the_open(n):
+    """A phone with an address of its own in the internet, and no router before it."""
+    phone = f"g{n}"
+    sh("ip", "netns", "add", phone)
+    sh("ip", "-n", "gnet", "link", "add", f"up{n}", "type", "veth", "peer", "name", "wlan0", "netns", phone)
+    sh("ip", "-n", "gnet", "link", "set", f"up{n}", "master", "wide", "up")
+    p = ("ip", "-n", phone)
+    sh(*p, "addr", "add", f"203.0.113.{100 + n}/24", "dev", "wlan0")
+    sh(*p, "link", "set", "lo", "up")
+    sh(*p, "link", "set", "wlan0", "up")
+    sh(*p, "route", "add", "default", "dev", "wlan0")
 
 
 HOMES = "10.77.0.0/16"
@@ -315,6 +334,77 @@ def three(program, meeting, home):
     assert all(p.app.poll() is None for p in PHONES)
 
 
+def founded(program, meeting, home):
+    rosa = Phone(1, "Rosa", program, home, "--meeting", meeting)
+    PHONES.append(rosa)
+    rosa.ask("garden.found", name="Far")
+    until("Rosa founds a garden", rosa.open, 60)
+    until("and is in the open network", lambda: (rosa.ask("status")["wide"] or {}).get("relays", 0) > 0, 60)
+    rosa.ask("profile.set", name="Rosa")
+    return rosa
+
+
+def sends(one, other, bytes_, seconds):
+    """Something of so many bytes goes from one to the other, and is whole there."""
+    file = os.urandom(bytes_)
+    text = f"{bytes_} of {one.name} {time.time():.0f}"
+    began = time.time()
+    one.share_picture(text, file)
+    until(f"{one.name} shares {bytes_ // 1000} kB", lambda: other.post(text), 240)
+    media = other.post(text)["media"][0]
+    until(f"it is whole at {other.name}'s", lambda: other.http("GET", "/v1/object/" + media["object"]) == (200, file), seconds)
+    took = time.time() - began
+    print(f"  {took:5.1f} s  for {bytes_ // 1000} kB, {bytes_ / 1000 / took:.0f} kB/s", flush=True)
+    # Nobody else had to keep it.
+    return media
+
+
+def large(program, meeting, home):
+    for n in (1, 2):
+        home_of(n, True)
+    in_the_open(3)
+    rosa = founded(program, meeting, home)
+    milo = Phone(2, "Milo", program, home, "--meeting", meeting)
+    PHONES.append(milo)
+    invite = rosa.ask("garden.invite")["invite"]
+    milo.ask("garden.join", invite=invite)
+    until("Milo joins", milo.open, 240)
+    milo.ask("profile.set", name="Milo")
+    until("they know each other", lambda: rosa.names() == milo.names() == ["Milo", "Rosa"], 120)
+    until("over relays", lambda: way(rosa, "Milo") == way(milo, "Rosa") == "relay", 90)
+    sends(milo, rosa, 600_000, 240)
+    sends(rosa, milo, 4_000_000, 600)
+    theo = Phone(3, "Theo", program, home, "--meeting", meeting)
+    PHONES.append(theo)
+    theo.ask("garden.join", invite=rosa.ask("garden.invite")["invite"])
+    until("Theo joins from the open", theo.open, 240)
+    theo.ask("profile.set", name="Theo")
+    until("he has a direct way to both", lambda: way(rosa, "Theo") == way(milo, "Theo") == "direct", 120)
+    time.sleep(5)
+    media = sends(milo, rosa, 60_000_000, 300)
+    name = media["object"].removeprefix("0x")
+    assert not any(name in file for _, _, files in os.walk(theo.dir) for file in files), "Theo keeps what he only passed on"
+
+
+def together(program, meeting, home):
+    for n in (1, 2, 3):
+        home_of(n, True)
+    rosa = founded(program, meeting, home)
+    invites = [rosa.ask("garden.invite")["invite"] for _ in range(2)]
+    milo, ines = (Phone(n, name, program, home, "--meeting", meeting) for n, name in ((2, "Milo"), (3, "Ines")))
+    PHONES.extend((milo, ines))
+    time.sleep(12)
+    began = time.time()
+    for phone, invite in zip((milo, ines), invites):
+        phone.ask("garden.join", invite=invite)
+    until("two join at once", lambda: milo.open() and ines.open(), 240)
+    joined = time.time()
+    milo.ask("profile.set", name="Milo")
+    ines.ask("profile.set", name="Ines")
+    until("and each has a way to the other", lambda: way(milo, "Ines") and way(ines, "Milo"), 90)
+    print(f"  {time.time() - began:5.1f} s  from the invites, {time.time() - joined:.1f} s from the last of them", flush=True)
+
+
 def outage(program, meeting, home):
     """The internet goes and comes back, and the phones find out by themselves."""
     for n in (1, 2):
@@ -486,10 +576,10 @@ def main():
             world(program, public, home)
             return
         meeting = internet(public, home, kind == "crowd")
-        alone = {"apart": apart, "code": code, "leave": leave, "three": three, "outage": outage, "crowd": crowd}
+        alone = {"apart": apart, "code": code, "leave": leave, "three": three, "outage": outage, "crowd": crowd, "large": large, "together": together}
         if kind in alone:
             alone[kind](program, meeting, home)
-            print(f"{'three' if kind == 'three' else 'two'} homes, {kind}: done")
+            print(f"{'three' if kind in ('three', 'large', 'together') else 'two'} homes, {kind}: done")
             return
         for n in (1, 2):
             home_of(n, kind == "relay")

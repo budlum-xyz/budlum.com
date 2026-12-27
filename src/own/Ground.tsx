@@ -8,12 +8,16 @@ import { useEffect, useRef } from 'react';
 import { useLook } from '../look/look.ts';
 import { cells, type Cells } from './cells.ts';
 import { colourOf } from './colour.ts';
-import { Cubes, CUBE, PETALS, readHoles, steps, type Hole } from './ground.ts';
+import { Cubes, CUBE, PETALS, readHoles, steps, STRENGTH, type Hole } from './ground.ts';
 import { calm, seconds } from './paint.ts';
 
-type Stage = { rest: (cubes: readonly (readonly [column: number, row: number, part: number])[]) => void; open: (column: number, row: number, part?: number, wait?: number) => void; wave: (column: number, row: number) => void; stand: (column: number, row: number) => void; size: () => Cells | null };
+type Stage = { rest: (cubes: readonly (readonly [column: number, row: number, part: number])[]) => void; open: (column: number, row: number, part?: number, wait?: number) => void; wave: (column: number, row: number) => void; stand: (column: number, row: number) => void; size: () => Cells | null; /** A flower came down here: the cubes round it feel it. */ land: (column: number, row: number) => void; /** Whether a cube is there, and not a place for something. */ free: (column: number, row: number) => boolean;
+  /** The whole ground goes along by so many pixels, until it settles: then every cube lies in its row again. */ slide: (by: number) => void; settle: () => void };
 /** The ground that is there now, for what moves over it. */
-export const stage: Stage = { rest: () => undefined, open: () => undefined, wave: () => undefined, stand: () => undefined, size: () => null };
+export const stage: Stage = { rest: () => undefined, open: () => undefined, wave: () => undefined, stand: () => undefined, size: () => null, land: () => undefined, free: () => false, slide: () => undefined, settle: () => undefined };
+/** Whoever stands on the ground is told when it begins to move, and when it lies still. */
+export const slides = new Set<(on: boolean) => void>();
+const tellSlide = (on: boolean) => slides.forEach((one) => one(on));
 
 /** Which cubes are open: on a wide page, and on a phone. */
 const SEED = { wide: 7, phone: 21 };
@@ -39,7 +43,24 @@ export function Ground({ long = false, bare, stepped = true }: Props) {
       if (rest) { brush.save(); brush.globalAlpha = lit ? Math.max(rest, 0) : rest; brush.translate(left, top); brush.scale(w / CUBE, h / CUBE); brush.fill(petals); brush.restore(); }
       if (lit && lit.alpha > rest) { brush.save(); brush.globalAlpha = lit.alpha - rest * lit.alpha; brush.translate(left + w / 2, top + h / 2); brush.scale((w / CUBE) * lit.size, (h / CUBE) * lit.size); brush.translate(-CUBE / 2, -CUBE / 2); brush.fill(petals); brush.restore(); }
     };
-    const draw = () => { frame = 0; const t = seconds(); const more = cubes.step(t, before); before = t; for (const i of cubes.dirty) cube(i, t); cubes.dirty.clear(); if (more) frame = requestAnimationFrame(draw); }; const go = () => { if (!frame) { before = seconds() - 0.001; frame = requestAnimationFrame(draw); } };
+    /** The whole ground as one sheet, with no place in it: it is what moves. */
+    let sheet: HTMLCanvasElement | null = null; let sheetOf = ''; let slid: number | null = null;
+    const whole = () => {
+      const name = `${canvas.width} ${canvas.height} ${colours.line} ${colours.open}`; if (sheet && sheetOf === name) return sheet; sheet ??= document.createElement('canvas'); sheetOf = name; sheet.width = canvas.width; sheet.height = canvas.height; const pen = sheet.getContext('2d'); if (!pen) return sheet; const half = Math.max(1, Math.round(ratio / 2)); const fine = ratio >= 1.5;
+      for (let r = 0; r < cubes.rows; r++) for (let c = 0; c < cubes.columns; c++) {
+        const [left, top, w, h] = [x(c), y(r), x(c + 1) - x(c), y(r + 1) - y(r)]; pen.fillStyle = colours.line; pen.fillRect(left, top, w, half); pen.fillRect(left, top + half, half, h - half); if (fine) { pen.fillRect(left + w - half, top + half, half, h - half); pen.fillRect(left + half, top + h - half, w - 2 * half, half); }
+        pen.drawImage(tile(w, h), left, top); const level = cubes.level(r * cubes.columns + c, 0); if (level === undefined) continue; pen.save(); pen.fillStyle = colours.open; pen.globalAlpha = STRENGTH[level]; pen.translate(left, top); pen.scale(w / CUBE, h / CUBE); pen.fill(petals); pen.restore();
+      }
+      return sheet;
+    };
+    /** The sheet where it is now, twice, one under the other; and the places that stay where they are, taken out of it. */
+    const drawSlid = (t: number) => {
+      if (!size || slid === null) return; const { columns, rows } = cubes; const high = canvas.height; const at = Math.round((((cubes.roll * size.row + slid) % (rows * size.row)) + rows * size.row) % (rows * size.row) * ratio); const all = whole(); brush.clearRect(0, 0, canvas.width, high); brush.drawImage(all, 0, -at); if (at) brush.drawImage(all, 0, high - at);
+      const thin = Math.max(1, Math.round(ratio / 2)); brush.fillStyle = colours.line;
+      for (let c = 0; c < columns; c++) for (let r = 0; r < rows;) { if (cubes.there(r * columns + c, t)) { r += 1; continue; } let end = r; while (end + 1 < rows && !cubes.there((end + 1) * columns + c, t)) end += 1; const [left, top, right, bottom] = [x(c), y(r), x(c + 1), y(end + 1)]; brush.clearRect(left, top, right - left, bottom - top); if (r > 0) brush.fillRect(left, top - thin, right - left, thin); if (end + 1 < rows) brush.fillRect(left, bottom, right - left, thin); r = end + 1; }
+    };
+    const draw = () => { frame = 0; const t = seconds(); if (slid !== null) { cubes.step(t, before); before = t; cubes.dirty.clear(); drawSlid(t); if (t < slideEnds) frame = requestAnimationFrame(draw); return; } const more = cubes.step(t, before); before = t; for (const i of cubes.dirty) cube(i, t); cubes.dirty.clear(); if (more) frame = requestAnimationFrame(draw); }; const go = () => { if (!frame) { before = seconds() - 0.001; frame = requestAnimationFrame(draw); } };
+    let slideEnds = 0;
     const dress = () => { colours = { line: colourOf('grid', box), open: colourOf('opened', box) }; tiles.clear(); cubes.all(); go(); };
     /** Which cubes are taken, read from what stands on the page. */
     const read = () => {
@@ -49,7 +70,7 @@ export function Ground({ long = false, bare, stepped = true }: Props) {
         const said = one.dataset.hole; if (said) { found.push(...readHoles(said)); continue; } const at = one.getBoundingClientRect(); if (!at.width || !at.height) continue; const near = (v: number) => Math.round(v * 20) / 20;
         const [a, b, c, d] = [(at.left - own.left) / now.cell, (at.top - own.top) / now.row, (at.right - own.left) / now.cell, (at.bottom - own.top) / now.row].map(near); found.push([Math.floor(a), Math.floor(b), Math.ceil(c) - Math.floor(a), Math.ceil(d) - Math.floor(b)]);
       }
-      const more = latest.current.bare?.(now) ?? []; const all = [...found, ...more, ...(latest.current.stepped ? steps(found, cubes.columns, cubes.rows) : [])]; const next = JSON.stringify(all); if (next === key) return; key = next; cubes.holes(all, seconds(), quiet); go();
+      const more = latest.current.bare?.(now) ?? []; const all = [...found, ...more, ...(latest.current.stepped ? steps(found, cubes.columns, cubes.rows) : [])]; const next = JSON.stringify(all); if (next === key) return; key = next; cubes.holes(all, seconds(), quiet || slid !== null); go();
     };
     const sized = () => {
       const wide = root.clientWidth; const seen = cells(wide, long ? window.innerHeight : box.clientHeight || window.innerHeight); const high = long ? Math.max(box.clientHeight, window.innerHeight) : seen.height; const rows = long ? Math.max(seen.rows, Math.ceil(high / seen.row - 0.02)) : seen.rows; const dense = Math.min(window.devicePixelRatio || 1, high > 2400 ? 1.5 : 2);
@@ -61,16 +82,23 @@ export function Ground({ long = false, bare, stepped = true }: Props) {
     const over = (event: TransitionEvent) => { if (event.target instanceof Element && event.target.hasAttribute('data-hole')) ask(); }; if (quiet) document.addEventListener('transitionend', over);
     const at = (event: { clientX: number; clientY: number }) => { const own = box.getBoundingClientRect(); return size ? [(event.clientX - own.left) / size.cell, (event.clientY - own.top) / size.row] as const : null; };
     /** The mouse, and a finger as long as it does not move the page. */
-    const move = (event: PointerEvent) => { const p = at(event); if (p) { cubes.touch(p[0], p[1], seconds()); go(); } };
+    const move = (event: PointerEvent) => { if (held) { held.at = at(event) ?? held.at; return; } if (slid !== null) return; const p = at(event); if (p) { cubes.touch(p[0], p[1], seconds()); go(); } };
     const out = (event: PointerEvent | Event) => { if ('relatedTarget' in event && event.relatedTarget) return; cubes.leave(seconds()); go(); };
-    const lift = (event: PointerEvent) => { if (event.pointerType === 'touch') out(event); };
-    const press = (event: PointerEvent) => { if (event.target instanceof Element && event.target.closest('[data-hole], a, button, input, textarea, [role="slider"]')) return; const p = at(event); if (p) { cubes.wave(p[0], p[1], seconds()); go(); } };
+    /** Held down, the place under the pointer breathes: rings go out from it one after another, and when it is let go one last large one. */
+    let held: { at: readonly [number, number]; timer: number; n: number } | null = null; const HOLDS = 340; const BREATH = 170;
+    const breathe = () => { if (!held) return; const { at: [px, py], n } = held; const t = seconds(); if (slid === null) { cubes.ring(px, py, t, (n % 4) + 0.6, 0.86 - (n % 4) * 0.16); if (n % 4 === 0) cubes.bloom(Math.floor(px), Math.floor(py), t, 1, 0.1, true); go(); } held.n += 1; held.timer = window.setTimeout(breathe, BREATH + (n % 4 === 3 ? BREATH : 0)); };
+    const letGo = () => { if (!held) return; window.clearTimeout(held.timer); const { at: [px, py], n } = held; held = null; if (n > 1 && slid === null) { cubes.wave(px, py, seconds(), Math.min(11, 5 + n * 0.4)); go(); } };
+    const lift = (event: PointerEvent) => { letGo(); if (event.pointerType === 'touch') out(event); };
+    const press = (event: PointerEvent) => { if (event.target instanceof Element && event.target.closest('[data-hole], a, button, input, textarea, [role="slider"]')) return; const p = at(event); if (p) { cubes.wave(p[0], p[1], seconds()); go(); letGo(); if (event.button === 0) held = { at: p, n: 0, timer: window.setTimeout(breathe, HOLDS) }; } };
     sized(); dress(); box.classList.add('is-there');
     const watched = new MutationObserver((all) => { if (all.some((one) => !(one.target instanceof Element && one.target.closest('.ground')))) ask(); }); watched.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-hole', 'hidden', 'open'] });
     const wide = new ResizeObserver(() => { sized(); ask(); }); wide.observe(box); window.addEventListener('resize', sized); void document.fonts?.ready.then(ask);
     if (!quiet) { window.addEventListener('pointermove', move, { passive: true }); window.addEventListener('pointerdown', press, { passive: true }); for (const name of ['pointerup', 'pointercancel'] as const) window.addEventListener(name, lift, { passive: true }); document.addEventListener('pointerout', out); window.addEventListener('blur', out); }
     stage.rest = (list) => { cubes.rest(list); go(); }; stage.open = (column, row, part = 1, wait = 0) => { if (!quiet) { cubes.bloom(Math.floor(column), Math.floor(row), seconds() + wait, part, 0, true); go(); } }; stage.wave = (column, row) => { if (!quiet) { cubes.wave(column, row, seconds()); go(); } }; stage.stand = (column, row) => { cubes.stand(column, row, quiet ? -9 : seconds()); cubes.all(); go(); }; stage.size = () => size;
-    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(asked); document.removeEventListener('transitionend', over); watched.disconnect(); wide.disconnect(); window.removeEventListener('resize', sized); window.removeEventListener('pointermove', move); window.removeEventListener('pointerdown', press); for (const name of ['pointerup', 'pointercancel'] as const) window.removeEventListener(name, lift); document.removeEventListener('pointerout', out); window.removeEventListener('blur', out); stage.rest = () => undefined; stage.open = () => undefined; stage.wave = () => undefined; stage.stand = () => undefined; stage.size = () => null; };
+    stage.land = (column, row) => { if (!quiet && slid === null) { cubes.wave(column, row, seconds(), 3.1, 0.62); go(); } }; stage.free = (column, row) => column >= 0 && row >= 0 && column < cubes.columns && row < cubes.rows && cubes.there(row * cubes.columns + column, seconds());
+    stage.slide = (by) => { if (slid === null) { slid = 0; letGo(); cubes.stand(-1, -1, seconds()); tellSlide(true); } slid += by; slideEnds = seconds() + 0.3; go(); };
+    stage.settle = () => { if (slid === null || !size) return; const by = Math.round(slid / size.row); slid = null; cubes.moved(by); go(); tellSlide(false); };
+    return () => { letGo(); cancelAnimationFrame(frame); cancelAnimationFrame(asked); document.removeEventListener('transitionend', over); watched.disconnect(); wide.disconnect(); window.removeEventListener('resize', sized); window.removeEventListener('pointermove', move); window.removeEventListener('pointerdown', press); for (const name of ['pointerup', 'pointercancel'] as const) window.removeEventListener(name, lift); document.removeEventListener('pointerout', out); window.removeEventListener('blur', out); stage.rest = () => undefined; stage.open = () => undefined; stage.wave = () => undefined; stage.stand = () => undefined; stage.size = () => null; stage.land = () => undefined; stage.free = () => false; stage.slide = () => undefined; stage.settle = () => undefined; };
     // The colours are read again when any of the three changes.
   }, [long, ground, ink, hue]);
   return <div ref={place} className={`ground${long ? ' is-long' : ''}`} aria-hidden="true" data-testid="background-grid"><canvas /></div>;

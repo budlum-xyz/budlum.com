@@ -5,7 +5,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { call, LocalError } from './local';
-import { MAX_BYTES, plant, type Seed } from './media';
+import { plant, tooLarge, type Seed } from './media';
 
 export type Chosen = { id: number; file: File; url: string | null; seed: Seed | null; failed: string | null };
 export type Draft = { /** The group it goes to. */ garden: string | null; text: string; chosen: Chosen[] };
@@ -26,8 +26,8 @@ const change = (id: number, more: Partial<Chosen>) => setDraft({ chosen: draft.c
 export function take(files: Iterable<File>) {
   for (const file of [...files].slice(0, MOST - draft.chosen.length)) {
     const id = ++numbered; const seen = /^(?:image|video)\//.test(file.type);
-    setDraft({ chosen: [...draft.chosen, { id, file, url: seen ? URL.createObjectURL(file) : null, seed: null, failed: file.size > MAX_BYTES ? 'too_large' : null }] });
-    if (file.size <= MAX_BYTES) plant(file).then((seed) => change(id, { seed }), (reason) => change(id, { failed: reason instanceof LocalError ? reason.code : 'error' }));
+    setDraft({ chosen: [...draft.chosen, { id, file, url: seen ? URL.createObjectURL(file) : null, seed: null, failed: tooLarge(file) ? 'too_large' : null }] });
+    if (!tooLarge(file)) plant(file).then((seed) => change(id, { seed }), (reason) => change(id, { failed: reason instanceof LocalError ? reason.code : 'error' }));
   }
 }
 export function drop(id: number) {

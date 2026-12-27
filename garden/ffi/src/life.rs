@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
 use crate::blocks::Blocks;
+use crate::film::Hand;
 use crate::methods::{refuse, Refusal};
 use crate::rpc::Rpc;
 use crate::soil::{number, Soil, Unread};
@@ -57,6 +58,11 @@ const ASKED_LONG: Duration = Duration::from_secs(90);
 const MAX_TITLE_CHARS: usize = 120;
 /// How often this phone looks for copies of what is no longer in the garden.
 const SWEEP: Duration = Duration::from_secs(20 * 60);
+/// A message carries so many bytes itself, and more of them stay with whoever
+/// sent it until the others open it.
+const LARGE: u64 = 512 * 1024;
+/// The most a message carried before that was so.
+const MOST_BEFORE: u64 = 64 << 20;
 /// How long after its last frame a call is over, however it ended.
 const CALL_OVER: Duration = Duration::from_secs(100);
 
@@ -96,6 +102,10 @@ pub struct Media {
     /// Its length.
     #[serde(default)]
     pub bytes: u64,
+    /// It is no object of the chain: it stays with whoever shared it, and
+    /// comes from there ([`crate::keep`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
 }
 
 /// What an object a member minted says, once it is opened.
@@ -160,12 +170,13 @@ pub enum Doc {
         /// The text.
         text: String,
     },
-    /// How much a member likes which posts: the sparkle under each, in four
-    /// steps. The newest one stands.
+    /// How much a member likes which posts: the sparkle under each, so many of
+    /// its four parts, and none of them is an answer as well. The newest one
+    /// stands.
     Marks {
         /// When.
         at: u64,
-        /// The posts and the step of each, one to four.
+        /// The posts and the step of each, nought to four.
         marks: Vec<(u64, u8)>,
     },
 }
@@ -231,7 +242,7 @@ impl Doc {
             }
             Self::Marks { marks, .. } => {
                 marks.truncate(MAX_MARKS);
-                marks.retain(|(_, step)| (1..=STEPS).contains(step));
+                marks.retain(|(_, step)| *step <= STEPS);
             }
         }
         Some(doc)
@@ -341,6 +352,9 @@ pub struct Message {
     pub group: Option<u64>,
     /// The bytes it carries.
     pub body: Vec<u8>,
+    /// What it carries is too large for that: its name at whoever sent it,
+    /// and its length.
+    pub kept: Option<(String, u64)>,
 }
 
 impl Message {
@@ -368,6 +382,9 @@ struct MessageHead {
     /// in one of them alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     g: Option<u64>,
+    /// What it carries, when that stays with its sender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    o: Option<(String, u64)>,
 }
 
 /// Whether `id` names a message: its sender, and its place in their chain.
@@ -390,6 +407,7 @@ pub fn write_message(
     to: Option<String>,
     group: Option<u64>,
     body: &[u8],
+    kept: Option<(String, u64)>,
 ) -> Vec<u8> {
     let head = MessageHead {
         k: kind.to_string(),
@@ -398,6 +416,7 @@ pub fn write_message(
         t: media_type.to_string(),
         r: to,
         g: group,
+        o: kept,
     };
     let mut out = serde_json::to_vec(&head).unwrap_or_default();
     out.push(b'\n');
@@ -430,6 +449,9 @@ pub fn read_message(sender: &str, seq: u64, raw: &[u8]) -> Option<Message> {
         media_type: head.t,
         to: head.r.filter(|id| is_message_id(id)),
         group: head.g,
+        kept: head
+            .o
+            .filter(|(name, _)| crate::soil::parse32(name).is_some()),
     })
 }
 
@@ -523,6 +545,8 @@ struct State {
     /// The garden's records were all looked through since the start.
     whole: bool,
     pending: BTreeMap<String, Pending>,
+    /// What somebody wanted to see while nobody who has it was here.
+    wanted: BTreeSet<String>,
     chats: BTreeMap<String, Chat>,
     lists: BTreeMap<u64, Vec<u64>>,
     /// Why the invite did not admit this phone, when it did not.
@@ -587,6 +611,7 @@ impl Life {
         for name in ["pending", "uploads"] {
             let _ = std::fs::create_dir_all(dir.join(name));
         }
+        soil.keep.serve();
         let life = Arc::new(Self {
             soil,
             garden,
@@ -610,9 +635,9 @@ impl Life {
             blocks: Blocks::default(),
         });
         for (name, run) in [
-            ("garden-look", Self::look_on as fn(&Self)),
-            ("garden-plant", Self::plant_on),
-            ("garden-keep", Self::keep_on),
+            ("garden-look", Self::look_on as fn(&Arc<Self>)),
+            ("garden-plant", |life| life.plant_on()),
+            ("garden-keep", |life| life.keep_on()),
         ] {
             let life = life.clone();
             let _ = std::thread::Builder::new()
@@ -630,6 +655,7 @@ impl Life {
     /// start.
     pub fn end(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.soil.keep.end();
         self.work.notify_all();
     }
 
@@ -735,11 +761,12 @@ impl Life {
 
     // Looking.
 
-    fn look_on(&self) {
+    fn look_on(self: &Arc<Self>) {
         // What was said before this start is no news.
         let mut news = false;
         while !self.ended() {
             self.look();
+            self.meet();
             self.read_new();
             news = self.listen(news) || news;
             // Close by while someone looks or waits for something: a page is
@@ -756,6 +783,44 @@ impl Life {
                 LOOK_IDLE
             });
         }
+    }
+
+    /// Hear what the phones that are here understand, and say what the posts
+    /// name now.
+    fn meet(self: &Arc<Self>) {
+        let (all, here, names) = {
+            let st = self.lock();
+            let keys = |of: &mut dyn Iterator<Item = &String>| -> Vec<[u8; 32]> {
+                of.filter(|m| **m != self.me)
+                    .filter_map(|m| crate::soil::parse32(m))
+                    .collect()
+            };
+            let posts = st.shared.values().filter_map(|s| s.doc.as_ref());
+            let kept = posts.flat_map(objects_of).filter(|m| m.kept);
+            (
+                keys(&mut st.members.iter()),
+                keys(&mut st.here.iter()),
+                kept.map(|m| m.object.clone()).collect(),
+            )
+        };
+        let keep = &self.soil.keep;
+        keep.say_open(names);
+        self.soil.set_renewed(keep.all_know(&all));
+        let life = Arc::downgrade(self);
+        let told: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            if let Some(life) = life.upgrade() {
+                life.wake();
+            }
+        });
+        keep.ask_who(&here, &told);
+    }
+
+    /// Whether the phones of all these members know what stays with its owner
+    /// and the machine of today.
+    fn all_know(&self, members: &[String]) -> bool {
+        let others = members.iter().filter(|m| **m != self.me);
+        let keys: Vec<[u8; 32]> = others.filter_map(|m| crate::soil::parse32(m)).collect();
+        self.soil.keep.all_know(&keys)
     }
 
     /// The chain: its height, its members and the records minted since.
@@ -954,15 +1019,99 @@ impl Life {
     ///
     /// Why it cannot be read now.
     pub fn open_object(&self, object: &str) -> Result<PathBuf, Unread> {
-        if !is_named(&self.lock(), object) {
-            return Err(Unread::Gone);
-        }
-        let path = self.soil.read(object)?;
+        let owner = {
+            let st = self.lock();
+            if !is_named(&st, object) {
+                return Err(Unread::Gone);
+            }
+            owner_of(&st, object)
+        };
+        let path = match owner {
+            Some(owner) => self.fetch(object, &owner, &|st| is_named(st, object))?,
+            None => self.soil.read(object)?,
+        };
         if is_named(&self.lock(), object) {
             return Ok(path);
         }
         self.let_go(&[object.to_string()]);
         Err(Unread::Gone)
+    }
+
+    /// What stays with `owner`, from them or from whoever has it as well. The
+    /// page hears how much of it is here.
+    fn fetch(
+        &self,
+        object: &str,
+        owner: &str,
+        wanted: &(dyn Fn(&State) -> bool + Sync),
+    ) -> Result<PathBuf, Unread> {
+        let keep = &self.soil.keep;
+        if keep.has(object) {
+            keep.seen(object);
+            return Ok(self.soil.content_path(object));
+        }
+        // The page may ask for it twice, and it comes once.
+        let _reading = self.soil.alone(object);
+        if keep.has(object) {
+            return Ok(self.soil.content_path(object));
+        }
+        let from: Vec<crate::keep::Source> = {
+            let st = self.lock();
+            let first = st.here.get(owner).into_iter();
+            let others = st.here.iter().filter(|m| *m != owner);
+            first
+                .chain(others)
+                .filter_map(|m| {
+                    Some(crate::keep::Source {
+                        member: crate::soil::parse32(m)?,
+                        relayed: st.ways.get(m) == Some(&"relay"),
+                    })
+                })
+                .collect()
+        };
+        let (events, garden, name) = (self.events.clone(), self.garden.clone(), object.to_string());
+        let told = move |have: u64, of: u64| {
+            let event = json!({ "type": "coming", "garden": garden, "object": name, "have": have, "of": of });
+            let _ = events.send(event.to_string());
+        };
+        // Whoever fetches it waits on another thread than those that carry it.
+        let over = Arc::new(AtomicBool::new(false));
+        let is_over = over.clone();
+        let found = std::thread::scope(|all| {
+            let (done, waits) = std::sync::mpsc::channel::<()>();
+            all.spawn(move || {
+                let look = Duration::from_millis(500);
+                while waits.recv_timeout(look) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                    if self.ended() || !wanted(&self.lock()) {
+                        over.store(true, Ordering::SeqCst);
+                    }
+                }
+            });
+            let over = Arc::new(move || is_over.load(Ordering::SeqCst));
+            let found = keep.fetch(object, &from, Arc::new(told), over);
+            drop(done);
+            found
+        });
+        let mut st = self.lock();
+        match &found {
+            Err(Unread::Away) => st.wanted.insert(object.to_string()),
+            _ => st.wanted.remove(object),
+        };
+        found
+    }
+
+    /// What the message `id` carries, when that is more than a message holds.
+    #[must_use]
+    pub fn open_attached(&self, session: &str, id: &str) -> Option<Result<PathBuf, Unread>> {
+        let (object, owner) = {
+            let st = self.lock();
+            let messages = &st.chats.get(session)?.messages;
+            let one = messages.iter().find(|m| m.id() == id)?;
+            (one.kept.as_ref()?.0.clone(), one.sender.clone())
+        };
+        Some(self.fetch(&object, &owner, &|st| {
+            attached(st).any(|name| *name == object)
+        }))
     }
 
     /// Drop this phone's copies of `objects`, and have every page drop what it
@@ -1060,7 +1209,7 @@ impl Life {
                     shared.tries = shared.tries.saturating_add(1);
                     let wait = match why {
                         Unread::Away => 2u64 << shared.tries.min(5),
-                        Unread::Gone | Unread::Closed => 600,
+                        Unread::Gone | Unread::Closed | Unread::Later => 600,
                     };
                     shared.next = Some(Instant::now() + Duration::from_secs(wait));
                     opened |= shared.unread.as_ref() != Some(&why);
@@ -1182,7 +1331,15 @@ impl Life {
                 }
             }
             let call = chat.call;
-            self.lock().chats.insert(session.clone(), chat);
+            let gone: Vec<String> = {
+                let mut st = self.lock();
+                let before = st.chats.insert(session.clone(), chat);
+                let carried = before.into_iter().flat_map(|chat| chat.messages);
+                let carried = carried.filter_map(|m| Some(m.kept?.0));
+                let carried: Vec<String> = carried.collect();
+                carried.into_iter().filter(|o| !is_named(&st, o)).collect()
+            };
+            self.let_go(&gone);
             if !call {
                 self.said_in(&session);
             }
@@ -1463,6 +1620,27 @@ impl Life {
                 continue;
             }
             let file = self.upload_path(&seed.upload)?;
+            // A face is everybody's. What a post carries stays here, unless
+            // somebody's app could not come for it.
+            let stays = matches!(pending.doc, Doc::Post { .. })
+                && seed.sealed.is_none()
+                && (self.all_know(&self.lock().members)
+                    || seed.media.bytes > crate::soil::MAX_OBJECT_BYTES);
+            if stays {
+                let name = self
+                    .soil
+                    .keep
+                    .take(&file)
+                    .map_err(|e| refuse("storage", e))?;
+                if let Some(seed) = pending.seeds.get_mut(i) {
+                    seed.media.object = name;
+                    seed.media.kept = true;
+                }
+                self.keep_pending(pending);
+                let _ = std::fs::remove_file(file);
+                self.tell(&json!({ "type": "posts" }));
+                continue;
+            }
             let object = match seed.sealed {
                 Some(object) => object,
                 None => self.soil.seal(&file)?,
@@ -1640,26 +1818,64 @@ impl Life {
                     .rev()
                     .filter_map(|s| s.doc.as_ref())
                     .flat_map(objects_of)
+                    // What stays with its owner is fetched by whoever opens it.
                     .find(|m| {
-                        !later.contains_key(&m.object)
+                        !m.kept
+                            && !later.contains_key(&m.object)
                             && !self.soil.content_path(&m.object).exists()
                     })
                     .map(|m| m.object.clone());
                 missing
             };
+            // Somebody looked at it while its owner was away, and somebody is
+            // here now.
+            let next = next.or_else(|| {
+                let st = self.lock();
+                let mut waits = st.wanted.iter().filter(|_| !st.here.is_empty());
+                waits.find(|o| !later.contains_key(*o)).cloned()
+            });
             let Some(object) = next else {
                 if swept.is_none_or(|at| at.elapsed() > SWEEP) && self.sweep() {
+                    self.tidy();
                     swept = Some(Instant::now());
                 }
                 self.pause(Duration::from_secs(2));
                 continue;
             };
-            match self.open_object(&object) {
+            match self.open_named(&object) {
                 Ok(_) => self.tell(&json!({ "type": "object", "object": object })),
+                Err(Unread::Gone) => {
+                    self.lock().wanted.remove(&object);
+                    later.insert(object, clock + Duration::from_secs(30));
+                }
                 Err(_) => {
                     later.insert(object, clock + Duration::from_secs(30));
                 }
             }
+        }
+    }
+
+    /// Something a post names, or a message.
+    fn open_named(&self, object: &str) -> Result<PathBuf, Unread> {
+        let sender = {
+            let st = self.lock();
+            let messages = st.chats.values().flat_map(|chat| &chat.messages);
+            let mut carries = messages.filter(|m| m.kept.as_ref().is_some_and(|k| k.0 == object));
+            carries.next().map(|m| m.sender.clone())
+        };
+        match sender {
+            Some(sender) => self.fetch(object, &sender, &|st| attached(st).any(|o| o == object)),
+            None => self.open_object(object),
+        }
+    }
+
+    /// What the others shared takes no more room here than this user gave it.
+    /// It is still theirs, and comes again when it is opened again.
+    fn tidy(&self) {
+        let device = self.uploads.parent().map(crate::device::Device::load);
+        let most = device.map_or(u64::MAX, |device| device.quota_bytes);
+        for object in self.soil.keep.tidy(most) {
+            self.tell(&json!({ "type": "gone", "object": object }));
         }
     }
 
@@ -1860,13 +2076,13 @@ impl Life {
             .collect()
     }
 
-    /// Mark a post: `step` is how many of the sparkle's four parts are full,
-    /// none taking the mark back.
+    /// Mark a post: `step` is how many of the sparkle's four parts are full.
+    /// Nought of them is a mark too; `None` takes it back.
     ///
     /// # Errors
     ///
     /// `no_post`, or `storage`.
-    pub fn mark(&self, post: u64, step: u8) -> Result<(), Refusal> {
+    pub fn mark(&self, post: u64, step: Option<u8>) -> Result<(), Refusal> {
         let (mut marks, waiting) = {
             let st = self.lock();
             if !st
@@ -1889,11 +2105,10 @@ impl Life {
                 .cloned();
             (self.my_marks(&st), waiting)
         };
-        if step == 0 {
-            marks.remove(&post);
-        } else {
-            marks.insert(post, step.min(STEPS));
-        }
+        match step {
+            Some(step) => marks.insert(post, step.min(STEPS)),
+            None => marks.remove(&post),
+        };
         // The newest are kept when there are too many.
         let doc = Doc::Marks {
             at: now_ms(),
@@ -2004,9 +2219,25 @@ impl Life {
             return None;
         };
         let (sum, count) = said.marks.get(&id).copied().unwrap_or_default();
+        // What is still with whoever shared it comes when it is opened.
+        let media: Vec<Value> = media
+            .iter()
+            .map(|one| {
+                let mut said = json!(one);
+                if one.kept && !self.soil.keep.has(&one.object) {
+                    said["away"] = json!(true);
+                }
+                said
+            })
+            .collect();
         Some(json!({
             "title": title,
-            "marks": { "sum": sum, "count": count, "mine": said.mine.get(&id).copied().unwrap_or(0) },
+            "marks": {
+                "sum": sum,
+                "count": count,
+                "mine": said.mine.get(&id).copied().unwrap_or(0),
+                "given": said.mine.contains_key(&id),
+            },
             "words": said.words.get(&id).copied().unwrap_or(0),
             "id": id,
             "object": shared.object,
@@ -2513,7 +2744,9 @@ impl Life {
             "kind": m.kind,
             "text": m.text,
             "type": m.media_type,
-            "bytes": m.body.len(),
+            "bytes": m.kept.as_ref().map_or(m.body.len() as u64, |k| k.1),
+            "object": m.kept.as_ref().map(|k| &k.0),
+            "away": m.kept.as_ref().is_some_and(|k| !self.soil.keep.has(&k.0)),
             "to": m.to,
             "waiting": waiting,
         })
@@ -2629,6 +2862,10 @@ impl Life {
         id: &str,
         from: u64,
     ) -> Option<(u64, Vec<bud_qrv::qr::Symbol>)> {
+        if let Some(opened) = self.open_attached(session, id) {
+            let mut file = std::fs::File::open(opened.ok()?).ok()?;
+            return crate::film::symbols(&mut file, from).ok();
+        }
         crate::film::symbols_of(&self.message_film(session, id)?, from).ok()
     }
 
@@ -2754,7 +2991,8 @@ impl Life {
     ///
     /// The node's refusal.
     pub fn say(&self, session: &str, message: &[u8]) -> Result<(), Refusal> {
-        let video = crate::film::film(message).map_err(|e| refuse("coding", e))?;
+        let hand = self.hand(session);
+        let video = crate::film::film(message, hand).map_err(|e| refuse("coding", e))?;
         self.operator
             .call_sync("bud_partySend", json!([session, hex::encode(video), false]))
             .map_err(|e| refuse("node", e))?;
@@ -2778,7 +3016,11 @@ impl Life {
         getrandom::fill(&mut number).map_err(|e| refuse("storage", e))?;
         // Small enough for every reader of JSON.
         let message = message(u64::from_le_bytes(number) >> 11);
-        let video = hex::encode(crate::film::film(&message).map_err(|e| refuse("coding", e))?);
+        let mut hands: Vec<Hand> = sessions.iter().map(|s| self.hand(s)).collect();
+        hands.sort_by_key(|hand| *hand == Hand::New);
+        let hand = hands.first().copied().unwrap_or(Hand::Before);
+        let video = crate::film::film(&message, hand).map_err(|e| refuse("coding", e))?;
+        let video = hex::encode(video);
         let mut told = Err(refuse("node", "nobody"));
         for session in sessions {
             let sent = self
@@ -2790,6 +3032,65 @@ impl Life {
             told = told.or(sent);
         }
         told
+    }
+
+    /// The machine a chat's messages are written with: the one all its parties
+    /// have.
+    fn hand(&self, session: &str) -> Hand {
+        let parties = {
+            let st = self.lock();
+            let chat = st.chats.get(session);
+            chat.map(|c| c.parties.clone()).unwrap_or_default()
+        };
+        if !parties.is_empty() && self.all_know(&parties) {
+            Hand::New
+        } else {
+            Hand::Before
+        }
+    }
+
+    /// Keep what a message is to carry here, when it is large and everybody
+    /// who gets the message can come for it. `session` is the chat; without
+    /// one it goes to the whole garden but `without`.
+    ///
+    /// # Errors
+    ///
+    /// `too_large` when somebody could not, and `storage`.
+    pub fn attach(
+        &self,
+        session: Option<&str>,
+        without: &[String],
+        file: &Path,
+    ) -> Result<Option<(String, u64)>, Refusal> {
+        let long = std::fs::metadata(file)
+            .map_err(|e| refuse("storage", e))?
+            .len();
+        if long <= LARGE {
+            return Ok(None);
+        }
+        let parties: Vec<String> = {
+            let st = self.lock();
+            match session {
+                Some(session) => {
+                    let chat = st.chats.get(session);
+                    chat.map(|c| c.parties.clone()).unwrap_or_default()
+                }
+                None => {
+                    let told = st.members.iter().filter(|m| !without.contains(m));
+                    told.cloned().collect()
+                }
+            }
+        };
+        if parties.is_empty() || !self.all_know(&parties) {
+            // As before: what a message holds goes, and no more.
+            return if long > MOST_BEFORE {
+                Err(refuse("too_large", MOST_BEFORE))
+            } else {
+                Ok(None)
+            };
+        }
+        let name = self.soil.keep.take(file);
+        Ok(Some((name.map_err(|e| refuse("storage", e))?, long)))
     }
 
     /// Read a chat now, and not at the next look.
@@ -3165,10 +3466,27 @@ fn objects_named(shared: &Shared) -> impl Iterator<Item = String> + '_ {
     )
 }
 
-/// Every object that is still wanted here: what the garden's records name, and
-/// what this phone is bringing into it.
+/// Whoever shared something that stays with them: the member to ask first.
+/// `None` for an object of the chain.
+fn owner_of(st: &State, object: &str) -> Option<String> {
+    let kept = |doc: &Doc| objects_of(doc).any(|m| m.kept && m.object == object);
+    st.shared
+        .values()
+        .find(|s| s.doc.as_ref().is_some_and(kept))
+        .map(|s| s.owner.clone())
+}
+
+/// What the messages of this phone's chats carry and do not hold themselves.
+fn attached(st: &State) -> impl Iterator<Item = &String> {
+    let messages = st.chats.values().flat_map(|chat| &chat.messages);
+    messages.filter_map(|m| Some(&m.kept.as_ref()?.0))
+}
+
+/// Every object that is still wanted here: what the garden's records name and
+/// its chats, and what this phone is bringing into it.
 fn named(st: &State) -> BTreeSet<String> {
     let mut all: BTreeSet<String> = st.shared.values().flat_map(objects_named).collect();
+    all.extend(attached(st).cloned());
     for pending in st.pending.values() {
         all.extend(pending.object.clone());
         all.extend(pending.sealed.clone());
@@ -3186,6 +3504,7 @@ fn is_named(st: &State, object: &str) -> bool {
     st.shared
         .values()
         .any(|s| objects_named(s).any(|o| o == object))
+        || attached(st).any(|name| name == object)
         || st.pending.values().any(|p| {
             p.object.as_deref() == Some(object)
                 || p.sealed.as_deref() == Some(object)
@@ -3432,11 +3751,11 @@ mod tests {
 
     #[test]
     fn garden_messages_come_back_as_they_were_said() {
-        let raw = write_message("text", "", "", None, None, "merhaba".as_bytes());
+        let raw = write_message("text", "", "", None, None, "merhaba".as_bytes(), None);
         let m = read_message("0xaa", 3, &raw);
         assert_eq!(m.as_ref().map(|m| m.text.as_str()), Some("merhaba"));
         assert_eq!(m.as_ref().map(|m| m.seq), Some(3));
-        let voice = write_message("voice", "", "audio/webm", None, None, &[0, 10, 255]);
+        let voice = write_message("voice", "", "audio/webm", None, None, &[0, 10, 255], None);
         let m = read_message("0xaa", 0, &voice);
         assert_eq!(
             m.map(|m| (m.kind, m.body)),
@@ -3473,7 +3792,7 @@ mod tests {
     #[test]
     fn garden_what_is_said_to_all_is_one_message_in_every_session() {
         let said = |seq: u64, group: Option<u64>| {
-            let raw = write_message("text", "", "", None, group, "selam".as_bytes());
+            let raw = write_message("text", "", "", None, group, "selam".as_bytes(), None);
             read_message(&format!("0x{}", "aa".repeat(32)), seq, &raw)
         };
         let id = |seq, group| said(seq, group).map(|m| m.id()).unwrap_or_default();
@@ -3489,7 +3808,7 @@ mod tests {
     #[test]
     fn garden_a_chat_is_the_gardens_by_what_is_said_in_it() {
         let said = |sender: &str, seq: u64, group: Option<u64>| {
-            let raw = write_message("text", "", "", None, group, b"selam");
+            let raw = write_message("text", "", "", None, group, b"selam", None);
             read_message(sender, seq, &raw)
         };
         let mut chat = Chat::default();

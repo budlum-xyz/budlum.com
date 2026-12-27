@@ -13,6 +13,7 @@ import { laid } from '../own/place';
 import { Pointers } from '../own/Pointers';
 import { Light, Sign, Thinks } from '../own/Sign';
 import type { SignName } from '../own/signs';
+import { Becomes } from './Becomes';
 import { Code } from './bits';
 import { gardenName } from './link';
 import { isSystem, SYSTEMS, thisDevice, type Device, type System } from './device';
@@ -79,5 +80,5 @@ export function Outside({ invite }: { invite: string | null }) {
   return <div className={`page is-entry${brief ? ' is-brief' : ''}`}>{ground}<Header here="garden" />
     <main id="main-content" tabIndex={-1}><div className={`entry-name${aside ? ' is-aside' : ''}`} data-hole={aside ? undefined : ''}><h1 aria-label="Garden"><span aria-hidden="true">garden</span></h1><p>{invite ? <>{name && <strong>{name}</strong>}<span>{t('entry.invited')}</span></> : t('entry.lead')}</p></div><Phones label={t('entry.sending')} />
       <div className="entry-code" data-hole={brief && !fetched ? undefined : ''}>{!brief && <Code text={invite ? `${SITE}#${invite.length === 14 ? '' : 'invite='}${invite}` : SITE} size={210} label={t('get.scanLabel')} />}<p>{brief && !fetched ? null : device === 'computer' || device === 'unknown' || isSystem(device) ? t('get.scan') : fetched ? t('get.after') : t('get.show')}</p></div>
-      <div className={`entry-ways${desk ? ' is-desk' : ''}`} data-hole="">{desk ? <Desk {...desk} invite={invite} installed={download === 'installed'} android={file} onFetch={() => setFetched(true)} /> : device === 'iphone' ? <p>{t('get.iphone')}</p> : <>{get ?? (release && download !== 'installed' && <p>{t('get.none')}</p>)}{app(get !== null)}</>}</div></main></div>;
+      <div className={`entry-ways${desk ? ' is-desk' : ''}`} data-hole="">{desk ? <Desk {...desk} invite={invite} installed={download === 'installed'} android={file} onFetch={() => setFetched(true)} /> : device === 'iphone' ? <p>{t('get.iphone')}</p> : <>{get ?? (release && download !== 'installed' && <p>{t('get.none')}</p>)}{app(get !== null)}</>}</div><Becomes /></main></div>;
 }

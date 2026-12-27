@@ -13,6 +13,7 @@ pub mod commons;
 pub mod device;
 pub mod film;
 pub mod host;
+pub mod keep;
 pub mod life;
 pub mod link;
 pub mod listener;
@@ -1185,10 +1186,14 @@ fn content_of(life: &Life, path: &str) -> Result<Content, String> {
                 .map(Content::File)
                 .map_err(|e| e.code().to_string())
         }
-        (Some("chat"), Some(session), Some(message), None) => life
-            .message_body(session, message)
-            .map(|(_, body)| Content::Bytes(body))
-            .ok_or_else(gone),
+        (Some("chat"), Some(session), Some(message), None) => {
+            if let Some(opened) = life.open_attached(session, message) {
+                return opened.map(Content::File).map_err(|e| e.code().to_string());
+            }
+            life.message_body(session, message)
+                .map(|(_, body)| Content::Bytes(body))
+                .ok_or_else(gone)
+        }
         // The QR symbols something travels as: `film/<object>/<from>` and
         // `film/<session>/<message>:<from>`.
         (Some("film"), Some(of), Some(which), None) => film_of(life, of, which).ok_or_else(gone),
@@ -1320,6 +1325,13 @@ impl Shared {
                     let kept = inner.blocks.clone();
                     drop(guard);
                     return Ok(blocks::of_testnet(node, kept).await);
+                }
+                if method == "scan" {
+                    let node = inner.testnet.as_ref().map(|n| n.rpc.clone());
+                    drop(guard);
+                    let what = params.get("what").and_then(Value::as_str);
+                    let what: String = what.unwrap_or_default().chars().take(80).collect();
+                    return Ok(blocks::find_in_testnet(node, what).await);
                 }
                 // Which garden a chat is in: a notification opens the page at
                 // one of any garden, at what everybody in one says, or while

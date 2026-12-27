@@ -7,6 +7,7 @@ import { Home } from './pages/Home';
 import { Docs } from './pages/Docs';
 import { GardenPage } from './pages/GardenPage';
 import { NotFound } from './pages/NotFound';
+import { Scan } from './pages/Scan';
 
 export function App({ path: requestedPath }: { path?: string } = {}) {
   const pathname = requestedPath ?? (typeof window === 'undefined' ? '/' : window.location.pathname);
@@ -16,6 +17,6 @@ export function App({ path: requestedPath }: { path?: string } = {}) {
   useEffect(() => { if (path !== '/garden' && path !== '/g') document.documentElement.lang = language; }, [language, path]);
   return <Site.Provider value={words}>
     <a href="#main-content" className="skip-link">{words.t('site.skip')}</a>
-    {path === '/' ? <Home /> : path === '/docs' ? <Docs /> : path === '/garden' || path === '/g' ? <GardenPage /> : <NotFound />}
+    {path === '/' ? <Home /> : path === '/docs' ? <Docs /> : path === '/garden' || path === '/g' ? <GardenPage /> : path === '/scan' ? <Scan /> : <NotFound />}
   </Site.Provider>;
 }

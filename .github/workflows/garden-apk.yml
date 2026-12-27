@@ -53,9 +53,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
       - name: protocol/ with garden/patches/ on top
         run: garden/protocol.sh
-      - name: The QR videos everything travels as, and those of the app before 1.2
+      - name: The difference machine, the QR videos everything travels as, and those of the app before
         run: |
-          for videos in qrv qrv1; do
+          for videos in codec mix qrv qrv2 qrv1; do
             (cd "garden/$videos" && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --release)
           done
       - working-directory: garden/ffi
@@ -90,6 +90,10 @@ jobs:
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public relay
       - name: Three homes, and relays between any two of them
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public three
+      - name: Large files over relays, and over a friend who keeps nothing of them
+        run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public large
+      - name: Two phones join at the same moment
+        run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public together
       - name: The internet goes at one home and then at both, and comes back
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public outage
       - name: Two homes in an open network of hundreds

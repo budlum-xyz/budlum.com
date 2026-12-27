@@ -65,3 +65,9 @@ test('the pointer is the drawing of the brand, in its two colours, and gives way
   for (let i = 0; i < 3; i++) { await page.locator(".choose-cube[data-of='ground']").click(); await page.waitForTimeout(450); const [body, rim] = await colours(); expect(body).not.toBe(rim); }
   await page.goto('docs/'); await page.locator('.docs-find input').hover(); await expect(pointer).toHaveAttribute('data-kind', 'text');
 });
+
+test('the ground breathes round a mouse that is held down, and rests when it is let go', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'a finger scrolls'); await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('garden/'); const pointer = page.locator('.pointer'); const lit = () => page.locator('.ground canvas').first().evaluate((one) => { const canvas = one as HTMLCanvasElement; const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, Math.min(canvas.height, 1000)).data ?? []; let sum = 0; for (let i = 3; i < data.length; i += 4) sum += data[i]; return sum; });
+  const at = [720, 90] as const; await page.mouse.move(at[0] - 5, at[1]); await page.mouse.move(...at); await page.waitForTimeout(1500); const calm = await lit(); await page.mouse.down(); await expect(pointer).toHaveClass(/is-held/); await page.waitForTimeout(900); expect(await lit()).toBeGreaterThan(calm);
+  await page.mouse.up(); await expect(pointer).not.toHaveClass(/is-held/); await expect.poll(async () => Math.abs((await lit()) - calm) / calm, { timeout: 8000 }).toBeLessThan(0.02);
+});

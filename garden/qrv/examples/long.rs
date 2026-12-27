@@ -77,6 +77,7 @@ fn plane(d: &mut Dice) -> Geometry {
             swap,
             signed,
             offset,
+            phase: 0,
         })
     };
     match d.roll(8) {
@@ -124,6 +125,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             geometry,
             haste,
             near,
+            turns: &[],
         };
         let (mut parts, mut left) = (Vec::new(), b.len());
         while left > 0 {

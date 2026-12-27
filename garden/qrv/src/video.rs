@@ -21,7 +21,8 @@
 //! symbols it reads: there is no way to the content that is not the video.
 
 use crate::machine::{
-    self, Blind, Geometry, Haste, MachineError, Number, Scene, Setup, Watch, Written, SCENE_BYTES,
+    self, Blind, Geometry, Haste, MachineError, Number, Scene, Setup, Turn, Watch, Written,
+    SCENE_BYTES,
 };
 use crate::map::{Map, Shelves};
 use crate::plane::{self, Plane, NOTABLE};
@@ -41,7 +42,10 @@ const REFERENCE: u8 = b'R';
 /// Later scenes of a difference video.
 const DIFFERENCE: u8 = b'F';
 /// The first bytes of an object.
-const MAGIC: [u8; 4] = *b"BQV2";
+pub(crate) const MAGIC: [u8; 4] = *b"BQV3";
+/// A content of up to so many bytes is held to four bytes of its root, a
+/// longer one to eight: under a short one every byte counts.
+const SMALL: u64 = 64 << 10;
 /// What an object of the first machine began with.
 const FIRST: [u8; 4] = *b"BQV1";
 /// Most bytes of differences in one frame.
@@ -67,7 +71,7 @@ pub enum VideoError {
     /// The content is longer than a gibibyte.
     TooLong(u64),
     /// A reference named by the cover was not given.
-    Reference([u8; 32]),
+    Reference(Name),
     /// What was read is not what was written.
     Mismatch,
     /// A symbol did not read.
@@ -291,7 +295,7 @@ pub struct Object {
     pub check: [u8; 8],
     /// The roots of the contents that stand in B.U.D. already and that this
     /// one leans on.
-    pub references: Vec<[u8; 32]>,
+    pub references: Vec<Name>,
     /// It leans on what is inside the references.
     pub inside: bool,
     /// Where the scenes already stand.
@@ -316,9 +320,6 @@ pub struct Care {
     /// does not come back. A writer that opens the whole object before it
     /// lets go of the content needs that only after the whole failed.
     pub checked: bool,
-    /// The reference the machine reads whole and first, though nothing of it
-    /// stands in the content: a common scene.
-    pub common: Option<usize>,
     /// Processors to use.
     pub threads: usize,
 }
@@ -329,7 +330,6 @@ impl Default for Care {
             photos: 256 << 20,
             closed: false,
             checked: true,
-            common: None,
             threads: 1,
         }
     }
@@ -341,8 +341,6 @@ const PIECE: usize = 2 << 20;
 const ONE_PIECE: usize = 4 << 20;
 /// The most near bytes a machine reads first for a long content.
 const NEAR: usize = 1 << 20;
-/// The longest content that is written behind a common scene.
-pub const SHORT: usize = 64 << 10;
 /// So few new bytes are not worth opening a content for, when they are not
 /// one of 256 in it either.
 const LITTLE: u64 = 4_096;
@@ -351,7 +349,37 @@ const TOGETHER: usize = 2;
 /// The most lanes of one object.
 const MOST_LANES: usize = 4_096;
 
-/// The haste for so many bytes.
+/// So many bytes of one object the deep reader reads at most, in pieces of
+/// [`PIECE`]: nobody waits long for them.
+pub(crate) const DEEP: usize = 8 << 20;
+/// The most lanes of one object it reads: every one of them takes a copy of
+/// all it has read.
+const MOST_DEEP: usize = 64;
+/// The lane of most short contents.
+const USUAL: Lane = Lane {
+    geometry: Geometry::Text,
+    haste: Haste::Deep,
+};
+
+/// What a content is held to when it comes back: the first bytes of its
+/// root, the last four of them nought for a small one.
+fn check_of(content: &[u8]) -> [u8; 8] {
+    let mut check = [0u8; 8];
+    let held = held_by(content.len() as u64);
+    check[..held].copy_from_slice(&video_root(content)[..held]);
+    check
+}
+
+/// How many bytes of its root hold a content of `len` bytes.
+const fn held_by(len: u64) -> usize {
+    if len <= SMALL {
+        4
+    } else {
+        8
+    }
+}
+
+/// The haste for so many bytes the deep reader does not read.
 const fn haste_for(read: usize) -> Haste {
     match read {
         0..=262_144 => Haste::None,
@@ -377,9 +405,22 @@ pub struct Search {
     originals: Vec<(u32, usize)>,
 }
 
+/// What an object calls a content it leans on: the first bytes of its video
+/// root. They tell it from every other content there is; and should two ever
+/// share them, what comes back is still held to its check.
+pub type Name = [u8; 8];
+
+/// The name of the content with this video root.
+#[must_use]
+pub const fn name(root: &[u8; 32]) -> Name {
+    let [a, b, c, d, e, f, g, h, ..] = *root;
+    [a, b, c, d, e, f, g, h]
+}
+
 /// How an object calls a photograph's original.
-fn name_of(root: &[u8; 32]) -> u32 {
-    u32::from_le_bytes([root[0], root[1], root[2], root[3]])
+const fn short(name: Name) -> u32 {
+    let [a, b, c, d, ..] = name;
+    u32::from_le_bytes([a, b, c, d])
 }
 
 impl Search {
@@ -425,7 +466,17 @@ impl Search {
             original: None,
         };
         if references.is_empty() {
-            found.spots = unpack::spots(content, wish).spots;
+            // A film that shows the same slices again and again is told by
+            // addresses alone; opened, every one of them would be new.
+            if unpack::filmed(content) {
+                let map = whole.cut(content, true, &found.even);
+                let new = content.len() as u64 - map.copied();
+                found.care.closed = 2 * new < content.len() as u64;
+                found.plain = found.care.closed.then_some((new, map));
+            }
+            if !found.care.closed {
+                found.spots = unpack::spots(content, wish).spots;
+            }
             return found;
         }
         let opened: Vec<Vec<u8>> = references.iter().map(|r| unpack::shelf(r)).collect();
@@ -446,7 +497,7 @@ impl Search {
             };
             let looks = looks.unwrap_or_else(|| seen.get_or_init(own));
             let (place, turn) = unpack::nearest_look(&copy, looks)?;
-            let name = name_of(&video_root(references.get(place)?));
+            let name = short(name(&video_root(references.get(place)?)));
             Some(Original { place, name, turn })
         };
         if references.iter().any(|r| unpack::is_picture(r)) {
@@ -482,10 +533,16 @@ impl Search {
         let s = self.spots.get(k)?;
         let held = s.held(content)?;
         let originals = self.beneath(references, k);
-        if self.care.checked {
-            s.open(held, &originals)
+        // One place alone has every processor.
+        let threads = if self.spots.len() == 1 {
+            self.care.threads
         } else {
-            s.show(held, &originals)
+            1
+        };
+        if self.care.checked {
+            s.open_wide(held, &originals, threads)
+        } else {
+            s.show_wide(held, &originals, threads)
         }
     }
 
@@ -511,6 +568,7 @@ impl Search {
                     fix: &o.corrections,
                     held: o.held,
                     originals: &[],
+                    deep: 0,
                 };
                 place.names(&mut names);
             }
@@ -532,7 +590,6 @@ impl Search {
                     map.release(from, to);
                 }
             }
-            Self::read_first(self.care.common, &mut map, &shelves.contents);
             // New bytes of an opened content weigh what they weighed packed;
             // where it got shorter, what they weigh.
             let new = o.video.len() as u64 - map.copied();
@@ -548,12 +605,10 @@ impl Search {
                 return Plan::lay(content, video, map, references);
             }
         }
-        let common = self.care.common;
-        let mut map = match self.plain {
+        let map = match self.plain {
             Some((_, map)) => map,
             None => Shelves::new(Vec::new()).cut(content, true, &self.even),
         };
-        Self::read_first(common, &mut map, references);
         let video = View {
             bytes: content,
             sections: &[],
@@ -562,14 +617,6 @@ impl Search {
             originals: Vec::new(),
         };
         Plan::lay(content, video, map, references)
-    }
-}
-
-impl Search {
-    fn read_first(common: Option<usize>, map: &mut Map, references: &[&[u8]]) {
-        if let Some((k, r)) = common.and_then(|k| Some((k, references.get(k)?))) {
-            map.read_first(k as u32 + 1, r.len() as u64);
-        }
     }
 }
 
@@ -590,12 +637,62 @@ pub struct Plan {
     object: Object,
     /// The bytes no address covers.
     stream: Vec<u8>,
-    near: Vec<u8>,
+    /// What every lane reads and does not write.
+    known: Vec<Told>,
     /// The machines; none when the stream goes straight.
     pub lanes: Vec<Lane>,
     parts: Vec<Part>,
     /// The references its photographs are copies of, as a map calls them.
     originals: Vec<u32>,
+}
+
+/// Bytes a lane reads without writing them, and where it does.
+type Told = (Vec<u8>, Vec<Turn>);
+
+/// What every one of `lanes` reads and does not write: the first plane the
+/// near bytes, and every text what stands around its gaps.
+fn told(
+    map: &Map,
+    shelves: &[&[u8]],
+    new: u64,
+    lanes: &[Lane],
+    parts: &[Part],
+) -> Option<Vec<Told>> {
+    let near = map.prime(shelves, new)?;
+    let (bytes, turns) = map.turns(shelves, new)?;
+    let first = |k| {
+        if Plan::leans(lanes, k) {
+            near.clone()
+        } else {
+            Vec::new()
+        }
+    };
+    let mut out: Vec<Told> = (0..lanes.len()).map(|k| (first(k), Vec::new())).collect();
+    // Of every lane the bytes so far; and the bytes of the turns so far.
+    let mut read = vec![0; lanes.len()];
+    let (mut at, mut from) = (0, 0);
+    let mut turns = turns.iter().peekable();
+    for p in parts {
+        let end = at + p.len;
+        while let Some(t) = turns.next_if(|t| t.at < end) {
+            let of = &bytes[from..from + t.len];
+            from += t.len;
+            if let Some(k) = p
+                .lane
+                .map(|k| k as usize)
+                .filter(|k| TEXTS(lanes[*k].geometry))
+            {
+                out[k].0.extend_from_slice(of);
+                let at = read[k] + t.at - at;
+                out[k].1.push(Turn { at, len: t.len });
+            }
+        }
+        if let Some(k) = p.lane {
+            read[k as usize] += p.len;
+        }
+        at = end;
+    }
+    Some(out)
 }
 
 /// The scenes of a stream and who reads them.
@@ -630,9 +727,21 @@ fn scene_of(stream: &[u8], i: usize) -> &[u8] {
 }
 
 const NUMBERS: fn(Geometry) -> bool = |g| matches!(g, Geometry::Number(_));
+/// Planes whose bytes are read as they stand, one after another.
+const TEXTS: fn(Geometry) -> bool = |g| {
+    matches!(
+        g,
+        Geometry::Text | Geometry::Table { .. } | Geometry::Record { .. }
+    )
+};
 /// Planes whose bytes are read by their places in rows, which no address may
 /// tear apart.
-const ROWS: fn(Geometry) -> bool = |g| matches!(g, Geometry::Number(_) | Geometry::Index { .. });
+const ROWS: fn(Geometry) -> bool = |g| {
+    matches!(
+        g,
+        Geometry::Number(_) | Geometry::Index { .. } | Geometry::Ink { .. }
+    )
+};
 
 /// `plane` of a section that starts at `at`, for a lane that starts at
 /// `from`.
@@ -702,8 +811,10 @@ impl Plan {
         if stream.len() > ONE_PIECE {
             let mut left = NEAR as u64;
             map.near.retain(|n| {
-                let fits = n.len <= left;
-                left -= if fits { n.len } else { 0 };
+                let whole = || shelf(references[n.source as usize - 1], video.inside).len();
+                let len = if n.len > 0 { n.len } else { whole() as u64 };
+                let fits = len <= left;
+                left -= if fits { len } else { 0 };
                 fits
             });
         }
@@ -737,17 +848,17 @@ impl Plan {
             .map(|k| renamed(*k as u32 + 1))
             .collect();
         let named = |k: &u32| *k as usize - 1;
-        let near = if map.near.is_empty() {
-            Vec::new()
+        let known = if names.is_empty() || lanes.is_empty() {
+            vec![Told::default(); lanes.len()]
         } else {
             let shelves: Vec<_> = names
                 .iter()
                 .map(|k| shelf(references[named(k)], video.inside))
                 .collect();
-            map.prime(&slices(&shelves)).ok_or(VideoError::Cover)?
+            told(&map, &slices(&shelves), stream.len() as u64, &lanes, &parts)
+                .ok_or(VideoError::Cover)?
         };
-        let mut check = [0u8; 8];
-        check.copy_from_slice(&video_root(content)[..8]);
+        let check = check_of(content);
         Ok(Self {
             object: Object {
                 len,
@@ -756,7 +867,7 @@ impl Plan {
                 check,
                 references: names
                     .iter()
-                    .map(|k| video_root(references[named(k)]))
+                    .map(|k| name(&video_root(references[named(k)])))
                     .collect(),
                 inside: video.inside && !names.is_empty(),
                 map,
@@ -765,7 +876,7 @@ impl Plan {
                 ends: Vec::new(),
             },
             stream,
-            near,
+            known,
             lanes,
             parts,
             originals,
@@ -829,7 +940,11 @@ impl Plan {
             let found = match k.checked_sub(1).map(|k| sections[k]) {
                 Some((at, _, Some(p))) => Some(moved(p.geometry, at, first)),
                 Some((at, to, None)) => {
-                    plane::find(&stream[at..to]).map(|f| moved(f.0.geometry, at, first))
+                    // Of a film the heads alone are left to read, not its codes.
+                    let left = owners.bytes(k, stream);
+                    let codes = 2 * left.len() < to - at;
+                    let read = if codes { &left } else { &stream[at..to] };
+                    plane::find(read).map(|f| moved(f.0.geometry, at, first))
                 }
                 None => {
                     let read = owners.bytes(0, stream);
@@ -841,7 +956,7 @@ impl Plan {
                     let found = plane::find(&read).filter(|f| f.1 * read.len() >= NOTABLE * of);
                     // A little text may gain only with the bytes nearest to it.
                     let little = !map.near.is_empty() && stream.len() < NEAR;
-                    let least = little.then_some(Geometry::Table { sep: 0 });
+                    let least = little.then_some(Geometry::Text);
                     found.map(|f| f.0.geometry).or(least)
                 }
             };
@@ -888,15 +1003,12 @@ impl Plan {
         if self.lanes[k].geometry == Geometry::Code {
             crate::branch::to_places(&mut bytes);
         }
-        let near = if Self::leans(&self.lanes, k) {
-            &self.near[..]
-        } else {
-            &[]
-        };
+        let (near, turns) = &self.known[k];
         let setup = Setup {
             geometry: self.lanes[k].geometry,
             haste: self.lanes[k].haste,
             near,
+            turns,
         };
         (bytes, parts, setup)
     }
@@ -942,8 +1054,15 @@ impl Plan {
                 gained += of - w.bytes.len();
             }
         }
-        // Nor does a machine for a hundredth of a film pay for its time.
-        if gained * 100 < self.stream.len() * NOTABLE {
+        // Nor does a machine for a hundredth of a closed film pay for its
+        // time. An opened content has more machines to wait for: there every
+        // byte counts, but for those that name the parts.
+        let least = if object.opened {
+            64 + 6 * self.parts.len()
+        } else {
+            self.stream.len() * NOTABLE / 100
+        };
+        if gained < least {
             lanes.clear();
         }
         // The near bytes go with the plane of the first lane.
@@ -1018,6 +1137,8 @@ impl Planes {
     /// Cut long lanes into pieces and name the lane of every run of scenes.
     fn lanes_and_parts(&self, stream: &[u8]) -> (Vec<Lane>, Vec<Part>) {
         let mut lanes = Vec::new();
+        // What the deep reader may still read: lanes and bytes.
+        let mut deep = (MOST_DEEP, DEEP);
         // Of every section: its first lane, bytes a piece, bytes so far.
         let mut pieces = vec![None; self.owners.section.iter().max().map_or(1, |m| m + 1)];
         for &(k, _, geometry) in &self.lanes {
@@ -1026,8 +1147,12 @@ impl Planes {
                 .scenes(k)
                 .map(|i| scene_of(stream, i).len())
                 .sum();
-            let count = if read > ONE_PIECE {
-                read.div_ceil(PIECE)
+            let pieces_of = read.div_ceil(PIECE);
+            let deeply = matches!(geometry, Geometry::Text | Geometry::Table { .. })
+                && pieces_of <= deep.0
+                && read <= deep.1;
+            let count = if deeply || read > ONE_PIECE {
+                pieces_of
             } else {
                 1
             };
@@ -1036,9 +1161,20 @@ impl Planes {
                 break;
             }
             pieces[k] = Some((lanes.len(), each, 0));
+            let haste = if deeply {
+                deep = (deep.0 - count, deep.1 - read);
+                Haste::Deep
+            } else {
+                haste_for(read)
+            };
+            // A table without a separator is text to the deep reader.
+            let geometry = match geometry {
+                Geometry::Table { sep: 0 } if deeply => Geometry::Text,
+                g => g,
+            };
             lanes.extend((0..count).map(|p| Lane {
                 geometry: geometry.from((p * each) as u64),
-                haste: haste_for(read),
+                haste,
             }));
         }
         let mut parts: Vec<Part> = Vec::new();
@@ -1131,12 +1267,19 @@ fn put_plane(out: &mut Vec<u8>, lane: Lane) {
                 n.width | (n.channels << 3) | (u8::from(n.swap) << 6) | (u8::from(n.signed) << 7),
             );
             put_varint(out, u64::from(n.offset));
+            if n.row > 0 {
+                put_varint(out, u64::from(n.phase));
+            }
         }
         Geometry::Code => out.push(plane(4)),
         Geometry::Index { row, back } => {
             out.push(plane(5));
             put_varint(out, u64::from(row));
             put_varint(out, u64::from(back));
+        }
+        Geometry::Ink { width } => {
+            out.push(plane(6));
+            put_varint(out, u64::from(width));
         }
     }
 }
@@ -1163,12 +1306,20 @@ fn read_plane(rest: &mut &[u8]) -> Option<Lane> {
                 swap: shape & 64 != 0,
                 signed: shape & 128 != 0,
                 offset: small(take_varint(rest)?)?,
+                phase: if row > 0 {
+                    small(take_varint(rest)?).filter(|p| *p < row)?
+                } else {
+                    0
+                },
             })
         }
         4 => Geometry::Code,
         5 => Geometry::Index {
             row: small(take_varint(rest)?)?,
             back: small(take_varint(rest)?)?,
+        },
+        6 => Geometry::Ink {
+            width: small(take_varint(rest)?)?,
         },
         _ => return None,
     };
@@ -1220,36 +1371,6 @@ impl Object {
             .into_iter()
             .collect()
         })
-    }
-
-    /// [`Self::make_wide`] for a short content: a message, a note, a record.
-    /// It is written once by itself and once behind each of the `common`
-    /// scenes, public contents everyone holds, and the shortest stays.
-    ///
-    /// WIRING: a client writes contents of up to [`SHORT`] bytes with it.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::make`].
-    pub fn make_short(
-        content: &[u8],
-        references: &[&[u8]],
-        common: &[&[u8]],
-        care: Care,
-    ) -> Result<Self, VideoError> {
-        let mut best = Self::make_wide(content, references, care)?;
-        if content.len() > SHORT || references.len() >= MOST_REFERENCES {
-            return Ok(best);
-        }
-        for scene in common {
-            let beside: Vec<&[u8]> = references.iter().copied().chain([*scene]).collect();
-            let common = Some(references.len());
-            let made = Self::make_wide(content, &beside, Care { common, ..care })?;
-            if made.to_bytes().len() < best.to_bytes().len() {
-                best = made;
-            }
-        }
-        Ok(best)
     }
 
     fn settle(
@@ -1309,6 +1430,8 @@ impl Object {
     }
 
     /// Whether the content went to its QR video without the machine.
+    ///
+    /// Convenience: `crates/bud-qrv/tests/video.rs` asks it.
     #[must_use]
     pub fn is_straight(&self) -> bool {
         self.writing == Writing::Straight && !self.opened
@@ -1323,7 +1446,7 @@ impl Object {
     /// Whether `content` is the one that was written.
     #[must_use]
     pub fn is(&self, content: &[u8]) -> bool {
-        content.len() as u64 == self.len && video_root(content)[..8] == self.check
+        content.len() as u64 == self.len && check_of(content) == self.check
     }
 
     /// Bytes no address covers.
@@ -1332,9 +1455,21 @@ impl Object {
         self.shown - self.map.copied()
     }
 
+    /// Whether it is what most short contents are, and one bit says it all: a
+    /// text in one part, read by the deep reader.
+    fn is_usual(&self) -> bool {
+        match &self.writing {
+            Writing::Straight => false,
+            Writing::Difference { lanes, parts } => {
+                *lanes == [USUAL] && matches!(parts[..], [Part { lane: Some(0), .. }])
+            }
+        }
+    }
+
     /// The head of the reference scene: what the content leans on, how the
     /// machines were set up, and what must come out.
     fn cover(&self) -> Vec<u8> {
+        let usual = self.is_usual();
         let mut out = MAGIC.to_vec();
         let differs = matches!(self.writing, Writing::Difference { .. });
         out.push(
@@ -1342,15 +1477,19 @@ impl Object {
                 | u8::from(differs) << 1
                 | u8::from(!self.references.is_empty()) << 2
                 | u8::from(self.inside) << 3
-                | u8::from(!self.map.is_empty()) << 4,
+                | u8::from(!self.map.is_empty()) << 4
+                | u8::from(self.references.len() == 1) << 5
+                | u8::from(usual) << 6,
         );
         put_varint(&mut out, self.shown);
         if self.opened {
             put_varint(&mut out, self.len);
         }
-        out.extend_from_slice(&self.check);
+        out.extend_from_slice(&self.check[..held_by(self.len)]);
         if !self.references.is_empty() {
-            put_varint(&mut out, self.references.len() as u64);
+            if self.references.len() > 1 {
+                put_varint(&mut out, self.references.len() as u64);
+            }
             out.extend(self.references.iter().flatten());
         }
         if !self.map.is_empty() {
@@ -1359,6 +1498,9 @@ impl Object {
         let Writing::Difference { lanes, parts } = &self.writing else {
             return out;
         };
+        if usual {
+            return out;
+        }
         put_varint(&mut out, lanes.len() as u64);
         for &l in lanes {
             put_plane(&mut out, l);
@@ -1428,7 +1570,7 @@ impl Object {
         }
         let kind = take(rest, 1)?[0];
         let flag = |k: u8| kind >> k & 1 == 1;
-        if kind >> 5 != 0 {
+        if kind >> 7 != 0 || flag(6) && !flag(1) {
             return None;
         }
         let shown = take_varint(rest)?;
@@ -1436,21 +1578,49 @@ impl Object {
         if len.max(shown) > MAX_CONTENT {
             return None;
         }
-        let check = take(rest, 8)?.try_into().ok()?;
-        let mut references = Vec::new();
-        if flag(2) {
-            let n = take_varint(rest).filter(|n| (1..=MOST_REFERENCES as u64).contains(n))?;
-            for _ in 0..n {
-                references.push(take(rest, 32)?.try_into().ok()?);
+        let mut check = [0u8; 8];
+        let held = held_by(len);
+        check[..held].copy_from_slice(take(rest, held)?);
+        let mut references: Vec<Name> = Vec::new();
+        // One content has one cover: a single reference is not counted.
+        let n = match (flag(2), flag(5)) {
+            (true, true) => 1,
+            (true, false) => {
+                take_varint(rest).filter(|n| (2..=MOST_REFERENCES as u64).contains(n))?
             }
+            (false, true) => return None,
+            (false, false) => 0,
+        };
+        for _ in 0..n {
+            references.push(take(rest, 8)?.try_into().ok()?);
         }
         let map = if flag(4) {
             Map::from_bytes(rest, references.len(), shown).filter(|m| !m.is_empty())?
         } else {
             Map::default()
         };
-        let writing = if flag(1) {
-            Self::read_writing(rest, shown - map.copied())?
+        let writing = if flag(6) {
+            let len = usize::try_from(shown - map.copied()).ok()?;
+            if len == 0 || len > PIECE {
+                return None;
+            }
+            let part = Part {
+                len,
+                lane: Some(0),
+                stored: rest.len(),
+            };
+            Writing::Difference {
+                lanes: vec![USUAL],
+                parts: vec![part],
+            }
+        } else if flag(1) {
+            let w = Self::read_writing(rest, shown - map.copied())?;
+            if matches!(&w, Writing::Difference { lanes, parts }
+                if *lanes == [USUAL] && matches!(parts[..], [Part { lane: Some(0), .. }]))
+            {
+                return None;
+            }
+            w
         } else {
             Writing::Straight
         };
@@ -1517,6 +1687,16 @@ impl Object {
         if last.lane.is_some() {
             last.stored = end;
         } else if end != 0 {
+            return None;
+        }
+        // Every deep lane takes a copy of all the reader has read, and time.
+        let deeply = |l: &Lane| l.haste == Haste::Deep;
+        let read: usize = parts
+            .iter()
+            .filter(|p| p.lane.is_some_and(|l| deeply(&lanes[l as usize])))
+            .map(|p| p.len)
+            .sum();
+        if lanes.iter().filter(|l| deeply(l)).count() > MOST_DEEP || read > DEEP {
             return None;
         }
         Some(Writing::Difference { lanes, parts })
@@ -1635,8 +1815,8 @@ impl Object {
 pub struct Taken {
     /// Its machine.
     pub lane: Lane,
-    /// It reads the near bytes first.
-    leans: bool,
+    /// What it reads and does not write.
+    known: Told,
     /// Its parts: their bytes in the content, and in the object.
     pub parts: Vec<(usize, usize)>,
     /// Its differences.
@@ -1651,7 +1831,6 @@ pub struct Play {
     /// What its photographs are copies of: the names, and the bytes.
     pub originals: Vec<(u32, Vec<u8>)>,
     shelves: Vec<Vec<u8>>,
-    near: Vec<u8>,
     /// The lanes, each for a processor of its own.
     pub lanes: Vec<Taken>,
 }
@@ -1668,27 +1847,28 @@ impl Play {
     pub fn new(object: &Object, references: &[&[u8]]) -> Result<Self, VideoError> {
         let mut shelves = Vec::new();
         let mut originals = Vec::new();
-        let roots: Vec<[u8; 32]> = if object.references.is_empty() {
+        let names: Vec<Name> = if object.references.is_empty() {
             Vec::new()
         } else {
-            references.iter().map(|r| video_root(r)).collect()
+            references.iter().map(|r| name(&video_root(r))).collect()
         };
         for id in &object.references {
-            let at = roots.iter().position(|r| r == id);
+            let at = names.iter().position(|r| r == id);
             let found = at.ok_or(VideoError::Reference(*id))?;
             shelves.push(shelf(references[found], object.inside).into_owned());
             if object.opened && unpack::is_picture(references[found]) {
-                originals.push((name_of(id), references[found].to_vec()));
+                originals.push((short(*id), references[found].to_vec()));
             }
         }
         let known: Vec<&[u8]> = shelves.iter().map(Vec::as_slice).collect();
-        let near = object.map.prime(&known).ok_or(VideoError::Cover)?;
         let mut lanes = Vec::new();
         if let Writing::Difference { lanes: all, parts } = &object.writing {
-            for (k, &lane) in all.iter().enumerate() {
+            let told = told(&object.map, &known, object.fresh(), all, parts);
+            let told = told.ok_or(VideoError::Cover)?;
+            for ((k, &lane), known) in all.iter().enumerate().zip(told) {
                 lanes.push(Taken {
                     lane,
-                    leans: Plan::leans(all, k),
+                    known,
                     parts: Vec::new(),
                     bytes: Vec::new(),
                     scenes: scenes_of(parts, k),
@@ -1708,7 +1888,6 @@ impl Play {
         Ok(Self {
             originals,
             shelves,
-            near,
             lanes,
         })
     }
@@ -1720,7 +1899,8 @@ impl Play {
         Setup {
             geometry: l.lane.geometry,
             haste: l.lane.haste,
-            near: if l.leans { &self.near } else { &[] },
+            near: &l.known.0,
+            turns: &l.known.1,
         }
     }
 
@@ -1823,15 +2003,15 @@ impl Play {
     }
 }
 
-/// Work as a page hands it to another worker, which holds nothing else.
+/// Work as a page hands it to another worker, which has only this.
 pub mod job {
     use super::{
         put_plane, put_varint, read_plane, read_scenes, take, take_varint, Lane, Plan, Play,
         Search, VideoError, SCENE_BYTES, STACK,
     };
-    use crate::machine::{self, Setup, Watch};
+    use crate::machine::{self, Setup, Turn, Watch};
     use crate::plane::Plane;
-    use crate::unpack::{Kind, Original, Originals, Place, Section, Shown, Spot};
+    use crate::unpack::{piece, Kind, Original, Originals, Pieces, Place, Section, Shown, Spot};
 
     fn head(kind: u8, setup: &Setup<'_>, parts: &[(usize, usize)]) -> Vec<u8> {
         let mut out = vec![kind];
@@ -1842,6 +2022,11 @@ pub mod job {
         put_plane(&mut out, lane);
         put_varint(&mut out, setup.near.len() as u64);
         out.extend_from_slice(setup.near);
+        put_varint(&mut out, setup.turns.len() as u64);
+        for t in setup.turns {
+            put_varint(&mut out, t.at as u64);
+            put_varint(&mut out, t.len as u64);
+        }
         put_varint(&mut out, parts.len() as u64);
         for (len, stored) in parts {
             put_varint(&mut out, *len as u64);
@@ -2049,6 +2234,13 @@ pub mod job {
         parsed.ok_or(VideoError::Cover)
     }
 
+    /// The job of one piece of a film or a photograph; `bytes` are the
+    /// place's.
+    #[must_use]
+    pub fn to_piece(pieces: &Pieces, bytes: &[u8], k: usize) -> Vec<u8> {
+        [&[5], pieces.job(bytes, k).as_slice()].concat()
+    }
+
     fn close(mut rest: &[u8]) -> Option<Vec<u8>> {
         let kind = take(&mut rest, 1)?[0];
         let held = take_varint(&mut rest)?;
@@ -2062,6 +2254,7 @@ pub mod job {
             fix,
             held,
             originals: &originals,
+            deep: 0,
         };
         place.close()
     }
@@ -2080,6 +2273,7 @@ pub mod job {
         match job.first() {
             Some(2) => return open(&job[1..]).ok_or(VideoError::Cover),
             Some(3) => return close(&job[1..]).ok_or(VideoError::Mismatch),
+            Some(5) => return piece(&job[1..]).ok_or(VideoError::Mismatch),
             Some(4) => {
                 rest = &job[1..];
                 let first = take_varint(&mut rest).ok_or(VideoError::Cover)?;
@@ -2093,20 +2287,28 @@ pub mod job {
             let lane = read_plane(&mut rest)?;
             let near = usize::try_from(take_varint(&mut rest)?).ok()?;
             let near = take(&mut rest, near)?;
-            let count = take_varint(&mut rest)?;
-            let mut parts = Vec::new();
-            for _ in 0..count {
-                let len = usize::try_from(take_varint(&mut rest)?).ok()?;
-                parts.push((len, usize::try_from(take_varint(&mut rest)?).ok()?));
-            }
-            let setup = Setup {
-                geometry: lane.geometry,
-                haste: lane.haste,
-                near,
+            let mut pairs = || {
+                let count = take_varint(&mut rest)?;
+                let mut number = || usize::try_from(take_varint(&mut rest)?).ok();
+                let mut out = Vec::new();
+                for _ in 0..count {
+                    out.push((number()?, number()?));
+                }
+                Some(out)
             };
-            Some((reads, setup, parts))
+            Some((reads, lane, near, pairs()?, pairs()?))
         })();
-        let (reads, setup, parts) = parsed.ok_or(VideoError::Cover)?;
+        let (reads, lane, near, turns, parts) = parsed.ok_or(VideoError::Cover)?;
+        let turns: Vec<Turn> = turns
+            .into_iter()
+            .map(|(at, len)| Turn { at, len })
+            .collect();
+        let setup = Setup {
+            geometry: lane.geometry,
+            haste: lane.haste,
+            near,
+            turns: &turns,
+        };
         let (bytes, stored, ends) = if reads {
             let (bytes, ends) = machine::read(rest, &parts, setup, watch)?;
             (bytes, Vec::new(), ends)
@@ -2162,7 +2364,7 @@ pub const fn stacks(len: usize) -> usize {
 /// # Errors
 ///
 /// [`VideoError::Missing`] for a symbol that names another place.
-pub fn read_stack(video: &[u8], k: usize) -> Result<Vec<u8>, VideoError> {
+fn read_stack(video: &[u8], k: usize) -> Result<Vec<u8>, VideoError> {
     let count = video.len().div_ceil(SCENE_BYTES) as u64;
     let stack = video.chunks(STACK * SCENE_BYTES).nth(k).unwrap_or_default();
     read_scenes(stack, (k * STACK) as u64, count)

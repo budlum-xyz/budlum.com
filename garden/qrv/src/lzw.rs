@@ -398,7 +398,6 @@ fn pack(pixels: &[u8], notes: &Notes, lens: Option<&[u32]>) -> Option<Block> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

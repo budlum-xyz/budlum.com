@@ -22,7 +22,7 @@ export const useMenu = () => useSyncExternalStore((watch) => { watchers.add(watc
 /** One of the brand's own marks, in the colour the page writes with. */
 export const Mark = ({ name }: { name: 'wordmark' | 'key' }) => <span className={`logo is-${name}`} aria-hidden="true" />;
 
-export function Header({ here }: { here?: 'docs' | 'garden' }) {
+export function Header({ here }: { here?: 'docs' | 'garden' | 'scan' }) {
   const open = useMenu(); const { t, language, speak } = useSite(); const href = useHref(); const look = useLook(); const place = useRef<HTMLElement>(null); const flower = useRef<HTMLButtonElement>(null); const other = LANGUAGES.find((one) => one !== language) ?? 'en';
   const going = useGoing(open, 160); useEffect(() => () => show(false), []);
   useEffect(() => {

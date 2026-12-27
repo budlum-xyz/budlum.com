@@ -21,6 +21,7 @@
 //! The page keeps nothing. Its secret is in its memory alone, and a page that
 //! was closed comes in again the way it came in first: the app opens it.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -28,7 +29,7 @@ use std::time::{Duration, Instant};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, watch, Mutex};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
@@ -45,12 +46,11 @@ pub const MAX_CONNECTIONS: usize = 48;
 /// The longest request head and body read.
 const MAX_HEAD: usize = 8 * 1024;
 const MAX_BODY: usize = 4 * 1024 * 1024;
-/// The longest upload, streamed to a file.
-const MAX_UPLOAD: usize = 256 * 1024 * 1024;
+/// How long a request may take to come, and an upload to go on: it is as long
+/// as the file is, and is written to one as it comes.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a whole upload may take; each part of it is still held to
-/// [`REQUEST_TIMEOUT`].
-const UPLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// Passes given out and not yet forgotten.
+const PASSES: usize = 512;
 
 /// Whether `origin` may talk to the listener.
 #[must_use]
@@ -91,6 +91,9 @@ pub struct Session {
     changes: watch::Sender<u64>,
     bad: u32,
     window: Option<Instant>,
+    /// What a film's own element may read without the secret: it can show
+    /// none. Each names one path and nothing else.
+    passes: VecDeque<(String, String)>,
 }
 
 impl Default for Session {
@@ -102,6 +105,7 @@ impl Default for Session {
             changes,
             bad: 0,
             window: None,
+            passes: VecDeque::new(),
         }
     }
 }
@@ -122,6 +126,7 @@ impl Session {
         self.generation = self.generation.wrapping_add(1);
         self.changes.send_replace(self.generation);
         self.bad = 0;
+        self.passes.clear();
         Ok(secret)
     }
 
@@ -130,6 +135,24 @@ impl Session {
         self.secret = None;
         self.generation = self.generation.wrapping_add(1);
         self.changes.send_replace(self.generation);
+        self.passes.clear();
+    }
+
+    /// A pass for `path`, for as long as this session lasts.
+    fn give_pass(&mut self, path: &str) -> Result<String, String> {
+        let pass = random_text()?;
+        self.passes.push_back((pass.clone(), path.to_string()));
+        if self.passes.len() > PASSES {
+            self.passes.pop_front();
+        }
+        Ok(pass)
+    }
+
+    /// Whether `pass` was given for `path`.
+    fn lets_in(&self, pass: &str, path: &str) -> bool {
+        let given = self.passes.iter();
+        let given = given.filter(|(_, of)| of == path);
+        given.fold(false, |found, (one, _)| found | same_secret(one, pass))
     }
 
     /// Whether `presented` is the live secret; counts a wrong one.
@@ -384,7 +407,7 @@ async fn serve(
     // a request body, so unknown paths cannot occupy all listener slots by
     // advertising bytes they never send.
     let known = match head.method.as_str() {
-        "POST" => matches!(head.path.as_str(), "/v1/call" | "/v1/upload"),
+        "POST" => matches!(head.path.as_str(), "/v1/call" | "/v1/upload" | "/v1/pass"),
         "GET" => ["/v1/object/", "/v1/chat/", "/v1/film/"]
             .iter()
             .any(|route| head.path.starts_with(route)),
@@ -394,8 +417,20 @@ async fn serve(
         return respond(stream, 404, "", &origin, "").await;
     }
     let uploading = head.path == "/v1/upload";
-    if head.length > if uploading { MAX_UPLOAD } else { MAX_BODY } {
+    if !uploading && head.length > MAX_BODY {
         return respond(stream, 413, "", &origin, "").await;
+    }
+    let range = head.header("range").and_then(Range::read);
+    // A film is read by its element, a part at a time, with its pass.
+    if let Some((path, pass)) = head.path.split_once("?pass=") {
+        if head.method != "GET" || !session.lock().await.lets_in(pass, path) {
+            return respond(stream, 401, "", &origin, "").await;
+        }
+        let path = path.trim_start_matches("/v1/").to_string();
+        return match handler.content(&path).await {
+            Ok(content) => respond_content(stream, &origin, content, range).await,
+            Err(_) => respond(stream, 404, "", &origin, "").await,
+        };
     }
     let secret = head
         .header("authorization")
@@ -411,7 +446,7 @@ async fn serve(
     if head.method == "GET" {
         let path = head.path.trim_start_matches("/v1/").to_string();
         return match handler.content(&path).await {
-            Ok(content) => respond_content(stream, &origin, content).await,
+            Ok(content) => respond_content(stream, &origin, content, range).await,
             Err(code) => {
                 let body = serde_json::json!({ "error": { "code": code } }).to_string();
                 respond(stream, 404, "application/json", &origin, &body).await
@@ -423,6 +458,13 @@ async fn serve(
             return respond(stream, 409, "", &origin, "").await;
         };
         let taken = take_upload(&mut stream, head.length, &path, request_timeout).await;
+        if let Err(why) = &taken {
+            if why.kind() == std::io::ErrorKind::StorageFull {
+                let _ = tokio::fs::remove_file(&path).await;
+                let body = serde_json::json!({ "error": { "code": "no_room" } }).to_string();
+                return respond(stream, 507, "application/json", &origin, &body).await;
+            }
+        }
         if !matches!(taken, Ok(true)) || session.lock().await.generation != generation {
             let _ = tokio::fs::remove_file(&path).await;
             return Ok(());
@@ -441,6 +483,17 @@ async fn serve(
     let Ok(request) = serde_json::from_slice::<serde_json::Value>(&body) else {
         return respond(stream, 400, "", &origin, "").await;
     };
+    if head.path == "/v1/pass" {
+        let path = request.get("path").and_then(|p| p.as_str()).unwrap_or("");
+        let shown = ["/v1/object/", "/v1/chat/"];
+        if !shown.iter().any(|route| path.starts_with(route)) || path.contains('?') {
+            return respond(stream, 400, "", &origin, "").await;
+        }
+        let pass = session.lock().await.give_pass(path);
+        let pass = pass.map_err(std::io::Error::other)?;
+        let body = serde_json::json!({ "result": { "pass": pass } }).to_string();
+        return respond(stream, 200, "application/json", &origin, &body).await;
+    }
     let method = request
         .get("method")
         .and_then(|m| m.as_str())
@@ -510,14 +563,10 @@ async fn take_upload(
     path: &std::path::Path,
     part_timeout: Duration,
 ) -> std::io::Result<bool> {
-    let whole = tokio::time::Instant::now() + UPLOAD_TIMEOUT;
     let mut file = tokio::fs::File::create(path).await?;
     let mut left = length;
     let mut chunk = vec![0u8; 64 * 1024];
     while left > 0 {
-        if tokio::time::Instant::now() >= whole {
-            return Ok(false);
-        }
         let want = left.min(chunk.len());
         let Some(part) = chunk.get_mut(..want) else {
             return Ok(false);
@@ -563,10 +612,34 @@ pub fn sniff(head: &[u8]) -> &'static str {
     }
 }
 
+/// The part of something that is asked for: from a byte on, and up to one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Range(u64, Option<u64>);
+
+impl Range {
+    /// `bytes=0-` and `bytes=100-199`; any other kind asks for all of it.
+    fn read(header: &str) -> Option<Self> {
+        let (from, to) = header.trim().strip_prefix("bytes=")?.split_once('-')?;
+        let to = if to.is_empty() {
+            None
+        } else {
+            Some(to.parse().ok()?)
+        };
+        Some(Self(from.parse().ok()?, to))
+    }
+
+    /// Where it begins in something of this length, and how long it is.
+    fn of(self, length: u64) -> Option<(u64, u64)> {
+        let end = self.1.map_or(length, |to| to.saturating_add(1).min(length));
+        (self.0 < end).then(|| (self.0, end - self.0))
+    }
+}
+
 async fn respond_content(
     mut stream: TcpStream,
     origin: &str,
     content: Content,
+    range: Option<Range>,
 ) -> std::io::Result<()> {
     match content {
         Content::Bytes(bytes) => {
@@ -577,18 +650,42 @@ async fn respond_content(
         }
         Content::File(path) => {
             let mut file = tokio::fs::File::open(&path).await?;
-            let length = usize::try_from(file.metadata().await?.len()).unwrap_or(usize::MAX);
-            let mut chunk = vec![0u8; 64 * 1024];
-            let mut read = file.read(&mut chunk).await?;
+            let length = file.metadata().await?.len();
+            let mut chunk = vec![0u8; 256 * 1024];
+            let read = file.read(&mut chunk[..64]).await?;
             let kind = sniff(chunk.get(..read).unwrap_or_default());
-            stream
-                .write_all(answer_head(200, kind, origin, length).as_bytes())
-                .await?;
-            while read > 0 {
+            let part = range.map(|range| range.of(length));
+            let (from, long) = match part {
+                Some(None) => {
+                    let head = format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nContent-Range: bytes */{length}\r\nConnection: close\r\n\r\n");
+                    stream.write_all(head.as_bytes()).await?;
+                    return close(stream).await;
+                }
+                Some(Some(part)) => part,
+                None => (0, length),
+            };
+            let size = usize::try_from(long).unwrap_or(usize::MAX);
+            let head = answer_head(if part.is_some() { 206 } else { 200 }, kind, origin, size);
+            let mut head = head.trim_end_matches("\r\n").to_string();
+            head.push_str("\r\nAccept-Ranges: bytes\r\n");
+            if part.is_some() {
+                let last = from + long - 1;
+                head.push_str(&format!("Content-Range: bytes {from}-{last}/{length}\r\n"));
+            }
+            head.push_str("\r\n");
+            stream.write_all(head.as_bytes()).await?;
+            file.seek(std::io::SeekFrom::Start(from)).await?;
+            let mut left = long;
+            while left > 0 {
+                let most = usize::try_from(left).map_or(chunk.len(), |left| left.min(chunk.len()));
+                let read = file.read(&mut chunk[..most]).await?;
+                if read == 0 {
+                    break;
+                }
                 stream
                     .write_all(chunk.get(..read).unwrap_or_default())
                     .await?;
-                read = file.read(&mut chunk).await?;
+                left -= read as u64;
             }
         }
     }
@@ -630,6 +727,7 @@ fn answer_head(status: u16, kind: &str, origin: &str, length: usize) -> String {
     let reason = match status {
         200 => "OK",
         204 => "No Content",
+        206 => "Partial Content",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
@@ -640,6 +738,7 @@ fn answer_head(status: u16, kind: &str, origin: &str, length: usize) -> String {
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         503 => "Service Unavailable",
+        507 => "Insufficient Storage",
         _ => "Error",
     };
     let mut head = format!("HTTP/1.1 {status} {reason}\r\nContent-Length: {length}\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n");
@@ -648,7 +747,7 @@ fn answer_head(status: u16, kind: &str, origin: &str, length: usize) -> String {
     }
     // CORS and private network access are granted to the allowed origin only.
     if origin_allowed(origin) {
-        head.push_str(&format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, POST\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 600\r\n"));
+        head.push_str(&format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, POST\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Range\r\nAccess-Control-Expose-Headers: Content-Length, Content-Range\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 600\r\n"));
     }
     head.push_str("\r\n");
     head
@@ -762,6 +861,7 @@ mod tests {
         fn content(&self, path: &str) -> ContentFuture<'_> {
             let found = match path {
                 "object/seed" => Ok(Content::Bytes(b"\x89PNG\r\n\x1A\nseed".to_vec())),
+                "object/film" => Ok(Content::File(self.0.join("film"))),
                 _ => Err("gone".to_string()),
             };
             Box::pin(async move { found })
@@ -773,6 +873,7 @@ mod tests {
 
     fn echo() -> Arc<Echo> {
         let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
+        std::fs::write(dir.join("film"), b"\x89PNG\r\n\x1A\nseed").unwrap();
         Arc::new(Echo(dir))
     }
 
@@ -783,9 +884,9 @@ mod tests {
     async fn raw(port: u16, request: String) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         stream.write_all(request.as_bytes()).await.unwrap();
-        let mut out = String::new();
-        stream.read_to_string(&mut out).await.unwrap();
-        out
+        let mut out = Vec::new();
+        stream.read_to_end(&mut out).await.unwrap();
+        String::from_utf8_lossy(&out).into_owned()
     }
 
     fn call(_port: u16, origin: &str, host: &str, secret: Option<&str>) -> String {
@@ -1048,8 +1149,43 @@ mod tests {
             std::fs::read(handler.0.join("ab12")).unwrap(),
             body.as_bytes()
         );
+        // A film's element shows no secret. It has a pass for the one path, and
+        // reads a part of it at a time.
+        let ask = |path: &str, auth: &str| {
+            format!("POST /v1/pass HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\nAuthorization: Bearer {auth}\r\nContent-Length: {}\r\n\r\n{{\"path\":\"{path}\"}}", path.len() + 11)
+        };
+        assert!(raw(port, ask("/v1/object/film", "wrong"))
+            .await
+            .contains(" 401 "));
+        assert!(raw(port, ask("/v1/call", &secret)).await.contains(" 400 "));
+        let given = raw(port, ask("/v1/object/film", &secret)).await;
+        let given = given.split("\"pass\":\"").nth(1).unwrap_or_default();
+        let pass: String = given.chars().take(43).collect();
+        let part = |path: &str, pass: &str, range: &str| {
+            format!("GET {path}?pass={pass} HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\nRange: {range}\r\n\r\n")
+        };
+        let last = raw(port, part("/v1/object/film", &pass, "bytes=8-10")).await;
+        assert!(
+            last.starts_with("HTTP/1.1 206") && last.contains("Content-Range: bytes 8-10/12"),
+            "{last}"
+        );
+        assert!(last.ends_with("\r\n\r\nsee"), "{last}");
+        let past = raw(port, part("/v1/object/film", &pass, "bytes=99-")).await;
+        assert!(past.starts_with("HTTP/1.1 416"), "{past}");
+        for (path, pass) in [("/v1/object/other", &*pass), ("/v1/object/film", "wrong")] {
+            let shut = raw(port, part(path, pass, "bytes=0-")).await;
+            assert!(shut.starts_with("HTTP/1.1 401"), "{shut}");
+        }
+        session.lock().await.pair().unwrap();
+        let over = raw(port, part("/v1/object/film", &pass, "bytes=0-")).await;
+        assert!(over.starts_with("HTTP/1.1 401"), "{over}");
+        let secret = session.lock().await.pair().unwrap();
+        assert!(raw(port, get("/v1/object/film", &secret))
+            .await
+            .contains(" 200 "));
+
         // One without the secret is refused before a byte of it is read.
-        let blind = raw(port, format!("POST /v1/upload HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\nContent-Length: {MAX_UPLOAD}\r\n\r\n")).await;
+        let blind = raw(port, format!("POST /v1/upload HTTP/1.1\r\nHost: {host}\r\nOrigin: {SITE_ORIGIN}\r\nContent-Length: 9000000000000\r\n\r\n")).await;
         assert!(blind.starts_with("HTTP/1.1 401"), "{blind}");
     }
 
