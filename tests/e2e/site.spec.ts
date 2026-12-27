@@ -75,9 +75,10 @@ test('the flower rests as a plus and turns flat into an X', async ({ page }) => 
 test('the word above opens Garden, which says in a line what it is and has the app', async ({ page, isMobile }) => {
   await page.goto('./'); await garden(page).click(); await expect(page).toHaveURL(/\/garden\/$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Garden'); await expect(page.getByText('With your friends, on your own devices only')).toBeVisible(); await expect(page.locator('.entry-code')).toBeVisible();
-  const release = await (await page.request.get(new URL('release.json', page.url()).href)).json() as { published: boolean; version?: string; file?: string };
-  // An app this page cannot talk to is not offered.
-  if (release.published && !newer(NEEDS, release.version ?? '')) await expect(page.locator('a[download]')).toHaveAttribute('href', `/garden/${release.file}`); else await expect(page.getByText('The app is on its way')).toBeVisible();
+  const release = await (await page.request.get(new URL('release.json', page.url()).href)).json() as { published: boolean; version?: string; file?: string; desktop?: { files: { system: string; file: string }[] } };
+  // An app this page cannot talk to is not offered. The button has the file of whoever looks, or the phone's while a computer has none; the others stand under it.
+  const mine = isMobile ? undefined : release.desktop?.files.find((one) => one.system === 'windows');
+  if (release.published && !newer(NEEDS, release.version ?? '')) await expect(page.locator('a.button[download]')).toHaveAttribute('href', `/garden/${mine?.file ?? release.file}`); else await expect(page.getByText('The app is on its way')).toBeVisible();
   // What only a phone can do is not offered on a computer.
   await expect(page.getByRole('link', { name: 'I have the app' })).toHaveCount(isMobile ? 1 : 0);
 });
