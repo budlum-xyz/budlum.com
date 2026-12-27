@@ -291,7 +291,7 @@ test('garden_tab_is_a_place_without_cubes', async ({ page }) => {
   for (const [path, kind] of [['me', 'me'], ['wallet', 'wallet'], [`about=${chain}`, 'about'], ['settings', 'settings']]) {
     await open(page, path); const one = tab(page, kind); await expect(one).toHaveAttribute('data-hole', /\d/); await page.waitForTimeout(80);
     expect(await one.evaluate((place) => { const { backgroundColor, backgroundImage, boxShadow, borderTopWidth, borderRadius } = getComputedStyle(place); return [backgroundColor, backgroundImage, boxShadow, borderTopWidth, borderRadius]; }), kind).toEqual(['rgba(0, 0, 0, 0)', 'none', 'none', '0px', '0px']);
-    const [c, r, w, h] = (await one.getAttribute('data-hole') ?? '').split(' ').map(Number); const box = await one.boundingBox(); if (!box) throw new Error(kind); for (const [at, of] of [[box.x, cell], [box.x + box.width, cell], [box.y, row]]) expect(Math.abs(at / of - Math.round(at / of)), kind).toBeLessThan(0.05);
+    const [c, r, w, h] = (await one.getAttribute('data-box') ?? '').split(' ').map(Number); const box = await one.boundingBox(); if (!box) throw new Error(kind); for (const [at, of] of [[box.x, cell], [box.x + box.width, cell], [box.y, row]]) expect(Math.abs(at / of - Math.round(at / of)), kind).toBeLessThan(0.05);
     for (const [x, y] of [[c, r], [c + w - 1, r], [c + Math.floor(w / 2), r + h - 1]]) expect(await cubes(x * cell, y * row), `${kind} at ${x} ${y}`).toBe(0); expect(await cubes((c + Math.floor(w / 2)) * cell, (r - 1) * row), kind).toBeGreaterThan(0);
   }
 });
@@ -386,24 +386,29 @@ test('garden_share_goes_into_the_garden_and_back_out', async ({ page }) => {
   await expect(page.locator('.tab.is-words')).toHaveCount(0); await expect(post(page, 'The first tomatoes')).toBeAttached(); await expect(mine).toHaveCount(0);
 });
 
-test('garden_picture_stands_over_the_page_in_cubes_of_its_own', async ({ page }) => {
-  await pair(page); await key(page, 'Mix').click(); await post(page, 'The stones for the path').getByRole('button', { name: 'Open the picture' }).click(); const large = page.getByRole('dialog', { name: 'Picture' }); await expect(large).toBeVisible();
-  const view = page.viewportSize() ?? { width: 0, height: 0 }; const { cell, row } = plan(view.width, view.height); await expect(large.locator('img')).toBeVisible(); const box = await large.locator('img').boundingBox(); if (!box) throw new Error('no picture');
-  for (const [at, of] of [[box.x, cell], [box.x + box.width, cell], [box.y, row], [box.y + box.height, row]]) expect(Math.abs(at / of - Math.round(at / of))).toBeLessThan(0.05); expect(box.width).toBeLessThanOrEqual(view.width + 1); expect(box.height).toBeLessThan(view.height * 0.8);
-  await page.keyboard.press('Escape'); await expect(large).toHaveCount(0); await expect(tab(page, 'mix')).toBeVisible();
+test('garden_picture_stands_in_a_tab_beside_what_it_came_from', async ({ page, isMobile }) => {
+  await pair(page); await key(page, 'Mix').click(); await post(page, 'The stones for the path').getByRole('button', { name: 'Open the picture' }).click(); const large = tab(page, 'picture'); const picture = large.locator('.view img'); await expect(picture).toBeVisible();
+  // Nothing lies over the page: the tab it was opened from is still beside it, where there is room for two.
+  await expect(page.getByRole('dialog')).toHaveCount(0); if (!isMobile) await expect(tab(page, 'mix')).toBeVisible(); await page.waitForTimeout(700);
+  // It is whole, in its own proportions, and one that lies down has more room than another tab has.
+  const box = await picture.boundingBox(); const own = await large.boundingBox(); const view = page.viewportSize() ?? { width: 0, height: 0 }; if (!box || !own) throw new Error('no picture'); const ratio = await picture.evaluate((one) => (one as HTMLImageElement).naturalWidth / (one as HTMLImageElement).naturalHeight);
+  expect(ratio).toBeGreaterThan(1.05); expect(Math.abs(box.width / box.height - ratio)).toBeLessThan(0.03); expect(box.x).toBeGreaterThanOrEqual(own.x - 1); expect(box.x + box.width).toBeLessThanOrEqual(own.x + own.width + 1); expect(box.y + box.height).toBeLessThanOrEqual(view.height);
+  if (!isMobile) { const other = await tab(page, 'mix').boundingBox(); expect(own.width).toBeGreaterThan((other?.width ?? 0) * 1.2); } else expect(own.width).toBeGreaterThanOrEqual(view.width - 1);
+  await large.getByRole('button', { name: 'Close' }).first().click(); await expect(page.locator('.tab.is-picture')).toHaveCount(0); await expect(tab(page, 'mix')).toBeVisible();
 });
 
-test('garden_sparkle_fills_in_four_and_empties', async ({ page }) => {
+test('garden_sparkle_goes_from_nothing_over_four_to_nought_and_back', async ({ page }) => {
   await pair(page); await key(page, 'Mix').click();
   const mark = post(page, 'The first tomatoes').getByRole('button', { name: /^Sparkle/ }); const level = mark.locator('.level');
-  // Three gave eleven quarters: beside it stands what that is for each, and one's own counts as soon as there is something of it.
-  await expect(level).toHaveAttribute('data-step', '0'); await expect(mark).toHaveText('3.7'); await expect(mark).toHaveAccessibleName('Sparkle, 0 of 4, 3.7 on average');
-  for (const [step, mean] of [[1, '3'], [2, '3.3'], [3, '3.5'], [4, '3.8']] as const) { await mark.click(); await expect(level).toHaveAttribute('data-step', String(step)); await expect(mark).toHaveText(mean);
+  // Three gave eleven quarters, and four quarters are a point. Nothing was given here yet, which is not the same as nought.
+  await expect(level).toHaveAttribute('data-step', '0'); await expect(mark).toHaveText('2.75'); await expect(mark).toHaveAccessibleName('Sparkle, nothing given, 2.75 points in all');
+  for (const [step, sum] of [[1, '3'], [2, '3.25'], [3, '3.5'], [4, '3.75']] as const) { await mark.click(); await expect(level).toHaveAttribute('data-step', String(step)); await expect(mark).toHaveText(`${step}/4`); await expect(mark).toHaveAccessibleName(`Sparkle, ${step} of 4, ${sum} points in all`);
     // It fills from below: where the full one begins, the edges end.
     const [box, over, under] = await Promise.all([level, level.locator('.level-over'), level.locator('.level-under')].map(async (one) => { const at = await one.boundingBox(); if (!at) throw new Error('not there'); return at; })); expect(Math.abs(over.y + over.height - under.y)).toBeLessThan(0.6); expect((under.y - box.y) / box.height).toBeCloseTo([0.75, 0.5, 0.283, -0.1][step - 1], 1); }
-  await mark.click(); await expect(level).toHaveAttribute('data-step', '0'); await expect(mark).toHaveText('3.7');
-  // Only what it comes to is told to the others.
-  await mark.click(); await mark.click(); await expect.poll(async () => (await asked()).filter((one) => one === 'mark').length).toBe(1);
+  await mark.click(); await expect(mark).toHaveText('0/4'); await expect(mark.locator('.spark')).toHaveClass(/is-nought/); await expect(mark).toHaveAccessibleName('Sparkle, 0 of 4, 2.75 points in all');
+  await mark.click(); await expect(mark.locator('.spark')).not.toHaveClass(/is-nought/); await expect(mark).toHaveAccessibleName('Sparkle, nothing given, 2.75 points in all'); await expect(mark).toHaveText('2.75');
+  // Only what it comes to is told to the others, and after a moment it says again what everybody gave.
+  await mark.click(); await mark.click(); await expect.poll(async () => (await asked()).filter((one) => one === 'mark').length).toBe(1); await expect(mark).toHaveText('3.25');
 });
 
 /** Where the foot of one's own flower is on the page. */
@@ -416,7 +421,7 @@ test('garden_flower_falls_under_the_tabs_and_comes_up_again', async ({ page, isM
   await page.evaluate(() => { const own = document.querySelector('canvas.own'); const seen: string[] = []; Object.assign(window, { seen }); if (own) new MutationObserver(() => seen.push(own.className)).observe(own, { attributes: true, attributeFilter: ['class'] }); });
   await open(page, isMobile ? 'chats' : `chats/chat=${chain}.${id}`); await expect(tab(page, isMobile ? 'chats' : 'chat')).toBeVisible(); await page.waitForTimeout(700); const second = await rests(page); expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]); expect(second.y - first.y).toBeGreaterThan(row * 3);
   // On a wide page there is ground under the first tab. On a phone the tab has the page, and the flower fell out of it.
-  if (isMobile) expect(second.y).toBeGreaterThan(view.height + row * 6); else { expect(second.y).toBeLessThan(view.height); const taken = await tab(page, 'chats').getAttribute('data-hole'); if (!taken) throw new Error('no tab'); const [, top, , high] = taken.split(' ').map(Number); expect(second.y).toBeGreaterThan((top + high + 6) * row); }
+  if (isMobile) expect(second.y).toBeGreaterThan(view.height + row * 6); else { expect(second.y).toBeLessThan(view.height); const taken = await tab(page, 'chats').getAttribute('data-box'); if (!taken) throw new Error('no tab'); const [, top, , high] = taken.split(' ').map(Number); expect(second.y).toBeGreaterThan((top + high + 6) * row); }
   await open(page, isMobile ? '' : 'chats'); await expect(tab(page, isMobile ? 'chats' : 'chat')).toHaveCount(0); await page.waitForTimeout(700); const back = await rests(page); expect(Math.abs(back.y - first.y)).toBeLessThan(2); expect(Math.abs(back.x - first.x)).toBeLessThan(2);
 });
 
@@ -434,8 +439,8 @@ test('garden_post_has_its_person_and_its_sparkle_on_its_corners', async ({ page 
   await pair(page); await key(page, 'Mix').click(); await expect(tab(page, 'mix').locator('.post')).toHaveCount(3);
   for (const [text, has] of [['The stones for the path', '.post-media'], ['The plan of the path', '.post-well'], ['The first tomatoes', '.post-well']]) {
     const one = post(page, text); await one.scrollIntoViewIfNeeded(); const [panel, face, name, line, words, spark, mean, dots] = await Promise.all([has, '.by .face', '.by strong', '.by small', '.is-words .duo', '.is-spark .sign', '.is-spark > span:first-child', '.is-more .dots'].map((part) => middle(one.locator(part).first())));
-    // The middle of both lies on a corner, whatever was shared.
-    expect(Math.hypot(face.x - panel.left, face.y - panel.top), text).toBeLessThan(1); expect(Math.hypot(spark.x - panel.right, spark.y - panel.top), text).toBeLessThan(1); expect(Math.abs(words.y - panel.top), text).toBeLessThan(1); expect(face.width).toBeCloseTo(30, 0); expect(spark.width).toBeCloseTo(30, 0);
+    // The middle of both lies on a corner of a picture; the ground of what is written is as wide as they are, as in the design.
+    const [out, off] = has === '.post-media' ? [0, 0] : [15, 13]; expect(Math.hypot(face.x - out - panel.left, face.y - panel.top), text).toBeLessThan(1.1); expect(Math.hypot(spark.x + off - panel.right, spark.y - panel.top), text).toBeLessThan(1.1); expect(Math.abs(words.y - panel.top), text).toBeLessThan(1); expect(face.width).toBeCloseTo(30, 0); expect(spark.width).toBeCloseTo(30, 0);
     // What is written goes along the edge and not into it, and a number stands before what it counts.
     for (const part of [name, line, mean]) expect(part.bottom, text).toBeLessThanOrEqual(panel.top + 1); expect(name.left).toBeGreaterThanOrEqual(face.right - 1); expect(line.left).toBeGreaterThan(name.right); expect(dots.left).toBeGreaterThan(line.right); expect(words.left).toBeGreaterThan(dots.right); expect(mean.left).toBeGreaterThan(words.right - 1); expect(mean.right).toBeLessThanOrEqual(spark.left + 1);
     await expect(one.locator('.by time')).toHaveText(/^\d\d\.\d\d\.\d\d$/); await expect(one.locator('.by time')).toHaveAttribute('title', /2026.*\d:\d\d/);
@@ -450,7 +455,7 @@ test('garden_three_dots_bring_out_what_can_be_done_with_a_post', async ({ page }
   await page.waitForTimeout(500); const boxes = await Promise.all([0, 1, 2].map((i) => middle(signs.nth(i)))); const dots = await middle(stones.locator('.dots')); const name = await middle(stones.locator('.by strong')); expect(new Set(boxes.map((box) => Math.round(box.y))).size).toBe(1); expect(boxes[2].right).toBeLessThan(dots.x); expect(boxes[0].left).toBeGreaterThan(name.right); expect(await signs.evaluateAll((all) => all.map((one) => getComputedStyle(one).backgroundColor))).toEqual(Array(3).fill('rgba(0, 0, 0, 0)')); expect(await stones.locator('.by strong').evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
   // A touch anywhere else takes them away, and so does Escape, which closes nothing else.
   await tab(page, 'mix').locator('.bar-words').click(); await expect(signs).toHaveCount(0); await more(stones).click(); await expect(signs).toHaveCount(3); await page.keyboard.press('Escape'); await expect(signs).toHaveCount(0); await expect(tab(page, 'mix')).toBeVisible();
-  // As it travelled: nine codes stand where the picture was, and the picture comes back.
+  // As it travelled: twenty-four codes in a picture stand where the picture was, and the picture comes back.
   await more(stones).click(); await signs.nth(1).click(); await expect(stones.locator('.codes-film')).toBeVisible(); await expect(stones.locator('.post-media')).toHaveCount(0); await expect(signs.nth(1)).toHaveAttribute('aria-pressed', 'true'); await signs.nth(1).click(); await expect(stones.locator('.post-media')).toBeVisible();
   // Copied: its sign says so, and then they go.
   await signs.nth(2).click(); await expect(page.locator('html')).toHaveAttribute('data-copied', 'The stones for the path are here. Two hours of carrying, if four of us come.'); await expect(signs).toHaveCount(0);

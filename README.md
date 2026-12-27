@@ -116,9 +116,9 @@ flowchart LR
 
 **Pairing.** The page opens the app: with an intent named for its package on Android, with a `budlum-garden://` link on a computer. The app answers by opening the page with a one-time secret in the address fragment, which no server receives and which the page removes at once. From then on the page talks only to `127.0.0.1:47613`. Chrome asks before a public page may reach the device's own address; the page never tries before a tap, and says what to do when the answer was no.
 
-**Finding each other.** Away from a shared Wi-Fi, devices meet in the open network that libp2p programs share, under a name only the garden's members can work out and that changes every three hours. They make their way through both routers or over relays, encrypted from end to end.
+**Finding each other.** Away from a shared Wi-Fi, devices meet in the open network that libp2p programs share, under a name only the garden's members can work out and that changes every three hours. They make their way through both routers, over IPv6 where both have it, or over relays, encrypted from end to end. Relays lend a little to each circuit, so what is large goes over several of them by turns, and over a friend who is reachable by both. The friend passes on what it cannot read and keeps none of it.
 
-**Sharing.** A text, a picture, a voice message, a file and every piece of a call become the scenes of a QR video on the sender's device and are read back out of them on the other. A post is such an object with an NFT over it, and each picture and file it carries is an object of its own. Messages and calls travel as party sessions between their parties alone. Lists are vault folders: a member's own posts by their records, the others' by a note that names them.
+**Sharing.** A text, a picture, a voice message, a file and every piece of a call become the scenes of a QR video on the sender's device and are read back out of them on the other. A post is such an object with an NFT over it, and each picture and file it carries is an object of its own. Messages and calls travel as party sessions between their parties alone. A picture or file has no limit of size: it is cut into pieces, stays with whoever shared it, and comes to another device when somebody there opens it. B.U.D.'s difference machine works between everybody of a garden: what is shared again is not stored or sent again, and of a later version only the difference is. What a member shared stays on their device, and what came from others makes room when it is needed. Lists are vault folders: a member's own posts by their records, the others' by a note that names them.
 
 **Taking back.** What its writer takes back is deleted on every member's device: posts, words under them, messages, voice messages and files, with their videos. A device that is away does it when it is back. A picture somebody took of a screen is beyond anybody's reach.
 
@@ -142,11 +142,12 @@ flowchart LR
 | --- | --- |
 | `src/` | The website: React, TypeScript and Vite |
 | `src/garden/` | Garden's page, which is interface alone. Its Turkish is in `src/garden/l10n/tr-TR/` |
+| `src/scan/` | The scan of the testnet at `/scan/`. It has no server: it asks the garden that is open in the same browser |
 | `src/own/`, `src/look/` | The brand's drawings, colours and parts, shared by the page and the desktop app |
 | `garden/ffi/` | The native half in Rust: the node in process, the wallet, the way to devices elsewhere (`src/wide/`), the testnet (`src/commons.rs`) and the door the page talks to. It holds no chain rule, encoding or cryptography of its own |
 | `garden/android/` | The Android app in Kotlin. `assets/meeting.json` names the computers of the open network a device asks first, and `assets/testnet.json` a testnet with servers of its own, if there ever is one. The desktop app reads the same two |
 | `garden/desktop/` | The app for Windows, macOS and Linux: Tauri around `garden/ffi`, with its window in `ui/` |
-| `garden/qrv/`, `garden/qrv1/` | B.U.D. QR video: content as QR scenes, each kept as its difference from those before it. `qrv1` reads what the app wrote before 1.2 |
+| `garden/qrv/`, `garden/mix/`, `garden/codec/` | B.U.D.'s difference machine: content as QR scenes of twenty-four codes, each kept as its difference from those before it, with the models that make it small. `garden/qrv2/` and `garden/qrv1/` are the machines before it, and read what earlier versions of the app wrote |
 | `garden/patches/` | What a garden needs beyond the pinned protocol commit, one patch for each reason, meant to go upstream |
 | `garden/release/` | The released files the site serves, each beside its SHA-256 |
 | `garden/tests/` | End-to-end tests with several devices |
@@ -186,7 +187,7 @@ npm run test:garden                             # Garden's page against a stand-
 
 ```bash
 (cd garden/ffi && cargo test -- --test-threads=1)
-(cd garden/qrv && cargo test --release)
+for machine in codec mix qrv qrv2 qrv1; do (cd garden/$machine && cargo test --release); done
 ```
 
 **Apps**
@@ -212,6 +213,8 @@ sudo python3 garden/tests/update.py <garden-dev of the version before> <garden-d
 | `direct` | There is a direct way between the two homes |
 | `relay` | There is none, and a relay is needed |
 | `code` | Nothing is handed over but the twelve letters of an invite |
+| `large` | Files go over relays that lend 128 KiB at a time, and over a friend who keeps nothing of them |
+| `together` | Two devices join at the same moment and find each other within seconds |
 | `apart` | Each home begins the testnet for itself, and it becomes one |
 | `leave` | A device walks out of the shared Wi-Fi and comes back |
 | `three` | A third device joins that knows nobody and has only its invite |

@@ -72,7 +72,7 @@ const TURKISH_WORDS = [
 /** English words that begin with a word of the list above. */
 const ENGLISH_COLLISIONS = ['satire', 'satires', 'satirical', 'satirically', 'satirist', 'satirists', 'satirize', 'satirized', 'icing', 'hanging', 'hangings'];
 const DASHES = /[\u2010-\u2015\u2212\u2e3a\u2e3b\ufe58\ufe63\uff0d]/;
-const BINARY = /\.(icns|png|jpe?g|webp|gif|ico|woff2?|ttf|otf|pdf|zip|gz|apk|deb|rpm|exe|dmg)$/i;
+const BINARY = /\.(icns|png|jpe?g|webp|gif|ico|woff2?|ttf|otf|pdf|zip|gz|apk|deb|rpm|exe|dmg|bqv3|tiff?|mp4|zdict)$/i;
 /** The Garden acceptance tests, each in the layer that proves it. */
 const ACCEPTANCE = {
   web: [
@@ -110,7 +110,7 @@ const APP_BUILD = 'garden/android/app/build.gradle.kts';
 const FIGMA_MAP = 'docs/garden/figma-map.json';
 const FIGMA_PICTURES = 'docs/garden/figma/';
 /** The columns of the garden, and what stands before and over them: each is drawn for a wide screen and for a phone. */
-const SCREENS = ['entry', 'empty', 'wallet', 'search', 'mix', 'lists', 'list', 'pick', 'words', 'write', 'me', 'edit', 'settings', 'keys', 'restore', 'space', 'blocks', 'chats', 'group', 'about', 'invite', 'begin', 'found', 'join', 'chat', 'person', 'call'];
+const SCREENS = ['entry', 'empty', 'wallet', 'search', 'mix', 'lists', 'list', 'pick', 'words', 'write', 'me', 'edit', 'settings', 'keys', 'restore', 'space', 'blocks', 'chats', 'group', 'about', 'invite', 'begin', 'found', 'join', 'chat', 'person', 'call', 'picture'];
 const APP = ['closed', 'opening', 'open', 'confirm', 'notification'];
 /** The same on a computer, how it stands on each system, and where it is fetched. */
 const DESKTOP = ['closed', 'opening', 'open', 'open-mac', 'confirm', 'windows', 'macos', 'linux', 'download'];
@@ -163,11 +163,14 @@ function protocolPin() {
   return { rev: problems.length ? null : rev, problems };
 }
 
+/** Texts the difference machine learns to read from, in the languages people write: they are data and stand as they were written. */
+const READING = ['garden/qrv/reading/'];
+
 const gates = {
   tree_is_english() {
     const found = [];
     // This file carries the vocabulary itself.
-    for (const file of files.filter((name) => name !== 'scripts/garden-gates.mjs' && !TURKISH_DIRS.some((dir) => name.startsWith(dir)))) lines(file).forEach((line, index) => {
+    for (const file of files.filter((name) => name !== 'scripts/garden-gates.mjs' && ![...TURKISH_DIRS, ...READING].some((dir) => name.startsWith(dir)))) lines(file).forEach((line, index) => {
       let scrubbed = line;
       for (const name of PROPER_NOUNS) scrubbed = scrubbed.replaceAll(name, '');
       const char = TURKISH_CHARS.exec(scrubbed)?.[0];
@@ -178,7 +181,7 @@ const gates = {
   },
   no_unicode_dashes() {
     const found = [];
-    for (const file of files) lines(file).forEach((line, index) => {
+    for (const file of files.filter((name) => !READING.some((dir) => name.startsWith(dir)))) lines(file).forEach((line, index) => {
       const match = DASHES.exec(line);
       if (match) found.push(`${file}:${index + 1}: U+${match[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
     });
