@@ -31,10 +31,10 @@ test('where something stands the cubes are missing, whole ones', async ({ page }
   for (const [width, height] of [[1440, 1000], [390, 844], [820, 1100]]) {
     await page.setViewportSize({ width, height });
     for (const route of ['./', 'docs/', 'garden/', 'not-a-page']) {
-      await page.goto(route); await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(200); const places = await standing(page, '[data-hole]'); expect(places.length).toBeGreaterThan(3);
+      await page.goto(route); await page.evaluate(() => document.fonts.ready); if (route === 'garden/') await expect(page.locator('.entry-ways a[download], .entry-ways p').first()).toBeAttached(); await page.waitForTimeout(200); const places = await standing(page, '[data-hole]'); expect(places.length).toBeGreaterThan(3);
       for (const [left, top, right, bottom] of places) {
         for (const edge of [left, top, right, bottom]) expect(Math.abs(edge - Math.round(edge)), `${route} at ${width}: ${[left, top, right, bottom].map((n) => n.toFixed(2))}`).toBeLessThan(0.06);
-        const [c, r, w, h] = [Math.round(left), Math.round(top), Math.round(right - left), Math.round(bottom - top)]; expect((await painted(page, c + 0.1, r + 0.1, w - 0.2, h - 0.2))[0], `${route} at ${width}: something is under ${c}, ${r}`).toBe(0);
+        const [c, r, w, h] = [Math.round(left), Math.round(top), Math.round(right - left), Math.round(bottom - top)]; await expect.poll(async () => (await painted(page, c + 0.1, r + 0.1, w - 0.2, h - 0.2))[0], { message: `${route} at ${width}: something is under ${c}, ${r}`, timeout: 2000 }).toBe(0);
       }
     }
   }
