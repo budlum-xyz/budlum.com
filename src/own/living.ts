@@ -109,7 +109,7 @@ export class Flowers {
   private readonly shadow: boolean; constructor(shadow = true) { this.shadow = shadow; }
   get size() { return this.minds.length; }
   /** Who is there now, and where each of them stands. `grown` puts them there at once; `first` is when the first comes up. */
-  set(people: readonly Somebody[], stands: readonly Stand[], t: number, { grown = false, first = 0 } = {}) {
+  set(people: readonly Somebody[], stands: readonly Stand[], t: number, { grown = false, first = 0, high }: { grown?: boolean; first?: number; /** How far over the way there they fly; by itself it is as the way is long. */ high?: number } = {}) {
     let late = 0;
     for (const mind of this.minds) if (!mind.leaving && !people.some((one) => one.id === mind.who.id)) { mind.leaving = true; if (grown) mind.rig.until = 0; else mind.rig.leave(t + late++ * 0.13); }
     if (grown) this.minds = this.minds.filter((mind) => !mind.leaving);
@@ -117,7 +117,7 @@ export class Flowers {
       const stand = stands[i]; const mind = this.minds.find((one) => one.who.id === who.id && !one.leaving); if (!stand) return;
       if (mind) {
         const { rig } = mind; const far = Math.hypot(stand.x - rig.x.end, stand.y - rig.y.end);
-        if (grown) { rig.x.set(stand.x); rig.y.set(stand.y); } else if (far > 1) { const land = rig.hop(Math.max(t, Math.min(t + 0.6, rig.until)) + late++ * 0.09, stand.x - rig.x.end, stand.y - rig.y.end, { high: Math.min(120 * stand.s, 30 * stand.s + far * 0.3) }); rig.look(land + 0.2, 0.4, stand.rx, stand.ry); }
+        if (grown) { rig.x.set(stand.x); rig.y.set(stand.y); } else if (far > 1) { const land = rig.hop(Math.max(t, Math.min(t + 0.6, rig.until)) + late++ * 0.09, stand.x - rig.x.end, stand.y - rig.y.end, { high: high ?? Math.min(120 * stand.s, 30 * stand.s + far * 0.3) }); rig.look(land + 0.2, 0.4, stand.rx, stand.ry); }
         for (const key of ['s', 'stem', 'bend'] as const) if (rig[key].end !== stand[key]) { if (grown) rig[key].set(stand[key]); else rig[key].to(t, 0.6, stand[key], 'd'); }
         if (who.here !== mind.who.here) { if (who.here) rig.wake(Math.max(t, rig.until), stand); else rig.doze(Math.max(t, Math.min(rig.until, t + 0.5))); }
         mind.who = who; mind.stand = stand; return;

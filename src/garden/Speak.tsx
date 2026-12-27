@@ -4,6 +4,7 @@
  * them one place to write in, whose sparkle has the pen and the files.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useGoing } from '../own/going.ts';
 import { Duo, Sign } from '../own/Sign.tsx';
 import { clock, Wave } from './bits';
 import { draftOf, keepDraft } from './drafts';
@@ -11,11 +12,12 @@ import { recorder } from './media';
 import { Press } from './Tab';
 import { useWords } from './words';
 
-type Bubble = { own: boolean; /** Whose it is, where there are several; it stands under the last of what they said. */ face?: ReactNode; /** Whether there are others at all. */ among?: boolean; children: ReactNode; /** What it answers to. */ quote?: { name: string; text: string } | null; kind?: 'text' | 'voice' | 'picture' | 'file' | 'codes'; acts?: ReactNode; note?: ReactNode; onTouch?: () => void; label?: string; id?: string; close?: boolean };
+type Bubble = { own: boolean; /** Whose it is, where there are several; it stands under the last of what they said. */ face?: ReactNode; /** Whether there are others at all. */ among?: boolean; children: ReactNode; /** What it answers to. */ quote?: { name: string; text: string } | null; kind?: 'text' | 'voice' | 'picture' | 'file' | 'codes'; acts?: ReactNode; note?: ReactNode; onTouch?: () => void; label?: string; id?: string; close?: boolean; /** Whether it was said while one looks on. */ fresh?: boolean };
 /** One thing somebody said. A touch brings out what can be done with it, from behind it. */
-export function Bubble({ own, face, among = false, children, quote, kind = 'text', acts, note, onTouch, label, id, close = false }: Bubble) {
+export function Bubble({ own, face, among = false, children, quote, kind = 'text', acts, note, onTouch, label, id, close = false, fresh = false }: Bubble) {
+  const going = useGoing(Boolean(acts), 360); const were = useRef(acts); if (acts) were.current = acts;
   const inside = <>{quote && <span className="quote"><strong>{quote.name}</strong><span>{quote.text}</span></span>}{children}</>; const bare = kind === 'picture' || kind === 'codes';
-  return <li className={`said${own ? ' is-own' : ''}${among ? ' is-among' : ''}${close ? ' is-close' : ''}`} data-said={id}><span className="said-line">{among && !own && <span className="said-face">{face}</span>}{onTouch && !bare && kind !== 'voice' && kind !== 'file' ? <button type="button" className={`bubble is-${kind}`} aria-expanded={acts !== undefined && acts !== null} aria-label={label} onClick={onTouch}>{inside}</button> : <span className={`${bare ? 'shown' : 'bubble'} is-${kind}`} onClick={(event) => { if (onTouch && !(event.target instanceof Element && event.target.closest('button, a, input'))) onTouch(); }}>{inside}</span>}{acts && <span className="acts">{acts}</span>}</span>{note && <span className="said-note">{note}</span>}</li>;
+  return <li className={`said${own ? ' is-own' : ''}${among ? ' is-among' : ''}${close ? ' is-close' : ''}${fresh ? ' is-fresh' : ''}`} data-said={id}><span className="said-line">{among && !own && <span className="said-face">{face}</span>}{onTouch && !bare && kind !== 'voice' && kind !== 'file' ? <button type="button" className={`bubble is-${kind}`} aria-expanded={acts !== undefined && acts !== null} aria-label={label} onClick={onTouch}>{inside}</button> : <span className={`${bare ? 'shown' : 'bubble'} is-${kind}`} onClick={(event) => { if (onTouch && !(event.target instanceof Element && event.target.closest('button, a, input'))) onTouch(); }}>{inside}</span>}{going && <span className={`acts${going === 'goes' ? ' is-going' : ''}`} inert={going === 'goes'}>{acts || were.current}</span>}</span>{note && <span className="said-note">{note}</span>}</li>;
 }
 export const DayLine = ({ children }: { children: ReactNode }) => <li className="day">{children}</li>;
 
@@ -23,7 +25,7 @@ type Composer = {
   /** Under which name what was begun is kept. */ draft: string; onSay: (text: string) => void; onFile?: (files: FileList) => void; onVoice?: (sound: Blob, seconds: number) => void; to?: { name: string; onStop: () => void } | null; placeholder: string; disabled?: boolean; onType?: () => void;
 };
 export function Composer({ draft, onSay, onFile, onVoice, to, placeholder, disabled = false }: Composer) {
-  const { t } = useWords(); const [text, setText] = useState(() => draftOf(draft)); const [open, setOpen] = useState(false); const [voice, setVoice] = useState<{ stop: () => Promise<Blob>; cancel: () => void } | null>(null); const [since, setSince] = useState(0); const [refused, setRefused] = useState(false); const place = useRef<HTMLTextAreaElement>(null); const files = useRef<HTMLInputElement>(null);
+  const { t } = useWords(); const [text, setText] = useState(() => draftOf(draft)); const [open, setOpen] = useState(false); const going = useGoing(open, 300); const [voice, setVoice] = useState<{ stop: () => Promise<Blob>; cancel: () => void } | null>(null); const [since, setSince] = useState(0); const [refused, setRefused] = useState(false); const place = useRef<HTMLTextAreaElement>(null); const files = useRef<HTMLInputElement>(null);
   const change = (next: string) => { setText(next); keepDraft(draft, next); };
   // It is as high as what stands in it, up to six lines.
   useLayoutEffect(() => { const field = place.current; if (!field) return; field.style.height = '0'; field.style.height = `${Math.min(120, field.scrollHeight)}px`; }, [text, open, voice]);
@@ -33,9 +35,9 @@ export function Composer({ draft, onSay, onFile, onVoice, to, placeholder, disab
   const spoken = async () => { if (!voice || !onVoice) return; const seconds = since; const sound = await voice.stop(); setVoice(null); if (sound.size) onVoice(sound, seconds); };
   if (voice) return <div className="composer is-voice" role="group" aria-label={t('chat.voice')}><Press sign="cross" label={t('cancel')} size={21} onClick={() => { voice.cancel(); setVoice(null); }} /><span className="composer-wave"><Wave count={30} height={22} of={draft} /></span><time role="timer">{clock(since)}</time><button type="button" className="press" aria-label={t('send')} title={t('send')} onClick={() => void spoken()}><Duo name="send" on size={21} /></button></div>;
   return <div className="composer-box">{to && <p className="answers"><span>{t('words.answerTo', { name: to.name })}</span><Press sign="cross" label={t('cancel')} size={16} onClick={to.onStop} /></p>}{refused && <p className="answers" role="alert">{t('call.microphone')}</p>}
-    <div className={`composer${open ? ' is-open' : ''}${text ? ' is-full' : ''}`}>
-      {onFile ? <button type="button" className="press composer-spark" aria-label={t('chat.add')} title={t('chat.add')} aria-expanded={open} onClick={() => setOpen(!open)}><span className={`turning${open ? ' is-on' : ''}`}><Sign name="sparkle" size={21} /><Sign name="cross" size={21} /></span></button> : <span className="composer-spark is-still"><Sign name="sparkle" size={21} /></span>}
-      {open && <span className="composer-signs"><Press sign="pencil" label={t('chat.text')} size={21} onClick={() => { setOpen(false); window.setTimeout(() => place.current?.focus({ preventScroll: true }), 0); }} /><Press sign="page" label={t('chat.file')} size={21} onClick={() => { files.current?.click(); setOpen(false); }} /></span>}
+    <div className={`composer${open ? ' is-open' : ''}${going === 'goes' ? ' was-open' : ''}${text ? ' is-full' : ''}`}>
+      {onFile ? <button type="button" className="press composer-spark" aria-label={t('chat.add')} title={t('chat.add')} aria-expanded={open} onClick={() => setOpen(!open)}><Duo name="sparkle" as="cross" on={open} size={21} /></button> : <span className="composer-spark is-still"><Sign name="sparkle" size={21} /></span>}
+      {going && <span className={`composer-signs${going === 'goes' ? ' is-going' : ''}`} inert={going === 'goes'}><Press sign="pencil" label={t('chat.text')} size={21} onClick={() => { setOpen(false); window.setTimeout(() => place.current?.focus({ preventScroll: true }), 0); }} /><Press sign="page" label={t('chat.file')} size={21} onClick={() => { files.current?.click(); setOpen(false); }} /></span>}
       <textarea ref={place} rows={1} value={text} maxLength={5000} aria-label={placeholder} placeholder={placeholder} enterKeyHint="send" hidden={open} onChange={(event) => change(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && window.matchMedia('(pointer: fine)').matches) { event.preventDefault(); say(); } }} />
       {onVoice && !text && !open && <Press sign="mic" label={t('chat.voice')} size={21} onClick={() => void speak()} />}
       <button type="button" className="press composer-send" aria-label={t('send')} title={t('send')} disabled={!text.trim() || disabled} onPointerDown={(event) => event.preventDefault()} onClick={say}><Duo name="send" on={text.trim() !== ''} size={21} /></button>

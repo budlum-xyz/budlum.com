@@ -42,9 +42,23 @@
 .bloom-open { opacity: 0; transform: scale(.2); transition: transform .3s cubic-bezier(.65, 0, .35, 1), opacity .1s linear .2s; }
 .bloom.is-on .bloom-rest { opacity: 0; transition: opacity .14s linear .1s; }
 .bloom.is-on .bloom-open { opacity: 1; transform: rotate(45deg); transition: transform .5s cubic-bezier(.3, 1.9, .5, 1), opacity .06s linear; }
-.quarters-rest { opacity: 1; } .quarters[data-step='1'] .quarters-rest { clip-path: polygon(0 0, 50% 0, 50% 50%, 100% 50%, 100% 100%, 0 100%); } .quarters[data-step='2'] .quarters-rest { clip-path: inset(0 50% 0 0); } .quarters[data-step='3'] .quarters-rest { clip-path: inset(0 50% 50% 0); } .quarters[data-step='4'] .quarters-rest { opacity: 0; } .quarters .quarter { opacity: 0; transition: opacity .07s linear; } .quarters .quarter.is-full { opacity: 1; }
-.thinks-petal { fill: var(--main); transform-origin: 92px 92px; animation: thinks 1.2s cubic-bezier(.37, 0, .63, 1) infinite; animation-delay: calc(var(--i) * .15s); }
-@keyframes thinks { 0%, 62%, 100% { transform: scale(.34); opacity: .3; } 26% { transform: none; opacity: 1; } }
+/* It fills from below, as high as it was given: what stands over the level is a line, and what stands under it is full. The two windows move, and what is seen in them stays. */
+.level { --at: 1; --s: 20px; position: relative; display: block; flex: none; } .level[data-step='1'] { --at: .75; } .level[data-step='2'] { --at: .5; } .level[data-step='3'] { --at: .283; } .level[data-step='4'] { --at: -.1; }
+.level > span { position: absolute; left: -25%; right: -25%; overflow: hidden; pointer-events: none; transform: translateY(calc((var(--at) - 1) * var(--s))); } .level > span > .sign { position: absolute; left: 16.667%; transform: translateY(calc((1 - var(--at)) * var(--s))); }
+.level-over { top: -20%; height: 120%; } .level-over > .sign { top: 16.667%; } .level-under { top: 100%; height: 125%; } .level-under > .sign { top: -80%; } .level:not([data-step]) > .level-under, .level[data-step='0'] > .level-under { visibility: hidden; transition: transform .36s cubic-bezier(.65, 0, .35, 1), visibility 0s .36s; }
+.level > span, .level > span > .sign { transition: transform .46s cubic-bezier(.34, 1.45, .5, 1); } .level[data-step='0'] > span, .level[data-step='0'] > span > .sign { transition: transform .36s cubic-bezier(.65, 0, .35, 1), visibility 0s .36s; }
+.thinks { animation: thinks-turns 1.8s cubic-bezier(.32, .72, 0, 1) infinite; } .thinks-petal { fill: var(--main); transform-origin: 92px 92px; animation: thinks 1.8s linear infinite backwards; animation-delay: calc(var(--i) * .14s); }
+@keyframes thinks-turns { 0%, 40% { transform: none; animation-timing-function: cubic-bezier(.32, .72, 0, 1); } 73.4%, 100% { transform: rotate(-90deg); } }
+@keyframes thinks { 0%, 100% { transform: scale(.34); opacity: .3; animation-timing-function: cubic-bezier(.34, 1.45, .5, 1); } 11% { opacity: 1; } 23.3%, 60% { transform: none; opacity: 1; animation-timing-function: cubic-bezier(.65, 0, .35, 1); } 79% { transform: scale(.34); opacity: .3; } }
+
+/* The pointer: his sign for a word, turned over. It touches with its tip, and gives way from there. */
+.pointer { position: fixed; inset: 0 auto auto 0; z-index: 2147483647; width: 0; height: 0; margin: 0; padding: 0; border: 0; overflow: visible; background: none; color: inherit; pointer-events: none; will-change: translate; view-transition-name: pointer; } .pointer[hidden] { display: none; }
+.pointer > svg { position: absolute; left: -2px; top: -2px; overflow: visible; transform-origin: 3px 3px; filter: drop-shadow(0 1.6px 2px var(--shade)); transition: transform .16s cubic-bezier(.23, 1, .32, 1), opacity .1s linear; } .pointer.is-down > svg { transform: scale(.82); transition: transform .08s cubic-bezier(.65, 0, .35, 1), opacity .1s linear; }
+.pointer-body { fill: var(--pointer); stroke: var(--pointer-line); stroke-width: 6.4; stroke-linejoin: round; paint-order: stroke; } .pointer-round { fill: var(--press-2); opacity: 0; transform-origin: 31.5px 30px; transform: scale(.4); transition: opacity .12s linear, transform .26s cubic-bezier(.34, 1.45, .5, 1); } .pointer[data-kind='press'] .pointer-round { opacity: 1; transform: none; }
+.pointer > .pointer-text { left: -15px; top: -16px; transform-origin: 50% 50%; filter: none; opacity: 0; } .pointer[data-kind='text'] > svg { opacity: 0; } .pointer[data-kind='text'] > .pointer-text { opacity: 1; } .pointer-text path { fill: none; stroke: var(--ground); stroke-width: 4.2; stroke-linecap: round; stroke-linejoin: round; } .pointer-text path + path { stroke: var(--ink); stroke-width: 1.7; }
+.has-pointer, .has-pointer * { cursor: none !important; }
+/* From one ground to the next the whole page goes over, and the pointer stays what it is. */
+::view-transition { pointer-events: none; } ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .34s; animation-timing-function: linear; } ::view-transition-old(pointer) { display: none; } ::view-transition-new(pointer), ::view-transition-group(pointer) { animation: none; }
 
 /* Flowers. */
 .meadow { display: block; width: 100%; height: 100%; touch-action: pan-y; }
@@ -63,10 +77,10 @@
 .choose-cube { position: relative; width: var(--c); height: var(--r); padding: 0; border: 0; background: var(--ground); box-shadow: 0 0 0 1px var(--edge); transition: background-color .3s linear; }
 .choose-cube[data-of='ink'] { background: var(--ink); } .choose-cube[data-of='hue'] { background: var(--rest); }
 .choose-cube::after { content: ''; position: absolute; inset: -8px 0; }
-.ring { position: relative; width: 115px; height: 115px; touch-action: none; border-radius: 50%; animation: ring .5s cubic-bezier(.34, 1.45, .5, 1) both; }
+.ring { position: relative; width: 115px; height: 115px; touch-action: none; border-radius: 50%; animation: ring .5s cubic-bezier(.34, 1.45, .5, 1) backwards; } .ring.is-going { pointer-events: none; animation: ring-goes .24s cubic-bezier(.65, 0, .35, 1) forwards; }
 .ring-colours { position: absolute; inset: 0; background: url('/assets/ring.webp') center / 100% 100%; pointer-events: none; }
 .ring-way { position: absolute; left: 50%; top: 50%; width: 44%; height: 44%; margin: -22% 0 0 -22%; transform: rotate(var(--turn)) translateY(-55.7%) rotate(calc(var(--turn) * -1.5)); transition: transform .18s cubic-bezier(.23, 1, .32, 1); }
 .ring-way .bloom { width: 100% !important; height: 100% !important; } .ring-way .bloom-rest path { stroke: hsl(84.9 11.7% 32%); } [data-ground='dark'] .ring-way .bloom-rest path { stroke: var(--bloom-bare); }
-@keyframes ring { from { opacity: 0; transform: rotate(-40deg) scale(.7); } }
+@keyframes ring { from { opacity: 0; transform: rotate(-40deg) scale(.7); } } @keyframes ring-goes { to { opacity: 0; transform: rotate(-40deg) scale(.7); } }
 
-@media (prefers-reduced-motion: reduce) { .duo > .sign, .duo.is-on > .sign, .eye-lid, .bloom g, .sign-slash, .button, .ring-way, .ground canvas { transition-duration: .01s !important; transition-delay: 0s !important; } .thinks-petal { animation: none; opacity: .8; transform: none; } .ring { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .duo > .sign, .duo.is-on > .sign, .eye-lid, .bloom g, .sign-slash, .button, .ring-way, .ground canvas { transition-duration: .01s !important; transition-delay: 0s !important; } .thinks { animation: none; } .thinks-petal { animation: none; opacity: .8; transform: none; } .ring { animation: none; } .ring.is-going { animation: none; } .level > span, .level > span > .sign, .pointer > svg, .pointer-round { transition: none !important; } }

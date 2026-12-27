@@ -8,6 +8,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { LANGUAGES } from '../garden/l10n';
 import { useSite } from '../lib/site';
+import { useGoing } from '../own/going';
 import { CubesOf, Ring } from '../look/Choose';
 import { putOn, useHref, useLook } from '../look/look';
 import { pageHref, site } from '../metadata';
@@ -23,7 +24,7 @@ export const Mark = ({ name }: { name: 'wordmark' | 'key' }) => <span className=
 
 export function Header({ here }: { here?: 'docs' | 'garden' }) {
   const open = useMenu(); const { t, language, speak } = useSite(); const href = useHref(); const look = useLook(); const place = useRef<HTMLElement>(null); const flower = useRef<HTMLButtonElement>(null); const other = LANGUAGES.find((one) => one !== language) ?? 'en';
-  useEffect(() => () => show(false), []);
+  const going = useGoing(open, 160); useEffect(() => () => show(false), []);
   useEffect(() => {
     if (!open) return; const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { show(false); flower.current?.focus(); } }; const press = (event: PointerEvent) => { if (!place.current?.contains(event.target as Node)) show(false); };
     document.addEventListener('keydown', key); document.addEventListener('pointerdown', press); return () => { document.removeEventListener('keydown', key); document.removeEventListener('pointerdown', press); };
@@ -34,6 +35,6 @@ export function Header({ here }: { here?: 'docs' | 'garden' }) {
     <button ref={flower} type="button" className="top-flower" data-hole="" aria-label={t(open ? 'site.close' : 'site.open')} aria-expanded={open} aria-controls="site-menu" onClick={() => show(!open)}><svg viewBox="-17 -17 226 226" aria-hidden="true"><path d={PETALS} style={{ transformOrigin: `${CUBE / 2}px ${CUBE / 2}px` }} /></svg></button>
     <div id="site-menu" hidden={!open}>
       <div className="menu-cubes" data-hole={open ? '' : undefined}><CubesOf look={look} onLook={(next) => putOn(next, true)} names={{ ground: t('settings.ground'), ink: t('settings.ink'), ring: t('settings.ring'), hue: t('settings.hue') }} shown onShown={() => place.current?.querySelector<HTMLElement>('.ring')?.focus()} /></div>
-      <div className="menu-more" data-hole={open ? '' : undefined}><span className="menu-words"><button type="button" lang={other} onClick={() => speak(other)}>{t(`language.${other}`)}</button><a href={site.protocolRepository} target="_blank" rel="noopener noreferrer">GitHub</a></span>{open && <Ring hue={look.hue} label={t('settings.hue')} onHue={(hue) => putOn({ hue }, true)} />}</div>
+      <div className="menu-more" data-hole={open ? '' : undefined}><span className="menu-words"><button type="button" lang={other} onClick={() => speak(other)}>{t(`language.${other}`)}</button><a href={site.protocolRepository} target="_blank" rel="noopener noreferrer">GitHub</a></span>{going && <Ring goes={going === 'goes'} hue={look.hue} label={t('settings.hue')} onHue={(hue) => putOn({ hue }, true)} />}</div>
     </div></header>;
 }
