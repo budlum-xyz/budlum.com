@@ -8,6 +8,7 @@ use std::task::{Context, Poll};
 use libp2p::core::transport::PortUse;
 use libp2p::core::upgrade::ReadyUpgrade;
 use libp2p::core::Endpoint;
+use libp2p::futures::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use libp2p::swarm::handler::{
     ConnectionEvent, DialUpgradeError, FullyNegotiatedInbound, FullyNegotiatedOutbound,
 };
@@ -147,6 +148,27 @@ impl NetworkBehaviour for Behaviour {
             Some(event) => Poll::Ready(event),
             None => Poll::Pending,
         }
+    }
+}
+
+/// Carry what comes on one stream out on the other, both ways, until one of
+/// them ends.
+pub async fn join(one: Stream, two: Stream) {
+    async fn over(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin) {
+        let mut some = vec![0u8; 32 * 1024];
+        while let Ok(n) = from.read(&mut some).await {
+            if n == 0 || to.write_all(&some[..n]).await.is_err() || to.flush().await.is_err() {
+                break;
+            }
+        }
+        let _ = to.close().await;
+    }
+    let ((from_one, to_one), (from_two, to_two)) = (one.split(), two.split());
+    // Either side's end is the end of both: a session goes on elsewhere, on a
+    // stream of its own.
+    tokio::select! {
+        () = over(from_one, to_two) => {}
+        () = over(from_two, to_one) => {}
     }
 }
 

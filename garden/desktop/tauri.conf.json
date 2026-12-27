@@ -3,7 +3,7 @@
   "productName": "Budlum Garden",
   "mainBinaryName": "budlum-garden",
   "identifier": "com.budlum.garden",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "build": {
     "beforeBuildCommand": "npm run desktop:ui",
     "frontendDist": "ui/dist"

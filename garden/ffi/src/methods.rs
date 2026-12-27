@@ -632,11 +632,10 @@ pub fn garden_call(
             ))
         }
         "mark" => {
-            let step = need_id(params, "step")?;
-            life.mark(
-                need_id(params, "post")?,
-                u8::try_from(step).unwrap_or(u8::MAX),
-            )?;
+            let step = u8::try_from(need_id(params, "step")?).unwrap_or(u8::MAX);
+            // Nought is no mark, unless it is said to be one.
+            let given = step > 0 || params.get("given").and_then(Value::as_bool) == Some(true);
+            life.mark(need_id(params, "post")?, given.then_some(step))?;
             Ok((json!({}), none))
         }
         "words" => Ok((
@@ -816,6 +815,7 @@ pub fn garden_call(
                     name: "",
                     media: "",
                     body: body.as_bytes(),
+                    kept: None,
                 },
             )?;
             Ok((json!({}), none))
@@ -828,8 +828,18 @@ pub fn garden_call(
                 return Err(refuse("bad_request", "kind"));
             }
             let file = life.take_upload(&need(params, "upload")?, false)?;
-            let body = std::fs::read(&file).map_err(|e| refuse("storage", e))?;
             let media = media_type(params)?;
+            // To everybody, or in the chat it names.
+            let session = if params.get("group").and_then(Value::as_bool) == Some(true) {
+                None
+            } else {
+                Some(need(params, "session")?)
+            };
+            let kept = life.attach(session.as_deref(), &view.blocked, &file)?;
+            let body = match &kept {
+                Some(_) => Vec::new(),
+                None => std::fs::read(&file).map_err(|e| refuse("storage", e))?,
+            };
             tell(
                 life,
                 view,
@@ -839,6 +849,7 @@ pub fn garden_call(
                     name: &text(params, "name").unwrap_or_default(),
                     media: &media,
                     body: &body,
+                    kept,
                 },
             )?;
             let _ = std::fs::remove_file(file);
@@ -916,6 +927,7 @@ struct Said<'a> {
     name: &'a str,
     media: &'a str,
     body: &'a [u8],
+    kept: Option<(String, u64)>,
 }
 
 /// Say it in the chat the call names, or to the whole garden.
@@ -929,6 +941,7 @@ fn tell(life: &Life, view: &View, params: &Value, said: &Said<'_>) -> Result<(),
             to.clone(),
             group,
             said.body,
+            said.kept.clone(),
         )
     };
     if params.get("group").and_then(Value::as_bool) == Some(true) {
@@ -1011,6 +1024,7 @@ fn seeds(params: &Value) -> Result<Vec<Seed>, Refusal> {
                         .take(120)
                         .collect(),
                     bytes: item.get("bytes").and_then(Value::as_u64).unwrap_or(0),
+                    kept: false,
                 },
                 sealed: None,
             })

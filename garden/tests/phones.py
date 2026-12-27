@@ -305,9 +305,12 @@ def main():
         milo.ask("mark", post=first, step=4)
         ines.ask("mark", post=first, step=3)
         ripe = "The first tomatoes are ripe"
-        until("Rosa sees two sparkles on her post", lambda: rosa.post(ripe)["marks"] == {"sum": 7, "count": 2, "mine": 0}, 120)
+        until("Rosa sees two sparkles on her post", lambda: rosa.post(ripe)["marks"] == {"sum": 7, "count": 2, "mine": 0, "given": False}, 120)
+        ines.ask("mark", post=first, step=0, given=True)
+        until("one of them is a nought now, which is given too", lambda: rosa.post(ripe)["marks"] == {"sum": 4, "count": 2, "mine": 0, "given": False}, 120)
+        assert ines.post(ripe)["marks"]["given"]
         ines.ask("mark", post=first, step=0)
-        until("and one of them taken back", lambda: rosa.post(ripe)["marks"] == {"sum": 4, "count": 1, "mine": 0}, 120)
+        until("and is taken back", lambda: rosa.post(ripe)["marks"] == {"sum": 4, "count": 1, "mine": 0, "given": False}, 120)
         milo.ask("word", post=first, text="May I have one?")
         asked = until("Milo says something under it", lambda: rosa.words(first).get("May I have one?"), 120)
         rosa.ask("word", post=first, to=asked["id"], text="Take two")

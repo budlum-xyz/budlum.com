@@ -1,6 +1,6 @@
 [package]
 name = "budlum-garden-ffi"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2021"
 rust-version = "1.97.1"
 license = "LicenseRef-PolyForm-Shield-1.0.0"
@@ -35,9 +35,11 @@ dev-origins = []
 # garden/protocol.sh. Run that script before cargo.
 budlum-core = { path = "../.protocol", features = ["p2p-mdns"] }
 budlum-wallet-core = { path = "../.protocol/crates/wallet-core", features = ["production"] }
-# The QR videos everything a member shares travels as, and the machine that
-# wrote them until 1.1, for what it wrote.
+# The QR videos everything a member shares travels as, and the two machines
+# that wrote them before, for what they wrote and for phones that have no
+# newer one.
 bud-qrv = { path = "../qrv" }
+bud-qrv2 = { path = "../qrv2" }
 bud-qrv1 = { path = "../qrv1" }
 uniffi = { version = "=0.32.2", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "fs", "sync", "time", "macros"] }
@@ -87,11 +89,17 @@ opt-level = 3
 # So are the QR symbols and their machine: every word passes through them.
 [profile.dev.package.bud-qrv]
 opt-level = 3
+[profile.dev.package.bud-mix]
+opt-level = 3
+[profile.dev.package.bud-qrv2]
+opt-level = 3
 [profile.dev.package.bud-qrv1]
 opt-level = 3
 [profile.dev.package.miniz_oxide]
 opt-level = 3
-[profile.dev.package.bud-codec]
+[profile.dev.package."bud-codec:0.1.0"]
+opt-level = 3
+[profile.dev.package."bud-codec:0.2.0"]
 opt-level = 3
 [profile.dev.package.preflate-rs]
 opt-level = 3

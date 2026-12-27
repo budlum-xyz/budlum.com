@@ -16,7 +16,10 @@ use libp2p::futures::StreamExt;
 use libp2p::kad::{self, store::MemoryStore, QueryId, QueryResult, RecordKey};
 use libp2p::multiaddr::Protocol;
 use libp2p::swarm::dial_opts::{DialOpts, PeerCondition};
-use libp2p::swarm::{ConnectionId, DialError, NetworkBehaviour, Stream, SwarmEvent};
+use libp2p::swarm::{
+    ConnectionId, DialError, FromSwarm, NetworkBehaviour, NewExternalAddrCandidate, Stream,
+    SwarmEvent,
+};
 use libp2p::{
     dcutr, identify, identity, noise, ping, relay, tcp, tls, upnp, yamux, Multiaddr, PeerId,
     StreamProtocol, Swarm,
@@ -58,7 +61,7 @@ const ANSWERS: u32 = 20;
 /// asks much the same peers as the one before.
 const IDLE: Duration = Duration::from_secs(15);
 /// How many relays keep a place for this phone.
-const RELAYS: usize = 2;
+const RELAYS: usize = 4;
 /// What a relay lends itself for when it does not say.
 const CIRCUIT_BYTES: u64 = 128 * 1024;
 const CIRCUIT_TIME: Duration = Duration::from_secs(120);
@@ -73,10 +76,11 @@ const LATE: f64 = 0.7;
 /// Two circuits that began within this long carry something large, and then
 /// so many more are kept ready: each takes about a second to come.
 const LARGE: Duration = Duration::from_secs(4);
-const READY: usize = 3;
-/// So many circuits to one phone within this long, and then one after the
-/// other: the relays are other people's. A picture goes at once, a film takes
-/// its time, and nobody waits so long for an answer that they ask again.
+const READY: usize = 5;
+/// So many circuits to one phone within this long over each relay there is,
+/// and then one after the other: the relays are other people's. A picture
+/// goes at once, a film takes its time, and nobody waits so long for an answer
+/// that they ask again.
 const CIRCUITS: usize = 20;
 const CIRCUITS_IN: Duration = Duration::from_secs(40);
 const PACE: Duration = Duration::from_secs(2);
@@ -100,12 +104,14 @@ const FIND_AGAIN: Duration = Duration::from_secs(10 * 60);
 /// every watch, in seconds. A name of a phone that has moved on since stands
 /// there until the watch is over, and is dialed for nothing.
 const WATCH: u64 = 3 * 60 * 60;
-/// How soon the place is looked at again while somebody is missing, four times
-/// as long every time, and at most. It takes one look when a phone comes, and
-/// one when its own word is left: of two that come at the same time the second
-/// finds the word of the first. The others are for when that went wrong, and
-/// each costs what a picture does.
-const LOOK: Duration = Duration::from_secs(12);
+/// How soon the place is looked at again while somebody is missing, the first
+/// times ([`SOON`]), then four times as long every time, and at most. It takes
+/// one look when a phone comes, and one when its own word is left: of two that
+/// come at the same time the second finds the word of the first. Where both
+/// words were still on their way neither did, and those who have just come are
+/// looked for a few times more before it is left to the longer pauses.
+const LOOK: Duration = Duration::from_secs(8);
+const SOON: u8 = 6;
 const LOOK_MOST: Duration = Duration::from_secs(WATCH);
 /// Somebody who opens the page wants to know who is there, and it is looked at
 /// once: but not twice within a minute. (Tabs stay open for days. That one is
@@ -123,6 +129,12 @@ const SILENCE: Duration = Duration::from_secs(45);
 /// long as it waits for one that is silent. In an outage of six minutes and
 /// more a third of it is enough.
 const ASK_AGAIN: Duration = SILENT;
+/// How long a phone that could not pass something on is not asked to again,
+/// and how many streams this one passes on for its friends at a time.
+const NO_PASS: Duration = Duration::from_secs(45);
+const PASSES: usize = 16;
+/// How many addresses one phone tells another of a third one.
+const TOLD: usize = 6;
 /// How long a relay that refused is not asked again.
 const NOT_AGAIN: Duration = Duration::from_secs(10 * 60);
 /// How many strangers that answered are kept in mind to begin with, how many
@@ -305,14 +317,17 @@ impl Wanted {
             }
             self.circuits.pop_front();
         }
-        if self.circuits.len() + self.coming.len() < CIRCUITS {
+        // Each of the relays is asked for as much as one alone would be.
+        let relays = self.known.iter().filter(|a| relayed(a)).count().max(1);
+        if self.circuits.len() + self.coming.len() < CIRCUITS * relays {
             return None;
         }
-        let last = self.circuits.back().map_or(now, |last| *last + PACE);
+        let pace = PACE / u32::try_from(relays).unwrap_or(1);
+        let last = self.circuits.back().map_or(now, |last| *last + pace);
         if self.coming.is_empty() {
             (last > now).then_some(last)
         } else {
-            Some(last.max(now + PACE))
+            Some(last.max(now + pace))
         }
     }
 }
@@ -349,6 +364,8 @@ struct Network {
     again: Option<Instant>,
     look_next: Instant,
     look_every: Duration,
+    /// How many looks are still to come soon after each other.
+    soon: u8,
     /// Whether anybody has the page open.
     watched: bool,
     /// This phone's word was just left, and it looks for those of the others.
@@ -372,6 +389,8 @@ struct Kept {
     retry: Option<Instant>,
     /// How many streams in a row came to nothing.
     fails: u32,
+    /// The phone that passes it on, when one does.
+    by: Option<PeerId>,
 }
 
 impl Way {
@@ -406,6 +425,27 @@ enum Ticket {
     Greet {
         chain_id: u64,
         peer: PeerId,
+    },
+    /// To say where others are.
+    Meet {
+        chain_id: u64,
+        peer: PeerId,
+        others: Vec<Multiaddr>,
+    },
+    /// To have `by` pass a session on.
+    Pass {
+        session: Id,
+        by: PeerId,
+        connection: ConnectionId,
+        kind: Kind,
+    },
+    /// To pass on what `from` sends, which waits with its answer.
+    Passed {
+        chain_id: u64,
+        from: PeerId,
+        to: PeerId,
+        stream: Box<Stream>,
+        answer: Box<Hello>,
     },
     Carry {
         session: Id,
@@ -453,6 +493,14 @@ enum Inner {
         node: TcpStream,
     },
     Need(Id, Need),
+    /// A phone passes a session on, or it cannot.
+    Passes {
+        session: Id,
+        by: PeerId,
+        connection: ConnectionId,
+        kind: Kind,
+        stream: Option<Box<Stream>>,
+    },
 }
 
 /// The relays that keep a place for this phone, and those that may.
@@ -500,6 +548,10 @@ pub(super) struct Host {
     tickets: HashMap<u64, Ticket>,
     ticket: u64,
     relays: Relays,
+    /// Who could not pass something on to whom, and until when that counts.
+    no_pass: HashMap<(PeerId, PeerId), Instant>,
+    /// What this phone passes on at the moment.
+    passes: Arc<tokio::sync::Semaphore>,
     /// Lookups under way: the network each is for.
     looks: HashMap<QueryId, u64>,
     /// Questions for one phone's addresses.
@@ -561,6 +613,8 @@ impl Host {
             tickets: HashMap::new(),
             ticket: 0,
             relays: Relays::default(),
+            no_pass: HashMap::new(),
+            passes: Arc::new(tokio::sync::Semaphore::new(PASSES)),
             looks: HashMap::new(),
             finds: HashMap::new(),
             moved: None,
@@ -719,6 +773,7 @@ impl Host {
                                 again: None,
                                 look_next: now,
                                 look_every: LOOK,
+                                soon: SOON,
                                 watched: false,
                                 look_now: false,
                                 looked: None,
@@ -770,9 +825,11 @@ impl Host {
                 if let Some(network) = self.networks.get_mut(&chain_id) {
                     let now = Instant::now();
                     if missing && !network.missing {
-                        // Somebody left: look for them soon, then less often.
-                        network.look_every = LOOK * 4;
-                        network.look_next = now + LOOK;
+                        // Somebody left, or somebody has just come and is a
+                        // member before there is a way to them.
+                        network.look_every = LOOK;
+                        network.soon = SOON;
+                        network.look_next = now + LOOK / 4;
                     } else if watched && !network.watched {
                         let soon = network.looked.map_or(now, |at| at + LOOKED);
                         network.look_every = LOOK;
@@ -818,7 +875,13 @@ impl Host {
             .filter(|(_, k)| k.ours && k.waiting && k.retry.is_none_or(|at| at <= now))
             .map(|(id, _)| *id)
             .collect();
-        for id in again {
+        // What runs over a relay goes to a friend that has come meanwhile.
+        let better = self.sessions.iter().filter(|(_, k)| {
+            let settled = k.ours && k.there && !k.waiting && k.by.is_none();
+            settled && k.retry.is_none() && self.passer(&k.peer).is_some()
+        });
+        let better: Vec<Id> = better.map(|(id, _)| *id).collect();
+        for id in again.into_iter().chain(better) {
             self.carry(id);
         }
         self.tell();
@@ -1026,7 +1089,11 @@ impl Host {
         for (chain_id, network) in &mut self.networks {
             if network.look_next <= now {
                 network.look_next = now + network.look_every;
-                network.look_every = (network.look_every * 4).min(LOOK_MOST);
+                if network.soon > 0 {
+                    network.soon -= 1;
+                } else {
+                    network.look_every = (network.look_every * 4).min(LOOK_MOST);
+                }
             } else if network.look_now {
                 network.look_next = network.look_next.max(now + LOOK);
             } else {
@@ -1371,7 +1438,84 @@ impl Host {
         self.tell();
         if first || renamed {
             self.news = true;
+            self.introduce(chain_id, peer);
             (self.app.bell)();
+        }
+    }
+
+    /// Where a phone is, as far as this one knows: what it said itself, and
+    /// where this one reaches it.
+    fn whereabouts(&self, peer: &PeerId) -> Vec<Multiaddr> {
+        let direct = self.ways.get(peer).into_iter().flatten();
+        let direct = direct.filter(|w| !w.relayed && w.dialed);
+        let direct = direct.filter_map(|w| w.address.clone().with_p2p(*peer).ok());
+        let known = self.wanted.get(peer).into_iter().flat_map(|w| &w.known);
+        let mut all: Vec<Multiaddr> = Vec::new();
+        for address in direct.chain(known.cloned()) {
+            if named(&address) == Some(*peer) && self.dialable(&address) && !all.contains(&address)
+            {
+                all.push(address);
+            }
+        }
+        all.truncate(TOLD);
+        all
+    }
+
+    /// Two phones that came at the same time have each left word before the
+    /// other's could be found, and would look again minutes later. Whoever has
+    /// met both tells them.
+    fn introduce(&mut self, chain_id: u64, new: PeerId) {
+        let Some(network) = self.networks.get(&chain_id) else {
+            return;
+        };
+        // Of a testnet everybody knows enough others.
+        if network.meet.most != usize::MAX {
+            return;
+        }
+        let others = network.linked.values().map(|l| l.peer);
+        let others: Vec<PeerId> = others
+            .filter(|peer| *peer != new && self.ways.contains_key(peer))
+            .collect();
+        let is_new = self.whereabouts(&new);
+        let known: Vec<Multiaddr> = others.iter().flat_map(|p| self.whereabouts(p)).collect();
+        for (peer, others) in others
+            .into_iter()
+            .map(|peer| (peer, is_new.clone()))
+            .chain(known.chunks(16).map(|some| (new, some.to_vec())))
+        {
+            let connection = self.best(&peer).map(|w| w.id);
+            if let (Some(connection), false) = (connection, others.is_empty()) {
+                let ticket = Ticket::Meet {
+                    chain_id,
+                    peer,
+                    others,
+                };
+                self.open(peer, connection, ticket);
+            }
+        }
+    }
+
+    /// Somebody of the network says where others of it are.
+    fn introduced(&mut self, chain_id: u64, note: &[u8]) {
+        let said: Vec<String> = serde_json::from_slice(note).unwrap_or_default();
+        let mut found: BTreeMap<PeerId, Vec<Multiaddr>> = BTreeMap::new();
+        for address in said.iter().take(32).filter_map(|a| a.parse().ok()) {
+            if let Some(peer) = named(&address).filter(|_| self.dialable(&address)) {
+                found.entry(peer).or_default().push(address);
+            }
+        }
+        for (peer, here) in found {
+            if peer == self.me || self.was.contains(&peer) || self.ways.contains_key(&peer) {
+                continue;
+            }
+            info!("A friend says where a phone of {chain_id:016x} is: {peer}");
+            let wanted = self.wanted.entry(peer).or_default();
+            wanted.networks.insert(chain_id);
+            wanted.seen = Some(Instant::now());
+            wanted.told(here);
+            if !wanted.gone && self.wants(chain_id, &peer) {
+                self.dial(peer);
+            }
         }
     }
 
@@ -1437,6 +1581,20 @@ impl Host {
         } else {
             Kind::Resume
         };
+        if let Some((by, connection)) = self.passer(&peer) {
+            if let Some(kept) = self.sessions.get_mut(&id) {
+                kept.waiting = false;
+                kept.retry = Some(Instant::now() + Duration::from_secs(4));
+            }
+            let ticket = Ticket::Pass {
+                session: id,
+                by,
+                connection,
+                kind,
+            };
+            self.open(by, connection, ticket);
+            return;
+        }
         let best = self.best(&peer).map(|w| w.id);
         if let Some(kept) = self.sessions.get_mut(&id) {
             kept.waiting = best.is_none();
@@ -1459,6 +1617,112 @@ impl Host {
         }
     }
 
+    /// Whoever could pass something on to `to`: a phone of the same garden
+    /// with a direct way from here, when there is none to `to` itself. The
+    /// relays of the open network lend themselves for a hundred kilobytes; a
+    /// friend does for as long as it takes, and reads as little of it.
+    fn passer(&self, to: &PeerId) -> Option<(PeerId, ConnectionId)> {
+        let direct = |peer: &PeerId| {
+            let ways = self.ways.get(peer)?;
+            Some(ways.iter().rev().find(|w| !w.relayed)?.id)
+        };
+        if direct(to).is_some() {
+            return None;
+        }
+        let gardens = self
+            .networks
+            .values()
+            .filter(|n| n.meet.most == usize::MAX && n.linked.values().any(|l| l.peer == *to));
+        let mut friends = gardens.flat_map(|n| n.linked.values().map(|l| l.peer));
+        friends.find_map(|friend| {
+            let now = Instant::now();
+            let refused = self.no_pass.get(&(friend, *to)).is_some_and(|at| *at > now);
+            if friend == *to || refused {
+                return None;
+            }
+            Some((friend, direct(&friend)?))
+        })
+    }
+
+    /// Say on `stream` for whom what follows is, and hear whether it goes on.
+    fn ask_to_pass(
+        &mut self,
+        (session, by, connection, kind): (Id, PeerId, ConnectionId, Kind),
+        mut stream: Stream,
+    ) {
+        let told = self.told.clone();
+        let asked = self.sessions.get(&session).and_then(|kept| {
+            let network = self.networks.get(&kept.chain_id)?;
+            let hello = Hello::new(&network.meet.secret, &network.meet.key, &self.me, &by);
+            let hello = hello.about(Kind::Pass, session, 0);
+            Some((
+                hello.saying(kept.peer.to_bytes()),
+                network.meet.secret,
+                self.me,
+            ))
+        });
+        let Some((hello, secret, me)) = asked else {
+            return;
+        };
+        tokio::spawn(async move {
+            let passes = async {
+                greeting::say(&mut stream, &hello).await?;
+                greeting::hear(&mut stream).await
+            };
+            let passes = passes
+                .await
+                .is_ok_and(|said| said.kind == Kind::Pass && said.holds(&secret, &by, &me));
+            let _ = told.send(Inner::Passes {
+                session,
+                by,
+                connection,
+                kind,
+                stream: passes.then(|| Box::new(stream)),
+            });
+        });
+    }
+
+    /// `by` does not pass this session on: somebody else may, or the relays.
+    fn no_favour(&mut self, session: Id, by: PeerId) {
+        if let Some(to) = self.sessions.get(&session).map(|k| k.peer) {
+            let now = Instant::now();
+            self.no_pass.retain(|_, until| *until > now);
+            self.no_pass.insert((by, to), now + NO_PASS);
+            self.carry(session);
+        }
+    }
+
+    /// Pass on what `from` sends: `to` has the other end of it now.
+    fn pass_on(
+        &self,
+        (chain_id, from, to): (u64, PeerId, PeerId),
+        mut stream: Stream,
+        answer: Hello,
+        mut on: Stream,
+    ) {
+        let (Some(network), Ok(turn)) = (
+            self.networks.get(&chain_id),
+            self.passes.clone().try_acquire_owned(),
+        ) else {
+            tokio::spawn(greeting::refuse(stream, answer));
+            return;
+        };
+        let hello = Hello::new(&network.meet.secret, &network.meet.key, &self.me, &to);
+        let hello = hello.about(Kind::Passed, answer.session, 0);
+        let hello = hello.saying(from.to_bytes());
+        tokio::spawn(async move {
+            if greeting::say(&mut on, &hello).await.is_err() {
+                greeting::refuse(stream, answer).await;
+                return;
+            }
+            if greeting::say(&mut stream, &answer).await.is_ok() {
+                info!("Passing on from one phone to another");
+                streams::join(stream, on).await;
+            }
+            drop(turn);
+        });
+    }
+
     /// The offer to go on with a stream this phone opened.
     fn offer(&mut self, id: Id, connection: ConnectionId, kind: Kind, stream: Stream) {
         let me = self.me;
@@ -1473,6 +1737,12 @@ impl Host {
         };
         let secret = network.meet.secret;
         let hello = Hello::new(&secret, &network.meet.key, &me, &peer).about(kind, id, 0);
+        // Over a friend's phone the connection is one with that phone.
+        let of = self
+            .ways
+            .iter()
+            .find(|(_, w)| w.iter().any(|w| w.id == connection));
+        kept.by = of.map(|(by, _)| *by).filter(|by| *by != peer);
         kept.on = Some(connection);
         kept.there = false;
         kept.waiting = false;
@@ -1513,6 +1783,7 @@ impl Host {
                 waiting: false,
                 retry: None,
                 fails: 0,
+                by: None,
             },
         );
         offers
@@ -1553,6 +1824,16 @@ impl Host {
                 self.sessions.remove(&id);
                 self.tell();
             }
+            Inner::Passes {
+                session,
+                by,
+                connection,
+                kind,
+                stream,
+            } => match stream {
+                Some(stream) => self.offer(session, connection, kind, *stream),
+                None => self.no_favour(session, by),
+            },
             Inner::Need(_, Need::Room) => self.renew_circuits(),
             Inner::Need(id, Need::Nothing) => {
                 if let Some(kept) = self.sessions.get_mut(&id) {
@@ -1583,6 +1864,10 @@ impl Host {
 
     /// Another phone said who it is; say the same, and do what it came for.
     fn answer(&mut self, peer: PeerId, connection: ConnectionId, mut stream: Stream, hello: Hello) {
+        if matches!(hello.kind, Kind::Meet | Kind::Pass | Kind::Passed) {
+            self.favour(peer, connection, stream, hello);
+            return;
+        }
         let me = self.me;
         let Some((chain_id, network)) = self
             .networks
@@ -1636,6 +1921,7 @@ impl Host {
                         waiting: false,
                         retry: None,
                         fails: 0,
+                        by: None,
                     },
                 );
                 self.tell();
@@ -1659,7 +1945,7 @@ impl Host {
                     .await;
                 });
             }
-            Kind::Open | Kind::Gone => {}
+            Kind::Open | Kind::Gone | Kind::Meet | Kind::Pass | Kind::Passed => {}
             Kind::Resume => {
                 if let Some(kept) = self
                     .sessions
@@ -1681,6 +1967,71 @@ impl Host {
         }
     }
 
+    /// What friends do for each other: say where a third one is, and pass
+    /// something on to it.
+    fn favour(&mut self, peer: PeerId, connection: ConnectionId, mut stream: Stream, hello: Hello) {
+        let me = self.me;
+        let mut networks = self.networks.iter();
+        let network = networks.find(|(_, n)| hello.holds(&n.meet.secret, &peer, &me));
+        // Only whoever is known to be of this garden, and only for its own.
+        let Some((chain_id, network)) = network.filter(|(_, n)| n.meet.most == usize::MAX) else {
+            return;
+        };
+        let chain_id = *chain_id;
+        let other = PeerId::from_bytes(&hello.note).ok();
+        match hello.kind {
+            Kind::Meet => self.introduced(chain_id, &hello.note),
+            Kind::Pass => {
+                let answer = Hello::new(&network.meet.secret, &network.meet.key, &me, &peer).about(
+                    Kind::Pass,
+                    hello.session,
+                    0,
+                );
+                let direct = other
+                    .filter(|to| network.linked.values().any(|l| l.peer == *to))
+                    .and_then(|to| {
+                        let ways = self.ways.get(&to)?;
+                        Some((to, ways.iter().rev().find(|w| !w.relayed)?.id))
+                    });
+                match direct {
+                    Some((to, on)) => {
+                        let ticket = Ticket::Passed {
+                            chain_id,
+                            from: peer,
+                            to,
+                            stream: Box::new(stream),
+                            answer: Box::new(answer),
+                        };
+                        self.open(to, on, ticket);
+                    }
+                    None => {
+                        tokio::spawn(greeting::refuse(stream, answer));
+                    }
+                }
+            }
+            Kind::Passed => {
+                // From here on it is that phone's stream, and says itself who
+                // it is.
+                let Some(peer) = other else { return };
+                let told = self.told.clone();
+                tokio::spawn(async move {
+                    if let Ok(hello) = greeting::hear(&mut stream).await {
+                        let session = matches!(hello.kind, Kind::Open | Kind::Resume);
+                        if session {
+                            let _ = told.send(Inner::Hello {
+                                peer,
+                                connection,
+                                stream,
+                                hello: Box::new(hello),
+                            });
+                        }
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+
     /// A relay lends itself for so long and for so much. The next circuit is
     /// asked for before this one ends, by the phone that dialed it, and what
     /// runs moves there when this one is nearly used up.
@@ -1692,7 +2043,9 @@ impl Host {
 
     fn ask_for_circuits(&mut self) {
         let now = Instant::now();
-        let busy: BTreeSet<PeerId> = self.sessions.values().map(|k| k.peer).collect();
+        // What a friend passes on needs none.
+        let busy = self.sessions.values().filter(|k| k.by.is_none());
+        let busy: BTreeSet<PeerId> = busy.map(|k| k.peer).collect();
         let mut next = Vec::new();
         for peer in &busy {
             let Some((ways, wanted)) = self.ways.get(peer).zip(self.wanted.get_mut(peer)) else {
@@ -1712,10 +2065,12 @@ impl Host {
                 if wanted.rest(now).is_some() {
                     break;
                 }
-                // Through another relay than the last time, where one is known.
-                let elsewhere = |a: &&Multiaddr| relayed(a) && Some(*a) != wanted.asked_at.as_ref();
-                let elsewhere = wanted.known.iter().find(elsewhere);
-                let address = elsewhere.unwrap_or(&way.address).clone();
+                // Through one relay after the other, where several are known.
+                let places: Vec<&Multiaddr> = wanted.known.iter().filter(|a| relayed(a)).collect();
+                let last = wanted.asked_at.as_ref();
+                let at = places.iter().position(|a| Some(*a) == last);
+                let next_one = places.get(at.map_or(0, |i| (i + 1) % places.len().max(1)));
+                let address = next_one.map_or(&way.address, |a| *a).clone();
                 wanted.asked_at = Some(address.clone());
                 let opts = DialOpts::peer_id(*peer)
                     .condition(PeerCondition::Always)
@@ -1803,7 +2158,15 @@ impl Host {
                 self.news = true;
                 if !relayed(&address) && global(&address) {
                     // An address of its own; whether the router lets anybody
-                    // in is for whoever dials it to find out.
+                    // in is for whoever dials it to find out. Where it lets
+                    // nobody in who was not spoken to first, two that dial at
+                    // the same moment have both spoken: with addresses of
+                    // their own that always works, whatever the network does
+                    // to the old ones.
+                    let addr = &address;
+                    let candidate =
+                        FromSwarm::NewExternalAddrCandidate(NewExternalAddrCandidate { addr });
+                    self.swarm.behaviour_mut().dcutr.on_swarm_event(candidate);
                     self.swarm.add_external_address(address);
                     self.moved = Some(Instant::now());
                 }
@@ -2125,14 +2488,39 @@ impl Host {
                         connection,
                         kind,
                     }) => self.offer(session, connection, kind, stream),
+                    Some(Ticket::Meet {
+                        chain_id,
+                        peer,
+                        others,
+                    }) => self.tell_of(chain_id, peer, &others, stream),
+                    Some(Ticket::Pass {
+                        session,
+                        by,
+                        connection,
+                        kind,
+                    }) => self.ask_to_pass((session, by, connection, kind), stream),
+                    Some(Ticket::Passed {
+                        chain_id,
+                        from,
+                        to,
+                        stream: waits,
+                        answer,
+                    }) => self.pass_on((chain_id, from, to), *waits, *answer, stream),
                     None => {}
                 }
             }
             NetEvent::Streams(streams::Event::Refused { ticket }) => {
-                if let Some(Ticket::Carry { session, .. }) = self.tickets.remove(&ticket) {
-                    if let Some(kept) = self.sessions.get_mut(&session) {
-                        kept.waiting = true;
+                match self.tickets.remove(&ticket) {
+                    Some(Ticket::Carry { session, .. }) => {
+                        if let Some(kept) = self.sessions.get_mut(&session) {
+                            kept.waiting = true;
+                        }
                     }
+                    Some(Ticket::Pass { session, by, .. }) => self.no_favour(session, by),
+                    Some(Ticket::Passed { stream, answer, .. }) => {
+                        tokio::spawn(greeting::refuse(*stream, *answer));
+                    }
+                    _ => {}
                 }
             }
             _ => {}
@@ -2178,6 +2566,26 @@ impl Host {
                     });
                 }
             }
+        });
+    }
+
+    /// Say on `stream` where others of a network are.
+    fn tell_of(&self, chain_id: u64, peer: PeerId, others: &[Multiaddr], mut stream: Stream) {
+        let Some(network) = self.networks.get(&chain_id) else {
+            return;
+        };
+        let mut note = Vec::new();
+        for count in (1..=others.len()).rev() {
+            let some: Vec<String> = others[..count].iter().map(Multiaddr::to_string).collect();
+            note = serde_json::to_vec(&some).unwrap_or_default();
+            if note.len() <= greeting::MAX_NOTE {
+                break;
+            }
+        }
+        let hello = Hello::new(&network.meet.secret, &network.meet.key, &self.me, &peer);
+        let hello = hello.about(Kind::Meet, [0; 16], 0).saying(note);
+        tokio::spawn(async move {
+            let _ = greeting::say(&mut stream, &hello).await;
         });
     }
 
@@ -2268,6 +2676,10 @@ impl Host {
                             member: *member,
                             door: linked.door.as_ref().map(|d| d.port),
                             direct: best.is_some_and(|w| !w.relayed),
+                            passed: self
+                                .sessions
+                                .values()
+                                .any(|k| k.peer == linked.peer && k.by.is_some()),
                             open: best.is_some(),
                             carries: self
                                 .sessions
@@ -2554,8 +2966,8 @@ mod tests {
         host.renew_circuits();
         assert_eq!(coming(&host), 1);
 
-        // The second one within a moment: three are to be ready, one here and
-        // one there.
+        // The second one within a moment: more are to be ready, by turns over
+        // the relays there are.
         let wanted = host.wanted.entry(her).or_default();
         wanted.circuits.extend([Instant::now(); 2]);
         host.renew_circuits();
@@ -2564,7 +2976,8 @@ mod tests {
             .iter()
             .map(|c| c.1.clone())
             .collect();
-        assert_eq!(asked, [at(relays[0]), at(relays[1]), at(relays[0])]);
+        let turns: Vec<Multiaddr> = (0..READY).map(|n| at(relays[n % 2])).collect();
+        assert_eq!(asked, turns);
 
         // One relay refuses: the other is asked. That one too: a pause.
         let refused = host.wanted[&her].coming[1].0;
@@ -2572,12 +2985,12 @@ mod tests {
         assert_eq!(host.wanted[&her].known, [at(relays[0])]);
         assert!(host.wanted[&her].refused.is_none());
         host.renew_circuits();
-        assert_eq!(coming(&host), 3);
+        assert_eq!(coming(&host), READY);
         let refused = host.wanted[&her].coming[0].0;
         host.no_circuit(her, refused);
         assert!(host.wanted[&her].refused.is_some());
         host.renew_circuits();
-        assert_eq!(coming(&host), 2);
+        assert_eq!(coming(&host), READY - 1);
 
         // The routers let the two through.
         let direct = Way {
@@ -2644,14 +3057,16 @@ mod tests {
         let at: Multiaddr = "/ip4/203.0.113.7/tcp/4001"
             .parse()
             .unwrap_or(Multiaddr::empty());
-        let peers: Vec<PeerId> = (0..4).map(|_| PeerId::random()).collect();
+        let peers: Vec<PeerId> = (0..RELAYS + 2).map(|_| PeerId::random()).collect();
+        let friend = peers[RELAYS + 1];
         assert!(host.wants_relays());
         host.relays.may = peers.iter().map(|peer| (*peer, at.clone())).collect();
-        host.ways.insert(peers[3], Vec::new());
+        host.ways.insert(friend, Vec::new());
         assert!(!host.wants_relays());
         host.keep_relays(Instant::now());
         let asked: BTreeSet<PeerId> = host.relays.asked.values().map(|(p, _, _)| *p).collect();
-        assert_eq!(asked, BTreeSet::from([peers[0], peers[3]]));
+        let first = peers.iter().take(RELAYS - 1).copied();
+        assert_eq!(asked, first.chain([friend]).collect());
     }
 
     #[tokio::test]
@@ -2901,10 +3316,10 @@ mod tests {
         }
         host.relays.held.insert(kept, (ListenerId::next(), at(1)));
         host.relays.good.push((kept, at(1)));
-        let last = PeerId::random();
-        host.relays
-            .may
-            .extend([(other, at(2)), (last, at(3)), (no, at(4))]);
+        let last: Vec<PeerId> = (0..RELAYS - 1).map(|_| PeerId::random()).collect();
+        host.relays.may.push_back((other, at(2)));
+        let more = last.iter().map(|peer| (*peer, at(3)));
+        host.relays.may.extend(more.chain([(no, at(4))]));
         host.relays.not.insert(no, Instant::now() + NOT_AGAIN);
 
         // One ping that is lost says nothing, and two of them that this one
@@ -2924,7 +3339,7 @@ mod tests {
         host.heard = long_ago;
         host.on_tick();
         assert!(host.cut && host.ways.is_empty() && host.relays.held.is_empty());
-        assert!(host.relays.asked.is_empty() && host.relays.may.len() == 3);
+        assert!(host.relays.asked.is_empty() && host.relays.may.len() == RELAYS + 1);
 
         // Somebody is there again: the relay that kept a place is asked before
         // any other, and whoever did not answer meanwhile is dialed at once.
@@ -2933,7 +3348,8 @@ mod tests {
         host.hear();
         assert!(!host.cut && host.relays.not.is_empty());
         let asked: BTreeSet<PeerId> = host.relays.asked.values().map(|(p, _, _)| *p).collect();
-        assert_eq!(asked, BTreeSet::from([kept, other]));
+        let first = last.iter().take(RELAYS - 2).copied();
+        assert_eq!(asked, first.chain([kept, other]).collect());
         assert_eq!(host.relays.may.len(), 2);
         assert!(host
             .wanted

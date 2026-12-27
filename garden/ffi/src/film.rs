@@ -15,8 +15,10 @@
 //! * A call is a video while it happens ([`Live`]): every piece of sound and
 //!   picture is the content of the next symbol.
 //!
-//! What the first machine wrote ([`bud_qrv1`], until 1.1) still plays, and
-//! what was kept before there were videos still opens: it does not begin like
+//! There were two machines before this one ([`bud_qrv1`], until 1.1, and
+//! [`bud_qrv2`], which 1.2 began with). What they wrote still plays, and a
+//! phone that has no newer one is written to with the second ([`Hand`]). What
+//! was kept before there were videos opens as well: it does not begin like
 //! one.
 
 use std::fs::File;
@@ -27,10 +29,13 @@ use bud_qrv::machine::{Blind, SCENE_BYTES};
 use bud_qrv::qr::{Layouts, Symbol};
 use bud_qrv::video::{scene_frame, Care, Object};
 
-/// How a video begins, one of the first machine, and several of them.
-const ONE: [u8; 4] = *b"BQV2";
+/// How a video begins, those of the machines before, and several of them.
+const ONE: [u8; 4] = *b"BQV3";
+const SECOND: [u8; 4] = *b"BQV2";
 const FIRST: [u8; 4] = *b"BQV1";
 const SEVERAL: [u8; 4] = *b"BQVP";
+/// How every one of them begins, whichever comes after these.
+const ANY: &[u8] = b"BQV";
 /// How much of a long content is one video.
 const PIECE: usize = 4 << 20;
 /// The processors that write and play a long video.
@@ -43,20 +48,36 @@ pub const SHOWN: u64 = 48;
 
 /// Why something could not be filmed or played.
 pub type Broken = String;
+/// It was written with a machine that came after this app.
+pub const LATER: &str = "later";
 
 fn broken(e: impl std::fmt::Display) -> Broken {
     e.to_string()
 }
 
-fn one(content: &[u8]) -> Result<Object, Broken> {
-    let care = Care {
+/// The machine a video is written with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hand {
+    /// The one of today.
+    #[default]
+    New,
+    /// The one before, for whoever has no newer.
+    Before,
+}
+
+fn care() -> Care {
+    Care {
         threads: HANDS,
-        // The whole video is played before the content is let go of: see
-        // `film_to`.
+        // The whole video is played before the content is let go of.
         checked: false,
         ..Care::default()
-    };
-    let made = Object::make_wide(content, &[], care).map_err(broken)?;
+    }
+}
+
+/// Film `content` beside `known`, which whoever plays it has too.
+fn made(content: &[u8], known: &[&[u8]]) -> Result<Object, Broken> {
+    let made = Object::make_wide(content, known, care()).map_err(broken)?;
+    let played = |object: &Object| object.clone().open_wide(known, HANDS).map_err(broken);
     if played(&made).is_ok_and(|said| said == content) {
         return Ok(made);
     }
@@ -64,22 +85,73 @@ fn one(content: &[u8]) -> Result<Object, Broken> {
     // packed.
     let closed = Care {
         closed: true,
-        ..care
+        ..care()
     };
-    let made = Object::make_wide(content, &[], closed).map_err(broken)?;
+    let made = Object::make_wide(content, known, closed).map_err(broken)?;
     let same = played(&made)? == content;
     same.then_some(made)
         .ok_or_else(|| "a video that says something else".into())
 }
 
-fn played(object: &Object) -> Result<Vec<u8>, Broken> {
-    object.clone().open_wide(&[], HANDS).map_err(broken)
+fn made_before(content: &[u8]) -> Result<Vec<u8>, Broken> {
+    use bud_qrv2::video::{Care, Object};
+    for closed in [false, true] {
+        let care = Care {
+            threads: HANDS,
+            checked: false,
+            closed,
+            ..Care::default()
+        };
+        let made = Object::make_wide(content, &[], care).map_err(broken)?;
+        let said = made.clone().open_wide(&[], HANDS);
+        if said.is_ok_and(|said| said == content) {
+            return Ok(made.to_bytes());
+        }
+    }
+    Err("a video that says something else".into())
+}
+
+fn one(content: &[u8], hand: Hand) -> Result<Vec<u8>, Broken> {
+    match hand {
+        Hand::New => Ok(made(content, &[])?.to_bytes()),
+        Hand::Before => made_before(content),
+    }
+}
+
+/// Film a piece of something large for somebody who has `known`: what stands
+/// there already is an address and nothing else.
+///
+/// # Errors
+///
+/// When it cannot be filmed.
+pub fn film_beside(content: &[u8], known: &[&[u8]]) -> Result<Vec<u8>, Broken> {
+    Ok(made(content, known)?.to_bytes())
+}
+
+/// Play what [`film_beside`] made, beside the same contents.
+///
+/// # Errors
+///
+/// When it does not play.
+pub fn play_beside(video: &[u8], known: &[&[u8]]) -> Result<Vec<u8>, Broken> {
+    Object::from_bytes(video)
+        .and_then(|mut object| object.open_wide(known, HANDS))
+        .map_err(broken)
 }
 
 /// Whether these bytes are a video, or several.
 #[must_use]
 pub fn is_film(head: &[u8]) -> bool {
-    [ONE, FIRST, SEVERAL].iter().any(|m| head.starts_with(m))
+    [ONE, SECOND, FIRST, SEVERAL]
+        .iter()
+        .any(|m| head.starts_with(m))
+}
+
+/// Whether these bytes are a video of a machine this phone does not have yet.
+/// They are no content: kept as one they would still be none when it has.
+#[must_use]
+pub fn is_later(head: &[u8]) -> bool {
+    head.starts_with(ANY) && head.get(3).is_some_and(u8::is_ascii_digit) && !is_film(head)
 }
 
 /// Film a content.
@@ -87,12 +159,13 @@ pub fn is_film(head: &[u8]) -> bool {
 /// # Errors
 ///
 /// When it is longer than a video can be.
-pub fn film(content: &[u8]) -> Result<Vec<u8>, Broken> {
+pub fn film(content: &[u8], hand: Hand) -> Result<Vec<u8>, Broken> {
     let mut out = Vec::new();
     film_to(
         &mut io::Cursor::new(content),
         content.len() as u64,
         &mut out,
+        hand,
     )?;
     Ok(out)
 }
@@ -102,15 +175,20 @@ pub fn film(content: &[u8]) -> Result<Vec<u8>, Broken> {
 /// # Errors
 ///
 /// When the storage refuses.
-pub fn film_file(from: &Path, to: &Path) -> Result<(), Broken> {
+pub fn film_file(from: &Path, to: &Path, hand: Hand) -> Result<(), Broken> {
     let mut source = File::open(from).map_err(broken)?;
     let length = source.metadata().map_err(broken)?.len();
     let mut out = io::BufWriter::new(File::create(to).map_err(broken)?);
-    film_to(&mut source, length, &mut out)?;
+    film_to(&mut source, length, &mut out, hand)?;
     out.flush().map_err(broken)
 }
 
-fn film_to(source: &mut impl Read, length: u64, out: &mut impl Write) -> Result<(), Broken> {
+fn film_to(
+    source: &mut impl Read,
+    length: u64,
+    out: &mut impl Write,
+    hand: Hand,
+) -> Result<(), Broken> {
     let mut piece = Vec::new();
     let mut next = |piece: &mut Vec<u8>| {
         piece.clear();
@@ -122,11 +200,11 @@ fn film_to(source: &mut impl Read, length: u64, out: &mut impl Write) -> Result<
     };
     next(&mut piece)?;
     if length <= PIECE as u64 {
-        return out.write_all(&one(&piece)?.to_bytes()).map_err(broken);
+        return out.write_all(&one(&piece, hand)?).map_err(broken);
     }
     out.write_all(&SEVERAL).map_err(broken)?;
     while !piece.is_empty() {
-        let video = one(&piece)?.to_bytes();
+        let video = one(&piece, hand)?;
         let size = u32::try_from(video.len()).map_err(broken)?;
         out.write_all(&size.to_be_bytes()).map_err(broken)?;
         out.write_all(&video).map_err(broken)?;
@@ -141,9 +219,12 @@ fn play_one(video: &[u8]) -> Result<Vec<u8>, Broken> {
             .and_then(|mut object| object.open(&[], &mut bud_qrv1::fmd2::Blind))
             .map_err(broken);
     }
-    Object::from_bytes(video)
-        .and_then(|mut object| object.open_wide(&[], HANDS))
-        .map_err(broken)
+    if video.starts_with(&SECOND) {
+        return bud_qrv2::video::Object::from_bytes(video)
+            .and_then(|mut object| object.open_wide(&[], HANDS))
+            .map_err(broken);
+    }
+    play_beside(video, &[])
 }
 
 /// Play what was filmed: what its symbols say. Something that is no video is
@@ -153,6 +234,9 @@ fn play_one(video: &[u8]) -> Result<Vec<u8>, Broken> {
 ///
 /// When a video does not play, or says something else than was filmed.
 pub fn play(video: &[u8]) -> Result<Vec<u8>, Broken> {
+    if is_later(video) {
+        return Err(LATER.into());
+    }
     if !is_film(video) {
         return Ok(video.to_vec());
     }
@@ -173,6 +257,9 @@ pub fn play_file(from: &Path, to: &Path) -> Result<(), Broken> {
         .take(4)
         .read_to_end(&mut head)
         .map_err(broken)?;
+    if is_later(&head) {
+        return Err(LATER.into());
+    }
     if !is_film(&head) {
         return std::fs::copy(from, to).map(|_| ()).map_err(broken);
     }
@@ -232,7 +319,7 @@ pub fn symbols(
         source.seek(io::SeekFrom::Start(0)).map_err(broken)?;
         let mut content = Vec::new();
         source.read_to_end(&mut content).map_err(broken)?;
-        return drawn(&one(&content)?, from);
+        return drawn(&made(&content, &[])?.frames(), from);
     }
     let total = length.div_ceil(scene);
     if from >= total {
@@ -255,8 +342,7 @@ pub fn symbols(
 }
 
 /// The symbols of the differences.
-fn drawn(object: &Object, from: u64) -> Result<(u64, Vec<Symbol>), Broken> {
-    let frames = object.frames();
+fn drawn(frames: &[Vec<u8>], from: u64) -> Result<(u64, Vec<Symbol>), Broken> {
     let mut layouts = Layouts::default();
     let symbols = frames
         .iter()
@@ -278,7 +364,13 @@ pub fn symbols_of(video: &[u8], from: u64) -> Result<(u64, Vec<Symbol>), Broken>
         let mut object = Object::from_bytes(video).map_err(broken)?;
         // Where each scene ends is found by playing it.
         object.open(&[], &mut Blind).map_err(broken)?;
-        return drawn(&object, from);
+        return drawn(&object.frames(), from);
+    }
+    if video.starts_with(&SECOND) && video.len() as u64 <= SHORT {
+        use bud_qrv2::{machine::Blind, video::Object};
+        let mut object = Object::from_bytes(video).map_err(broken)?;
+        object.open(&[], &mut Blind).map_err(broken)?;
+        return drawn(&object.frames(), from);
     }
     symbols(&mut io::Cursor::new(play(video)?), from)
 }
@@ -421,15 +513,15 @@ mod tests {
             noise(PIECE),
             noise(PIECE + 1),
         ] {
-            let video = film(&content).unwrap_or_default();
+            let video = film(&content, Hand::New).unwrap_or_default();
             assert!(is_film(&video), "{}", content.len());
             assert_eq!(play(&video).ok(), Some(content));
         }
         // Repeated words are kept as their differences.
-        let video = film(words.as_bytes()).unwrap_or_default();
+        let video = film(words.as_bytes(), Hand::New).unwrap_or_default();
         assert!(video.len() < words.len() / 8, "{}", video.len());
         // And what nothing shortens passes as it is.
-        let video = film(&noise(100_000)).unwrap_or_default();
+        let video = film(&noise(100_000), Hand::New).unwrap_or_default();
         assert!(video.len() < 100_100, "{}", video.len());
     }
 
@@ -459,12 +551,44 @@ mod tests {
         }
     }
 
+    /// Somebody in the group still has the machine before: they are written to
+    /// with that one, and it plays here like any other.
+    #[test]
+    fn garden_the_machine_before_is_written_and_played() {
+        let words = "The gate is open until eight. ".repeat(40);
+        for content in [words.clone().into_bytes(), noise(9_000), noise(PIECE + 9)] {
+            let video = film(&content, Hand::Before).unwrap_or_default();
+            assert!(video.starts_with(b"BQV2") || video.starts_with(b"BQVP"));
+            assert_eq!(play(&video).ok(), Some(content));
+        }
+        let video = film(words.as_bytes(), Hand::Before).unwrap_or_default();
+        assert!(symbols_of(&video, 0).is_ok_and(|(total, some)| total == some.len() as u64));
+    }
+
+    /// What stands on both phones is not sent again.
+    #[test]
+    fn garden_a_later_version_is_filmed_beside_the_one_before() {
+        let before = noise(200_000);
+        let mut after = before.clone();
+        after.splice(90_000..90_010, *b"a new line of it");
+        let video = film_beside(&after, &[&before]).unwrap_or_default();
+        assert!(!video.is_empty() && video.len() < 400, "{}", video.len());
+        assert_eq!(play_beside(&video, &[&before]).ok(), Some(after));
+        assert!(play_beside(&video, &[]).is_err());
+    }
+
+    #[test]
+    fn garden_a_video_of_a_later_machine_is_no_content() {
+        assert!(is_later(b"BQV4 and more") && !is_later(b"BQV3") && !is_later(b"BQVP"));
+        assert_eq!(play(b"BQV4 and more"), Err(LATER.to_string()));
+    }
+
     #[test]
     fn garden_words_are_quick_to_play() {
         // A chat is entered with all of its messages.
         let said = br#"{"k":"text","at":1766650000000,"n":"","t":"","r":null}
 Then two hours are enough. I bring the cart, and Milo the gloves."#;
-        let video = film(said).unwrap_or_default();
+        let video = film(said, Hand::New).unwrap_or_default();
         let began = std::time::Instant::now();
         for _ in 0..40 {
             assert_eq!(play(&video).ok().as_deref(), Some(&said[..]));
@@ -478,7 +602,7 @@ Then two hours are enough. I bring the cart, and Milo the gloves."#;
         assert_eq!(play(b"{\"doc\":1}").ok(), Some(b"{\"doc\":1}".to_vec()));
         // A video that was changed on its way does not play, or says what it
         // said: a few bits at its end say nothing.
-        let video = film(b"what was said").unwrap_or_default();
+        let video = film(b"what was said", Hand::New).unwrap_or_default();
         for at in ONE.len()..video.len() {
             let mut changed = video.clone();
             changed[at] ^= 1;
@@ -502,7 +626,7 @@ Then two hours are enough. I bring the cart, and Milo the gloves."#;
         );
         let content = noise(2 * PIECE + 12_345);
         assert!(std::fs::write(&from, &content).is_ok());
-        assert_eq!(film_file(&from, &film), Ok(()));
+        assert_eq!(film_file(&from, &film, Hand::New), Ok(()));
         assert_eq!(play_file(&film, &to), Ok(()));
         assert_eq!(std::fs::read(&to).ok(), Some(content.clone()));
         // Its symbols are counted, and any of them is shown.

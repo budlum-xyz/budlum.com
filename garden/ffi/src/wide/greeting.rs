@@ -36,6 +36,15 @@ pub enum Kind {
     /// it. Without it the other side would ask again and again, and use up
     /// what the relays lend.
     Gone = 4,
+    /// To say where another phone of the network is: the note is its
+    /// addresses. Two that came at the same time know of each other at once
+    /// from whoever both have met.
+    Meet = 5,
+    /// To be passed on to the phone the note names, which the speaker has no
+    /// direct way to and the other one may. Said back, it is.
+    Pass = 6,
+    /// What follows on this stream is from the phone the note names.
+    Passed = 7,
 }
 
 /// Who speaks, and what the stream is for.
@@ -114,6 +123,13 @@ impl Hello {
         self
     }
 
+    /// With something to say in place of the note.
+    #[must_use]
+    pub fn saying(mut self, note: Vec<u8>) -> Self {
+        self.note = note;
+        self
+    }
+
     fn write(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(HELLO);
         out.push(self.kind as u8);
@@ -135,6 +151,9 @@ impl Hello {
             2 => Kind::Open,
             3 => Kind::Resume,
             4 => Kind::Gone,
+            5 => Kind::Meet,
+            6 => Kind::Pass,
+            7 => Kind::Passed,
             _ => return None,
         };
         let note = usize::from(u16::from_be_bytes([raw[157], raw[158]]));

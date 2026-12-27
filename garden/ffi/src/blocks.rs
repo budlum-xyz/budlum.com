@@ -88,6 +88,72 @@ pub async fn of_testnet(node: Option<Rpc>, kept: std::sync::Arc<Blocks>) -> Valu
     })
 }
 
+/// What a payment or any other transaction of the testnet is, for the page.
+fn transaction(one: &Value) -> Value {
+    let said = |name: &str| one.get(name).cloned().unwrap_or(Value::Null);
+    // The node writes a kind with all that belongs to it: its name is enough.
+    let kind = one.get("type").and_then(Value::as_str).map(|kind| {
+        let end = kind.find(|c: char| !c.is_ascii_alphanumeric());
+        kind[..end.unwrap_or(kind.len())].to_string()
+    });
+    json!({
+        "hash": said("hash"),
+        "from": said("from"),
+        "to": said("to"),
+        "amount": one.get("amount").and_then(number),
+        "kind": kind,
+    })
+}
+
+/// Look something up in the testnet's own chain: a block by its number or its
+/// name, a transaction, or what an account has. Whatever it is, it is read
+/// from the node that runs on this device, and `null` where it knows nothing.
+pub async fn find_in_testnet(node: Option<Rpc>, what: String) -> Value {
+    let found = tokio::task::spawn_blocking(move || {
+        let node = node?;
+        let ask = |method: &str, what: Value| {
+            let found = node.call_sync(method, json!([what])).ok()?;
+            (!found.is_null()).then_some(found)
+        };
+        let block = |raw: &Value| {
+            let all = raw.get("transactions").and_then(Value::as_array);
+            let producer = raw.get("producer").and_then(Value::as_str);
+            json!({
+                "is": "block",
+                "number": raw.get("number").and_then(number),
+                "hash": raw.get("hash"),
+                "before": raw.get("parentHash"),
+                "producer": producer.filter(|p| !p.is_empty()).map(prefixed),
+                "at": raw.get("timestamp").and_then(number),
+                "transactions": all.map(|all| all.iter().take(200).map(transaction).collect::<Vec<_>>()).unwrap_or_default(),
+            })
+        };
+        let what = what.trim();
+        if let Ok(n) = what.parse::<u64>() {
+            return ask("bud_getBlockByNumber", json!(n)).map(|raw| block(&raw));
+        }
+        let name = what.strip_prefix("0x").unwrap_or(what).to_lowercase();
+        if name.len() != 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        if let Some(raw) = ask("bud_getTransactionByHash", json!(name)) {
+            let mut one = transaction(&raw);
+            one["is"] = json!("transaction");
+            return Some(one);
+        }
+        if let Some(raw) = ask("bud_getBlockByHash", json!(name)) {
+            return Some(block(&raw));
+        }
+        let balance = ask("bud_getBalance", json!(name))?;
+        Some(json!({
+            "is": "account",
+            "address": prefixed(&name),
+            "balance": number(&balance),
+        }))
+    });
+    json!({ "found": found.await.ok().flatten() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

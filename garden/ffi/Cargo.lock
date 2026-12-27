@@ -490,8 +490,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bud-codec"
+version = "0.2.0"
+dependencies = [
+ "hmac 0.12.1",
+ "ruzstd",
+ "sha2 0.10.9",
+ "zstd",
+]
+
+[[package]]
 name = "bud-isa"
 version = "0.1.0"
+
+[[package]]
+name = "bud-mix"
+version = "0.1.0"
+dependencies = [
+ "bud-codec 0.2.0",
+]
 
 [[package]]
 name = "bud-proof"
@@ -523,9 +540,10 @@ dependencies = [
 
 [[package]]
 name = "bud-qrv"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
- "bud-codec",
+ "bud-codec 0.2.0",
+ "bud-mix",
  "miniz_oxide 0.8.9",
  "preflate-rs",
  "sha2 0.10.9",
@@ -535,7 +553,17 @@ dependencies = [
 name = "bud-qrv1"
 version = "0.1.0"
 dependencies = [
- "bud-codec",
+ "bud-codec 0.1.0",
+ "preflate-rs",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "bud-qrv2"
+version = "0.1.0"
+dependencies = [
+ "bud-codec 0.1.0",
+ "miniz_oxide 0.8.9",
  "preflate-rs",
  "sha2 0.10.9",
 ]
@@ -566,7 +594,7 @@ dependencies = [
  "async-trait",
  "bincode",
  "bls12_381",
- "bud-codec",
+ "bud-codec 0.1.0",
  "bud-isa",
  "bud-proof",
  "bud-vm",
@@ -591,6 +619,7 @@ dependencies = [
  "k256",
  "libcrux-ml-dsa 0.0.12",
  "libp2p",
+ "libp2p-stream",
  "ml-dsa",
  "p192",
  "p224",
@@ -630,12 +659,13 @@ dependencies = [
 
 [[package]]
 name = "budlum-garden-ffi"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.22.1",
  "bincode",
  "bud-qrv",
  "bud-qrv1",
+ "bud-qrv2",
  "budlum-core",
  "budlum-wallet-core",
  "futures-util",
@@ -3175,6 +3205,20 @@ dependencies = [
  "libp2p-swarm",
  "rand 0.10.5",
  "smallvec",
+ "tracing",
+]
+
+[[package]]
+name = "libp2p-stream"
+version = "0.5.0-alpha"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f601608210b097bfd4433de5fd262fdfddc89b70ebdb00fb7f2f10c2f5ffb677"
+dependencies = [
+ "futures",
+ "libp2p-core",
+ "libp2p-identity",
+ "libp2p-swarm",
+ "rand 0.10.5",
  "tracing",
 ]
 

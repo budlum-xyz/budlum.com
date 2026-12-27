@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 15:06:53 +0300
+Subject: [PATCH] garden: streams between the phones of a garden
+
+What a member shares stays with that member, and whoever wants it reads it
+from there. That is a stream from one phone to another: it is as long as what
+is read, has the pace of the way between the two, and nothing of it goes
+through the chain, the custody of others or a request that has to be answered
+within seconds. The node opens such streams for whoever runs it in process and
+hands over those the others open, for each garden by itself.
+---
+ Cargo.toml            |  2 ++
+ src/garden/mod.rs     |  2 ++
+ src/garden/streams.rs | 71 +++++++++++++++++++++++++++++++++++++++++++
+ src/network/node.rs   |  9 ++++++
+ 4 files changed, 84 insertions(+)
+ create mode 100644 src/garden/streams.rs
+
+diff --git a/Cargo.toml b/Cargo.toml
+index e164e5d..407d843 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -59,6 +59,8 @@ tokio = { version = "1", features = ["full"] }
+ # audit-as-crates-io overrides. This release removes the vulnerable yamux
+ # 0.12 and hickory-proto 0.25 paths while keeping DNS and yamux available.
+ # `advisory_reachability` checks that the vulnerable paths do not return.
++# The streams a Garden's phones open to each other.
++libp2p-stream = "=0.5.0-alpha"
+ libp2p = { version = "0.57.1", features = [
+     "tokio",
+     "tcp",
+diff --git a/src/garden/mod.rs b/src/garden/mod.rs
+index bbd5798..d178e91 100644
+--- a/src/garden/mod.rs
++++ b/src/garden/mod.rs
+@@ -17,6 +17,7 @@
+ //! * [`membership`]: the two Garden transactions, join and leave. There is
+ //!   no transaction that removes, mutes or freezes another member, or that
+ //!   closes the Garden: the type does not exist.
++//! * [`streams`]: streams between the members' phones, for the app;
+ //! * [`duty`]: the testnet duty a Garden phone runs beside its gardens, and
+ //!   the one state it shows, which claims nothing the chain has not proven.
+ //! * [`availability`]: an object whose holders are away is unreachable, not
+@@ -35,6 +36,7 @@ pub mod duty;
+ pub mod identity;
+ pub mod invite;
+ pub mod membership;
++pub mod streams;
+ 
+ use crate::core::chain_config::Network;
+ use crate::core::hash::hash_fields_bytes;
+diff --git a/src/garden/streams.rs b/src/garden/streams.rs
+new file mode 100644
+index 0000000..4f113ff
+--- /dev/null
++++ b/src/garden/streams.rs
+@@ -0,0 +1,71 @@
++//! Streams between the members of a Garden, for the program around the node.
++//!
++//! What the chain carries is small and everybody has it. A film a member
++//! shares is neither: it goes from the phone that has it to the phone that
++//! wants it, on the connection the two nodes hold anyway and beside
++//! everything else that passes there. A request and its answer in one frame,
++//! as the node's own protocols have it, would be cut at a size or at a
++//! time; a stream takes as long as it takes, and the slower side sets the
++//! pace.
++//!
++//! The node opens and accepts them and reads none of them. A Garden's node
++//! runs in the same process as the app, so the way in is a table by chain id
++//! and no port.
++
++use std::collections::BTreeMap;
++use std::sync::{PoisonError, RwLock};
++
++use libp2p::{Stream, StreamProtocol};
++use libp2p_stream::{Control, IncomingStreams};
++
++/// What such a stream speaks.
++pub const PROTOCOL: StreamProtocol = StreamProtocol::new("/budlum/garden/keep/1");
++
++/// The nodes that run in this process.
++static NODES: RwLock<BTreeMap<u64, Control>> = RwLock::new(BTreeMap::new());
++
++/// The node of `chain_id` runs, and `control` opens its streams. It is there
++/// as long as what this returns.
++#[must_use]
++pub(crate) fn stand(chain_id: u64, control: Control) -> Standing {
++    let mut nodes = NODES.write().unwrap_or_else(PoisonError::into_inner);
++    nodes.insert(chain_id, control);
++    Standing(chain_id)
++}
++
++/// A node that can be asked for streams.
++pub(crate) struct Standing(u64);
++
++impl Drop for Standing {
++    fn drop(&mut self) {
++        let mut nodes = NODES.write().unwrap_or_else(PoisonError::into_inner);
++        nodes.remove(&self.0);
++    }
++}
++
++fn control(chain_id: u64) -> Option<Control> {
++    let nodes = NODES.read().unwrap_or_else(PoisonError::into_inner);
++    nodes.get(&chain_id).cloned()
++}
++
++/// Open a stream to `member`'s phone in the Garden `chain_id`.
++///
++/// # Errors
++///
++/// When that node does not run here, the member is no key, or the phone is
++/// away or from before there were such streams.
++pub async fn open(chain_id: u64, member: &[u8; 32]) -> Result<Stream, String> {
++    let peer = crate::network::bud_protocol::ed25519_key_to_peer_id(member)?;
++    let mut control = control(chain_id).ok_or("the node does not run")?;
++    control
++        .open_stream(peer, PROTOCOL)
++        .await
++        .map_err(|e| e.to_string())
++}
++
++/// The streams the others open to this phone in the Garden `chain_id`: for
++/// one listener at a time, and none before the node runs.
++#[must_use]
++pub fn accept(chain_id: u64) -> Option<IncomingStreams> {
++    control(chain_id)?.accept(PROTOCOL).ok()
++}
+diff --git a/src/network/node.rs b/src/network/node.rs
+index 3d06cd4..e8c1f09 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -809,6 +809,9 @@ pub struct BudlumBehaviour {
+     bud_custody: request_response::Behaviour<crate::network::bud_protocol::BudCustodyCodec>,
+     /// `/budlum/bud/party/1`: party sessions, kept by their parties alone.
+     bud_party: request_response::Behaviour<crate::network::bud_protocol::BudPartyCodec>,
++    /// Streams between a Garden's phones ([`crate::garden::streams`]). It
++    /// speaks nothing until somebody asks for one.
++    garden_streams: libp2p_stream::Behaviour,
+     /// The client side of circuit relay v2: a node behind NAT reserves a
+     /// slot on a reachable relay and is dialed through it.
+     relay_client: relay::client::Behaviour,
+@@ -3890,6 +3893,7 @@ impl Node {
+             bud_symbols,
+             bud_custody,
+             bud_party,
++            garden_streams: libp2p_stream::Behaviour::new(),
+             relay_client,
+             relay: relay_service_enabled()
+                 .then(|| relay::Behaviour::new(key.public().to_peer_id(), relay_service_config()))
+@@ -4945,6 +4949,11 @@ impl Node {
+ 
+         let chain_id = self.chain.get_chain_id().await;
+         self.garden = crate::garden::is_garden_chain_id(chain_id).then_some(chain_id);
++        // As long as this node runs, its streams can be asked for.
++        let _standing = self.garden.map(|chain_id| {
++            let control = self.swarm.behaviour().garden_streams.new_control();
++            crate::garden::streams::stand(chain_id, control)
++        });
+         if self.garden.is_some() {
+             let introduction = crate::garden::introduction(chain_id);
+             let introduction = identify::Config::new(introduction, self.public_key.clone());

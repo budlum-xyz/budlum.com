@@ -13,12 +13,17 @@
 //! What this phone has read or shared it keeps opened in its private
 //! directory, so a garden reads the same with every other member away. Calls
 //! here block: they run on the garden's own threads, never on the page's.
+//!
+//! Pictures, films and files are no objects of the chain where every member's
+//! phone knows better: they stay with whoever shared them ([`crate::keep`]).
+//! What is below carries them for the others.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, PoisonError, TryLockError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use budlum_core::bud::client;
@@ -37,6 +42,8 @@ use budlum_core::crypto::primitives::KeyPair;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::film::Hand;
+use crate::keep::Keep;
 use crate::methods::{refuse, Refusal};
 use crate::rpc::Rpc;
 
@@ -53,8 +60,8 @@ const BLOCK_WAIT: Duration = Duration::from_secs(90);
 const POLL: Duration = Duration::from_millis(300);
 /// How many polls pass before a transaction that waits is offered again.
 const ASK_AGAIN: u32 = 10;
-/// The largest object one share may be. Longer content has no place on every
-/// member's phone.
+/// The largest object of the chain. Longer content has no place on every
+/// member's phone, and stays on its owner's ([`crate::keep`]).
 pub const MAX_OBJECT_BYTES: u64 = 256 << 20;
 
 /// Why an object cannot be read now.
@@ -66,6 +73,8 @@ pub enum Unread {
     Gone,
     /// It does not open: not sealed for this garden, or damaged.
     Closed,
+    /// It was written with a machine that came after this app.
+    Later,
 }
 
 impl Unread {
@@ -76,6 +85,7 @@ impl Unread {
             Self::Away => "away",
             Self::Gone => "gone",
             Self::Closed => "closed",
+            Self::Later => "later",
         }
     }
 }
@@ -98,6 +108,10 @@ struct Owed {
 
 /// The objects of one garden on this phone.
 pub struct Soil {
+    /// What stays with whoever shared it.
+    pub keep: Arc<Keep>,
+    /// Whether every member's phone has the machine of today.
+    renewed: AtomicBool,
     rpc: Rpc,
     key: KeyPair,
     chain_id: u64,
@@ -122,7 +136,7 @@ type Batch = (String, u64, String, u32, usize);
 const SLACK: u64 = 4;
 
 /// An object being read by one thread. The others that want it wait.
-struct Reading<'a> {
+pub(crate) struct Reading<'a> {
     soil: &'a Soil,
     object: &'a str,
 }
@@ -153,6 +167,8 @@ impl Soil {
             std::fs::create_dir_all(dir.join(name))?;
         }
         let soil = Self {
+            keep: Keep::new(chain_id, &dir, garden_key)?,
+            renewed: AtomicBool::new(false),
             rpc,
             key,
             chain_id,
@@ -170,7 +186,49 @@ impl Soil {
                 std::fs::remove_file(entry.path())?;
             }
         }
+        soil.play_again()?;
         Ok(soil)
+    }
+
+    /// Until 1.1 the app took a video it could not play for the content
+    /// itself, and kept it as that: what somebody with a newer app shared
+    /// stayed closed here for good, after an update as well. Those are played
+    /// now, once.
+    fn play_again(&self) -> std::io::Result<()> {
+        let done = self.dir.join("played-again");
+        if done.exists() {
+            return Ok(());
+        }
+        for object in self.copies() {
+            let path = self.content_path(&object);
+            let mut head = [0u8; 4];
+            let read = std::fs::File::open(&path)
+                .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head));
+            if read.is_err() || !crate::film::is_film(&head) || self.keep.has(&object) {
+                continue;
+            }
+            let played = path.with_extension("played");
+            if crate::film::play_file(&path, &played).is_ok() {
+                std::fs::rename(&played, &path)?;
+            } else {
+                let _ = std::fs::remove_file(&played);
+            }
+        }
+        std::fs::write(done, b"")
+    }
+
+    /// Whether every member's phone has the machine of today: with one that
+    /// has not, what everybody reads is written with the one before.
+    pub fn set_renewed(&self, renewed: bool) {
+        self.renewed.store(renewed, Ordering::SeqCst);
+    }
+
+    fn hand(&self) -> Hand {
+        if self.renewed.load(Ordering::SeqCst) {
+            Hand::New
+        } else {
+            Hand::Before
+        }
     }
 
     /// This phone's address.
@@ -399,7 +457,7 @@ impl Soil {
         }
         let name = crate::nodes::fresh_key().map_err(|e| refuse("storage", e))?;
         let film = self.dir.join("spool").join(name);
-        let sealed = crate::film::film_file(source, &film)
+        let sealed = crate::film::film_file(source, &film, self.hand())
             .map_err(|e| refuse("coding", e))
             .and_then(|()| self.seal_film(source, &film));
         let _ = std::fs::remove_file(film);
@@ -670,8 +728,15 @@ impl Soil {
         })();
         // What was read is the video; the content is what it shows.
         let played = path.with_extension("played");
-        let opened = opened
-            .and_then(|()| crate::film::play_file(&part, &played).map_err(|_| Unread::Closed));
+        let opened = opened.and_then(|()| {
+            crate::film::play_file(&part, &played).map_err(|why| {
+                if why == crate::film::LATER {
+                    Unread::Later
+                } else {
+                    Unread::Closed
+                }
+            })
+        });
         let _ = std::fs::remove_file(&part);
         if let Err(e) = opened {
             let _ = std::fs::remove_file(&played);
@@ -682,7 +747,7 @@ impl Soil {
     }
 
     /// Wait until nobody else reads `object`.
-    fn alone<'a>(&'a self, object: &'a str) -> Reading<'a> {
+    pub(crate) fn alone<'a>(&'a self, object: &'a str) -> Reading<'a> {
         let reading = self.reading.lock();
         let mut reading = reading.unwrap_or_else(PoisonError::into_inner);
         while !reading.insert(object.to_string()) {
@@ -744,6 +809,7 @@ impl Soil {
     /// there was one.
     pub fn forget(&self, object: &str) -> bool {
         self.settled(object);
+        self.keep.forget(object);
         let _ = std::fs::remove_file(self.owed_path(object));
         let _ = std::fs::remove_file(self.dir.join("film").join(object));
         std::fs::remove_file(self.content_path(object)).is_ok()

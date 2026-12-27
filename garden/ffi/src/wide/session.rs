@@ -26,7 +26,10 @@ use super::greeting::{self, Hello, Kind};
 pub type Id = [u8; 16];
 
 /// The most one side keeps for the other: what is on its way.
-const WINDOW: usize = 768 * 1024;
+///
+/// A window empties once in every round trip: over the sea and back, with as
+/// much as a good line carries meanwhile.
+const WINDOW: usize = 6 * 1024 * 1024;
 /// The largest piece written at once.
 const CHUNK: usize = 16 * 1024;
 /// The smallest that is worth it at the end of a circuit.
