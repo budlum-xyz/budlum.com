@@ -22,9 +22,9 @@ A phone that local discovery still has is looked for every half minute, and
 not less and less often: it was here a moment ago.
 ---
  src/garden/mod.rs   |  28 ++
- src/network/node.rs | 606 +++++++++++++++++++++++++++++++++++++-------
+ src/network/node.rs | 618 +++++++++++++++++++++++++++++++++++++-------
  src/tests/garden.rs | 152 +++++++++++
- 3 files changed, 691 insertions(+), 95 deletions(-)
+ 3 files changed, 701 insertions(+), 97 deletions(-)
 
 diff --git a/src/garden/mod.rs b/src/garden/mod.rs
 index 2426967..bbd5798 100644
@@ -66,7 +66,7 @@ index 2426967..bbd5798 100644
  /// moment, so that a block that is just arriving can still make it possible.
  pub const IMPOSSIBLE_MS: u128 = 2_000;
 diff --git a/src/network/node.rs b/src/network/node.rs
-index 34bc545..bc38400 100644
+index 34bc545..3d06cd4 100644
 --- a/src/network/node.rs
 +++ b/src/network/node.rs
 @@ -1492,21 +1492,106 @@ fn plan_sync_headers(
@@ -206,7 +206,7 @@ index 34bc545..bc38400 100644
      stale_tip_ticks: u8,
      pub bootstrap_peers: Vec<String>,
      pub dns_seeds: Vec<String>,
-@@ -2248,59 +2338,101 @@ impl Node {
+@@ -2248,59 +2338,106 @@ impl Node {
      /// had, and nothing says so: local discovery speaks up for a peer once,
      /// until its record has run out. Whoever stays away is looked for less and
      /// less often.
@@ -292,15 +292,20 @@ index 34bc545..bc38400 100644
 -                    .build()
 +                Look::NEAR
 +            };
-+            let opts = DialOpts::peer_id(peer).condition(if passed_on {
-+                PeerCondition::Always
-+            } else {
-+                PeerCondition::DisconnectedAndNotDialing
-+            });
++            let opts = DialOpts::peer_id(peer);
 +            let opts = if !near.is_empty() && (look.near || passed_on) {
-+                opts.addresses(near).allocate_new_port().build()
++                // A dial from before one of the two was here may still be on
++                // its way, for as long as nobody answers there.
++                let condition = if passed_on {
++                    PeerCondition::Always
++                } else {
++                    PeerCondition::Disconnected
++                };
++                let opts = opts.condition(condition).addresses(near);
++                opts.allocate_new_port().build()
 +            } else {
-+                opts.build()
++                let condition = PeerCondition::DisconnectedAndNotDialing;
++                opts.condition(condition).build()
              };
 -            if let Err(e) = self.swarm.dial(opts) {
 -                tracing::debug!("Member {peer} is not dialed: {e}");
@@ -340,7 +345,7 @@ index 34bc545..bc38400 100644
          }
      }
  
-@@ -2356,17 +2488,105 @@ impl Node {
+@@ -2356,24 +2493,115 @@ impl Node {
          }
      }
  
@@ -357,6 +362,7 @@ index 34bc545..bc38400 100644
 +        let look = self.member_looks.entry(peer).or_insert(Look::at(now));
 +        look.next = now;
 +        look.near = true;
++        self.look_soon = Some(now);
 +    }
 +
 +    /// The other end of a connection said which garden it is in: this one
@@ -453,7 +459,18 @@ index 34bc545..bc38400 100644
      }
  
      /// Close the connections to `peer` that have stood for longer than
-@@ -3273,10 +3493,12 @@ impl Node {
+     /// `older_than`, and say how many. A member of a Garden is looked for at
+-    /// the next tick then, not after its pause.
++    /// once then, not after its pause.
+     fn hang_up(&mut self, peer: PeerId, older_than: Duration) -> usize {
+-        self.member_looks.remove(&peer);
++        if self.garden.is_some() {
++            self.look_at_once(peer);
++        }
+         let old: Vec<ConnectionId> = self
+             .ways
+             .get(&peer)
+@@ -3273,10 +3501,12 @@ impl Node {
      ///
      /// Returns the peer's advertised height when the handshake is accepted,
      /// `None` when the peer was banned or is in another garden. The same rule
@@ -467,7 +484,7 @@ index 34bc545..bc38400 100644
          what: &str,
          fields: HandshakeFields,
      ) -> Option<u64> {
-@@ -3290,19 +3512,18 @@ impl Node {
+@@ -3290,19 +3520,18 @@ impl Node {
          } = fields;
          let supported_schemes = supported_schemes.as_slice();
          let my_chain_id = self.chain.get_chain_id().await;
@@ -498,7 +515,7 @@ index 34bc545..bc38400 100644
              return None;
          }
          if chain_id != my_chain_id {
-@@ -3343,6 +3564,9 @@ impl Node {
+@@ -3343,6 +3572,9 @@ impl Node {
                  pm.report_good_behavior(&peer_id);
              }
          }
@@ -508,7 +525,7 @@ index 34bc545..bc38400 100644
          Some(best_height)
      }
  
-@@ -3820,7 +4044,8 @@ impl Node {
+@@ -3820,7 +4052,8 @@ impl Node {
          mobile_mode: bool,
          try_system_dns: impl FnOnce() -> Result<(), std::io::Error>,
      ) -> Result<Self, Box<dyn Error>> {
@@ -518,7 +535,7 @@ index 34bc545..bc38400 100644
          let mdns_requested = mdns_enabled;
          let mdns_enabled = mdns_requested && cfg!(feature = "p2p-mdns");
          if mdns_requested && !mdns_enabled {
-@@ -3841,9 +4066,11 @@ impl Node {
+@@ -3841,9 +4074,11 @@ impl Node {
          Ok(Self {
              swarm,
              peer_id,
@@ -530,7 +547,7 @@ index 34bc545..bc38400 100644
              peer_manager,
              gossip_dedup,
              ldf_assemblies: HashMap::new(),
-@@ -3856,7 +4083,8 @@ impl Node {
+@@ -3856,7 +4091,8 @@ impl Node {
              named_dials: HashMap::new(),
              ways: HashMap::new(),
              nearby: HashMap::new(),
@@ -540,7 +557,7 @@ index 34bc545..bc38400 100644
              stale_tip_ticks: 0,
              bootstrap_peers: Vec::new(),
              dns_seeds: Vec::new(),
-@@ -4707,7 +4935,18 @@ impl Node {
+@@ -4707,7 +4943,18 @@ impl Node {
              tokio::spawn(party.run_delivery());
          }
  
@@ -560,7 +577,7 @@ index 34bc545..bc38400 100644
              let phones = self.max_peers;
              let mut peers = self.peer_manager_lock();
              peers.set_ban_duration(crate::garden::REST);
-@@ -4868,6 +5107,9 @@ impl Node {
+@@ -4868,6 +5115,9 @@ impl Node {
                      self.state_recovery_tick().await;
                  }
                  _ = finality_interval.tick() => {
@@ -570,7 +587,7 @@ index 34bc545..bc38400 100644
                      // Resolve validator address lazily
                      if self.validator_address.is_none() {
                          self.validator_address = self.chain.get_validator_address().await;
-@@ -5701,13 +5943,18 @@ impl Node {
+@@ -5701,13 +5951,18 @@ impl Node {
                          }
                          SwarmEvent::ConnectionEstablished { peer_id, connection_id, endpoint, .. } => {
                              self.named_dials.remove(&connection_id);
@@ -595,7 +612,7 @@ index 34bc545..bc38400 100644
                              // A party that comes back is tried at once, not
                              // after its backoff.
                              if let Some(party) = &self.party {
-@@ -5922,10 +6169,16 @@ impl Node {
+@@ -5922,10 +6177,16 @@ impl Node {
                              ..
                          } => {
                              if let Some(ways) = self.ways.get_mut(&peer_id) {
@@ -613,7 +630,7 @@ index 34bc545..bc38400 100644
                              }
                              if num_established > 0 {
                                  continue;
-@@ -5991,6 +6244,9 @@ impl Node {
+@@ -5991,6 +6252,9 @@ impl Node {
                                  peer_id,
                                  self.peer_count.load(Ordering::SeqCst)
                              );
@@ -623,7 +640,7 @@ index 34bc545..bc38400 100644
                          }
                          // Dial failures used to fall into the catch-all `_ => {}`
                          // Arm, so a transport that refused every bootstrap
-@@ -6034,9 +6290,15 @@ impl Node {
+@@ -6034,9 +6298,15 @@ impl Node {
                                  mdns::Event::Discovered(peers) => {
                                      for (peer_id, addr) in peers {
                                          info!("mDNS discovered: {peer_id} at {addr}");
@@ -642,7 +659,7 @@ index 34bc545..bc38400 100644
                                          }
                                          self.member_looks.remove(&peer_id);
                                          self.swarm.behaviour_mut().gossipsub.add_explicit_peer(&peer_id);
-@@ -6054,9 +6316,9 @@ impl Node {
+@@ -6054,9 +6324,9 @@ impl Node {
                                  mdns::Event::Expired(peers) => {
                                      for (peer_id, addr) in peers {
                                          info!("mDNS expired: {peer_id}");
@@ -655,7 +672,7 @@ index 34bc545..bc38400 100644
                                                  self.nearby.remove(&peer_id);
                                              }
                                          }
-@@ -6771,7 +7033,7 @@ impl Node {
+@@ -6771,7 +7041,7 @@ impl Node {
                                              supported_schemes,
                                          };
                                          let Some(peer_best_height) =
@@ -664,7 +681,7 @@ index 34bc545..bc38400 100644
                                          else {
                                              self.report_gossip(&id, &peer_id, gossipsub::MessageAcceptance::Reject);
                                              continue;
-@@ -6807,7 +7069,7 @@ impl Node {
+@@ -6807,7 +7077,7 @@ impl Node {
                                              supported_schemes,
                                          };
                                          let Some(peer_best_height) =
@@ -673,7 +690,7 @@ index 34bc545..bc38400 100644
                                          else {
                                              self.report_gossip(&id, &peer_id, gossipsub::MessageAcceptance::Reject);
                                              continue;
-@@ -7513,9 +7775,20 @@ impl Node {
+@@ -7513,9 +7783,20 @@ impl Node {
                                  }
                              }
                          }
@@ -695,7 +712,7 @@ index 34bc545..bc38400 100644
                              let serves_hop = info
                                  .protocols
                                  .iter()
-@@ -7605,7 +7878,7 @@ impl Node {
+@@ -7605,7 +7886,7 @@ impl Node {
                          }
                          SwarmEvent::Behaviour(BudlumBehaviourEvent::Sync(event)) => {
                              match event {
@@ -704,7 +721,7 @@ index 34bc545..bc38400 100644
                                      match message {
                                          request_response::Message::Request { request, channel, .. } => {
                                              // The handshake itself arrives here before the
-@@ -7674,7 +7947,7 @@ impl Node {
+@@ -7674,7 +7955,7 @@ impl Node {
                                                  let sync = &mut self.swarm.behaviour_mut().sync;
                                                  let _ = sync.send_response(channel, Vec::new());
                                                  let Some(peer_best_height) =
@@ -713,7 +730,7 @@ index 34bc545..bc38400 100644
                                                  else {
                                                      continue;
                                                  };
-@@ -7701,6 +7974,14 @@ impl Node {
+@@ -7701,6 +7982,14 @@ impl Node {
                                                              continue;
                                                          }
                                                          let start_idx_opt = self.chain.find_common_height(locator).await;
@@ -728,7 +745,7 @@ index 34bc545..bc38400 100644
                                                          let start_idx = start_idx_opt.map_or(0, |i| i + 1) as usize;
                                                          let height = self.chain.get_height().await + 1;
                                                          let end_idx = start_idx
-@@ -10046,30 +10327,165 @@ mod gossip_author_tests {
+@@ -10046,30 +10335,165 @@ mod gossip_author_tests {
  
  #[cfg(test)]
  mod nearest_way_tests {
