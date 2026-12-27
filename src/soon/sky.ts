@@ -62,7 +62,7 @@ void main() {
 const STONE_V = `layout(location=0) in vec4 aAt; layout(location=1) in vec4 aCut; layout(location=2) in vec4 aTurn; uniform mat4 view; uniform vec3 eye, axis, first, second; uniform float t; out vec2 on; out float e; out float far; out vec3 way;
 void main() {
   float a = aAt.x + t * .0016; float lift = aAt.y + sin(t * .05 * aTurn.w + aTurn.z) * .012; vec3 d = normalize((first * cos(a) + second * sin(a)) * cos(lift) + axis * sin(lift)); e = asin(clamp(d.y, -1., 1.)) / 1.5708; far = aAt.w;
-  vec3 r = normalize(cross(axis, d)); vec3 u = cross(d, r); float w = aTurn.z + sin(t * .021 * aTurn.w + aTurn.z * 3.) * .22 + t * .004 * aTurn.w; vec2 q = vec2(gl_VertexID % 2, gl_VertexID / 2); on = mix(aCut.xy, aCut.zw, vec2(q.x, 1. - q.y)); vec2 s = (q * 2. - 1.) * aTurn.xy; s = vec2(s.x * cos(w) - s.y * sin(w), s.x * sin(w) + s.y * cos(w));
+  vec3 r = normalize(cross(d, axis)); vec3 u = cross(r, d); float w = aTurn.z + sin(t * .021 * aTurn.w + aTurn.z * 3.) * .22 + t * .004 * aTurn.w; vec2 q = vec2(gl_VertexID % 2, gl_VertexID / 2); on = mix(aCut.xy, aCut.zw, vec2(q.x, 1. - q.y)); vec2 s = (q * 2. - 1.) * aTurn.xy; s = vec2(s.x * cos(w) - s.y * sin(w), s.x * sin(w) + s.y * cos(w));
   way = d + r * s.x + u * s.y; gl_Position = e < -.12 ? vec4(2., 2., 2., 1.) : (view * vec4(eye + way * 1000., 1.)).xyww; }`;
 const STONE_F = `in vec2 on; in float e; in float far; in vec3 way; out vec4 colour; uniform sampler2D art; uniform vec4 steps[4]; uniform vec3 reach; uniform vec4 tint, mist; uniform float dim;
 void main() {
