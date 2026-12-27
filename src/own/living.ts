@@ -39,8 +39,8 @@ export class Rig {
   leaf(t: number, d: number, a: number, b = -a, e: Curve = 'io') { this.leafA.to(t, d, a, e); this.leafB.to(t, d, b, e); return this; }
   blink(t: number) { const { amount } = this; this.open(t, amount * 0.55, { st: 0, d: 0.1, e: 'io' }); this.open(t + 0.13, amount, { st: 0.004, d: 0.2, e: 'o' }); return this; }
   /** Duck, fly, land. Returns when it touches the ground. */
-  hop(t: number, dx: number, dy: number, { high, look }: { high?: number; look?: readonly [number, number] } = {}): number {
-    const h = high ?? 90 * this.s.end; const fly = 0.36; const duck = 0.13; const side = Math.sign(dx); const [rx, ry] = look ?? [dy < 0 ? 40 : dy > 0 ? -26 : 8, side * 42];
+  hop(t: number, dx: number, dy: number, { high, look, fly = 0.36 }: { high?: number; look?: readonly [number, number]; /** How long it is in the air. */ fly?: number } = {}): number {
+    const h = high ?? 90 * this.s.end; const duck = 0.13; const side = Math.sign(dx); const [rx, ry] = look ?? [dy < 0 ? 40 : dy > 0 ? -26 : 8, side * 42];
     this.look(t, 0.16, rx, ry); this.press(t, duck, 1.05, 0.86); this.leaf(t, duck, -16, 16); this.lean(t, duck, -side * 5); const up = t + duck; this.press(up, 0.1, 0.96, 1.07, 'o'); this.leaf(up, 0.14, 26, -26, 'o'); this.lean(up, 0.16, side * 9, 'o');
     if (dx) this.x.to(up, fly, this.x.end + dx, 'l'); if (dy) this.y.to(up, fly, this.y.end + dy, 'l'); this.lift.to(up, fly / 2, h, 'up'); this.lift.to(up + fly / 2, fly / 2, 0, 'dn'); const land = up + fly;
     this.leaf(land - 0.1, 0.1, -12, 12, 'i'); this.press(land, 0.08, 1.07, 0.84, 'o'); this.lean(land - 0.06, 0.1, side * 3); this.press(land + 0.08, 0.14, 0.985, 1.03); this.press(land + 0.22, 0.16, 1, 1, 's'); this.leaf(land, 0.16, 7, -7, 'o'); this.leaf(land + 0.16, 0.2, 0, 0, 's'); this.lean(land + 0.06, 0.26, 0, 's');
@@ -58,6 +58,14 @@ export class Rig {
   }
   nod(t: number, times = 2, far = 13) { const rx = this.rx.end; const ry = this.ry.end; for (let i = 0; i < times; i++) { this.look(t + i * 0.3, 0.14, rx + far, ry, 's'); this.look(t + i * 0.3 + 0.14, 0.16, rx - 2, ry, 's'); } this.look(t + times * 0.3, 0.16, rx, ry, 's'); return this; }
   laugh(t: number) { for (let i = 0; i < 4; i++) { const u = t + i * 0.16; this.press(u, 0.08, 1.02, 0.95, 's'); this.press(u + 0.08, 0.08, 0.99, 1.03, 's'); this.leaf(u, 0.08, 9, -9, 's'); this.leaf(u + 0.08, 0.08, -5, 5, 's'); } this.press(t + 0.64, 0.14, 1, 1, 's'); this.leaf(t + 0.64, 0.16, 0, 0, 's'); return this.done(t + 0.8); }
+  /** It wakes every part of itself: down, long and thin with its leaves up, and down again. */
+  stretch(t: number) { this.press(t, 0.34, 1.04, 0.93); this.press(t + 0.34, 0.5, 0.95, 1.09, 's'); this.leaf(t + 0.3, 0.44, 30, -30, 's'); this.look(t + 0.3, 0.5, 34, this.ry.end * 0.4, 's'); this.press(t + 1.05, 0.34, 1, 1, 's'); this.leaf(t + 1, 0.4, 0, 0, 's'); return this.done(t + 1.45); }
+  /** It looks over one shoulder, then over the other, and back. */
+  peers(t: number, rx: number, ry: number) { this.look(t, 0.36, 12, -40, 'b'); this.lean(t, 0.36, -3, 's'); this.look(t + 0.95, 0.44, 12, 40, 'b'); this.lean(t + 0.95, 0.44, 3, 's'); this.look(t + 1.85, 0.44, rx, ry, 's'); this.lean(t + 1.85, 0.4, 0, 's'); return this.done(t + 2.3); }
+  /** From one leaf to the other, as to a song nobody else hears. */
+  sways(t: number) { for (let i = 0; i < 6; i++) { const v = i === 5 ? 0 : i % 2 ? -1 : 1; this.lean(t + i * 0.36, 0.36, v * 5.5, 's'); this.leaf(t + i * 0.36, 0.36, v * 13, v * 13, 's'); } return this.done(t + 2.2); }
+  /** Drops off its petals: a quick shake, and they are open again. */
+  shakes(t: number) { this.open(t, 0.7, { st: 0, d: 0.16, e: 's' }); for (let i = 0; i < 6; i++) this.lean(t + 0.12 + i * 0.07, 0.07, (i % 2 ? -1 : 1) * (5 - i * 0.7), 's'); this.lean(t + 0.54, 0.14, 0, 's'); this.open(t + 0.5, 1, { st: 0.02, d: 0.42 }); return this.done(t + 1.2); }
   /** It rings: the head swings like a bell and comes to rest. */
   ring(t: number) { for (let i = 0; i < 6; i++) { const v = i === 5 ? 0 : i % 2 ? -1 : 1; this.lean(t + i * 0.13, 0.13, v * (9 - i), 's'); this.leaf(t + i * 0.13, 0.13, v * -15, v * -15, 's'); } return this.done(t + 0.8); }
   /** It waves with one leaf. */
@@ -101,7 +109,7 @@ export const aim = (dx: number, dy: number, s: number): [number, number] => { co
 export type Somebody = { id: string; kind: Kind; here: boolean };
 /** A pointer over the flowers: where it is, how fast it goes and when it moved last. */
 export type Pointer = { x: number; y: number; speed: number; at: number };
-type Mind = { who: Somebody; rig: Rig; stand: Stand; born: number; leaving: boolean; phase: number; see: [Spring, Spring]; held: number; sees: Track; blinks: number; plays: number; stroked: number; voice: number };
+type Mind = { who: Somebody; rig: Rig; stand: Stand; born: number; leaving: boolean; phase: number; see: [Spring, Spring]; held: number; sees: Track; blinks: number; plays: number; stroked: number; voice: number; /** When it does something of its own next, and which way it has turned its head from what somebody reads. */ idles: number; away: number };
 
 /** Everybody who stands somewhere, and what they do there. */
 export class Flowers {
@@ -109,7 +117,7 @@ export class Flowers {
   private readonly shadow: boolean; constructor(shadow = true) { this.shadow = shadow; }
   get size() { return this.minds.length; }
   /** Who is there now, and where each of them stands. `grown` puts them there at once; `first` is when the first comes up. */
-  set(people: readonly Somebody[], stands: readonly Stand[], t: number, { grown = false, first = 0, high }: { grown?: boolean; first?: number; /** How far over the way there they fly; by itself it is as the way is long. */ high?: number } = {}) {
+  set(people: readonly Somebody[], stands: readonly Stand[], t: number, { grown = false, first = 0, high, fly }: { grown?: boolean; first?: number; /** How far over the way there they fly; by itself it is as the way is long. */ high?: number; /** How long they are in the air. */ fly?: number } = {}) {
     let late = 0;
     for (const mind of this.minds) if (!mind.leaving && !people.some((one) => one.id === mind.who.id)) { mind.leaving = true; if (grown) mind.rig.until = 0; else mind.rig.leave(t + late++ * 0.13); }
     if (grown) this.minds = this.minds.filter((mind) => !mind.leaving);
@@ -117,14 +125,14 @@ export class Flowers {
       const stand = stands[i]; const mind = this.minds.find((one) => one.who.id === who.id && !one.leaving); if (!stand) return;
       if (mind) {
         const { rig } = mind; const far = Math.hypot(stand.x - rig.x.end, stand.y - rig.y.end);
-        if (grown) { rig.x.set(stand.x); rig.y.set(stand.y); } else if (far > 1) { const land = rig.hop(Math.max(t, Math.min(t + 0.6, rig.until)) + late++ * 0.09, stand.x - rig.x.end, stand.y - rig.y.end, { high: high ?? Math.min(120 * stand.s, 30 * stand.s + far * 0.3) }); rig.look(land + 0.2, 0.4, stand.rx, stand.ry); }
+        if (grown) { rig.x.set(stand.x); rig.y.set(stand.y); } else if (far > 1) { const land = rig.hop(Math.max(t, Math.min(t + 0.6, rig.until)) + late++ * 0.09, stand.x - rig.x.end, stand.y - rig.y.end, { high: high ?? Math.min(120 * stand.s, 30 * stand.s + far * 0.3), ...(fly ? { fly } : {}) }); rig.look(land + 0.2, 0.4, stand.rx, stand.ry); }
         for (const key of ['s', 'stem', 'bend'] as const) if (rig[key].end !== stand[key]) { if (grown) rig[key].set(stand[key]); else rig[key].to(t, 0.6, stand[key], 'd'); }
         if (who.here !== mind.who.here) { if (who.here) rig.wake(Math.max(t, rig.until), stand); else rig.doze(Math.max(t, Math.min(rig.until, t + 0.5))); }
         mind.who = who; mind.stand = stand; return;
       }
       const rig = new Rig(who.kind, stand, this.shadow); const born = t + first + late++ * 0.21;
       if (grown) { if (!who.here) { rig.open(t - 9, 0, { st: 0, d: 0.01 }); rig.rx.set(58); rig.ry.set(0); rig.heart.set(0.8); } } else rig.gone().grow(born, stand, who.here ? 1 : 0);
-      this.minds.push({ who, rig, stand, born: grown ? t - 9 : born, leaving: false, phase: this.next() * 6.283, see: [new Spring(stand.rx), new Spring(stand.ry)], held: 0, sees: new Track(0), blinks: t + 2 + this.next() * 6, plays: t + 1.5, stroked: 0, voice: 0 });
+      this.minds.push({ who, rig, stand, born: grown ? t - 9 : born, leaving: false, phase: this.next() * 6.283, see: [new Spring(stand.rx), new Spring(stand.ry)], held: 0, sees: new Track(0), blinks: t + 2 + this.next() * 6, plays: t + 1.5, stroked: 0, voice: 0, idles: t + 5 + this.next() * 6, away: 0 });
     });
     this.quiet = Math.max(this.quiet, t + first + late * 0.21 + 1.6);
   }
@@ -139,14 +147,20 @@ export class Flowers {
   }
   private hush(t: number) { if (!this.pairs || t > this.talks) { this.pairs = null; return; } for (const mind of this.pairs) if (!mind.leaving && mind.who.here) mind.rig.settle(t, mind.stand); this.pairs = null; this.talks = 0; }
   /** What happens between the last picture and this one. */
-  step(t: number, { pointer = null, voices, plays = true }: { pointer?: Pointer | null; voices?: readonly number[]; plays?: boolean } = {}) {
-    const dt = this.last ? Math.min(0.1, t - this.last) : 0.016; this.last = t; const near = pointer && t - pointer.at < 3.2 ? pointer : null;
+  step(t: number, { pointer = null, voices, plays = true, away = 0 }: { pointer?: Pointer | null; voices?: readonly number[]; plays?: boolean; /** Somebody looks for something on this side of it, -1 or 1: it looks the other way. */ away?: number } = {}) {
+    const dt = this.last ? Math.min(0.1, t - this.last) : 0.016; this.last = t; const near = pointer && !away && t - pointer.at < 3.2 ? pointer : null;
     if (near) this.hush(t); else if (!voices && t > this.quiet && t > this.talks) this.converse(t);
     // Only one of them jumps after the pointer: the one it comes nearest to.
     let nearest: Mind | null = null; if (near && plays) { let best = 260; for (const mind of this.minds) { if (!this.awake(mind, t)) continue; const s = mind.rig.s.at(t); const d = Math.hypot(near.x - mind.rig.x.at(t) - mind.rig.bend.at(t) * s, near.y - mind.rig.y.at(t) + mind.rig.stem.at(t) * s) / s; if (d < best) { best = d; nearest = mind; } } }
     const loud = voices ? voices.reduce((best, v, i) => (v > (voices[best] ?? 0) ? i : best), 0) : -1;
     this.minds.forEach((mind, i) => {
       const { rig, stand, see } = mind; const awake = this.awake(mind, t); const s = rig.s.now(t); let looks = false;
+      if (awake && away !== mind.away) { mind.away = away; mind.idles = t + 4.5 + this.next() * 4; if (away) { rig.look(t, 0.5, 6, -away * 46, 'b'); rig.lean(t, 0.24, -away * 5, 'o').lean(t + 0.24, 0.4, 0, 's'); rig.leaf(t + 0.06, 0.2, 14, -14, 'o').leaf(t + 0.28, 0.3, 0, 0, 's'); } else rig.look(t, 0.45, stand.rx, stand.ry, 'b'); }
+      // Left to itself it does something now and then; turned away it takes a quick look, and is not seen doing it.
+      if (awake && !near && t > mind.idles && rig.until < t && t > this.talks && !voices) {
+        mind.idles = t + 6 + this.next() * 8; if (mind.away) { rig.look(t, 0.2, 14, mind.away * 26, 'o'); rig.look(t + 0.5, 0.26, 6, -mind.away * 46, 's'); }
+        else if (plays) { const which = Math.floor(this.next() * 5); if (which === 0) rig.stretch(t); else if (which === 1) rig.peers(t, stand.rx, stand.ry); else if (which === 2) rig.sways(t); else if (which === 3) rig.shakes(t); else rig.wave(t); }
+      }
       if (awake && near) {
         const dx = near.x - (rig.x.now(t) + rig.bend.now(t) * s); const dy = near.y - (rig.y.now(t) - rig.stem.now(t) * s); looks = true;
         // The eyes of a cat: they hold a place, and are at the next one at once.

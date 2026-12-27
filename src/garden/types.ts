@@ -1,10 +1,10 @@
 /** What the app answers, as the page reads it. */
-export type Media = { object: string; type: string; width: number; height: number; name?: string; bytes: number };
+export type Media = { object: string; type: string; width: number; height: number; name?: string; bytes: number; /** It is still with whoever shared it, and comes when it is opened. */ away?: boolean };
 export type Person = { address: string; name: string | null; nick?: string | null; about: string; avatar: Media | null };
 export type Way = 'near' | 'direct' | 'relay';
 export type Member = Person & { you: boolean; here: boolean; way?: Way | null; blocked?: boolean; pinned?: boolean; /** What they are called is on its way into the garden. */ growing?: boolean };
 
-export type Marks = { sum: number; count: number; mine: number };
+export type Marks = { sum: number; count: number; mine: number; /** Whether this user gave anything: a nought can be given as well. */ given?: boolean };
 export type Post = {
   id: number; object: string; author: Person; mine: boolean; at: number; title: string; text: string; media: Media[]; lists: number[]; marks: Marks; words: number;
 };
@@ -20,7 +20,7 @@ export type Last = { at: number; kind: 'text' | 'voice' | 'image' | 'file'; text
 /** The last word of a group, and whose it is. */
 export type Said = Last & { from: Person | null };
 export type Chat = { session: string; with: Person[]; last: Last | null; unread: number; waiting: number; muted_until: number; marked: boolean; pinned: boolean };
-export type Message = { id: string; sender: string; mine: boolean; at: number; kind: Last['kind']; text: string; type: string; bytes: number; to?: string | null; waiting: boolean; /** In which session it stands: a group has had another one for everybody who came or went. */ session: string };
+export type Message = { id: string; sender: string; mine: boolean; at: number; kind: Last['kind']; text: string; type: string; bytes: number; object?: string | null; away?: boolean; to?: string | null; waiting: boolean; /** In which session it stands: a group has had another one for everybody who came or went. */ session: string };
 export type Conversation = { session?: string; with: Person[]; messages: Message[]; muted_until?: number };
 /** Somebody rings, as the app tells it. */
 export type Ringing = { session: string; from: string; with: string[]; video: boolean; at: number };

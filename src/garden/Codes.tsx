@@ -1,8 +1,8 @@
 /**
- * Everything goes from phone to phone as codes, nine of them in one picture.
- * What is said here is seen as it becomes that: nine codes, each with a
- * colour of its own, laid on one another by the machine; and whatever has
- * gone that way can be looked at as the film it was.
+ * Everything goes from phone to phone as codes, twenty-four of them in one
+ * picture. What is said here is seen as it becomes that: codes in three inks,
+ * laid on one another by the machine; and whatever has gone that way can be
+ * looked at as the film it was.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Thinks } from '../own/Sign.tsx';
@@ -10,35 +10,50 @@ import { clamp, mix } from '../own/shapes.ts';
 import { calm } from '../own/paint.ts';
 import { curve, type Curve } from '../own/time.ts';
 import { film, type Symbol } from './local';
-import { apart, merge, ninefold, show, TOGETHER, type Scene } from './scene';
+import { apart, gathered, merge, OF_INK, show, TOGETHER, type Scene } from './scene';
 import { useWords } from './words';
 
-/** How long the nine need until they are one picture, in seconds. */
-export const JOINED = 1.5;
-/** Cyan, magenta and yellow, each in three strengths: what the machine tells the nine apart by. */
-const INK = [[31, 182, 201], [216, 79, 155], [226, 194, 29]] as const; const STRENGTH = [0.34, 0.5, 0.75] as const; const PLATE = '#fbfcfa';
+/** How long they need until they are one picture, in seconds. */
+export const JOINED = 1.7;
+/** Cyan, magenta and yellow: what the machine tells them apart by, each in eight strengths. */
+const INK = [[31, 182, 201], [216, 79, 155], [226, 194, 29]] as const; const strength = (k: number) => 0.2 + (k % OF_INK) * 0.075; const PLATE = '#fbfcfa';
+/** They stand in six columns of four, two columns to an ink. */
+const COLUMNS = 6; const ROWS = 4;
 
-/** One of the nine as a small picture, a module to a pixel. */
+/** One of them as a small picture, a module to a pixel. */
 function sheet(scene: Scene, which: number, [r, g, b]: readonly number[], alpha: number): HTMLCanvasElement {
   const made = document.createElement('canvas'); made.width = scene.side; made.height = scene.side; const brush = made.getContext('2d'); if (!brush) return made; const picture = brush.createImageData(scene.side, scene.side); apart(scene, which).forEach((dark, i) => { if (!dark) return; picture.data.set([r, g, b, Math.round(alpha * 255)], i * 4); }); brush.putImageData(picture, 0, 0); return made;
 }
-/** A word becomes nine codes, the nine become three, and the three one picture. */
-export function Nine({ words, size = 104, label, wait = 0, onJoined }: { words: string; size?: number; label: string; /** How long it is still seen as what it is, in seconds. */ wait?: number; onJoined?: () => void }) {
+export type Sheets = { plain: HTMLCanvasElement[]; inked: HTMLCanvasElement[]; whole: HTMLCanvasElement };
+/** Some words as twenty-four codes, in black and in their inks, and as the one picture. */
+export function sheetsOf(words: string): Sheets {
+  const scene = gathered(new TextEncoder().encode(words)); const whole = document.createElement('canvas'); show(whole, scene, 2); const all = Array.from({ length: TOGETHER }, (_, k) => k);
+  return { whole, plain: all.map((k) => sheet(scene, k, [6, 7, 5], 1)), inked: all.map((k) => sheet(scene, k, INK[Math.floor(k / OF_INK)], strength(k))) };
+}
+const go = (t: number, from: number, long: number, a: number, b: number, e: Curve) => mix(a, b, curve(e, clamp((t - from) / long)));
+/**
+ * They come one after another, take their inks, and lie down on each other:
+ * the eight of an ink first, and then the three inks. Painted round `x`, `y`,
+ * in a place `wide` across; what they become is `large`.
+ */
+export function gather(brush: CanvasRenderingContext2D, { plain, inked, whole }: Sheets, t: number, x: number, y: number, wide: number, large: number) {
+  brush.imageSmoothingEnabled = false; if (t >= JOINED) { brush.drawImage(whole, x - large / 2, y - large / 2, large, large); return; }
+  const gap = wide * 0.022; const small = (wide - (COLUMNS - 1) * gap) / COLUMNS; brush.globalCompositeOperation = 'multiply';
+  for (let k = 0; k < TOGETHER; k++) {
+    const ink = Math.floor(k / OF_INK); const n = k % OF_INK; const column = ink * 2 + (n % 2); const row = Math.floor(n / 2); const at = (column + row * 1.4) * 0.036; const come = go(t, at, 0.36, 0.3, 1, 'b'); const seen = go(t, at, 0.08, 0, 1, 'l'); const tint = go(t, 0.56 + ink * 0.07, 0.22, 0, 1, 'l');
+    const near = go(t, 0.74 + ink * 0.07, 0.36, 0, 1, 'io'); const last = go(t, 1.24, 0.36, 0, 1, 'io'); const own = (ink - 1) * 2 * (small + gap); const from = (column - (COLUMNS - 1) / 2) * (small + gap); const cx = mix(mix(from, own, near), 0, last); const cy = mix((row - (ROWS - 1) / 2) * (small + gap), 0, near);
+    const side = small * come * mix(1, 1.42, near) * mix(1, (large * plain[k].width) / (whole.width * small * 1.42), last); const [px, py] = [x + cx - side / 2, y + cy - side / 2];
+    const rest = 1 - go(t, 1.4, 0.24, 0, 1, 'l'); if (tint < 1) { brush.globalAlpha = seen * (1 - tint); brush.drawImage(plain[k], px, py, side, side); } if (tint > 0 && rest > 0) { brush.globalAlpha = seen * tint * rest; brush.drawImage(inked[k], px, py, side, side); }
+  }
+  brush.globalCompositeOperation = 'source-over'; const there = go(t, 1.38, 0.22, 0, 1, 'l'); if (there > 0) { const size = large * go(t, 1.38, 0.3, 0.94, 1, 'o'); brush.globalAlpha = there; brush.drawImage(whole, x - size / 2, y - size / 2, size, size); } brush.globalAlpha = 1;
+}
+/** A word becomes twenty-four codes, those three, and the three one picture. */
+export function Gather({ words, size = 104, label, wait = 0, onJoined }: { words: string; size?: number; label: string; /** How long it is still seen as what it is, in seconds. */ wait?: number; onJoined?: () => void }) {
   const place = useRef<HTMLCanvasElement>(null); const done = useRef(onJoined); done.current = onJoined;
   useEffect(() => {
-    const canvas = place.current; const brush = canvas?.getContext('2d'); if (!canvas || !brush) return; const ratio = Math.min(3, window.devicePixelRatio || 1); canvas.width = Math.round(size * ratio); canvas.height = canvas.width; const scene = ninefold(new TextEncoder().encode(words)); const whole = document.createElement('canvas'); show(whole, scene, 2);
-    const plain = Array.from({ length: TOGETHER }, (_, k) => sheet(scene, k, [6, 7, 5], 1)); const inked = Array.from({ length: TOGETHER }, (_, k) => sheet(scene, k, INK[Math.floor(k / 3)], STRENGTH[k % 3])); const go = (t: number, from: number, long: number, a: number, b: number, e: Curve) => mix(a, b, curve(e, clamp((t - from) / long)));
-    let frame = 0; let told = false; const began = performance.now(); const quiet = calm();
+    const canvas = place.current; const brush = canvas?.getContext('2d'); if (!canvas || !brush) return; const ratio = Math.min(3, window.devicePixelRatio || 1); canvas.width = Math.round(size * ratio); canvas.height = canvas.width; const sheets = sheetsOf(words); let frame = 0; let told = false; const began = performance.now(); const quiet = calm();
     const draw = () => {
-      const t = quiet ? 9 : (performance.now() - began) / 1000 - wait; brush.setTransform(ratio, 0, 0, ratio, 0, 0); brush.clearRect(0, 0, size, size); brush.imageSmoothingEnabled = false; const all = size * 0.94; const gap = size * 0.028; const small = (all - 2 * gap) / 3; const middle = size / 2; brush.globalAlpha = go(t, 0, 0.2, 0, 1, 'l'); brush.fillStyle = PLATE; brush.beginPath(); brush.roundRect(0, 0, size, size, size * 0.04); brush.fill(); brush.globalAlpha = 1;
-      if (t < JOINED) {
-        brush.globalCompositeOperation = 'multiply';
-        for (let k = 0; k < TOGETHER; k++) {
-          const i = k % 3; const row = Math.floor(k / 3); const at = ((row * 3 + i) % 9) * 0.03; const come = go(t, at, 0.34, 0.3, 1, 'b'); const seen = go(t, at, 0.08, 0, 1, 'l'); const tint = go(t, 0.46 + row * 0.08, 0.22, 0, 1, 'l'); const across = go(t, 0.62 + row * 0.08, 0.34, 1, 0, 'io'); const down = go(t, 1.06, 0.34, 1, 0, 'io'); const grown = go(t, 1.06, 0.38, 1, all / small, 'io'); const side = small * come * grown; const x = middle + (i - 1) * (small + gap) * across - side / 2; const y = middle + (row - 1) * (small + gap) * down - side / 2;
-          if (tint < 1) { brush.globalAlpha = seen * (1 - tint); brush.drawImage(plain[k], x, y, side, side); } if (tint > 0) { brush.globalAlpha = seen * tint; brush.drawImage(inked[k], x, y, side, side); }
-        }
-        brush.globalCompositeOperation = 'source-over'; brush.globalAlpha = 1;
-      } else brush.drawImage(whole, 0, 0, size, size);
+      const t = quiet ? 9 : (performance.now() - began) / 1000 - wait; brush.setTransform(ratio, 0, 0, ratio, 0, 0); brush.clearRect(0, 0, size, size); brush.globalAlpha = go(t, 0, 0.2, 0, 1, 'l'); brush.fillStyle = PLATE; brush.beginPath(); brush.roundRect(0, 0, size, size, size * 0.04); brush.fill(); brush.globalAlpha = 1; gather(brush, sheets, t, size / 2, size / 2, size * 0.94, size);
       if (t >= JOINED && !told) { told = true; done.current?.(); } if (t < JOINED) frame = requestAnimationFrame(draw);
     };
     draw(); return () => cancelAnimationFrame(frame);
@@ -48,8 +63,8 @@ export function Nine({ words, size = 104, label, wait = 0, onJoined }: { words: 
 
 type Of = { object: string } | { session: string; message: string };
 /** So long each picture stands. */
-const STANDS = 260; const AHEAD = 27;
-/** The film something travelled as: nine codes in every picture, again from the beginning when it ends. */
+const STANDS = 260; const AHEAD = 72;
+/** The film something travelled as: twenty-four codes in every picture, again from the beginning when it ends. */
 export function Codes({ of, size = 104, onTouch }: { of: Of; size?: number; onTouch?: () => void }) {
   const { t } = useWords(); const place = useRef<HTMLCanvasElement>(null); const [found, setFound] = useState<'waits' | 'plays' | 'away'>('waits'); const name = JSON.stringify(of);
   useEffect(() => {

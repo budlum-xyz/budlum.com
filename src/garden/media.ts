@@ -1,34 +1,44 @@
 /**
- * Pictures, sounds and files on their way into a garden. A photograph is
- * made as small as a screen needs before it leaves the page: every member's
- * phone keeps a part of it.
+ * Pictures, sounds and files on their way into a garden. What somebody shares
+ * stays with them and goes as it is: a photograph with every pixel it has, and
+ * a file however large. Only an app from before that, where every member's
+ * phone keeps a part of everything, gets a smaller picture.
  */
 import { WRITTEN, type Language } from './l10n';
-import { upload } from './local';
+import { bare } from './bare';
+import { isRenewed, upload } from './local';
 
 /** One file a post or a message carries, as the app takes it. */
 export type Seed = { upload: string; type: string; width: number; height: number; name: string; bytes: number };
-/** The longer side of a picture, and the quality it is written in. */
-const SIDE = 1600;
-const QUALITY = 0.82;
-/** The largest file one object may be. */
-export const MAX_BYTES = 256 * 1024 * 1024;
+/** The longer side of a picture for an app from before, and the quality it is written in. */
+const SIDE = 2560;
+const QUALITY = 0.9;
+/** What a browser of any kind shows is not written anew. */
+const KEPT = /^image\/(?:jpeg|png|webp)$/;
+/** The largest file an app from before takes. There is no such size any more. */
+const MOST = 256 * 1024 * 1024;
+export const tooLarge = (file: Blob) => !isRenewed() && file.size > MOST;
 
 const still = (type: string) => /^image\/(?:jpeg|png|webp|avif|heic|heif|bmp)$/.test(type);
 
 async function smaller(file: Blob): Promise<{ blob: Blob; width: number; height: number } | null> {
   if (!still(file.type)) return null;
+  const whole = isRenewed();
   try {
     const picture = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    const scale = Math.min(1, SIDE / Math.max(picture.width, picture.height));
+    if (whole && KEPT.test(file.type)) {
+      const { width, height } = picture; picture.close(); const parts = bare(new Uint8Array(await file.arrayBuffer()));
+      if (parts) return { blob: new Blob(parts as BlobPart[], { type: file.type }), width, height };
+    }
+    const scale = Math.min(1, (whole ? 16_383 : SIDE) / Math.max(picture.width, picture.height));
     const width = Math.max(1, Math.round(picture.width * scale)); const height = Math.max(1, Math.round(picture.height * scale));
     const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
     canvas.getContext('2d')?.drawImage(picture, 0, 0, width, height);
     picture.close();
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', QUALITY));
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', whole ? 0.96 : QUALITY));
     if (!blob) return null;
     // A picture that is small already stays the file it is.
-    return blob.size < file.size || scale < 1 ? { blob, width, height } : { blob: file, width, height };
+    return whole || blob.size < file.size || scale < 1 ? { blob, width, height } : { blob: file, width, height };
   } catch { return null; }
 }
 
@@ -64,9 +74,9 @@ export async function plant(file: File | Blob): Promise<Seed> {
 
 /** A voice message, recorded until `stop`. */
 export async function recorder(): Promise<{ stop: () => Promise<Blob>; cancel: () => void }> {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 48_000, echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
   const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported(t));
-  const machine = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 32_000 } : undefined);
+  const machine = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: isRenewed() ? 128_000 : 64_000 } : undefined);
   const parts: Blob[] = [];
   machine.ondataavailable = (event) => { if (event.data.size) parts.push(event.data); };
   machine.start();
@@ -80,7 +90,7 @@ export async function recorder(): Promise<{ stop: () => Promise<Blob>; cancel: (
 
 /** `12.4 MB`, in the user's own numbers. */
 export function size(bytes: number, language: string): string {
-  const units = ['B', 'KB', 'MB', 'GB'];
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let value = bytes; let unit = 0;
   while (value >= 1000 && unit < units.length - 1) { value /= 1024; unit += 1; }
   return `${new Intl.NumberFormat(WRITTEN[language as Language], { maximumFractionDigits: value < 10 && unit > 0 ? 1 : 0 }).format(value)} ${units[unit]}`;

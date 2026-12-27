@@ -13,13 +13,15 @@ import { Blocks, Edit, Keys, Me, Restore, Settings, Space, type Looks } from './
 import { Lists, Mix, OneList, Pick, Words, Write } from './Mix';
 import { Nest } from './Nest';
 import { Own } from './Own';
+import { Picture, useRatio } from './Picture';
 import { Everybody } from './People';
 import { Rail, useMoving } from './Rail';
 import { Search } from './Search';
 import { useSession } from './session';
-import { close, forward, open, pair, parts, usePlan, useTabs, type Plan, type Tab } from './tabs';
+import { close, forward, open, pair, parts, usePlan, useTabs, widened, type Plan, type Tab } from './tabs';
 import type { Ringing } from './types';
 import { Wallet } from './Wallet';
+import { answerScans } from '../scan/bridge';
 import { useWords } from './words';
 
 type Props = Looks & { invite: string | null; onInvite: () => void; chat: string | null };
@@ -32,12 +34,12 @@ function Notice({ plan, children }: { plan: Plan; children: string }) {
 }
 export function Inside(props: Props) { return <Everybody><Stands {...props} /></Everybody>; }
 function Stands({ invite, onInvite, chat, ...looks }: Props) {
-  const { status, live } = useSession(); const { t } = useWords(); const plan = usePlan(); const named = useTabs(); const { moves, writes, onMove } = useMoving(plan.phone); const news = useNews();
+  const { status, live } = useSession(); const { t } = useWords(); const page = usePlan(); const named = useTabs(); const ratio = useRatio(named.at(-1)); const alone = named.length < 2; const plan = useMemo(() => (ratio === null ? page : widened(page, ratio, alone)), [page, ratio, alone]); const { moves, writes, onMove } = useMoving(plan.phone); const news = useNews();
   // A notification of the app opened the page: at a chat of any garden, at what a whole group says, or while somebody rings.
   const opened = useRef(false);
   useEffect(() => { if (!chat || opened.current || !status) return; opened.current = true; void call<{ chain_id: string | null; group: boolean; ring: Ringing | null }>('chat.where', { session: chat }).then(({ chain_id: id, group, ring }) => { if (!id) return; if (ring) rung(id, ring, status.address); else open(group ? 'group' : 'chat', group ? id : pair(id, chat)); }).catch(() => undefined); }, [chat, status]);
   // Without a group there is one to found or to come into.
-  const bare = status !== null && status.gardens.length === 0; const tabs = named.length ? named : bare ? BEGIN : NONE; useEffect(() => { if (invite) forward('join'); }, [invite]); const last = named.at(-1);
+  useEffect(() => answerScans(), []); const bare = status !== null && status.gardens.length === 0; const tabs = named.length ? named : bare ? BEGIN : NONE; useEffect(() => { if (invite) forward('join'); }, [invite]); const last = named.at(-1);
   // The last tab goes with a key, where nothing else took it.
   useEffect(() => { const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented && last && !document.querySelector('dialog[open]')) close(last); }; document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key); }, [last]);
   useEffect(() => { const title = document.title.replace(/^\(\d+\) /, ''); document.title = news ? `(${news}) ${title}` : title; return () => { document.title = title; }; }, [news]);
@@ -47,10 +49,10 @@ function Stands({ invite, onInvite, chat, ...looks }: Props) {
     switch (kind) {
       case 'wallet': return <Wallet />; case 'search': return <Search />; case 'mix': return <Mix />; case 'lists': return <Lists />; case 'list': return <OneList garden={garden} id={Number(what)} />; case 'pick': return <Pick garden={garden} id={Number(what)} />; case 'words': return <Words garden={garden} id={Number(what)} />; case 'write': return <Write />;
       case 'me': return <Me />; case 'edit': return <Edit />; case 'settings': return <Settings {...looks} />; case 'keys': return <Keys />; case 'restore': return <Restore />; case 'space': return <Space />; case 'blocks': return <Blocks garden={rest} />;
-      case 'chats': return <Chats chosen={chosen} />; case 'group': return <Group garden={rest} />; case 'about': return <About garden={rest} />; case 'invite': return <Invite garden={rest} />; case 'begin': return <Begin />; case 'found': return <Found />; case 'join': return <Join invite={invite} onUsed={onInvite} />; case 'chat': return <OneChat garden={garden} session={what} />; case 'person': return <OnePerson garden={garden} address={what} />; case 'call': return <OneCall />;
+      case 'chats': return <Chats chosen={chosen} />; case 'group': return <Group garden={rest} />; case 'about': return <About garden={rest} />; case 'invite': return <Invite garden={rest} />; case 'begin': return <Begin />; case 'found': return <Found />; case 'join': return <Join invite={invite} onUsed={onInvite} />; case 'chat': return <OneChat garden={garden} session={what} />; case 'person': return <OnePerson garden={garden} address={what} />; case 'call': return <OneCall />; case 'picture': return <Picture rest={rest} />;
     }
   }, [looks.language, looks.putOn, invite, onInvite, chosen]);
   return <div className={`inside${plan.phone ? ' is-phone' : ''}${moves ? ' is-moving' : ''}${writes ? ' is-writing' : ''}`}><Ground /><Pointers /><Light />
-    {status && <Own address={status.address} plan={plan} tabs={tabs} />}<Calls tabs={named} /><Rail tabs={tabs} plan={plan} news={news} away={plan.phone && (moves || writes)} named={bare} />
+    {status && <Own address={status.address} plan={plan} tabs={tabs} />}<Calls tabs={named} /><Rail tabs={tabs} plan={plan} news={news} away={moves || (plan.phone && writes)} named={bare} />
     <main id="main-content" tabIndex={-1}><h1 className="garden-sr">Garden</h1><Nest tabs={tabs} plan={plan} moves={moves} writes={writes} onMove={onMove} show={show} /></main>{notice && <Notice plan={plan}>{notice}</Notice>}</div>;
 }

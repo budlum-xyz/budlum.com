@@ -57,9 +57,9 @@ const ROW = 0.016;
 export class Cubes {
   private cells: Cell[] = []; private lit = new Map<number, Lit>(); private base = new Map<number, 0 | 1 | 2>(); private first = true;
   columns = 0; rows = 0; /** Which cubes have to be painted again. */ readonly dirty = new Set<number>(); private last = 0; private under = -1; private before: readonly Hole[] = []; /** The cube somebody stands on: it is open as long as they do. */ private stood: { i: number; from: number } | null = null; /** Cubes that stay open where nothing may move. */ private rested = new Map<number, number>();
-  private seed: number; constructor(seed: number) { this.seed = seed; }
+  /** How many rows the ground was moved: what is open in it went along. */ roll = 0; private seed: number; constructor(seed: number) { this.seed = seed; }
   size(columns: number, rows: number, seed = this.seed) {
-    if (columns === this.columns && rows === this.rows && seed === this.seed) return; this.columns = columns; this.rows = rows; this.seed = seed; this.cells = Array.from({ length: columns * rows }, () => ({ gone: false, at: -1 })); this.base = opened(columns, rows, seed); this.lit.clear(); this.rested.clear(); this.under = -1; this.first = true; this.all();
+    if (columns === this.columns && rows === this.rows && seed === this.seed) return; this.columns = columns; this.rows = rows; this.seed = seed; this.cells = Array.from({ length: columns * rows }, () => ({ gone: false, at: -1 })); this.base = opened(columns, rows, seed); this.lit.clear(); this.rested.clear(); this.under = -1; this.first = true; this.roll = 0; this.all();
   }
   all() { for (let i = 0; i < this.cells.length; i++) this.dirty.add(i); }
   /** These are missing now. Whatever is new goes away column by column, from where the hole already was; what comes back does so the other way round. */
@@ -90,7 +90,9 @@ export class Cubes {
   /** It is somewhere else now. */
   leave(t: number) { const lit = this.lit.get(this.under); this.under = -1; if (!lit?.kept) return; lit.kept = false; lit.hold = Math.max(0.1, t - lit.from - 0.36 + 0.1); lit.to = lit.from + 1.1 + lit.hold; }
   /** A press goes through the cubes like a drop through water. */
-  wave(x: number, y: number, t: number, far = 7.3) { const c = Math.floor(x); const r = Math.floor(y); for (let j = Math.ceil(-far); j <= far; j++) for (let i = Math.ceil(-far); i <= far; i++) { const d = Math.hypot(i, j); if (d < far) this.bloom(c + i, r + j, t + d * 0.055, 1 - d / (far * 1.15), 0, true); } }
+  wave(x: number, y: number, t: number, far = 7.3, most = 1) { const c = Math.floor(x); const r = Math.floor(y); for (let j = Math.ceil(-far); j <= far; j++) for (let i = Math.ceil(-far); i <= far; i++) { const d = Math.hypot(i, j); if (d < far) this.bloom(c + i, r + j, t + d * 0.055, most * (1 - d / (far * 1.15)), 0, true); } }
+  /** Held: ring after ring opens round the place, and closes again as the next one goes out. */
+  ring(x: number, y: number, t: number, far: number, part = 0.7) { const c = Math.floor(x); const r = Math.floor(y); const most = Math.ceil(far) + 1; for (let j = -most; j <= most; j++) for (let i = -most; i <= most; i++) if (Math.abs(Math.hypot(i, j) - far) < 0.6) this.bloom(c + i, r + j, t, part, 0, true); }
   /** One cube opens by itself: something passes over it, or somebody stands on it. */
   bloom(c: number, r: number, t: number, part = 1, hold = 0.3, over = false) {
     if (c < 0 || r < 0 || c >= this.columns || r >= this.rows) return; const i = r * this.columns + c; const had = this.lit.get(i);
@@ -101,7 +103,11 @@ export class Cubes {
     const lit = this.lit.get(i); if (!lit || t < lit.from) return null; const u = t - lit.from; const way = (from: number, long: number, a: number, b: number, e: Curve) => a + (b - a) * curve(e, clamp((u - from) / long));
     const stays = lit.kept ? Infinity : lit.hold; const alpha = u < 0.36 + stays ? way(0, 0.12, 0, lit.part, 'o') : way(0.36 + stays, 0.7, lit.part, 0, 's'); const size = u < 0.5 + stays ? way(0, 0.36, 0.2, 1, 'b') : way(0.5 + stays, 0.56, 1, 0.3, 'io'); return alpha > 0.004 ? { alpha, size } : null;
   }
-  open(i: number, t = Infinity): number { if (this.stood?.i === i && t >= this.stood.from) return 1; const level = this.base.get(i); return Math.max(this.rested.get(i) ?? 0, level === undefined ? 0 : STRENGTH[level]); }
+  /** How far one was open from the beginning, wherever the ground has moved since. */
+  level(i: number, roll = this.roll) { const { columns, rows } = this; return this.base.get((((Math.floor(i / columns) + roll) % rows + rows) % rows) * columns + (i % columns)); }
+  /** The ground lies `by` rows further on. What the pointer or somebody opened stays behind. */
+  moved(by: number) { this.roll = ((this.roll + by) % this.rows + this.rows) % this.rows; this.lit.clear(); this.under = -1; this.all(); }
+  open(i: number, t = Infinity): number { if (this.stood?.i === i && t >= this.stood.from) return 1; const level = this.level(i); return Math.max(this.rested.get(i) ?? 0, level === undefined ? 0 : STRENGTH[level]); }
   /** These are open from now on, each as strongly as it says. */
   rest(list: readonly (readonly [column: number, row: number, part: number])[]) { for (const i of this.rested.keys()) this.dirty.add(i); this.rested = new Map(list.map(([c, r, part]) => [r * this.columns + c, part])); for (const i of this.rested.keys()) this.dirty.add(i); }
   /** Somebody stands on this cube from now on, or on none. */

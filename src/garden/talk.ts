@@ -7,22 +7,37 @@
  *   kind (1 byte), time in ms (4), length (4), then the coded bytes
  *
  * Several of them travel in one push, so a call asks the node ten times a
- * second and not fifty. The last nine symbols that were sent, and the last
- * nine of each other member, are drawn as they go by, in one picture.
+ * second and not fifty. The last symbols that were sent, and the last
+ * ones of each other member, are drawn as they go by, in one picture.
  */
 import { call, symbolsOf, type Symbol } from './local';
 import { merge, show, TOGETHER } from './scene';
 
 const SOUND = 0; const KEY_PICTURE = 1; const PICTURE = 2; const KEY_SCREEN = 3; const SCREEN = 4;
-const PUSH_MS = 100; const PULL_MS = 80;
+/** What the others say of what came: how far they are, in this phone's own time, and whose they mean. */
+const SEEN = 5;
+const PUSH_MS = 60; const PULL_MS = 50;
 /** How long sound waits before it plays, so a late frame is still in time. */
-const PATIENCE = 0.18;
+const PATIENCE = 0.14;
+/** The most one push carries: the app takes no longer piece. */
+const PIECE = 240_000;
 const RATE = 48_000;
-const PICTURES = 12;
+/**
+ * How a picture goes, from the one every way carries to the best one there
+ * is: its shorter side, how many of them in a second, and how many bits. It
+ * begins low, goes up while everything arrives in time, and down at once when
+ * it does not.
+ */
+type Step = readonly [side: number, often: number, bits: number];
+const FACE: readonly Step[] = [[270, 15, 220_000], [360, 20, 480_000], [540, 24, 1_100_000], [720, 30, 2_200_000], [1080, 30, 4_500_000]];
 /** A screen is shown less often than a face, and sharper. */
-const SCREENS = 8;
-/** The longer side of a screen on its way. */
-const WIDE = 1280;
+const SCREEN_STEPS: readonly Step[] = [[540, 6, 300_000], [720, 8, 700_000], [1080, 12, 1_800_000], [1440, 15, 3_500_000], [2160, 15, 7_000_000]];
+/** Where it begins. */
+const BEGINS = 1;
+/** So much later than the quickest is still in time, and so much is not; and how long all has to go well before it is tried better, in milliseconds. */
+const EVEN = 160; const LATE = 520; const WELL = 2600;
+/** A word is as clear as opus has it, and so it stays: a voice needs little. */
+const VOICE = 64_000;
 
 type Track = MediaStreamTrack;
 declare class MediaStreamTrackProcessor<T> { constructor(init: { track: Track }); readable: ReadableStream<T>; }
@@ -37,7 +52,7 @@ const fromBase64url = (text: string) => Uint8Array.from(atob(text.replace(/-/g, 
 /** Whether this browser can show its screen by itself. On a phone the app does it. */
 export const canShare = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices && 'getDisplayMedia' in navigator.mediaDevices;
 
-/** The symbols the app made or read, nine of them in one picture: with each that comes the oldest goes. */
+/** The symbols the app made or read, as many as one picture holds: with each that comes the oldest goes. */
 class Stream {
   readonly canvas = document.createElement('canvas'); private readonly last: Symbol[] = [];
   add(scene: string | undefined) {
@@ -123,10 +138,14 @@ export class Talk {
   private watchers = new Set<() => void>();
   private room: AudioContext | null = null; private streams: MediaStream[] = [];
   private queue: { kind: number; at: number; bytes: Uint8Array }[] = [];
+  /** Which step the picture goes at, since when all goes well, the quickest there was, and what the app has not taken yet. */
+  private step = BEGINS; private well = 0; private least = Infinity; private flying = 0; private fell = 0; private again = false;
+  /** How far each of the others is, to be told to them. */
+  private heard = new Map<string, { at: number; came: number }>(); private late = new Map<string, number>();
   private began = performance.now(); private timers: number[] = []; private pulling = false; private over = false;
 
   readonly garden: string; readonly session: string; readonly mine: boolean; readonly video: boolean;
-  constructor(garden: string, session: string, mine: boolean, video: boolean) { this.garden = garden; this.session = session; this.mine = mine; this.video = video; }
+  private readonly me: string; constructor(garden: string, session: string, mine: boolean, video: boolean, me: string) { this.me = me; this.garden = garden; this.session = session; this.mine = mine; this.video = video; }
   /** The call as the app knows it. */
   private get which() { return { garden: this.garden, session: this.session }; }
   watch = (on: () => void) => { this.watchers.add(on); return () => { this.watchers.delete(on); }; };
@@ -138,7 +157,7 @@ export class Talk {
     this.room = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
     void this.room.resume();
     if (!this.mine) { await call('call.say', { ...this.which, word: 'here' }); await this.talk(); }
-    this.timers.push(window.setInterval(() => void this.pull(), PULL_MS), window.setInterval(() => this.push(), PUSH_MS));
+    this.timers.push(window.setInterval(() => void this.pull(), PULL_MS), window.setInterval(() => this.push(), PUSH_MS), window.setInterval(() => this.tell(), 500));
     if (this.mine) this.timers.push(window.setTimeout(() => { if (this.state.state === 'ringing') void this.end('silence'); }, 45_000));
   }
 
@@ -161,7 +180,7 @@ export class Talk {
     const reader = new MediaStreamTrackProcessor<AudioData>({ track }).readable.getReader();
     while (!this.over) {
       const { value, done } = await reader.read(); if (done || !value) break;
-      if (encoder.state === 'unconfigured') encoder.configure({ codec: 'opus', sampleRate: value.sampleRate, numberOfChannels: value.numberOfChannels, bitrate: 24_000 });
+      if (encoder.state === 'unconfigured') encoder.configure({ codec: 'opus', sampleRate: value.sampleRate, numberOfChannels: value.numberOfChannels, bitrate: VOICE });
       if (!this.state.muted && encoder.state === 'configured') { encoder.encode(value); const part = new Float32Array(value.numberOfFrames); value.copyTo(part, { planeIndex: 0, format: 'f32-planar' }); this.said = Math.max(this.level, loud(part)); this.saidAt = performance.now(); }
       value.close();
     }
@@ -173,10 +192,10 @@ export class Talk {
     for (const stream of this.streams) for (const track of stream.getVideoTracks()) track.stop();
     if (!what) { this.set({ picture: null }); return; }
     if (!('VideoEncoder' in window)) return;
-    let stream: MediaStream; const often = what === 'face' ? PICTURES : SCREENS;
+    let stream: MediaStream; const steps = what === 'face' ? FACE : SCREEN_STEPS; this.step = BEGINS; this.well = performance.now();
     try {
-      stream = what === 'face' ? await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: often } } })
-        : await navigator.mediaDevices.getDisplayMedia({ video: { width: { max: WIDE }, height: { max: WIDE }, frameRate: { max: often } }, audio: false });
+      stream = what === 'face' ? await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } })
+        : await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { max: 15 } }, audio: false });
     } catch { this.set({ picture: null }); return; }
     if (this.over) { stream.getTracks().forEach((track) => track.stop()); return; }
     this.streams.push(stream); this.set({ picture: what });
@@ -185,16 +204,18 @@ export class Talk {
       output: (chunk) => { const bytes = new Uint8Array(chunk.byteLength); chunk.copyTo(bytes); this.queue.push({ kind: chunk.type === 'key' ? key : more, at: this.clock(), bytes }); },
       error: () => track.stop(),
     });
-    const reader = new MediaStreamTrackProcessor<VideoFrame>({ track }).readable.getReader();
+    if (what === 'screen') track.contentHint = 'detail';
+    const reader = new MediaStreamTrackProcessor<VideoFrame>({ track }).readable.getReader(); const paper = document.createElement('canvas'); const brush = paper.getContext('2d', { alpha: false }); let set = '';
     while (!this.over && track.readyState === 'live') {
       const { value, done } = await reader.read(); if (done || !value) break;
-      const now = performance.now();
-      if (now - last >= 1000 / often - 4 && encoder.encodeQueueSize < 2) {
-        last = now;
+      const now = performance.now(); const [side, often, bits] = steps[Math.min(this.step, steps.length - 1)];
+      // What the app has not taken yet is not made longer: the next picture is a newer one.
+      if (now - last >= 1000 / often - 4 && encoder.encodeQueueSize < 2 && this.flying < 6 && brush) {
+        last = now; const scale = Math.min(1, side / Math.min(value.displayWidth, value.displayHeight)); const w = Math.max(2, 2 * Math.round((value.displayWidth * scale) / 2)); const h = Math.max(2, 2 * Math.round((value.displayHeight * scale) / 2));
         if (this.own.width !== value.displayWidth || this.own.height !== value.displayHeight) { this.own.width = value.displayWidth; this.own.height = value.displayHeight; }
         this.own.getContext('2d')?.drawImage(value, 0, 0);
-        if (encoder.state === 'unconfigured') encoder.configure({ codec: 'vp8', width: value.displayWidth, height: value.displayHeight, bitrate: what === 'face' ? 260_000 : 700_000, framerate: often, latencyMode: 'realtime' });
-        if (encoder.state === 'configured') encoder.encode(value, { keyFrame: count++ % (often * 3) === 0 });
+        const wants = `${w} ${h} ${bits}`; if (set !== wants && encoder.state !== 'closed') { set = wants; count = 0; paper.width = w; paper.height = h; encoder.configure({ codec: 'vp8', width: w, height: h, bitrate: bits, framerate: often, latencyMode: 'realtime' }); }
+        if (encoder.state === 'configured') { brush.drawImage(value, 0, 0, w, h); const frame = new VideoFrame(paper, { timestamp: value.timestamp ?? Math.round(now * 1000) }); if (this.again) { this.again = false; count = 0; } encoder.encode(frame, { keyFrame: count++ % (often * 4) === 0 }); frame.close(); }
       }
       value.close();
     }
@@ -207,9 +228,23 @@ export class Talk {
 
   private push() {
     if (!this.queue.length || this.state.state !== 'talking') return;
-    const media = toBase64url(pack(this.queue)); this.queue = [];
-    void call<{ scene?: string }>('call.push', { ...this.which, media }).then(({ scene }) => this.scene.add(scene)).catch(() => undefined);
+    // A voice goes first, whatever else waits.
+    const all = this.queue.sort((a, b) => Number(a.kind !== SOUND) - Number(b.kind !== SOUND)); this.queue = []; let some: typeof all = []; let long = 0;
+    const go = () => { const media = toBase64url(pack(some)); some = []; long = 0; this.flying += 1; void call<{ scene?: string }>('call.push', { ...this.which, media }).then(({ scene }) => this.scene.add(scene)).catch(() => { this.again = true; this.worse(); }).finally(() => { this.flying -= 1; }); };
+    for (const part of all) { if (some.length && long + part.bytes.length > PIECE) go(); some.push(part); long += part.bytes.length + 9; } if (some.length) go();
+    if (this.flying > 8) this.worse();
   }
+
+  /** Every now and then the others hear how far this phone is with what they send. */
+  private tell() {
+    if (this.state.state !== 'talking') return;
+    for (const [from, { at, came }] of this.heard) this.queue.push({ kind: SEEN, at: Math.round(at + performance.now() - came), bytes: new TextEncoder().encode(from) }); this.heard.clear();
+    // Whoever says nothing of it is on a page from before: it stays as it began.
+    if (!this.state.picture || !this.late.size) return; const now = performance.now(); const late = Math.max(...this.late.values()); if (late < this.least) this.least = late;
+    // The quickest way there was is forgotten slowly: the two may have moved apart.
+    this.least += 2; const over = late - this.least; this.late.clear(); if (over > LATE) this.worse(); else if (over > EVEN) this.well = now; else if (now - this.well > WELL * (this.fell ? Math.min(6, 1 + this.fell) : 1)) { this.step = Math.min(this.step + 1, FACE.length - 1); this.well = now; }
+  }
+  private worse() { const now = performance.now(); if (now - this.well < 700) return; this.step = Math.max(0, this.step - 1); this.fell += 1; this.well = now; }
 
   private async pull() {
     if (this.pulling || this.over) return;
@@ -226,7 +261,7 @@ export class Talk {
           if (!other) { other = new Other(this.room, () => this.set({})); this.others.set(frame.from, other); this.set({}); }
           other.scene.add(frame.scene);
           // What did not fit in one symbol is there with its last.
-          for (const part of frame.media ? unpack(fromBase64url(frame.media)) : []) { if (part.kind === SOUND) other.hear(part.at, part.bytes); else other.see(part.kind, part.at, part.bytes); }
+          for (const part of frame.media ? unpack(fromBase64url(frame.media)) : []) { if (part.kind === SEEN) { if (new TextDecoder().decode(part.bytes) === this.me) this.late.set(frame.from, Math.max(0, this.clock() - part.at)); continue; } if (part.at >= (this.heard.get(frame.from)?.at ?? 0)) this.heard.set(frame.from, { at: part.at, came: performance.now() }); if (part.kind === SOUND) other.hear(part.at, part.bytes); else if (part.kind <= SCREEN) other.see(part.kind, part.at, part.bytes); }
         }
       }
       this.others.forEach((other) => other.still());

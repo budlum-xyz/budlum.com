@@ -97,6 +97,17 @@ export async function hello(signal?: AbortSignal): Promise<{ app: string; versio
   } catch { return null; }
 }
 
+/**
+ * What the app on this device can do. One from before the machine of
+ * differences keeps a piece of everything on every phone, takes files up to a
+ * size, and hands content over whole; with a newer one what somebody shares
+ * stays with them, as it is and however large it is.
+ */
+export const RENEWED = '1.2.1';
+let renewed = false;
+export function setRenewed(on: boolean) { renewed = on; }
+export const isRenewed = () => renewed;
+
 type Answer<T> = { result?: T; error?: { code?: string; message?: string } } | null;
 
 async function ask<T>(path: string, init: RequestInit): Promise<T> {
@@ -155,6 +166,14 @@ export function content(path: string): Promise<string> {
   }
   return wanted;
 }
+/**
+ * Where a film can be read a part at a time, while it plays: an address with a
+ * pass for this one path, which its element can ask for by itself.
+ */
+export async function passage(path: string): Promise<string> {
+  const { pass } = await ask<{ pass: string }>('/v1/pass', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: bearer() }, body: JSON.stringify({ path }) });
+  return `${LOCAL_ORIGIN}${path}?pass=${encodeURIComponent(pass)}`;
+}
 /** Let go of something that was taken back: no copy of it stays in the page. */
 export function letGo(path: string) {
   const address = shown.get(path);
@@ -197,7 +216,7 @@ export const objectPath = (object: string) => `/v1/object/${object.replace(/^0x/
 export const messagePath = (session: string, message: string) => `/v1/chat/${session}/${message}`;
 
 /** What the app tells of as it happens. */
-export type Event = { type: string; /** In which garden. */ garden?: string; session?: string; object?: string; from?: string; with?: string[]; video?: boolean; post?: number };
+export type Event = { type: string; /** In which garden. */ garden?: string; session?: string; object?: string; from?: string; with?: string[]; video?: boolean; post?: number; /** Of something that is coming: how much of it is there. */ have?: number; of?: number };
 
 /**
  * Listen to the app's events. The secret goes in the first message, never in

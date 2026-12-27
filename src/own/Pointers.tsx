@@ -12,6 +12,8 @@ import { cursor, LINE, ROUND, WORD, type Kind } from './pointer.ts';
 
 /** How long it needs to give way, in milliseconds: a press that is shorter is seen as well. */
 const GIVES = 80;
+/** Held for longer than this it breathes, with the ground under it. */
+const HOLDS = 340;
 const PRESS = 'a[href], button, summary, label, select, [role="slider"], [role="radio"], [role="switch"], .meadow.is-over, input[type="range"], input[type="checkbox"], input[type="radio"]';
 const TEXT = 'textarea, input:not([type="range"], [type="checkbox"], [type="radio"], [type="file"])';
 /** What the pointer is over a thing: whatever is nearer to it counts. */
@@ -30,16 +32,16 @@ export function Pointers() {
   }, [ground, ink, hue]);
   useEffect(() => {
     const one = place.current; if (!one || !window.matchMedia('(any-pointer: fine)').matches || window.matchMedia('(forced-colors: active)').matches) return;
-    const root = document.documentElement; const over = typeof one.showPopover === 'function'; let shown = false; let above: Element | null = null; let since = 0; let wait = 0;
+    const root = document.documentElement; const over = typeof one.showPopover === 'function'; let shown = false; let above: Element | null = null; let since = 0; let wait = 0; let held = 0;
     /** Whatever was opened last lies on top: the pointer goes over it again. */
     const top = () => { above = [...document.querySelectorAll('dialog[open]')].at(-1) ?? null; if (!over) return; if (one.matches(':popover-open')) one.hidePopover(); one.showPopover(); };
     const show = () => { if (shown) return; shown = true; one.hidden = false; top(); root.classList.add('has-pointer'); };
-    const hide = () => { if (!shown) return; shown = false; root.classList.remove('has-pointer'); one.classList.remove('is-down'); if (over && one.matches(':popover-open')) one.hidePopover(); one.hidden = true; };
+    const hide = () => { if (!shown) return; shown = false; root.classList.remove('has-pointer'); window.clearTimeout(held); one.classList.remove('is-down', 'is-held'); if (over && one.matches(':popover-open')) one.hidePopover(); one.hidden = true; };
     const wear = (target: EventTarget | null) => { const kind = kindOver(target); if (one.dataset.kind !== kind) one.dataset.kind = kind; };
     const move = (event: PointerEvent) => { if (event.pointerType === 'touch') { hide(); return; } if (document.fullscreenElement) { hide(); return; } one.style.translate = `${event.clientX}px ${event.clientY}px`; show(); wear(event.target); };
     const enter = (event: PointerEvent) => { if (shown && event.pointerType !== 'touch') wear(event.target); };
-    const down = (event: PointerEvent) => { if (event.pointerType === 'touch') { hide(); return; } move(event); window.clearTimeout(wait); since = performance.now(); one.classList.add('is-down'); };
-    const up = () => { window.clearTimeout(wait); wait = window.setTimeout(() => one.classList.remove('is-down'), Math.max(0, GIVES - (performance.now() - since))); };
+    const down = (event: PointerEvent) => { if (event.pointerType === 'touch') { hide(); return; } move(event); window.clearTimeout(wait); since = performance.now(); one.classList.add('is-down'); window.clearTimeout(held); held = window.setTimeout(() => one.classList.add('is-held'), HOLDS); };
+    const up = () => { window.clearTimeout(held); one.classList.remove('is-held'); window.clearTimeout(wait); wait = window.setTimeout(() => one.classList.remove('is-down'), Math.max(0, GIVES - (performance.now() - since))); };
     const out = (event: PointerEvent) => { if (!event.relatedTarget) hide(); };
     const opened = new MutationObserver(() => { if (shown && ([...document.querySelectorAll('dialog[open]')].at(-1) ?? null) !== above) top(); }); opened.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
     const heard: [keyof WindowEventMap, (event: never) => void][] = [['pointermove', move], ['pointerover', enter], ['pointerdown', down], ['pointerup', up], ['pointercancel', up], ['pointerout', out], ['blur', hide], ['dragstart', hide]];

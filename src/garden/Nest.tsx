@@ -15,7 +15,7 @@ const KEPT = 5;
 /** What asks before there is anything else stands in the middle. */
 const ALONE: ReadonlySet<Kind> = new Set<Kind>(['begin']);
 const SLIDE = 'cubic-bezier(.32, .72, 0, 1)'; const OUT = 'cubic-bezier(.23, 1, .32, 1)';
-type Props = { tabs: readonly Tab[]; plan: Plan; moves: boolean; writes: boolean; onMove: () => void; show: (tab: Tab) => ReactNode };
+type Props = { tabs: readonly Tab[]; plan: Plan; moves: boolean; writes: boolean; onMove: (on: boolean) => void; show: (tab: Tab) => ReactNode };
 export function Nest({ tabs, plan, moves, writes, onMove, show }: Props) {
   const nest = useRef<HTMLDivElement>(null); const before = useRef(new Map<string, Slot>()); const [gone, setGone] = useState<Tab[]>([]); const [last, setLast] = useState(tabs);
   const seen = tabs.slice(plan.one ? -1 : -2); const slotOf = (tab: Tab): Slot => { const at = seen.indexOf(tab); return at < 0 ? 'off' : at < seen.length - 1 ? 'l' : ALONE.has(tab.kind) && seen.length === 1 && !plan.one ? 'm' : 'r'; };

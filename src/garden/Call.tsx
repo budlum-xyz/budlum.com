@@ -21,7 +21,7 @@ import type { Party, Ringing } from './types';
 import { useReason, useWords } from './words';
 
 type Ring = { garden: string; with: string[]; video: boolean; group: boolean; /** Set when somebody else rings. */ session?: string; from?: string; talk: Talk | null; failed: string | null };
-let now: Ring | null = null; const watchers = new Set<() => void>();
+let now: Ring | null = null; let self = ''; const watchers = new Set<() => void>();
 const set = (next: Ring | null) => { now = next; watchers.forEach((watch) => watch()); };
 const useRing = () => useSyncExternalStore((watch) => { watchers.add(watch); return () => { watchers.delete(watch); }; }, () => now, () => null);
 const TAB = { kind: 'call', rest: '' } as const;
@@ -33,7 +33,7 @@ async function begin() {
   try {
     const id = mine.session ?? (await call<{ session: string }>('call.start', { garden: mine.garden, with: mine.with, video: mine.video })).session;
     if (now !== mine) { void call('call.end', { garden: mine.garden, session: id }).catch(() => undefined); return; }
-    const talk = new Talk(mine.garden, id, !mine.session, mine.video); set({ ...mine, talk, failed: null }); await talk.begin();
+    const talk = new Talk(mine.garden, id, !mine.session, mine.video, self); set({ ...mine, talk, failed: null }); await talk.begin();
   } catch (reason) { if (now) set({ ...now, talk: null, failed: (reason as { code?: string }).code ?? 'error' }); }
 }
 /** End it, or say no to it. */
@@ -43,7 +43,7 @@ function hang() { const { talk, session, garden } = now ?? {}; set(null); if (ta
 export function rung(garden: string, ring: Pick<Ringing, 'session' | 'from' | 'with' | 'video'>, me: string | null) { if (now) return; const others = ring.with.filter((one) => one !== me); set({ garden, session: ring.session, from: ring.from, with: others, group: others.length > 1, video: ring.video, talk: null, failed: null }); open('call'); }
 /** Who rings is let in here, whichever tab is open; and a call whose tab is gone is over. */
 export function Calls({ tabs }: { tabs: readonly OneTab[] }) {
-  const mine = useRing(); const me = useMe(); const stood = useRef(false); const stands = tabs.some((tab) => tab.kind === 'call'); const on = mine !== null;
+  const mine = useRing(); const me = useMe(); self = me ?? ''; const stood = useRef(false); const stands = tabs.some((tab) => tab.kind === 'call'); const on = mine !== null;
   useEvents((event) => { if (event.type === 'ring' && event.session && event.from) rung(event.garden ?? '', { session: event.session, from: event.from, with: event.with ?? [event.from], video: event.video === true }, me); });
   useEffect(() => { if (stands) { stood.current = true; if (!now) close(TAB); } else if (stood.current) { stood.current = false; if (now) hang(); } }, [stands]);
   useEffect(() => { if (!on) return; keepListening(true); return () => keepListening(false); }, [on]);

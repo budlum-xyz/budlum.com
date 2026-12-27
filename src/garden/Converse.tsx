@@ -1,25 +1,24 @@
 /**
  * A conversation: of two, or of everybody in a group. What is sent is seen on
- * its way: it becomes nine codes, the machine makes one picture of them, and
+ * its way: it becomes twenty-four codes, the machine makes one picture of them, and
  * when it has gone it stands there as words again.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { writeHoles, type Hole } from '../own/ground.ts';
 import { calm } from '../own/paint.ts';
-import { placed } from '../own/place.ts';
 import { aim, type Rig } from '../own/living.ts';
 import { HEAD, Meadow } from '../own/Meadow.tsx';
 import { Duo, Sign } from '../own/Sign.tsx';
-import { FileLine, Nothing, Voice, Waits } from './bits';
+import { Film, Nothing, TakenLine, Voice, Waits } from './bits';
 import { startCall } from './Call';
-import { Codes, Nine } from './Codes';
+import { Codes, Gather } from './Codes';
 import { messagePath, call, LocalError } from './local';
-import { MAX_BYTES, plant } from './media';
+import { plant, tooLarge } from './media';
+import { pictured } from './Picture';
 import { called, Face, flowerOf, useContent, useGarden, useKnown, useMe, useMembers } from './People';
 import { use, useEvents } from './session';
 import { Bubble, Composer, DayLine } from './Speak';
 import { Press, Tab, useHere } from './Tab';
-import { pair, type Plan } from './tabs';
+import { pair } from './tabs';
 import { canTalk } from './talk';
 import type { Conversation, Message, Person } from './types';
 import { clockOf, dayOf, sameDay, useReason, useWords } from './words';
@@ -34,16 +33,18 @@ const LINK = /(https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]])/g;
 const said = (text: string): ReactNode => { const parts = text.split(LINK); return parts.length === 1 ? text : parts.map((part, i) => (i % 2 ? <a key={i} href={part} target="_blank" rel="noopener noreferrer">{part.replace(/^https?:\/\//, '')}</a> : part)); };
 
 /** The picture, the voice or the file of a message. */
-function Carried({ message, session, onOpen }: { message: Message; session: string; onOpen: () => void }) {
-  const { t } = useWords(); const { url, error } = useContent(messagePath(session, message.id));
+function Carried({ message, session, onOpen }: { message: Message; session: string; onOpen: (ratio?: number) => void }) {
+  const { t } = useWords(); const path = messagePath(session, message.id); const film = message.type.startsWith('video/'); const { url, error } = useContent(message.kind === 'file' || film ? null : path);
+  if (message.kind === 'image' && film) return <Film path={path} object={message.object} bytes={message.bytes} away={message.away} className="shown-picture" />;
+  if (message.kind === 'file') return <TakenLine path={path} object={message.object} name={message.text || t('chat.file')} bytes={message.bytes} />;
   if (message.kind === 'voice') return url ? <Voice url={url} of={message.id} /> : <span className="quiet">{error ? t('media.away') : t('waiting')}</span>;
-  if (message.kind === 'image') return url ? message.type.startsWith('video/') ? <video className="shown-picture" src={url} controls playsInline preload="metadata" /> : <button type="button" className="shown-picture" aria-label={t('media.open')} onClick={onOpen}><img src={url} alt={message.text} /></button> : <span className="shown-picture is-empty">{error && t('media.away')}</span>;
-  return <FileLine name={message.text || t('chat.file')} bytes={message.bytes} url={url} error={error} />;
+  if (message.kind === 'image') return url ? <button type="button" className="shown-picture" aria-label={t('media.open')} onClick={(event) => { const one = event.currentTarget.querySelector('img'); onOpen(one?.naturalHeight ? one.naturalWidth / one.naturalHeight : undefined); }}><img src={url} alt={message.text} /></button> : <span className="shown-picture is-empty">{error && t('media.away')}</span>;
+  return null;
 }
 
 type Props = { garden: string; /** The session of two; a group has one for whoever is there now. */ session: string | null; group: boolean; /** What stands over it. */ over?: ReactNode; title: ReactNode; sub?: ReactNode; name: string; face?: ReactNode; signs: ReactNode; onTitle?: () => void; onSaid?: (message: Message) => void; draft: string };
 function Conversing({ garden, session, group, over, title, sub, name, face, signs, onTitle, onSaid, draft }: Props) {
-  const { t, language } = useWords(); const reason = useReason(); const known = useKnown(); const members = useMembers(garden); const scroller = useRef<HTMLDivElement>(null); const [flying, setFlying] = useState<Flying[]>([]); const [touched, setTouched] = useState<string | null>(null); const [codes, setCodes] = useState<string | null>(null); const [answers, setAnswers] = useState<Message | null>(null); const [big, setBig] = useState<string | null>(null);
+  const { t, language } = useWords(); const reason = useReason(); const here = useHere(); const known = useKnown(); const members = useMembers(garden); const scroller = useRef<HTMLDivElement>(null); const [flying, setFlying] = useState<Flying[]>([]); const [touched, setTouched] = useState<string | null>(null); const [codes, setCodes] = useState<string | null>(null); const [answers, setAnswers] = useState<Message | null>(null);
   const { data, error, loading, again } = use<Conversation>(group ? 'talk' : 'chat.messages', group ? { garden } : { garden, session }, (event) => (event.type === 'chat' || event.type === 'talk') && (group ? !event.garden || event.garden === garden : event.session === session)); const messages = data?.messages ?? []; const people = new Map((data?.with ?? []).map((one) => [one.address, one])); const who = (address: string): Person => members.get(address) ?? people.get(address) ?? known.get(address) ?? { address, name: null, about: '', avatar: null };
   // What was there when one came is not new.
   const old = useRef<Set<string> | null>(null); if (data && !old.current) old.current = new Set(data.messages.map((message) => message.id));
@@ -59,7 +60,7 @@ function Conversing({ garden, session, group, over, title, sub, name, face, sign
     } catch (wrong) { change(one.key, { failed: wrong instanceof LocalError ? wrong.code : 'error', joined: true }); }
   };
   const fly = (kind: Message['kind'], text: string, file: File | Blob | null) => {
-    const large = file && file.size > MAX_BYTES; const one: Flying = { key: ++numbered, kind, text, url: file && kind === 'image' ? URL.createObjectURL(file) : null, before: new Set(messages.map((message) => message.id)), joined: false, sent: false, failed: large ? 'too_large' : null, to: answers?.id ?? null, file }; setFlying((all) => [...all, one]); setAnswers(null); setTouched(null); if (!large) void send(one);
+    const large = file && tooLarge(file); const one: Flying = { key: ++numbered, kind, text, url: file && kind === 'image' ? URL.createObjectURL(file) : null, before: new Set(messages.map((message) => message.id)), joined: false, sent: false, failed: large ? 'too_large' : null, to: answers?.id ?? null, file }; setFlying((all) => [...all, one]); setAnswers(null); setTouched(null); if (!large) void send(one);
   };
   const files = (list: FileList) => { for (const file of [...list].slice(0, 10)) fly(/^(?:image|video)\//.test(file.type) ? 'image' : 'file', file.name, file); };
   // It begins at its end, and stays there as long as one does not look further up.
@@ -80,26 +81,12 @@ function Conversing({ garden, session, group, over, title, sub, name, face, sign
         const before = shown[i - 1]; const next = shown[i + 1]; const first = !before || !sameDay(before.at, message.at); const goesOn = next && next.sender === message.sender && sameDay(next.at, message.at) && next.at - message.at < 600_000; const from = who(message.sender); const open = touched === message.id;
         return <FragmentOf key={message.id} day={first && !(over && i === 0 && sameDay(message.at, Date.now())) ? dayOf(message.at, language, t) : null}><Bubble id={message.id} fresh={!old.current?.has(message.id)} own={message.mine} among={group} close={goesOn} face={goesOn ? null : <Face who={from} size={23} />} quote={quoteOf(message)} kind={codes === message.id ? 'codes' : message.kind === 'image' ? 'picture' : message.kind} label={`${message.mine ? t('member.you') : called(from)}, ${clockOf(message.at, language)}: ${message.kind === 'text' ? message.text : t(`chat.${message.kind}`)}`} acts={open ? acts(message) : null} onTouch={() => { if (codes === message.id) setCodes(null); else setTouched(open ? null : message.id); }}
           note={waits?.id === message.id && other ? <><Sign name="clock" size={15} />{t('chat.waits', { name: called(other) })}</> : undefined}>
-          {codes === message.id ? <Codes of={{ session: at(message), message: message.id }} onTouch={() => setCodes(null)} /> : message.kind === 'text' ? said(message.text) : <Carried message={message} session={at(message)} onOpen={() => setBig(message.id)} />}</Bubble></FragmentOf>;
+          {codes === message.id ? <Codes of={{ session: at(message), message: message.id }} onTouch={() => setCodes(null)} /> : message.kind === 'text' ? said(message.text) : <Carried message={message} session={at(message)} onOpen={(ratio) => here.open('picture', pictured(garden, { session: at(message) }, pictures.filter((one) => at(one) === at(message)).map((one) => ({ name: one.id, title: one.text, ...(one.id === message.id && ratio ? { ratio } : {}) })), message.id))} />}</Bubble></FragmentOf>;
       })}{flying.map((one) => <Bubble key={one.key} own kind={one.failed ? (one.kind === 'text' ? 'text' : 'file') : 'codes'} note={one.failed ? <button type="button" className="link is-warning" onClick={() => { const next = { ...one, failed: null, joined: false }; setFlying((all) => all.map((other_) => (other_.key === one.key ? next : other_))); void send(next); }}>{reason(one.failed)}</button> : undefined}>
-        {one.failed ? one.text || t(`chat.${one.kind}`) : <span className="flies"><Nine words={one.text || one.kind} label={t('chat.waiting')} wait={one.kind === 'text' ? FLIES : 0} onJoined={() => window.setTimeout(() => change(one.key, { joined: true }), 380)} />{one.kind === 'text' && !calm() && <span className="bubble" aria-hidden="true">{one.text}</span>}</span>}</Bubble>)}</ol></div>
-    {big && <Large of={pictures} at={big} pathOf={(message) => messagePath(at(message), message.id)} onAt={setBig} onClose={() => setBig(null)} />}</Tab>;
+        {one.failed ? one.text || t(`chat.${one.kind}`) : <span className="flies"><Gather words={one.text || one.kind} label={t('chat.waiting')} wait={one.kind === 'text' ? FLIES : 0} onJoined={() => window.setTimeout(() => change(one.key, { joined: true }), 380)} />{one.kind === 'text' && !calm() && <span className="bubble" aria-hidden="true">{one.text}</span>}</span>}</Bubble>)}</ol></div>
+  </Tab>;
 }
 const FragmentOf = ({ day, children }: { day: string | null; children: ReactNode }) => <>{day && <DayLine>{day}</DayLine>}{children}</>;
-
-/** Where a picture stands on the whole page: as large as there is room for it, in whole cubes. */
-function spread({ columns, rows, cell, row, phone }: Plan, ratio: number) {
-  const [wide, high] = phone ? [columns, rows - 12] : [columns - 2 * Math.round(columns * 0.2), rows - Math.round(rows * 0.3)]; let w = wide; let h = Math.round((w * cell) / ratio / row); if (h > high) { h = high; w = Math.min(wide, Math.max(4, Math.round((h * row * ratio) / cell))); } if ((columns - w) % 2) w -= 1;
-  const c = (columns - w) / 2; const r = phone ? Math.max(5, Math.round((rows - h) / 2) - 1) : Math.max(3, Math.round((rows - h) / 2)); const middle = r + Math.round(h / 2) - 1; const under = Math.min(rows - 4, r + h + 2);
-  return { picture: [c, r, w, h] as const, close: (phone ? [columns - 3, 1, 2, 2] : [columns - 4, 2, 2, 2]) as Hole, before: (phone ? [2, under, 2, 2] : [Math.max(1, c - 4), middle, 2, 2]) as Hole, after: (phone ? [columns - 4, under, 2, 2] : [Math.min(columns - 3, c + w + 2), middle, 2, 2]) as Hole };
-}
-/** One picture over the whole page, in cubes that are missing for it; and those before and after it. */
-export function Large<T extends { id?: string; object?: string; width?: number; height?: number }>({ of, at, pathOf, onAt, onClose }: { of: readonly T[]; at: string; pathOf: (one: T) => string; onAt: (id: string) => void; onClose: () => void }) {
-  const { t } = useWords(); const { plan } = useHere(); const names = of.map((one) => one.id ?? one.object ?? ''); const i = Math.max(0, names.indexOf(at)); const one = of[i]; const { url } = useContent(one ? pathOf(one) : null); const box = useRef<HTMLDialogElement>(null); const [seen, setSeen] = useState<Record<string, number>>({}); const ratio = seen[at] ?? (one?.width && one.height ? one.width / one.height : 1.5); const where = spread(plan, ratio); const go = (by: number) => { const next = names[i + by]; if (next) onAt(next); };
-  useEffect(() => { const place = box.current; if (!place) return; place.showModal(); return () => place.close(); }, []);
-  return <dialog ref={box} className="large" data-stage="" data-hole={writeHoles([where.picture])} aria-label={t('media.picture')} onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }} onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); onClose(); } if (event.key === 'ArrowLeft') go(-1); if (event.key === 'ArrowRight') go(1); }}>
-    {url && <img src={url} alt="" style={placed(where.picture)} onLoad={(event) => { const { naturalWidth: w, naturalHeight: h } = event.currentTarget; if (w && h && Math.abs(w / h - ratio) > 0.01) setSeen((all) => ({ ...all, [at]: w / h })); }} />}<span style={placed(where.close)} data-hole={writeHoles([where.close])}><Press sign="cross" label={t('close')} size={26} onClick={onClose} /></span>{i > 0 && <span className="large-before" style={placed(where.before)} data-hole={writeHoles([where.before])}><Press sign="tip" label={t('before')} size={26} onClick={() => go(-1)} /></span>}{i < of.length - 1 && <span style={placed(where.after)} data-hole={writeHoles([where.after])}><Press sign="tip" label={t('next')} size={26} onClick={() => go(1)} /></span>}</dialog>;
-}
 
 /** Two who speak with each other. */
 export function OneChat({ garden, session }: { garden: string; session: string }) {
