@@ -55,9 +55,9 @@ void main() {
   c = vec4(aColour.rgb, open * gain * gain * (.80 + .34 * beat * (.45 + low))); gl_Position = open * gain < .002 ? vec4(2., 2., 2., 1.) : (view * vec4(eye + (d + (r * p.x + u * p.y) * size) * 1000., 1.)).xyww; }`;
 const STAR_F = `in vec2 p; in vec4 c; flat in float px; flat in float big; out vec4 colour; ${SPARKLE}
 void main() {
-  float d = sparkle(p); float a = clamp(.5 - d / px, 0., 1.); float r = length(p); vec3 heart = mix(c.rgb, vec3(.984, .988, .98), smoothstep(.95, .0, r) * .92); vec3 s = heart * a;
+  float d = sparkle(p); float a = clamp(.5 - d / px, 0., 1.); float r = length(p); vec3 heart = mix(c.rgb, vec3(.984, .988, .98), (1. - smoothstep(0., .95, r)) * .92); vec3 s = heart * a;
   // The light round a bright one, longer along its points.
-  float g = exp(-r * 2.1) * .34 + exp(-r * 6.) * .5; g += (exp(-abs(p.x) * 13. - abs(p.y) * .95) + exp(-abs(p.y) * 13. - abs(p.x) * .95)) * .20; g *= smoothstep(4.75, 1.2, max(abs(p.x), abs(p.y))) * big; s = max(s, c.rgb * g); colour = vec4(s * c.a, 1.);
+  float g = exp(-r * 2.1) * .34 + exp(-r * 6.) * .5; g += (exp(-abs(p.x) * 13. - abs(p.y) * .95) + exp(-abs(p.y) * 13. - abs(p.x) * .95)) * .20; g *= (1. - smoothstep(1.2, 4.75, max(abs(p.x), abs(p.y)))) * big; s = max(s, c.rgb * g); colour = vec4(s * c.a, 1.);
 }`;
 const STONE_V = `layout(location=0) in vec4 aAt; layout(location=1) in vec4 aCut; layout(location=2) in vec4 aTurn; uniform mat4 view; uniform vec3 eye, axis, first, second; uniform float t; out vec2 on; out float e; out float far; out vec3 way;
 void main() {
@@ -74,7 +74,7 @@ const FALL_V = `uniform mat4 view; uniform vec3 eye, from, way; uniform vec2 siz
 const FALL_F = `in vec2 p; out vec4 colour; uniform sampler2D key; uniform vec4 tint; uniform float shape; void main() {
   // The first part is the key itself, the rest is the light it leaves.
   float head = shape; vec2 k = vec2(p.x / head, p.y); float a = texture(key, vec2(min(k.x, 1.), k.y)).a * step(k.x, 1.); float y = abs(p.y - .5) * 2.; float tail = exp(-p.x * 3.4) * exp(-y * y * mix(26., 90., p.x)) * smoothstep(0., head * .22, p.x) * .8; float glow = exp(-length((p - vec2(head * .24, .5)) * vec2(1. / head, 1.)) * 5.2) * .55;
-  vec3 c = mix(tint.rgb, vec3(.984, .988, .98), a * .85); colour = vec4(c * max(a, max(tail, glow)) * tint.a * smoothstep(1., .82, y), 1.); }`;
+  vec3 c = mix(tint.rgb, vec3(.984, .988, .98), a * .85); colour = vec4(c * max(a, max(tail, glow)) * tint.a * (1. - smoothstep(.82, 1., y)), 1.); }`;
 
 /** Where each of the stones lies on their sheet of 1024. */
 const CUTS: readonly (readonly [number, number, number, number])[] = [[2, 335, 327, 261], [237, 600, 221, 214], [422, 818, 190, 176], [208, 820, 210, 198], [681, 173, 200, 161], [2, 600, 231, 216], [2, 2, 243, 329], [249, 2, 257, 231], [333, 237, 245, 210], [590, 447, 135, 118], [510, 2, 167, 172], [2, 820, 202, 202], [681, 2, 147, 167], [462, 596, 165, 137], [832, 2, 161, 167], [729, 447, 157, 112], [890, 447, 129, 108], [333, 451, 141, 141], [885, 173, 131, 135], [582, 338, 133, 104], [478, 451, 108, 133], [890, 559, 122, 92], [885, 312, 104, 131], [719, 338, 153, 104]];

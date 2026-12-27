@@ -37,7 +37,7 @@ void main() {
     float side = sign(p.z); float t = clamp((abs(p.z) - book.z) / (book.w - book.z), 0., 1.); float a = side > 0. ? open.x : open.y; float along = max(0., p.x - book.x); float u = along / book.y; float bow = kind == 4 ? open.z * sin(3.1416 * u) * t : 0.;
     if (kind == 4) { a *= t * .94 + .06 * t * t; deep = min(min(p.y - layer.y + hairAt.y, layer.y + hairAt.y - p.y), book.x + book.y - p.x); } else a *= t;
     p.z += side * (along * sin(a) + bow); p.x -= along * (1. - cos(a));
-    if (kind == 3) { float low = smoothstep(hairAt.x, hairAt.x - 22., p.y); float out_ = smoothstep(book.w * .8, book.w + 2.2, abs(p.z)) * .5 + smoothstep(book.x + book.y - 1., book.x + book.y + 4., p.x) + smoothstep(book.x + 1., book.x - 4., p.x); float w = low * low * min(1.4, .35 + out_); p += vec3(hair.x, hair.y * .5, hair.z) * w; p.y += hair.y * .22; }
+    if (kind == 3) { float low = 1. - smoothstep(hairAt.x - 22., hairAt.x, p.y); float out_ = smoothstep(book.w * .8, book.w + 2.2, abs(p.z)) * .5 + smoothstep(book.x + book.y - 1., book.x + book.y + 4., p.x) + 1. - smoothstep(book.x - 4., book.x + 1., p.x); float w = low * low * min(1.4, .35 + out_); p += vec3(hair.x, hair.y * .5, hair.z) * w; p.y += hair.y * .22; }
   }
   float w = float(aBone.z) / 255.; vec3 q = mix(move(int(aBone.x), p), move(int(aBone.y), p), w); vec4 r = vec4(q, 1.); vec3 at = vec3(dot(root[0], r), dot(root[1], r), dot(root[2], r));
   far = distance(at, eye);
@@ -51,7 +51,7 @@ void main() {
   vec3 c = pen.x > 0. ? ink : texture(art, on).rgb;
   // Between two pages it is darker the further in one looks.
   if (kind == 4 && pen.x == 0.) c *= mix(.66, 1., exp(-max(0., deep) * .34)) ;
-  if (kind == 1 && was.z > front && pen.x == 0. && lidIn.x > .001) for (int i = 0; i < 2; i++) { vec4 b = lid[i]; if (b.z <= b.x) continue; vec2 m = .5 * (b.xy + b.zw), h = .5 * (b.zw - b.xy); vec2 q = (was.xy - m) / h; if (abs(q.x) > 1.06 || abs(q.y) > 1.04) continue; float edge = mix(1.05, -.62, lidIn.x) - .2 * (1. - q.x * q.x) * lidIn.x; float d = (q.y - edge) * h.y; if (d > 0.) c = texture(art, lidIn.yz).rgb; c = mix(c, lidInk, smoothstep(.3, .16, abs(d)) * step(abs(q.x), 1.)); }
+  if (kind == 1 && was.z > front && pen.x == 0. && lidIn.x > .001) for (int i = 0; i < 2; i++) { vec4 b = lid[i]; if (b.z <= b.x) continue; vec2 m = .5 * (b.xy + b.zw), h = .5 * (b.zw - b.xy); vec2 q = (was.xy - m) / h; if (abs(q.x) > 1.06 || abs(q.y) > 1.04) continue; float edge = mix(1.05, -.62, lidIn.x) - .2 * (1. - q.x * q.x) * lidIn.x; float d = (q.y - edge) * h.y; if (d > 0.) c = texture(art, lidIn.yz).rgb; c = mix(c, lidInk, (1. - smoothstep(.16, .3, abs(d))) * step(abs(q.x), 1.)); }
   // The light comes from above, and a little of the floor's colour comes back from below.
   float up = clamp(world.y / 34., 0., 1.); c *= mix(light.a, 1., smoothstep(0., .55, up)); c = mix(c, c * light.rgb, (1. - up) * .3);
   c = mix(c, fog.rgb, fog.a * (1. - exp(-pow(far / fogAt.x, 2.)))); colour = vec4(c, there);

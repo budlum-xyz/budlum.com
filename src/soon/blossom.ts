@@ -100,6 +100,8 @@ export class Rig {
   /** Whatever it was doing, it stands as it stood. */
   settle(t: number, stand: Pick<Stand, 'rx' | 'ry'>) { this.lean(t, 0.24, 0, 0, 's'); this.press(t, 0.2, 1, 1, 's'); this.leaf(t, 0.24, 0, 0, 's'); this.heart.to(t, 0.2, 1, 's'); this.petals.forEach((one, i) => this.bends[i].to(t, 0.24, bent(one.lift, this.amount), 's')); this.until = 0; return this.look(t, 0.3, stand.rx, stand.ry, 's'); }
   busy(t: number) { return this.line.some((one) => one.busy(t)); }
+  /** Whoever nobody sees goes on too, and what is over is forgotten there as well. */
+  tidy(t: number) { for (const one of this.line) one.now(t); }
   /** How it is now. `more` is what comes on top of what it was told: its breath, whom it looks at, who brushes past it. */
   pose(t: number, more: { rx?: number; ry?: number; side?: number; fore?: number; leaf?: number; shut?: number } = {}): Pose {
     const { rx = 0, ry = 0, side = 0, fore = 0, leaf = 0, shut = 0 } = more; for (let i = 0; i < this.held.length; i++) { const now = this.bends[i].now(t); this.held[i] = shut ? mix(now, SHUT, shut) : now; }

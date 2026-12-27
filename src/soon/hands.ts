@@ -6,18 +6,21 @@ const CODES: Record<string, string> = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down',
 const REACH = 46; const STILL = 9;
 type Touch = { x: number; y: number; from: number; moved: number; kind: string };
 export class Hands {
-  /** The keys that are down, by what they do. */ readonly held = new Set<string>(); /** Where the petals are pushed to: to the right and ahead, up to one. */ stick: [number, number] = [0, 0];
+  /** The keys that are down, by what they do, and each by itself. */ readonly held = new Set<string>(); private readonly downs = new Set<string>(); /** Where the petals are pushed to: to the right and ahead, up to one. */ stick: [number, number] = [0, 0];
   /** Since it was asked last: how far one looked round, and how much nearer one came. */ side = 0; up = 0; near = 1; private leaps = false; private holds = false; /** Something was done at all. */ used = false; walked = false; private readonly fingers = new Map<number, Touch>(); private thumb = -1; private home: [number, number] = [0, 0]; private apart = 0;
   private readonly place: HTMLElement; private readonly pad: HTMLElement; private readonly knob: HTMLElement;
   constructor(place: HTMLElement, pad: HTMLElement, knob: HTMLElement) {
     this.place = place; this.pad = pad; this.knob = knob; const free = (event: KeyboardEvent) => !event.ctrlKey && !event.metaKey && !event.altKey;
-    addEventListener('keydown', (event) => { const what = CODES[event.code]; if (!what || !free(event)) return; const at = event.target instanceof Element ? event.target.closest('button, [role="slider"]') : null; if (at && (what === 'leap' || at.getAttribute('role') === 'slider')) return; event.preventDefault(); this.used = true; if (what === 'leap' && !event.repeat) this.leaps = true; this.held.add(what); });
-    addEventListener('keyup', (event) => { const what = CODES[event.code]; if (what) this.held.delete(what); }); addEventListener('blur', () => this.drop()); document.addEventListener('visibilitychange', () => { if (document.hidden) this.drop(); });
+    addEventListener('keydown', (event) => { const what = CODES[event.code]; if (!what || !free(event)) return; const at = event.target instanceof Element ? event.target.closest('button, [role="slider"]') : null; if (at && (what === 'leap' || at.getAttribute('role') === 'slider')) return; event.preventDefault(); this.used = true; if (what === 'leap' && !event.repeat) this.leaps = true; this.downs.add(event.code); this.held.add(what); });
+    addEventListener('keyup', (event) => { this.downs.delete(event.code); this.count(); }); addEventListener('blur', () => this.drop()); document.addEventListener('visibilitychange', () => { if (document.hidden) this.drop(); });
     place.addEventListener('pointerdown', (event) => this.down(event)); pad.addEventListener('pointerdown', (event) => { event.stopPropagation(); this.push(event, true); });
     addEventListener('pointermove', (event) => this.move(event)); for (const over of ['pointerup', 'pointercancel'] as const) addEventListener(over, (event) => this.over(event, over === 'pointerup'));
     place.addEventListener('wheel', (event) => { this.near *= Math.exp(clamp(event.deltaY, -120, 120) * 0.0016); }, { passive: true }); place.addEventListener('contextmenu', (event) => event.preventDefault());
   }
-  private drop() { this.held.clear(); this.fingers.clear(); this.thumb = -1; this.stick = [0, 0]; this.holds = false; this.rest(); }
+  /** Two keys may do the same: it goes on until both are up. */
+  private count() { this.held.clear(); for (const code of this.downs) this.held.add(CODES[code]); }
+  /** Nobody is there any more: whatever was begun is let go, and nothing of it waits for them. */
+  private drop() { this.downs.clear(); this.held.clear(); this.leaps = false; this.side = 0; this.up = 0; this.near = 1; this.fingers.clear(); this.thumb = -1; this.stick = [0, 0]; this.holds = false; this.rest(); }
   /** The petals come to where the thumb is put down, and go back when it is lifted. */
   private push(event: PointerEvent, there = false) { this.thumb = event.pointerId; this.used = true; const box = this.pad.getBoundingClientRect(); const [x, y] = [box.left + box.width / 2, box.top + box.height / 2]; this.home = there ? [x, y] : [event.clientX, event.clientY]; if (!there) this.pad.style.setProperty('translate', `${event.clientX - x}px ${event.clientY - y}px`); this.pad.classList.add('is-held'); this.steer(event); }
   private rest() { this.pad.style.removeProperty('translate'); this.pad.classList.remove('is-held'); this.knob.style.removeProperty('translate'); }

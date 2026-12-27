@@ -8,18 +8,18 @@ import { aim, Rig, type Kind, type Stand } from './blossom.ts';
 import { broad, CELL, type Cubes } from './floor.ts';
 import { TINTS, type Flowerbed } from './flowers.ts';
 import type { RGBA } from './look.ts';
-import { around, chance, clamp, noted, smooth } from './math.ts';
+import { around, chance, clamp, mix, noted, smooth } from './math.ts';
 import { Spring, Track } from './time.ts';
 
 /** Whoever walks there: the place, the height of the eyes, how fast and which way, and how long they have stood still. */
-export type Guest = { x: number; z: number; y: number; eye: number; /** How much room they need before them. */ room: number; /** From which side somebody looks at them, if anybody does: nobody stands in the way there. */ seen: number | null; speed: number; way: readonly [number, number]; rest: number };
+export type Guest = { x: number; z: number; y: number; eye: number; /** How much room they need before them. */ room: number; /** From which side somebody looks at them, if anybody does: nobody stands in the way there. And from how far. */ seen: number | null; far?: number; speed: number; way: readonly [number, number]; rest: number };
 type Mind = { key: string; rig: Rig; stand: Stand; tint: number; born: number; leaving: boolean; asleep: boolean; sleepy: boolean; curious: number; notice: number; phase: number; see: [Spring, Spring]; push: [Spring, Spring]; sees: Track; held: number; blinks: number; /** When it may do something of its own again, and when it may go somewhere. */ plays: number; goes: number; lonely: number; home: readonly [number, number]; order: number };
 /** So many cubes each way have room for one of them. */
 const PLOT = 5; const WIDE = PLOT * CELL;
 
 export class Meadow {
   private minds: Mind[] = []; private readonly known = new Map<string, Mind>(); private readonly next = chance(1127); private looked = -1; private quiet = 6; private talks = 0; private pair: [Mind, Mind] | null = null; private sown = 0;
-  private readonly cubes: Cubes; readonly reach: number; readonly most: number; /** Nobody hops for the sake of it. */ calm = false;
+  /** The floor they stand on: another one, if the picture had to be made again. */ cubes: Cubes; readonly reach: number; readonly most: number; /** Nobody hops for the sake of it. */ calm = false; /** Where somebody would stand before something that is to be read. */ covers: ((x: number, z: number) => boolean) | null = null; private tidied = 0;
   constructor(cubes: Cubes, reach: number, most: number) { this.cubes = cubes; this.reach = reach; this.most = most; }
   get size() { return this.minds.length; }
   /** How many of them stand within `far` of a place. */
@@ -41,11 +41,11 @@ export class Meadow {
     const list: [number, number, number][] = []; for (let j = -far; j <= far; j++) for (let i = -far; i <= far; i++) { const d = Math.hypot((ci + i + 0.5) * WIDE - x, (cj + j + 0.5) * WIDE - z); if (d < reach) list.push([d, ci + i, cj + j]); } list.sort((a, b) => a[0] - b[0]);
     // Those who fell behind go first.
     for (const mind of this.minds) if (Math.hypot(mind.rig.x.end - x, mind.rig.z.end - z) > reach * 1.05) { this.known.delete(mind.key); mind.leaving = true; mind.rig.until = 0; } this.minds = this.minds.filter((one) => !one.leaving || one.rig.until > t);
-    for (const [d, i, j] of list) { if (this.minds.length >= this.most) break; const key = `${i} ${j}`; if (this.known.has(key)) continue; const who = this.whoAt(i, j); if (!who) continue; if (from !== undefined && (Math.hypot(who.stand.x - x, who.stand.z - z) < 21 || (Math.abs(who.stand.x - x - 8) < 84 && Math.abs(who.stand.z - z - 30) < 24))) continue; this.add(key, who.stand, who.kind, who.tint, who.dice, t, from !== undefined ? from + 0.25 + d / 105 : d < reach * 0.55 ? t - 9 : t + this.next() * 0.3); }
+    for (const [d, i, j] of list) { if (this.minds.length >= this.most) break; const key = `${i} ${j}`; if (this.known.has(key)) continue; const who = this.whoAt(i, j); if (!who) continue; if (from !== undefined && (Math.hypot(who.stand.x - x, who.stand.z - z) < 21 || (Math.abs(who.stand.x - x - 8) < 84 && Math.abs(who.stand.z - z - 30) < 24) || this.covers?.(who.stand.x, who.stand.z))) continue; this.add(key, who.stand, who.kind, who.tint, who.dice, t, from !== undefined ? from + 0.25 + d / 105 : d < reach * 0.55 ? t - 9 : t + this.next() * 0.3); }
   }
   /** Everybody comes up, one ring after another, round the place where somebody arrives. */
   begin(t: number, x: number, z: number, born: number) { this.minds = []; this.known.clear(); this.fill(t, x, z, born); this.looked = t + 1; }
-  private free(x: number, z: number, but: Mind, room = 11) { return this.minds.every((one) => one === but || Math.hypot(one.rig.x.end - x, one.rig.z.end - z) > room); }
+  private free(x: number, z: number, but: Mind, room = 11) { return !this.covers?.(x, z) && this.minds.every((one) => one === but || Math.hypot(one.rig.x.end - x, one.rig.z.end - z) > room); }
   /** One hop, onto the middle of a cube. The cube opens where it lands. */
   private go(mind: Mind, t: number, x: number, z: number, more: { high?: number; yaw?: number; look?: readonly [number, number] } = {}): number {
     const { rig } = mind; const [cx, cz] = [(Math.floor(x / CELL) + 0.5) * CELL, (Math.floor(z / CELL) + 0.5) * CELL]; const land = rig.hop(t, cx - rig.x.end, cz - rig.z.end, { high: 74 * rig.s.end + 1.2, ...more }); this.cubes.bloom(Math.floor(cx / CELL), Math.floor(cz / CELL), land, 0.9, 0.16, true); return land;
@@ -69,13 +69,16 @@ export class Meadow {
   step(t: number, dt: number, guest: Guest) {
     if (t > this.looked) { this.looked = t + 0.35; this.fill(t, guest.x, guest.z); }
     if (!this.calm && t > this.quiet && t > this.talks) this.converse(t, guest); if (t > this.talks) this.pair = null; let close = 0; let behind = 0; for (const { rig, leaving, asleep } of this.minds) if (!leaving && !asleep && Math.hypot(rig.x.end - guest.x, rig.z.end - guest.z) < 46) close += 1;
-    const [vx, vz] = guest.speed > 1 ? [guest.way[0] / guest.speed, guest.way[1] / guest.speed] : [0, 0];
+    const [vx, vz] = guest.speed > 1 ? [guest.way[0] / guest.speed, guest.way[1] / guest.speed] : [0, 0]; const [sx, sz] = guest.seen === null ? [0, 0] : [Math.sin(guest.seen), Math.cos(guest.seen)]; const lane = guest.far ?? 148;
     for (const mind of this.minds) {
       const { rig, see, push } = mind; const x = rig.x.at(t); const z = rig.z.at(t); const s = rig.s.end; const [dx, dz] = [guest.x - x, guest.z - z]; const d = Math.hypot(dx, dz); const tall = rig.stem.end * s; const awake = !mind.leaving && !mind.asleep && t > mind.born + 1.3; const free = rig.until < t; const inTalk = this.pair !== null && this.pair.includes(mind);
       // One that sleeps wakes when somebody comes near, and falls asleep again long after they have gone.
       if (!mind.leaving && t > mind.born + 1.2 && free) { if (mind.asleep && d < 58 + mind.curious * 60) { mind.asleep = false; mind.lonely = t; rig.wake(t + this.next() * 0.2, mind.stand); mind.plays = t + 1.2; } else if (mind.sleepy && !mind.asleep) { if (d < 190) mind.lonely = t; else if (t - mind.lonely > 5) { mind.asleep = true; rig.doze(t); } } }
       // Whoever walks past takes the flower along a little, and it springs back.
-      const room = 9 + 92 * s; const touch = guest.y < tall ? clamp(1 - d / room) : 0; const part = touch * 30; const yaw = rig.yaw.at(t); const [ax, az] = d > 0.01 ? [-dx / d, -dz / d] : [0, 0]; push[0].step(dt, part * (ax * Math.cos(yaw) - az * Math.sin(yaw))); push[1].step(dt, part * (ax * Math.sin(yaw) + az * Math.cos(yaw)));
+      const room = 9 + 92 * s; const touch = guest.y < tall ? clamp(1 - d / room) : 0; const part = touch * 30; const yaw = rig.yaw.at(t); const [ax, az] = d > 0.01 ? [-dx / d, -dz / d] : [0, 0]; let [px, pz] = [part * ax, part * az];
+      // Whoever is passed on the way between somebody and those who watch them bows aside, and lets them see.
+      if (guest.seen !== null) { const along = -dx * sx - dz * sz; const side = -dx * sz + dz * sx; const wide = mix(15, 7, clamp(along / lane)) + 95 * s; if (along > 6 && along < lane + 14) { const bow = 62 * smooth(wide * 1.3, wide * 0.5, Math.abs(side)) * smooth(6, 24, along) * smooth(7, 14, tall) * (side < 0 ? -1 : 1); px += bow * sz; pz -= bow * sx; } }
+      const most = Math.min(1, 66 / (Math.hypot(px, pz) || 1)); push[0].step(dt, (px * Math.cos(yaw) - pz * Math.sin(yaw)) * most); push[1].step(dt, (px * Math.sin(yaw) + pz * Math.cos(yaw)) * most);
       const looks = awake && !inTalk && d < mind.notice;
       if (looks) {
         const [rx, ry] = aim(dx, dz, guest.y + guest.eye - tall, rig.yaw.end);
@@ -107,8 +110,9 @@ export class Meadow {
   }
   /** Hands everybody to the painter as they are now. */
   give(bed: Flowerbed, t: number, still: boolean, shade: RGBA, shine: RGBA, seen: (x: number, y: number, z: number, r: number) => boolean) {
+    const tidy = t > this.tidied; if (tidy) this.tidied = t + 2;
     for (const mind of this.minds) {
-      const { rig, phase, see, push } = mind; if (t < mind.born) continue; const s = rig.s.end; if (!seen(rig.x.at(t), 170 * s, rig.z.at(t), 330 * s)) continue; const part = mind.sees.now(t); const breath = still ? 0 : mind.asleep ? 0.4 : 1; const w = t * 1.85 + phase; const hop = rig.busy(t) && t < rig.until ? 0.25 : 1; const side = clamp(see[1].v * 0.012, -9, 9) * part; const press = clamp(Math.hypot(push[0].x, push[1].x) / 60, 0, 0.4);
+      const { rig, phase, see, push } = mind; if (t < mind.born) continue; const s = rig.s.end; if (!seen(rig.x.at(t), 170 * s, rig.z.at(t), 330 * s)) { if (tidy) rig.tidy(t); continue; } const part = mind.sees.now(t); const breath = still ? 0 : mind.asleep ? 0.4 : 1; const w = t * 1.85 + phase; const hop = rig.busy(t) && t < rig.until ? 0.25 : 1; const side = clamp(see[1].v * 0.012, -9, 9) * part; const press = clamp(Math.hypot(push[0].x, push[1].x) / 60, 0, 0.4);
       bed.add(rig.pose(t, { rx: (see[0].x - rig.rx.at(t)) * part * hop, ry: (see[1].x - rig.ry.at(t)) * part * hop, side: 1.3 * breath * Math.sin(w) + (see[1].x / 48) * 4.5 * part * hop + push[0].x, fore: 0.8 * breath * Math.sin(w * 0.7 + 2) + push[1].x, leaf: 2 * breath * Math.sin(w - 0.5) + side, shut: press }), mind.tint, shade, shine);
     }
   }

@@ -68,6 +68,10 @@ test('whoever becomes another in the air goes on as fast and as high', () => {
   const walker = walkerOf('lubo'); go(walker, 1.4, (t) => ({ x: 0, z: RUN, leap: t > 1 && t < 1.02 })); assert.ok(walker.air); const other = walkerOf('white'); other.follow(walker); assert.deepEqual([other.x, other.y, other.z, other.speed, other.air], [walker.x, walker.y, walker.z, walker.speed, true]); let landed = 0; go(other, 2, { x: 0, z: 0 }, () => { landed += other.landed ? 1 : 0; }); assert.equal(landed, 1);
 });
 
+test('whoever takes over in the air hangs there as the one before did, from the first picture on', () => {
+  const walker = walkerOf('lubo'); go(walker, 1.3, (t) => ({ x: 0, z: RUN, leap: t > 1 && t < 1.02 })); assert.ok(walker.air); const other = walkerOf('lubo'); const stands = Float32Array.from(other.bones); other.follow(walker); const far = (a, b) => a.reduce((most, v, i) => Math.max(most, Math.abs(v - b[i])), 0); assert.ok(far(stands, walker.bones) > 3); assert.ok(far(other.bones, walker.bones) < 0.6, `${far(other.bones, walker.bones)}`);
+});
+
 test('a flower is the one of the garden: four, eight or sixteen petals in rings, open and shut', () => {
   assert.deepEqual([4, 8, 16].map((n) => petalsOf(n).length), [4, 8, 16]); assert.deepEqual([...new Set(petalsOf(8).map((one) => one.lift))], [32, 14]); assert.deepEqual([...new Set(petalsOf(16).map((one) => one.lift))], [40, 30, 18, 8]); assert.equal(bent(24, 0), SHUT); assert.equal(bent(24, 1), 24);
   assert.equal(PETAL.long, 130.11); assert.ok(HEART.length > 40 && LEAF.length > 20);
@@ -87,6 +91,16 @@ test('the same flowers live on the same part of the floor every time, and never 
 test('nobody stays between somebody and those who watch them, and some come closer when nobody moves', () => {
   const meadow = new Meadow(new Cubes(), 400, 190); meadow.begin(1, 0, 0, 1); const before = meadow.near(0, 0, 60); const t = live(meadow, 1, 14, () => guest({ seen: Math.PI })); assert.ok(meadow.near(0, 0, 60) > before);
   const way = everybody(meadow).filter(({ rig, asleep, leaving }) => { const [x, z] = [rig.x.end, rig.z.end]; return !asleep && !leaving && Math.hypot(x, z) < 150 && z < 0 && Math.abs(x) < -z * 0.45; }); assert.equal(way.length, 0, `${way.length} at ${t.toFixed(0)}`);
+});
+
+test('nobody stands before what is to be read, and whoever is not seen keeps nothing that is over', () => {
+  const meadow = new Meadow(new Cubes(), 400, 190); meadow.covers = (x, z) => Math.abs(x) < 70 && Math.abs(z) < 60; meadow.begin(1, 0, 0, 1); const bed = { add() { assert.fail('nobody is seen'); } }; const none = [0, 0, 0, 0]; live(meadow, 1, 40, () => guest(), (t) => meadow.give(bed, t, false, none, none, () => false));
+  assert.ok(meadow.size > 60); for (const { rig } of everybody(meadow)) { assert.ok(!meadow.covers(rig.x.end, rig.z.end)); for (const track of rig['line']) assert.ok(track['parts'].length < 60, `${track['parts'].length}`); }
+});
+
+test('whoever is passed on the way between somebody and those who watch them bows aside, and stands up again', () => {
+  const meadow = new Meadow(new Cubes(), 400, 190); meadow.calm = true; meadow.begin(1, 0, 0, 1); let t = live(meadow, 1, 4, () => guest()); const one = everybody(meadow).filter(({ rig, leaving }) => !leaving && Math.hypot(rig.x.end, rig.z.end) < 200).sort((a, b) => b.rig.stem.end * b.rig.s.end - a.rig.stem.end * a.rig.s.end)[0]; const leans = () => Math.hypot(one.push[0].x, one.push[1].x); assert.ok(leans() < 5);
+  const [x, z] = [one.rig.x.end, one.rig.z.end]; t = live(meadow, t, 0.6, () => guest({ x: x + 2, z: z + 70, seen: Math.PI, far: 148, rest: 0 })); assert.ok(leans() > 34, `${leans()}`); live(meadow, t, 2, () => guest({ x: x + 70, z: z + 70, seen: Math.PI, far: 148, rest: 0 })); assert.ok(leans() < 5, `${leans()}`);
 });
 
 test('a flower steps aside for whoever runs at it', () => {
@@ -116,6 +130,10 @@ test('what is written over the world can be read there, at every place of the ri
 
 test('a track goes on from where it is, and a spring comes to rest', () => {
   const track = new Track(0); track.to(0, 1, 10, 'l'); track.to(0.5, 1, 0, 'l'); assert.ok(Math.abs(track.at(0.5) - 5) < 0.01); assert.equal(track.at(2), 0); assert.equal(track.busy(1), true); assert.equal(track.busy(2), false); const spring = new Spring(0); spring.aim = 1; for (let i = 0; i < 240; i++) spring.step(1 / 60); assert.ok(Math.abs(spring.x - 1) < 0.001);
+});
+
+test('no shader steps down from a higher number to a lower one: that is not defined on every card', () => {
+  for (const name of ['figure', 'floor', 'flowers', 'keys', 'sky']) for (const [all, from, to] of readFileSync(`${root}src/soon/${name}.ts`, 'utf8').matchAll(/smoothstep\(([^,()]+), ([^,()]+), /g)) { if (/^[\d.]+$/.test(from) && /^[\d.]+$/.test(to)) assert.ok(Number(from) < Number(to), `${name}: ${all}`); else assert.ok(!(to.startsWith(`${from} - `)), `${name}: ${all}`); }
 });
 
 test('no page leads to the world at /soon/, no search finds it, and nothing of it is kept', () => {

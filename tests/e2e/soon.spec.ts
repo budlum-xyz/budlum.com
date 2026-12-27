@@ -8,7 +8,7 @@ async function arrive(page: Page): Promise<boolean> { const wrong: string[] = []
 test('somebody stands on the floor, walks where the keys say and jumps', async ({ page }) => {
   if (!(await arrive(page))) { await expect(page.getByText('This place needs WebGL 2')).toBeVisible(); return; }
   await expect(page).toHaveTitle(/soon/); await expect(place(page)).toHaveAttribute('data-who', 'lubo'); await expect(place(page)).toHaveAttribute('data-view', 'behind'); await expect(page.locator('a')).toHaveCount(0); await expect.poll(async () => Number(await place(page).getAttribute('data-flowers'))).toBeGreaterThan(20);
-  const at = async () => (await place(page).getAttribute('data-at'))?.split(' ').map(Number) ?? [0, 0]; const before = await at(); await page.keyboard.down('KeyW'); await expect(place(page)).toHaveAttribute('data-gait', 'walks'); await page.keyboard.down('ShiftLeft'); await expect(place(page)).toHaveAttribute('data-gait', 'runs'); await page.keyboard.up('ShiftLeft'); await page.keyboard.up('KeyW'); await expect(place(page)).toHaveAttribute('data-gait', 'stands'); const now = await at(); expect(Math.hypot(now[0] - before[0], now[1] - before[1])).toBeGreaterThan(8);
+  const at = async () => (await place(page).getAttribute('data-at'))?.split(' ').map(Number) ?? [0, 0]; const before = await at(); await page.keyboard.down('KeyW'); await expect(place(page)).toHaveAttribute('data-gait', 'walks'); await page.keyboard.down('ShiftLeft'); await expect(place(page)).toHaveAttribute('data-gait', 'runs'); await page.keyboard.down('ArrowUp'); await page.keyboard.up('KeyW'); await page.waitForTimeout(400); await expect(place(page)).toHaveAttribute('data-gait', 'runs'); await page.keyboard.up('ShiftLeft'); await page.keyboard.up('ArrowUp'); await expect(place(page)).toHaveAttribute('data-gait', 'stands'); const now = await at(); expect(Math.hypot(now[0] - before[0], now[1] - before[1])).toBeGreaterThan(8);
   await page.keyboard.press('Space'); await expect(place(page)).toHaveAttribute('data-gait', 'air'); await expect(place(page)).toHaveAttribute('data-gait', 'stands');
 });
 
@@ -25,4 +25,9 @@ test('the sparkle opens the four, the views and the colours, and closes them aga
 test('who drags looks round and up into the sky, and nothing is kept for the next time', async ({ page }) => {
   if (!(await arrive(page))) return; const up = async () => Number(await place(page).getAttribute('data-up')); await expect.poll(up).toBeLessThan(0); await page.mouse.move(150, 60); await page.mouse.down(); await page.mouse.move(150, 160, { steps: 3 }); await page.mouse.move(150, 280, { steps: 3 }); await page.mouse.up(); await expect.poll(up).toBeGreaterThan(20);
   expect(await page.evaluate(() => [document.cookie, Object.keys(window.localStorage).length, Object.keys(window.sessionStorage).length])).toEqual(['', 0, 0]); await page.reload(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 25_000 }); await expect.poll(up).toBeLessThan(0);
+});
+
+test('where something does not come the page says so, and tries again', async ({ page }) => {
+  await page.route(/stones-[\w-]+\.webp$/, (route) => route.abort()); await page.goto('soon/'); await expect(place(page)).toHaveAttribute('data-state', 'missing'); if (await page.getByText('This place needs WebGL 2').isVisible()) return;
+  await expect(page.getByRole('alert')).toContainText('This place could not be loaded.'); await page.unroute(/stones-[\w-]+\.webp$/); await page.getByRole('button', { name: 'Try again' }).click(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 25_000 });
 });

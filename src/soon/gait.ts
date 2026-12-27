@@ -58,7 +58,10 @@ export class Walker {
   /** Put it somewhere, standing. */
   place(x: number, z: number, yaw: number) { this.x = x; this.z = z; this.yaw = yaw; this.speed = 0; this.y = 0; this.rise = 0; this.air = false; for (const f of this.feet) { [f.x, f.z] = this.over(this.legs[f.side].home[0], this.legs[f.side].home[2]); f.yaw = yaw; f.down = true; f.y = 0; f.pitch = 0; f.toe = 0; } }
   /** Goes on where another was, as fast and as high. */
-  follow(was: Walker) { this.place(was.x, was.z, was.yaw); this.speed = was.speed; this.phase = was.phase; if (was.air) { this.y = was.y; this.rise = was.rise; this.air = true; this.aloft = was.aloft; this.hung = was.hung; for (const f of this.feet) f.down = false; } this.front.x = was.front.x; this.back.x = was.back.x; }
+  follow(was: Walker) { this.place(was.x, was.z, was.yaw); this.speed = was.speed; this.phase = was.phase; if (was.air) { this.y = was.y; this.rise = was.rise; this.air = true; this.aloft = was.aloft; this.hung = was.hung; }
+    for (const key of ['front', 'back', 'press', 'squat', 'nod', 'tilt', 'twist', 'slide', 'up', 'swing', 'low'] as const) { this[key].x = was[key].x; this[key].v = was[key].v; } this.feet.forEach((f, i) => { const { x, z, yaw, fx, fz, fyaw, down, y, pitch, toe } = was.feet[i]; Object.assign(f, { x, z, yaw, fx, fz, fyaw, down, y, pitch, toe }); });
+    const run = smooth(WALK * 1.25, RUN * 0.92, this.speed); this.pose(smooth(0, WALK * 0.7, this.speed), run, mix(0.63, 0.37, run));
+  }
   /** Out of the air, as when somebody comes. */
   drop(height: number) { this.y = height; this.rise = 0; this.air = true; this.aloft = 0.3; this.ready = 0; for (const f of this.feet) f.down = false; }
   /** From its own measure to the floor. */
