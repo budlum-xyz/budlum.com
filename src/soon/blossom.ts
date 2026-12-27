@@ -28,7 +28,7 @@ export type Pose = {
   x: number; z: number; yaw: number; s: number; n: Kind['n']; petals: readonly Petal[]; /** How far each petal is bent forwards, in degrees. */ bends: Float32Array;
   /** Where it looks: up and to the right are more. */ rx: number; ry: number; head: number; there: number; heart: number;
   /** How much of the stem is there, how long it is and how it leans at the top. */ up: number; stem: number; bend: number; leafAt: number; leafA: number; leafB: number; turnA: number; turnB: number;
-  /** The whole of it round its foot: to its side and forwards. */ side: number; fore: number; wide: number; high: number; shade: number; /** How far it is over what it stands on, and how high that is. */ lift: number; base: number;
+  /** The whole of it round its foot: to its side and forwards. */ side: number; fore: number; wide: number; high: number; shade: number; /** How far it is over what it stands on, and how high that is. */ lift: number; base: number; /** Somebody stands so near that the light behind it is seen. */ near?: boolean;
 };
 
 export class Rig {
@@ -55,8 +55,8 @@ export class Rig {
   leaf(t: number, d: number, a: number, b = -a, e: Curve = 'io') { this.leafA.to(t, d, a, e); this.leafB.to(t, d, b, e); return this; }
   blink(t: number) { const { amount } = this; this.open(t, amount * 0.55, { st: 0, d: 0.1, e: 'io' }); this.open(t + 0.13, amount, { st: 0.004, d: 0.2, e: 'o' }); return this; }
   /** Duck, fly, land. Returns when it touches the floor. */
-  hop(t: number, dx: number, dz: number, { high, look, yaw }: { high?: number; look?: readonly [number, number]; yaw?: number } = {}): number {
-    const h = high ?? 90 * this.s.end; const fly = 0.36; const duck = 0.13; const far = Math.hypot(dx, dz) || 1; const to = yaw ?? this.yaw.end; const [side, fore] = Math.hypot(dx, dz) < 0.01 ? [0, 0] : [(dx * Math.cos(to) - dz * Math.sin(to)) / far, (dx * Math.sin(to) + dz * Math.cos(to)) / far];
+  hop(t: number, dx: number, dz: number, { high, look, yaw, fly = 0.46 }: { high?: number; look?: readonly [number, number]; yaw?: number; /** How long it is in the air: as long as in the garden. */ fly?: number } = {}): number {
+    const h = high ?? 60 * this.s.end; const duck = 0.13; const far = Math.hypot(dx, dz) || 1; const to = yaw ?? this.yaw.end; const [side, fore] = Math.hypot(dx, dz) < 0.01 ? [0, 0] : [(dx * Math.cos(to) - dz * Math.sin(to)) / far, (dx * Math.sin(to) + dz * Math.cos(to)) / far];
     if (look) this.look(t, 0.16, look[0], look[1]); this.press(t, duck, 1.05, 0.86); this.leaf(t, duck, -16, 16); this.lean(t, duck, -side * 5, -fore * 5); const up = t + duck; this.press(up, 0.1, 0.96, 1.07, 'o'); this.leaf(up, 0.14, 26, -26, 'o'); this.lean(up, 0.16, side * 9, fore * 9, 'o'); if (yaw !== undefined) this.face(up, fly * 0.8, yaw, 's');
     if (dx) this.x.to(up, fly, this.x.end + dx, 'l'); if (dz) this.z.to(up, fly, this.z.end + dz, 'l'); this.lift.to(up, fly / 2, h, 'up'); this.lift.to(up + fly / 2, fly / 2, 0, 'dn'); const land = up + fly;
     this.leaf(land - 0.1, 0.1, -12, 12, 'i'); this.press(land, 0.08, 1.07, 0.84, 'o'); this.lean(land - 0.06, 0.1, side * 3, fore * 3); this.press(land + 0.08, 0.14, 0.985, 1.03); this.press(land + 0.22, 0.16, 1, 1, 's'); this.leaf(land, 0.16, 7, -7, 'o'); this.leaf(land + 0.16, 0.2, 0, 0, 's'); this.lean(land + 0.06, 0.26, 0, 0, 's');
@@ -101,6 +101,18 @@ export class Rig {
   }
   /** Whatever it was doing, it stands as it stood. */
   settle(t: number, stand: Pick<Stand, 'rx' | 'ry'>) { this.lean(t, 0.24, 0, 0, 's'); this.press(t, 0.2, 1, 1, 's'); this.leaf(t, 0.24, 0, 0, 's'); this.heart.to(t, 0.2, 1, 's'); this.petals.forEach((one, i) => this.bends[i].to(t, 0.24, bent(one.lift, this.amount), 's')); this.until = 0; return this.look(t, 0.3, stand.rx, stand.ry, 's'); }
+  /** It wakes every part of itself: down, long and thin with its leaves up, and down again. */
+  stretch(t: number) { const [rx, ry] = [this.rx.end, this.ry.end]; this.press(t, 0.34, 1.04, 0.93); this.press(t + 0.34, 0.5, 0.95, 1.09, 's'); this.leaf(t + 0.3, 0.44, 30, -30, 's'); this.look(t + 0.3, 0.5, 34, ry * 0.4, 's'); this.look(t + 1.05, 0.4, rx, ry, 's'); this.press(t + 1.05, 0.34, 1, 1, 's'); this.leaf(t + 1, 0.4, 0, 0, 's'); return this.done(t + 1.45); }
+  /** It looks over one shoulder, then over the other, and back. */
+  peers(t: number) { const [rx, ry] = [this.rx.end, this.ry.end]; this.look(t, 0.36, 12, ry - 40, 'b'); this.lean(t, 0.36, -3, 0, 's'); this.look(t + 0.95, 0.44, 12, ry + 40, 'b'); this.lean(t + 0.95, 0.44, 3, 0, 's'); this.look(t + 1.85, 0.44, rx, ry, 's'); this.lean(t + 1.85, 0.4, 0, 0, 's'); return this.done(t + 2.3); }
+  /** From one leaf to the other, as to a song nobody else hears. */
+  sways(t: number) { for (let i = 0; i < 6; i++) { const v = i === 5 ? 0 : i % 2 ? -1 : 1; this.lean(t + i * 0.36, 0.36, v * 5.5, 0, 's'); this.leaf(t + i * 0.36, 0.36, v * 13, v * 13, 's'); } return this.done(t + 2.2); }
+  /** Drops off its petals: a quick shake, and they are open again. */
+  shakes(t: number) { const { amount } = this; this.open(t, amount * 0.7, { st: 0, d: 0.16, e: 's' }); for (let i = 0; i < 6; i++) this.lean(t + 0.12 + i * 0.07, 0.07, (i % 2 ? -1 : 1) * (5 - i * 0.7), 0, 's'); this.lean(t + 0.54, 0.14, 0, 0, 's'); this.open(t + 0.5, amount, { st: 0.02, d: 0.42 }); return this.done(t + 1.2); }
+  /** Without leaving the floor it turns to another side, its leaves a little behind it. */
+  turn(t: number, yaw: number) { const way = Math.sign(around(yaw - this.yaw.end)) || 1; this.face(t, 0.8, yaw, 's'); this.lean(t, 0.4, way * -3, 0, 's'); this.lean(t + 0.4, 0.44, 0, 0, 's'); this.leaf(t, 0.4, way * 9, way * 9, 's'); this.leaf(t + 0.4, 0.44, 0, 0, 's'); return this.done(t + 0.8); }
+  /** The floor shook: it ducks a little, and stands up again. */
+  duck(t: number, hard: number) { this.press(t, 0.1, 1 + 0.05 * hard, 1 - 0.1 * hard, 'o'); this.press(t + 0.1, 0.2, 0.99, 1.02, 's'); this.press(t + 0.3, 0.2, 1, 1, 's'); this.leaf(t, 0.12, 14 * hard, -14 * hard, 'o'); this.leaf(t + 0.14, 0.34, 0, 0, 's'); return this.done(t + 0.5); }
   busy(t: number) { return this.line.some((one) => one.busy(t)); }
   /** Whoever nobody sees goes on too, and what is over is forgotten there as well. */
   tidy(t: number) { for (const one of this.line) one.now(t); }
