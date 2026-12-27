@@ -14,7 +14,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: website-${{ github.ref }}
+  # The nightly run publishes nothing. In a group with the others it would take
+  # the place of a run that waits to publish.
+  group: website-${{ github.ref }}${{ github.event_name == 'schedule' && '-nightly' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
