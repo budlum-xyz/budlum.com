@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
+const page = () => readFile(`${dist}soon/index.html`, 'utf8');
+
+test('the world at /soon/ is a page of its own that no search finds and no page leads to', async () => {
+  const html = await page(); assert.match(html, /<meta name="robots" content="noindex, nofollow" \/>/); assert.doesNotMatch(html, /<a\b|rel="canonical"|og:/);
+  for (const name of ['index.html', '404.html', 'docs/index.html', 'garden/index.html', 'sitemap.xml', 'robots.txt']) assert.doesNotMatch(await readFile(dist + name, 'utf8'), /\/soon\b/, name);
+  for (const name of (await readdir(`${dist}assets`)).filter((one) => /\.(js|css)$/.test(one))) assert.doesNotMatch(await readFile(`${dist}assets/${name}`, 'utf8'), /["'`(]\/?soon\//, name);
+});
+
+test('its policy lets in nothing but what the site itself serves, and stands before any script or style', async () => {
+  const html = await page(); const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/.exec(html); assert.ok(policy); const directives = new Map(policy[1].split(';').map((part) => part.trim().split(/\s+/)).map(([name, ...values]) => [name, values]));
+  for (const [name, values] of Object.entries({ 'default-src': ["'self'"], 'script-src': ["'self'"], 'connect-src': ["'self'"], 'font-src': ["'self'"], 'worker-src': ["'none'"], 'object-src': ["'none'"], 'base-uri': ["'self'"], 'form-action': ["'none'"] })) assert.deepEqual(directives.get(name), values, name);
+  for (const tag of ['<script', '<link rel="stylesheet"', '<style']) { const at = html.indexOf(tag); if (at >= 0) assert.ok(at > policy.index, tag); } for (const match of html.matchAll(/<script\b([^>]*)>/g)) assert.match(match[1], /\bsrc="\/[^"]+"/);
+});
+
+test('it brings everything it needs, names no other host and stays light', async () => {
+  const files = await readdir(`${dist}soon/assets`); const size = async (match) => { let all = 0; for (const name of files.filter((one) => match.test(one))) all += (await stat(`${dist}soon/assets/${name}`)).size; return all; };
+  for (const who of ['lubo', 'bordo', 'green', 'white']) for (const kind of [`${who}-[\\w-]{8}\\.gz`, `${who}-[\\w-]{8}\\.webp`, `${who}-small-[\\w-]{8}\\.webp`]) assert.equal(files.filter((name) => new RegExp(`^${kind}$`).test(name)).length, 1, kind);
+  for (const name of files.filter((one) => /\.(js|css)$/.test(one))) for (const match of (await readFile(`${dist}soon/assets/${name}`, 'utf8')).matchAll(/\b(?:https?|wss?):\/\/([a-z0-9.-]+)/gi)) assert.equal(match[1], 'www.w3.org', `${name} names ${match[0]}`);
+  // What the first picture needs, and all of it together.
+  const first = (await size(/\.(js|css|woff2)$/)) + (await size(/^(stones|lubo-small|cube|bloom|petal|sky|signs)-/)) + (await size(/^lubo-[\w-]{8}\.gz$/)); assert.ok(first < 900_000, `${first} bytes`); assert.ok((await size(/./)) < 2_600_000);
+});
