@@ -13,6 +13,8 @@ const LIFT: Record<Kind['n'], readonly number[]> = { 4: [24], 8: [32, 14], 16: [
 /** How each ring is turned against the first. */
 const TURN: Record<Kind['n'], readonly number[]> = { 4: [0], 8: [0, 45], 16: [0, 45, 22.5, 67.5] };
 export const SHUT = 82;
+/** A bud stands upright on its stem, as it is drawn: here it is seen from every side, and so it looks straight up. */
+export const UP = 87;
 export type Petal = { ring: number; angle: number; lift: number };
 export const petalsOf = (n: Kind['n']): Petal[] => LIFT[n].flatMap((lift, ring) => [0, 1, 2, 3].map((i) => ({ ring, angle: TURN[n][ring] + i * 90, lift })));
 /** The petals bend this far at `open`, from 0, closed, to 1. */
@@ -83,13 +85,13 @@ export class Rig {
     const d = 0.62; this.shade.to(t, 0.4, 1, 'o'); this.up.to(t, d, 1, 'o'); this.there.to(t, 0.12, 1, 'l'); this.head.to(t, d, 1, 'o');
     [[this.grownA, this.leafA], [this.grownB, this.leafB]].forEach(([size, turn], i) => { const q = t + 0.2 + i * 0.07; size.to(q, 0.42, 1, 'b'); turn.to(q, 0.5, 0, 'b'); });
     const a = t + d * 0.62; this.heart.to(t + 0.04, 0.22, 0.8, 'o'); this.heart.to(a, 0.3, 1, 'b');
-    if (open < 0.5) { this.bends.forEach((one, i) => one.to(a, 0.3, bent(this.petals[i].lift, open), 'io')); this.look(a, 0.5, 58, 0, 'o'); this.amount = open; return this.done(a + 0.6); }
+    if (open < 0.5) { this.bends.forEach((one, i) => one.to(a, 0.3, bent(this.petals[i].lift, open), 'io')); this.look(a, 0.5, UP, 0, 'o'); this.amount = open; return this.done(a + 0.6); }
     this.open(a + 0.1, open, { st: 0.03, d: 0.46 }); return this.look(a + 0.06, 0.6, stand.rx, stand.ry, 'o');
   }
   /** It sleeps from the first moment on. */
-  asleep() { this.rx.set(58); this.ry.set(0); this.heart.set(0.8); this.bends.forEach((one, i) => one.set(bent(this.petals[i].lift, 0))); this.amount = 0; return this; }
+  asleep() { this.rx.set(UP); this.ry.set(0); this.heart.set(0.8); this.bends.forEach((one, i) => one.set(bent(this.petals[i].lift, 0))); this.amount = 0; return this; }
   /** It closes into itself and looks up. */
-  doze(t: number) { this.look(t, 0.5, 58, 0); this.open(t + 0.06, 0, { st: 0.02, d: 0.36 }); this.heart.to(t + 0.3, 0.24, 0.8, 'io'); return this; }
+  doze(t: number) { this.look(t, 0.5, UP, 0); this.open(t + 0.06, 0, { st: 0.02, d: 0.36 }); this.heart.to(t + 0.3, 0.24, 0.8, 'io'); return this; }
   wake(t: number, stand: Pick<Stand, 'rx' | 'ry'>) { this.heart.to(t, 0.3, 1.12, 'o'); this.heart.to(t + 0.3, 0.3, 1, 's'); this.open(t + 0.05, 1, { st: 0.03, d: 0.48 }); return this.look(t + 0.1, 0.55, stand.rx, stand.ry, 'o'); }
   /** It goes for good: it closes, and the floor takes it back. */
   leave(t: number) {

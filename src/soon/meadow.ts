@@ -12,13 +12,13 @@ import { around, chance, clamp, mix, noted, smooth } from './math.ts';
 import { Spring, Track } from './time.ts';
 
 /** Whoever walks there: the place, the height of the eyes, how fast and which way, and how long they have stood still. */
-export type Guest = { x: number; z: number; y: number; eye: number; /** How much room they need before them. */ room: number; /** From which side somebody looks at them, if anybody does: nobody stands in the way there. And from how far. */ seen: number | null; far?: number; /** Which way somebody looks at the world. */ ahead?: number; speed: number; way: readonly [number, number]; rest: number };
+export type Guest = { x: number; z: number; y: number; eye: number; /** How much room they need before them. */ room: number; /** From which side somebody looks at them, if anybody does: nobody stands in the way there. And from how far. */ seen: number | null; far?: number; /** Which way somebody looks at the world. */ ahead?: number; /** Where the eye is that sees all of it. */ eyeAt?: readonly [number, number]; speed: number; way: readonly [number, number]; rest: number };
 type Mind = { key: string; rig: Rig; stand: Stand; tint: number; born: number; leaving: boolean; asleep: boolean; sleepy: boolean; curious: number; notice: number; phase: number; see: [Spring, Spring]; push: [Spring, Spring]; sees: Track; held: number; blinks: number; /** When it may do something of its own again, and when it may go somewhere. */ plays: number; goes: number; lonely: number; home: readonly [number, number]; order: number };
 /** So many cubes each way have room for one of them. */
 const PLOT = 5; const WIDE = PLOT * CELL;
 
 export class Meadow {
-  private minds: Mind[] = []; private readonly known = new Map<string, Mind>(); private readonly next = chance(1127); private looked = -1; private quiet = 6; private talks = 0; private pair: [Mind, Mind] | null = null; private sown = 0;
+  private minds: Mind[] = []; private readonly known = new Map<string, Mind>(); private readonly next = chance(1127); private looked = -1; private quiet = 6; private talks = 0; private pair: [Mind, Mind] | null = null; private sown = 0; /** Whom they turn to when they come up. */ private sees: readonly [number, number] = [0, 0];
   /** The floor they stand on: another one, if the picture had to be made again. */ cubes: Cubes; readonly reach: number; readonly most: number; /** Nobody hops for the sake of it. */ calm = false; /** Where one so big would stand before something that is to be read. */ covers: ((x: number, z: number, s?: number) => boolean) | null = null; private tidied = 0;
   constructor(cubes: Cubes, reach: number, most: number) { this.cubes = cubes; this.reach = reach; this.most = most; }
   get size() { return this.minds.length; }
@@ -28,7 +28,7 @@ export class Meadow {
   private whoAt(i: number, j: number): { stand: Stand; kind: Kind; tint: number; dice: (n: number) => number } | null {
     const dice = (n: number) => noted(i, j, 100 + n); const many = smooth(0.4, 0.8, broad((i * PLOT + 2) / 26, (j * PLOT + 2) / 26)); if (dice(0) > 0.09 + 0.74 * many) return null;
     const x = (i * PLOT + 1 + Math.floor(dice(1) * 3) + 0.5) * CELL; const z = (j * PLOT + 1 + Math.floor(dice(2) * 3) + 0.5) * CELL; const n = dice(3) < 0.4 ? 4 : dice(3) < 0.86 ? 8 : 16; const q = dice(4); const tint = q < 0.3 ? 0 : q < 0.44 ? 1 : q < 0.56 ? 2 : q < 0.61 ? 3 : 4 + Math.floor(dice(5) * (TINTS.length - 4));
-    const s = dice(6) > 0.965 ? 0.135 + dice(7) * 0.02 : 0.046 + 0.05 * dice(7) ** 1.35; return { stand: { x, z, yaw: dice(8) * Math.PI * 2, s, stem: 165 + dice(9) * 75, bend: (dice(10) - 0.5) * 46, rx: 10 + dice(11) * 12, ry: 0, leafAt: 0.34 + dice(12) * 0.14 }, kind: { n, tint: TINTS[tint] }, tint, dice };
+    const s = dice(6) > 0.965 ? 0.135 + dice(7) * 0.02 : 0.046 + 0.05 * dice(7) ** 1.35; return { stand: { x, z, yaw: Math.atan2(this.sees[0] - x, this.sees[1] - z) + (dice(8) - 0.5) * 1.5, s, stem: 165 + dice(9) * 75, bend: (dice(10) - 0.5) * 46, rx: 10 + dice(11) * 12, ry: 0, leafAt: 0.34 + dice(12) * 0.14 }, kind: { n, tint: TINTS[tint] }, tint, dice };
   }
   private add(key: string, stand: Stand, kind: Kind, tint: number, dice: (n: number) => number, t: number, born: number) {
     const rig = new Rig(kind, stand); const sleepy = dice(13) < 0.26; if (born <= t - 1) { if (sleepy) rig.asleep(); } else rig.gone().grow(born, stand, sleepy ? 0 : 1);
@@ -44,16 +44,16 @@ export class Meadow {
     for (const [d, i, j] of list) { if (this.minds.length >= this.most) break; const key = `${i} ${j}`; if (this.known.has(key)) continue; const who = this.whoAt(i, j); if (!who) continue; if (from !== undefined && (Math.hypot(who.stand.x - x, who.stand.z - z) < 21 || (Math.abs(who.stand.x - x - 8) < 84 && Math.abs(who.stand.z - z - 30) < 24) || this.covers?.(who.stand.x, who.stand.z, who.stand.s))) continue; this.add(key, who.stand, who.kind, who.tint, who.dice, t, from !== undefined ? from + 0.25 + d / 105 : d < reach * 0.55 ? t - 9 : t + this.next() * 0.3); }
   }
   /** Everybody comes up, one ring after another, round the place where somebody arrives. */
-  begin(t: number, x: number, z: number, born: number) { this.minds = []; this.known.clear(); this.fill(t, x, z, born); this.looked = t + 1; }
-  private free(x: number, z: number, but: Mind, room = 11) { return !this.covers?.(x, z, but.rig.s.end) && this.minds.every((one) => one === but || Math.hypot(one.rig.x.end - x, one.rig.z.end - z) > room); }
+  begin(t: number, x: number, z: number, born: number, sees: readonly [number, number] = [x, z]) { this.sees = sees; this.minds = []; this.known.clear(); this.fill(t, x, z, born); this.looked = t + 1; }
+  private free(x: number, z: number, but: Mind, room = 11) { return !this.covers?.(x, z, but.rig.s.end) && !this.covers?.((Math.floor(x / CELL) + 0.5) * CELL, (Math.floor(z / CELL) + 0.5) * CELL, but.rig.s.end) && this.minds.every((one) => one === but || Math.hypot(one.rig.x.end - x, one.rig.z.end - z) > room); }
   /** One hop, onto the middle of a cube. The cube opens where it lands. */
   private go(mind: Mind, t: number, x: number, z: number, more: { high?: number; yaw?: number; look?: readonly [number, number] } = {}): number {
     const { rig } = mind; const [cx, cz] = [(Math.floor(x / CELL) + 0.5) * CELL, (Math.floor(z / CELL) + 0.5) * CELL]; const land = rig.hop(t, cx - rig.x.end, cz - rig.z.end, { high: 74 * rig.s.end + 1.2, ...more }); this.cubes.bloom(Math.floor(cx / CELL), Math.floor(cz / CELL), land, 0.9, 0.16, true); return land;
   }
-  /** It stands before something that is to be read: it hops to the nearest place where it does not, to the left and away from whoever looks. */
+  /** It stands before something that is to be read: it hops to the nearest place where it does not, to the left and away from whoever looks, and only where nothing is free there to the other side. */
   private leave(mind: Mind, t: number, guest: Guest) {
     const { rig } = mind; const s = rig.s.end; const [x, z] = [rig.x.end, rig.z.end]; const left = (guest.ahead ?? (guest.seen ?? 0) + Math.PI) + Math.PI / 2; mind.goes = t + 0.6 + this.next() * 0.6;
-    for (const far of [2, 3, 4, 5, 7, 9, 12]) for (const turn of [0, -0.6, -1.2, 0.5, -1.7]) { const [px, pz] = [x + Math.sin(left + turn) * far * CELL, z + Math.cos(left + turn) * far * CELL]; if (!this.free(px, pz, mind, 9)) continue; this.go(mind, t, px, pz, { high: 4 + 40 * s + far, yaw: Math.atan2(guest.x - px, guest.z - pz) }); return; }
+    for (const turns of [[0, -0.6, -1.2, 0.5, -1.7], [Math.PI, -2.5, 2.5]]) for (const far of [2, 3, 4, 5, 7, 9, 12]) for (const turn of turns) { const [px, pz] = [x + Math.sin(left + turn) * far * CELL, z + Math.cos(left + turn) * far * CELL]; if (!this.free(px, pz, mind, 9)) continue; this.go(mind, t, px, pz, { high: 4 + 40 * s + far, yaw: Math.atan2(guest.x - px, guest.z - pz) }); return; }
   }
   /** Somebody came down hard: it goes through the floor like a wave, and whoever stands there is thrown up a little. */
   landed(t: number, x: number, z: number, hard: number) {
@@ -72,7 +72,7 @@ export class Meadow {
     if (this.next() < 0.5) { one.rig.laugh(b + 0.1); two.rig.laugh(b + 0.26); } const end = b + 1; for (const mind of [one, two]) { mind.rig.look(end, 0.5, mind.stand.rx, 0, 's'); mind.plays = Math.max(mind.plays, end + 0.5); } this.talks = end + 0.5; this.pair = [one, two]; this.quiet = end + 0.6 + this.next() * 2.4;
   }
   step(t: number, dt: number, guest: Guest) {
-    if (t > this.looked) { this.looked = t + 0.35; this.fill(t, guest.x, guest.z); }
+    if (guest.eyeAt) this.sees = guest.eyeAt; if (t > this.looked) { this.looked = t + 0.35; this.fill(t, guest.x, guest.z); }
     if (!this.calm && t > this.quiet && t > this.talks) this.converse(t, guest); if (t > this.talks) this.pair = null; let close = 0; let behind = 0; for (const { rig, leaving, asleep } of this.minds) if (!leaving && !asleep && Math.hypot(rig.x.end - guest.x, rig.z.end - guest.z) < 46) close += 1;
     const [vx, vz] = guest.speed > 1 ? [guest.way[0] / guest.speed, guest.way[1] / guest.speed] : [0, 0]; const [sx, sz] = guest.seen === null ? [0, 0] : [Math.sin(guest.seen), Math.cos(guest.seen)]; const lane = guest.far ?? 148;
     for (const mind of this.minds) {
@@ -84,11 +84,11 @@ export class Meadow {
       // Whoever is passed on the way between somebody and those who watch them bows aside, and lets them see.
       if (guest.seen !== null) { const along = -dx * sx - dz * sz; const side = -dx * sz + dz * sx; const wide = mix(15, 7, clamp(along / lane)) + 95 * s; if (along > 6 && along < lane + 14) { const bow = 62 * smooth(wide * 1.3, wide * 0.5, Math.abs(side)) * smooth(6, 24, along) * smooth(7, 14, tall) * (side < 0 ? -1 : 1); px += bow * sz; pz -= bow * sx; } }
       const most = Math.min(1, 66 / (Math.hypot(px, pz) || 1)); push[0].step(dt, (px * Math.cos(yaw) - pz * Math.sin(yaw)) * most); push[1].step(dt, (px * Math.sin(yaw) + pz * Math.cos(yaw)) * most);
-      const looks = awake && !inTalk && d < mind.notice;
+      const looks = awake && !inTalk && d < mind.notice; /* As in the garden, they show their face to whoever looks at them: half way between the one who walks and the eye. */ const [lx, lz] = guest.eyeAt ? [mix(dx, guest.eyeAt[0] - x, 0.55), mix(dz, guest.eyeAt[1] - z, 0.55)] : [dx, dz];
       if (looks) {
-        const [rx, ry] = aim(dx, dz, guest.y + guest.eye - tall, rig.yaw.end);
+        const [rx, ry] = aim(lx, lz, guest.y + guest.eye - tall, rig.yaw.end);
         // It turns round when it can no longer see them.
-        if (Math.abs(ry) > 56 && free && t > mind.held) { rig.hop(t, 0, 0, { yaw: Math.atan2(dx, dz) + (this.next() - 0.5) * 0.4, high: 40 * s + 0.6 }); mind.held = t + 0.5; }
+        if (Math.abs(ry) > 56 && free && t > mind.held) { rig.hop(t, 0, 0, { yaw: Math.atan2(lx, lz) + (this.next() - 0.5) * 0.4, high: 40 * s + 0.6 }); mind.held = t + 0.5; }
         // The eyes of a cat: they hold a place, and are at the next one at once.
         const [tx, ty] = [clamp(rx + 4, -26, 52), clamp(ry, -56, 56)]; if (t > mind.held && Math.abs(tx - see[0].aim) + Math.abs(ty - see[1].aim) > 5) { see[0].aim = tx; see[1].aim = ty; mind.held = t + 0.07 + this.next() * 0.09; }
       }
