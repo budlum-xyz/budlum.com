@@ -30,7 +30,7 @@ async function image(url: string): Promise<HTMLImageElement> { const one = new I
 
 const VERTEX = `layout(location=0) in vec3 aPlace; layout(location=1) in vec3 aNormal; layout(location=2) in vec2 aOn; layout(location=3) in uvec4 aBone; layout(location=4) in vec4 aInk;
 uniform vec4 bones[${BONES * 3}]; uniform mat4 view; uniform vec4 root[3]; uniform vec4 mid; uniform vec4 book; uniform vec4 open; uniform vec4 layer; uniform vec4 hair; uniform vec2 hairAt; uniform vec4 pen; uniform vec3 eye; uniform float sole, bare, front; uniform vec4 spot[7], pull[7], bend[7];
-out vec2 on, lies; flat out vec3 ink; out vec3 was; out vec3 turn; out float deep; flat out int kind, own; out float far; out vec3 world;
+out vec2 on, lies; flat out vec3 ink; out float edge; out vec3 was; out vec3 turn; out float deep; flat out int kind, own; out float far; out vec3 world;
 vec2 shaped(int r, vec2 p) { vec4 s = spot[r], k = pull[r], b = bend[r]; vec2 q = (p - s.xy) * k.xy; float u = clamp(q.x / s.z, -1.3, 1.3); q.y += b.y * s.w * (u * u - .35); return s.xy + k.zw * s.zw + vec2(q.x * cos(b.x) - q.y * sin(b.x), q.x * sin(b.x) + q.y * cos(b.x)); }
 /** Where a point of the face goes. Brows and cheeks lie on the cover, and go as they are. An eye or a mouth is a hole with something in it: while it is pulled the hole closes, and the cover, which has all of it painted on, shows it instead. */
 vec3 faced(int part, vec3 p) {
@@ -38,7 +38,7 @@ vec3 faced(int part, vec3 p) {
   if (r < 0 || bend[r].w < .5) return p; return vec3(spot[r].xy + pull[r].zw * spot[r].zw, abs(p.z - front) < .012 && part == 0 ? p.z : book.w); }
 vec3 move(int i, vec3 p) { vec4 q = vec4(p, 1.); return vec3(dot(bones[i * 3], q), dot(bones[i * 3 + 1], q), dot(bones[i * 3 + 2], q)); }
 void main() {
-  vec3 p = aPlace * mid.w + mid.xyz; was = p; kind = int(aBone.w) & 7; on = aOn; own = int(aBone.w) >> 3; if (kind == 1 && p.z > front - 1.5) p = faced(own, p); lies = p.xy; p.y -= sole; if (bare > .5 && kind > 0) { gl_Position = vec4(2., 2., 2., 1.); return; } ink = aInk.rgb; deep = 9.;
+  vec3 p = aPlace * mid.w + mid.xyz; was = p; kind = int(aBone.w) & 7; on = aOn; own = int(aBone.w) >> 3; if (kind == 1 && p.z > front - 1.5) p = faced(own, p); lies = p.xy; p.y -= sole; if (bare > .5 && kind > 0) { gl_Position = vec4(2., 2., 2., 1.); return; } ink = aInk.rgb; edge = aInk.a; deep = 9.;
   if (kind == 2) { p.xy = layer.xy + (p.xy - layer.xy) * (1. + layer.z * vec2(1., .72)); p.z *= 1. + layer.w; }
   else if (kind > 0) {
     // How far this lies from the layer, and with it how far it opens. A cover is stiff; a page hangs behind a little.
@@ -52,20 +52,25 @@ void main() {
   if (pen.x > 0.) { vec3 n = mix(move(int(aBone.x), aNormal) - move(int(aBone.x), vec3(0.)), move(int(aBone.y), aNormal) - move(int(aBone.y), vec3(0.)), w); vec4 m = vec4(n, 0.); n = normalize(vec3(dot(root[0], m), dot(root[1], m), dot(root[2], m))); float wide = aInk.a * .65 * pen.x; at += n * (wide > .002 ? max(wide, pen.y * far) : -.02) * pen.w; }
   { vec3 n = mix(move(int(aBone.x), aNormal) - move(int(aBone.x), vec3(0.)), move(int(aBone.y), aNormal) - move(int(aBone.y), vec3(0.)), w); vec4 m = vec4(n, 0.); turn = vec3(dot(root[0], m), dot(root[1], m), dot(root[2], m)); } world = at; gl_Position = view * vec4(pen.x > 0. ? at + normalize(at - eye) * aInk.a * .65 * pen.x * 1.9 : at, 1.);
 }`;
-const FRAGMENT = `in vec2 on, lies; flat in vec3 ink; in vec3 was; in vec3 turn; in float deep; flat in int kind, own; in float far; in vec3 world; out vec4 colour;
+const FRAGMENT = `in vec2 on, lies; flat in vec3 ink; in float edge; in vec3 was; in vec3 turn; in float deep; flat in int kind, own; in float far; in vec3 world; out vec4 colour;
 uniform sampler2D art; uniform vec4 pen, light, fog, rim, spot[7], under[7], pull[7], bend[7], plan; uniform vec2 fogAt, paper; uniform vec3 eye; uniform float there, front, shade;
 /** Which place of the drawing is seen where a part has been pulled to. */
 vec2 was_(int r, vec2 p) { vec4 s = spot[r], k = pull[r], b = bend[r]; vec2 w = p - s.xy - k.zw * s.zw; vec2 q = vec2(w.x * cos(b.x) + w.y * sin(b.x), w.y * cos(b.x) - w.x * sin(b.x)); float u = clamp(q.x / s.z, -1.3, 1.3); q.y -= b.y * s.w * (u * u - .35); return s.xy + q / k.xy; }
 float within(int r, vec2 p) { vec2 d = (p - under[r].xy) / under[r].zw; d *= d; return 1. - smoothstep(.90, 1.06, dot(d, d)); }
 void main() {
   if (pen.z > .5) { colour = vec4(1.); return; }
+  // What has no line of its own has none where somebody can look through between two parts, either.
+  if (pen.x > 0. && edge < .002) discard;
   vec3 c = pen.x > 0. ? ink : texture(art, on).rgb;
   // Between two pages it is darker the further in one looks.
   if (kind == 4 && pen.x == 0.) c *= mix(.66, 1., exp(-max(0., deep) * .34)) ;
-  // The cover has the whole face painted on it. Where a part goes its paint goes with it, and leaves plain paper. An eye that is nearly shut is as dark as its lid.
+  // The cover has the whole face painted on it. Where a part goes its paint goes with it, only the paint and not the paper round it, and leaves plain paper; a part that stays keeps what is painted there, whatever goes away beside it. An eye that is nearly shut is as dark as its lid.
   if (kind == 1 && own == 0 && pen.x == 0. && abs(was.z - front) < .06) {
-    c = texture(art, lies * plan.xz + plan.yw).rgb; vec3 bare = texture(art, paper).rgb; for (int r = 0; r < 7; r++) if (bend[r].w > .5) c = mix(c, bare, within(r, lies));
-    for (int r = 0; r < 3; r++) if (bend[r].w > .5) { vec2 p = was_(r, lies); vec3 drawn = texture(art, p * plan.xz + plan.yw).rgb; float in_ = within(r, p); if (r < 2) { vec2 d = (p - spot[r].xy) / spot[r].zw; d *= d; float shut = 1. - smoothstep(.10, .30, pull[r].y); drawn = mix(drawn, texture(art, (spot[r].xy + vec2(0., spot[r].w * .94)) * plan.xz + plan.yw).rgb, shut * (1. - smoothstep(.8, 1.1, d.x * d.x))); in_ *= mix(1., 1. - smoothstep(.95, 1.25, d.y * d.y), shut); } c = mix(c, drawn, in_); } }
+    vec3 all_ = texture(art, lies * plan.xz + plan.yw).rgb, bare = texture(art, paper).rgb; c = all_; for (int r = 0; r < 7; r++) if (bend[r].w > .5) c = mix(c, bare, within(r, lies));
+    for (int r = 0; r < 7; r++) { if (r == 3 || r == 4) continue; if (bend[r].w < .5) { if (r < 2 && bend[r + 3].w > .5) { vec2 d = (lies - spot[r].xy) / spot[r].zw; d *= d; c = mix(c, all_, within(r, lies) * (1. - within(r + 3, lies) * step(1., max(d.x, d.y)))); } continue; }
+      vec2 p = was_(r, lies); vec3 drawn = texture(art, p * plan.xz + plan.yw).rgb; float in_ = within(r, p); if (r < 3) in_ *= (1. - within(5, p)) * (1. - within(6, p));
+      if (r < 2) { vec2 d = (p - spot[r].xy) / spot[r].zw; d *= d; in_ *= 1. - within(r + 3, p) * step(1., max(d.x, d.y)); float shut = 1. - smoothstep(.10, .30, pull[r].y); drawn = mix(drawn, texture(art, (spot[r].xy + vec2(0., spot[r].w * .94)) * plan.xz + plan.yw).rgb, shut * (1. - smoothstep(.8, 1.1, d.x * d.x))); in_ *= mix(1., 1. - smoothstep(.95, 1.25, d.y * d.y), shut); }
+      c = mix(c, drawn, in_ * smoothstep(.015, .045, distance(drawn, bare))); } }
   { vec3 n = normalize(turn + vec3(1e-5)); if (!gl_FrontFacing) n = -n; float l = .5 + .5 * dot(n, normalize(vec3(.12, .62, .77))); c *= mix(vec3(shade, shade * .992, shade * .985), vec3(1.), smoothstep(.05, .72, l)); }
   // The light comes from above, and a little of the floor's colour comes back from below.
   float up = clamp(world.y / 34., 0., 1.); c *= mix(light.a, 1., smoothstep(0., .55, up)); c = mix(c, c * light.rgb, (1. - up) * .3);
