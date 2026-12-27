@@ -32,8 +32,14 @@ export function pad(): { pad: HTMLElement; knob: HTMLElement } {
   return { pad: tag('div', { class: 'pad', 'aria-hidden': 'true' }, draw('svg', { class: 'pad-petals', viewBox: `0 0 ${CUBE} ${CUBE}` }, draw('path', { d: PETALS })), knob), knob };
 }
 
-/** Bud thinks, his four petals one after another, as he does in the garden while something is on its way. Who does not wait never sees him. */
-export const thinks = (): HTMLElement => tag('div', { class: 'thinks', 'aria-hidden': 'true' }, draw('svg', { viewBox: '0 0 184 184' }, ...[0, 1, 2, 3].map((i) => draw('g', { transform: `rotate(${i * 90} 92 92)` }, draw('path', { d: THOUGHT, style: `--i: ${i}` })))));
+/** Bud thinks, as he does in the garden while something is on its way. Who does not wait never sees him. */
+export function thinks(): { waits: HTMLElement; think: () => void } {
+  const petals = [0, 1, 2, 3].map(() => draw('path', { d: THOUGHT })); const bud = draw('g', { class: 'bud' }, ...petals.map((petal, i) => draw('g', { transform: `rotate(${i * 90} 92 92)` }, petal)));
+  const over = (one: Element, long: number, of: string, ...steps: [at: number, to: string, bend?: string][]) => { one.animate(steps.map(([at, to, easing = 'linear']) => ({ [of]: to, offset: at / long, easing })), { duration: long * 1000, iterations: Infinity }); };
+  // The petals open one after another, he turns a quarter, and they close again.
+  const think = () => { const [turn, open, close] = ['cubic-bezier(.32, .72, 0, 1)', 'cubic-bezier(.34, 1.45, .5, 1)', 'cubic-bezier(.65, 0, .35, 1)']; over(bud, 3.6, 'transform', [0, 'rotate(0deg)'], [0.72, 'rotate(0deg)', turn], [1.32, 'rotate(90deg)'], [2.52, 'rotate(90deg)', turn], [3.12, 'rotate(180deg)'], [3.6, 'rotate(180deg)']); petals.forEach((petal, i) => { const [a, z] = [0.14 * i, 1.1 + 0.1 * i]; over(petal, 1.8, 'transform', [0, 'scale(.34)'], [a, 'scale(.34)', open], [a + 0.42, 'scale(1)'], [z, 'scale(1)', close], [z + 0.32, 'scale(.34)'], [1.8, 'scale(.34)']); over(petal, 1.8, 'opacity', [0, '.3'], [a, '.3'], [a + 0.2, '1'], [z + 0.1, '1'], [z + 0.32, '.3'], [1.8, '.3']); }); };
+  return { waits: tag('div', { class: 'thinks', 'aria-hidden': 'true' }, draw('svg', { viewBox: '0 0 184 184' }, bud)), think };
+}
 
 export type Whom = { key: string; label: string };
 export type Asked = { who: (index: number) => void; view: (view: View) => void; floor: () => void; sky: () => void; hue: (hue: number) => void; open: (open: boolean) => void };
