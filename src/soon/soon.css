@@ -10,16 +10,16 @@ html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: non
 .told { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Whatever stands over the world is written with what can be seen on it there: these are the three grounds of the garden. */
-[data-on='light'] { --sign: hsl(calc(var(--hue) - 1.4) 18.9% 7.25%); --edge: hsl(var(--hue) 13.3% 45%); --press-1: hsl(calc(var(--hue) - 3.4) 23.6% 89.2%); --press-2: hsl(calc(var(--hue) - 1.1) 19.8% 67.3%); --press-3: hsl(calc(var(--hue) - 1.4) 14.9% 46.1%); --shade: hsl(var(--hue) 16.7% 23.5% / .22); --focus: #060705; }
-[data-on='dark'] { --sign: #fbfcfa; --edge: hsl(calc(var(--hue) + 1.5) 12.1% 48%); --press-1: hsl(calc(var(--hue) - 1.4) 24.7% 83.3%); --press-2: hsl(var(--hue) 18.6% 61%); --press-3: hsl(calc(var(--hue) - 1.7) 16% 36.9%); --shade: rgb(0 0 0 / .502); --focus: #fbfcfa; }
-[data-on='colored'] { --sign: hsl(calc(var(--hue) - 13.6) 26.8% 9%); --edge: hsl(calc(var(--hue) - 13.2) 19.7% 20%); --press-1: #ffffff; --press-2: hsl(calc(var(--hue) + 4.3) 24.6% 88%); --press-3: hsl(calc(var(--hue) - .5) 20.3% 72%); --shade: hsl(calc(var(--hue) - 11) 23.9% 13.9% / .341); --focus: hsl(calc(var(--hue) - 13.6) 26.8% 9%); }
+[data-on='light'] { --sign: hsl(calc(var(--hue) - 1.4) 18.9% 7.25%); --sign-in: rgb(251 252 250 / 0); --edge: hsl(var(--hue) 13.3% 45%); --press-1: hsl(calc(var(--hue) - 3.4) 23.6% 89.2%); --press-2: hsl(calc(var(--hue) - 1.1) 19.8% 67.3%); --press-3: hsl(calc(var(--hue) - 1.4) 14.9% 46.1%); --shade: hsl(var(--hue) 16.7% 23.5% / .22); --focus: #060705; }
+[data-on='dark'] { --sign: #fbfcfa; --sign-in: rgb(6 7 5 / 0); --edge: hsl(calc(var(--hue) + 1.5) 12.1% 48%); --press-1: hsl(calc(var(--hue) - 1.4) 24.7% 83.3%); --press-2: hsl(var(--hue) 18.6% 61%); --press-3: hsl(calc(var(--hue) - 1.7) 16% 36.9%); --shade: rgb(0 0 0 / .502); --focus: #fbfcfa; }
+[data-on='colored'] { --sign: hsl(calc(var(--hue) - 13.6) 26.8% 9%); --sign-in: #fbfcfa; --edge: hsl(calc(var(--hue) - 13.2) 19.7% 20%); --press-1: #ffffff; --press-2: hsl(calc(var(--hue) + 4.3) 24.6% 88%); --press-3: hsl(calc(var(--hue) - .5) 20.3% 72%); --shade: hsl(calc(var(--hue) - 11) 23.9% 13.9% / .341); --focus: hsl(calc(var(--hue) - 13.6) 26.8% 9%); }
 .light { position: absolute; width: 0; height: 0; overflow: hidden; }
 .light-1 { stop-color: var(--press-1); } .light-2 { stop-color: var(--press-2); } .light-3 { stop-color: var(--press-3); }
 .light-white { flood-color: #fff; flood-opacity: .92; } .light-deep { flood-color: var(--press-3); flood-opacity: .95; } .light-shade { flood-color: var(--shade); }
 
 /* Signs: at rest their edges, pressed a soft body. */
 .sign { display: block; overflow: visible; position: absolute; inset: 0; width: 100%; height: 100%; }
-.sign-body { fill: none; stroke: var(--sign); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; transition: stroke .25s linear; } .sign-full { fill: var(--sign); transition: fill .25s linear; }
+.sign-body { fill: var(--sign-in); stroke: var(--sign); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; transition: stroke .25s linear, fill .25s linear; } .sign-body.is-bare { stroke: none; } .sign-full { fill: var(--sign); transition: fill .25s linear; }
 .duo { position: relative; display: block; flex: none; width: var(--s); height: var(--s); }
 .duo-rest { transition: opacity .16s linear .06s, transform .22s cubic-bezier(.23, 1, .32, 1) .09s; }
 .duo-on { opacity: 0; transform: scale(.88); transition: opacity .16s linear .06s, transform .16s cubic-bezier(.65, 0, .35, 1); }
@@ -55,7 +55,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: non
 .ring { position: absolute; right: 0; bottom: calc(100% + 16px); width: 115px; height: 115px; touch-action: none; border-radius: 50%; animation: ring .5s cubic-bezier(.34, 1.45, .5, 1) both; cursor: pointer; } .ring[hidden] { display: none; } .ring:focus-visible { border-radius: 50%; }
 .ring-colours { position: absolute; inset: 0; background: url('./ring.webp') center / 100% 100%; pointer-events: none; }
 .ring-way { position: absolute; left: 50%; top: 50%; width: 44%; height: 44%; margin: -22% 0 0 -22%; transform: rotate(var(--turn)) translateY(-55.7%) rotate(calc(var(--turn) * -1.5)); transition: transform .18s cubic-bezier(.23, 1, .32, 1); pointer-events: none; }
-.bloom { display: block; width: 100%; height: 100%; overflow: visible; } .bloom path { fill: none; stroke: hsl(84.9 11.7% 32%); stroke-width: 3.4; stroke-linejoin: round; }
+.bloom { display: block; width: 100%; height: 100%; overflow: visible; } .bloom path { fill: none; stroke: hsl(84.9 11.7% 32%); stroke-width: 3.4; stroke-linejoin: round; transition: stroke .25s linear; } .cubes[data-on='dark'] + .ring .bloom path { stroke: hsl(calc(var(--hue) - 1.4) 8.5% 48.4%); }
 @keyframes ring { from { opacity: 0; transform: rotate(-40deg) scale(.7); } }
 
 /* The petals under a thumb. */

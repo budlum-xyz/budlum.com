@@ -31,7 +31,7 @@ const WHO = [
 /** Where the light comes from: a shadow lies on the other side, so much further for everything that is higher. */
 const SLANT = [-0.38, -0.52] as const; const AIR = 900;
 /** The head of a flower, its leaves and its foot: how high each is, and how wide. */
-const PARTS = [[205, 135], [95, 70], [15, 25]] as const;
+const PARTS = [[205, 135], [65, 100], [15, 25]] as const;
 
 /** Everything of a look, as numbers. */
 type Tone = { floor: Floor; sky: Colours; clear: V3; tints: readonly number[]; hue: number };

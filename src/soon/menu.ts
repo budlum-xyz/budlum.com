@@ -23,7 +23,7 @@ export function light(): SVGElement {
 /** A sign as it is at rest, and the same as it is pressed; one goes over into the other. */
 function duo(name: SignName, as: SignName = name): HTMLElement {
   const parts = (one: SignName) => SIGNS[one] as { body?: readonly string[]; full?: string; rest?: string }; const [a, b] = [parts(name), parts(as)];
-  const rest = draw('svg', { class: 'sign duo-rest', viewBox: '0 0 100 100' }, ...(a.rest ? [] : (a.body ?? []).map((d) => draw('path', { class: 'sign-body', d }))), ...[a.rest, a.full].flatMap((d) => (d ? [draw('path', { class: 'sign-full', d, 'fill-rule': 'evenodd' })] : [])));
+  const rest = draw('svg', { class: 'sign duo-rest', viewBox: '0 0 100 100' }, ...(a.body ?? []).map((d) => draw('path', { class: `sign-body${a.rest ? ' is-bare' : ''}`, d })), ...[a.rest, a.full].flatMap((d) => (d ? [draw('path', { class: 'sign-full', d, 'fill-rule': 'evenodd' })] : [])));
   const on = draw('svg', { class: 'sign duo-on', viewBox: '0 0 100 100' }, ...(b.body ?? []).map((d) => draw('path', { d, fill: 'url(#light-body)', filter: 'url(#light-soft)' })), ...(b.full ? [draw('path', { d: b.full, fill: 'url(#light-body)', 'fill-rule': 'evenodd', filter: 'url(#light-fine)' })] : [])); return tag('span', { class: `duo${as !== name ? ' is-turning' : ''}`, 'aria-hidden': 'true' }, rest, on);
 }
 /** The petals one walks with, where there are no keys: the four of a cube, turned a little, and the heart of a flower between them. */
