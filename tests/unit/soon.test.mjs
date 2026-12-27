@@ -98,6 +98,11 @@ test('nobody stands before what is to be read, and whoever is not seen keeps not
   assert.ok(meadow.size > 60); for (const { rig } of everybody(meadow)) { assert.ok(!meadow.covers(rig.x.end, rig.z.end)); for (const track of rig['line']) assert.ok(track['parts'].length < 60, `${track['parts'].length}`); }
 });
 
+test('whoever stands before what is opened to be read makes room for it', () => {
+  const meadow = new Meadow(new Cubes(), 400, 190); meadow.begin(1, 0, 0, 1); const looks = () => guest({ seen: Math.PI, ahead: 0 }); const corner = (x, z) => x < -16 && x > -110 && z > -90 && z < 60; const there = () => everybody(meadow).filter(({ rig, leaving }) => !leaving && corner(rig.x.end, rig.z.end)).length;
+  const t = live(meadow, 1, 3, looks); assert.ok(there() > 2, `${there()}`); meadow.covers = corner; live(meadow, t, 6, looks); assert.equal(there(), 0);
+});
+
 test('whoever is passed on the way between somebody and those who watch them bows aside, and stands up again', () => {
   const meadow = new Meadow(new Cubes(), 400, 190); meadow.calm = true; meadow.begin(1, 0, 0, 1); let t = live(meadow, 1, 4, () => guest()); const one = everybody(meadow).filter(({ rig, leaving }) => !leaving && Math.hypot(rig.x.end, rig.z.end) < 200).sort((a, b) => b.rig.stem.end * b.rig.s.end - a.rig.stem.end * a.rig.s.end)[0]; const leans = () => Math.hypot(one.push[0].x, one.push[1].x); assert.ok(leans() < 5);
   const [x, z] = [one.rig.x.end, one.rig.z.end]; t = live(meadow, t, 0.6, () => guest({ x: x + 2, z: z + 70, seen: Math.PI, far: 148, rest: 0 })); assert.ok(leans() > 34, `${leans()}`); live(meadow, t, 2, () => guest({ x: x + 70, z: z + 70, seen: Math.PI, far: 148, rest: 0 })); assert.ok(leans() < 5, `${leans()}`);

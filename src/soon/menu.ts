@@ -54,6 +54,8 @@ export class Menu {
     ring.addEventListener('pointerdown', (event) => { held = true; ring.setPointerCapture(event.pointerId); take(event); }); ring.addEventListener('pointermove', (event) => { if (held) take(event); }); for (const over of ['pointerup', 'pointercancel'] as const) ring.addEventListener(over, () => { held = false; });
     ring.addEventListener('keydown', (event) => { const step = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? STEP : event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -STEP : 0; if (step) { event.preventDefault(); this.asked.hue(snap(this.hue + step)); } }); return ring;
   }
+  /** Everything of it that can be seen now. */
+  signs(): Element[] { return this.open ? [this.button, ...this.people, ...Object.values(this.views), ...Object.values(this.cubes), ...(this.ringed ? [this.ring] : [])] : [this.button]; }
   private circle(open: boolean) { this.ringed = open; this.ring.hidden = !open; this.cubes.ring.setAttribute('aria-expanded', `${open}`); }
   show(open: boolean) { if (open === this.open) return; this.open = open; this.root.classList.toggle('is-open', open); this.button.setAttribute('aria-expanded', `${open}`); this.button.setAttribute('aria-label', open ? 'Close' : 'Choose'); (this.root.lastElementChild as HTMLElement).inert = !open; if (!open) this.circle(false); this.asked.open(open); }
   /** What is chosen now. */
