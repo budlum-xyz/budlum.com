@@ -13,6 +13,11 @@ on:
       - 'src/look/**'
       - '.github/workflows/garden-desktop.yml'
   workflow_dispatch:
+    inputs:
+      release:
+        description: Put the files that may be published into garden/release. Linux needs no certificate, Windows and macOS go when theirs is among the secrets
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -101,10 +106,25 @@ jobs:
         if: runner.os != 'Linux'
         working-directory: garden/desktop
         run: cargo test --locked -- --ignored garden_desktop_secret_stays_with_the_computer
+      # Apple's Developer ID and its notary, only for a release and once they
+      # are among the secrets. Without them the app is sealed with no name.
       - name: Build and bundle
         env:
           TARGET: ${{ matrix.target }}
-        run: npm run desktop:build -- ${TARGET:+--target "$TARGET"}
+          APPLE_CERTIFICATE: ${{ inputs.release && matrix.target != '' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ inputs.release && matrix.target != '' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ inputs.release && matrix.target != '' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ inputs.release && matrix.target != '' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ inputs.release && matrix.target != '' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ inputs.release && matrix.target != '' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          more=()
+          if [ -n "$APPLE_CERTIFICATE" ]; then
+            more=(--config "$(jq -nc --arg who "$APPLE_SIGNING_IDENTITY" '{bundle: {macOS: {signingIdentity: $who}}}')")
+          else
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
+          npm run desktop:build -- ${TARGET:+--target "$TARGET"} "${more[@]+"${more[@]}"}"
       - name: The window opens, its switch is pressed, and the door answers
         if: runner.os == 'Linux'
         run: garden/tests/desktop.sh "$CARGO_TARGET_DIR/release/budlum-garden"
@@ -118,6 +138,51 @@ jobs:
             macOS) put '*.dmg' macos-universal.dmg ;;
             Linux) put '*.AppImage' linux-x64.AppImage; put '*.deb' linux-x64.deb; put '*.rpm' linux-x64.rpm ;;
           esac
+      # The key of a Windows certificate may not leave the hardware it was made
+      # on, so SSL.com signs from its own.
+      - name: Whether there is a certificate for Windows
+        id: windows
+        if: runner.os == 'Windows' && inputs.release
+        env:
+          THERE: ${{ secrets.ES_CREDENTIAL_ID != '' }}
+        run: |
+          file="$(find out -name '*.exe' -print -quit)"
+          { echo "there=$THERE"; echo "file=$(cygpath -m "$PWD/$file")"; } >> "$GITHUB_OUTPUT"
+      - name: Sign the installer for Windows
+        if: steps.windows.outputs.there == 'true'
+        uses: SSLcom/esigner-codesign@cf5f6c1d38ad10f47e3ed9aca873f429b1a8d85b # v1.3.2
+        with:
+          command: sign
+          username: ${{ secrets.ES_USERNAME }}
+          password: ${{ secrets.ES_PASSWORD }}
+          credential_id: ${{ secrets.ES_CREDENTIAL_ID }}
+          totp_secret: ${{ secrets.ES_TOTP_SECRET }}
+          file_path: ${{ steps.windows.outputs.file }}
+          override: 'true'
+      # Asked of the system that will ask it on somebody's computer.
+      - name: Whether the file may be published
+        id: publish
+        if: inputs.release
+        run: |
+          ready=false
+          case "$RUNNER_OS" in
+            Linux) ready=true ;;
+            Windows)
+              file="$(find out -name '*.exe' -print -quit)"
+              said="$(FILE="$file" powershell -NoProfile -Command '(Get-AuthenticodeSignature $env:FILE).Status')"
+              echo "signature: $said"
+              case "$said" in Valid*) ready=true ;; esac ;;
+            macOS)
+              at="$(mktemp -d)"
+              hdiutil attach -nobrowse -readonly -mountpoint "$at" out/*.dmg > /dev/null
+              app="$(find "$at" -maxdepth 1 -name '*.app' -print -quit)"
+              if spctl -a -vv -t exec "$app" && xcrun stapler validate "$app"; then ready=true; fi
+              hdiutil detach "$at" > /dev/null ;;
+          esac
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          if [ "$ready" = false ]; then echo "::notice::$RUNNER_OS has no valid signature and is not published"; fi
+      - name: The digest of each
+        run: |
           cd out
           for file in *; do
             if command -v sha256sum > /dev/null; then sha256sum "$file"; else shasum -a 256 "$file"; fi > "$file.sha256"
@@ -128,3 +193,60 @@ jobs:
           name: garden-desktop-${{ runner.os }}
           path: out/
           retention-days: 14
+      # What GitHub takes into a repository is under 100 MiB. The AppImage is not.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.publish.outputs.ready == 'true'
+        with:
+          name: garden-publish-${{ runner.os }}
+          path: |
+            out/
+            !out/*.AppImage*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Release
+    if: github.event_name == 'workflow_dispatch' && inputs.release
+    needs: app
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: garden-publish-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/publish
+      - name: Each is what was built above
+        run: |
+          cd "$RUNNER_TEMP/publish"
+          sha256sum --check ./*.sha256
+          ls -l
+      - name: Provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/publish/*
+            !${{ runner.temp }}/publish/*.sha256
+      - name: Commit them where the site takes them from
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n 's/^gardenVersion=//p' garden/android/gradle.properties)"
+          find garden/release -type f -name 'budlum-garden-*-*' ! -name "budlum-garden-$version-*" -delete
+          cp "$RUNNER_TEMP"/publish/* garden/release/
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add --all garden/release
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git commit -m "Garden: $version for computers is on the site"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$GITHUB_REF_NAME"
+          # A push made with this token starts no workflow by itself.
+          if [ "$GITHUB_REF_NAME" = main ]; then gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main; fi

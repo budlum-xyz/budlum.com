@@ -142,6 +142,22 @@ test('garden_computer_is_offered_its_own_app', async ({ page, isMobile }) => {
   }
 });
 
+test('garden_app_is_offered_on_the_first_screen', async ({ page, isMobile }) => {
+  const file = { system: 'linux', kind: 'deb', file: 'budlum-garden-9.9.9-linux-x64.deb', bytes: 33_507_212, sha256: 'ab'.repeat(32) }; await page.route('**/garden/release.json', (route) => route.fulfill({ json: { ...release('9.9.9'), desktop: { version: '9.9.9', files: [file] } } }));
+  // What browsers with their bars leave of common phones, and of a laptop's low window.
+  for (const [width, height] of isMobile ? [[412, 892], [412, 839], [412, 730], [393, 660], [390, 664], [360, 640], [360, 612], [360, 560], [320, 500]] : [[1920, 1080], [1440, 900], [1440, 780], [1366, 650], [1280, 640]]) {
+    await page.setViewportSize({ width, height }); await page.goto('garden/'); const get = page.locator('.entry-ways a[download]').first(); const where = `${width} by ${height}`; await expect(get, where).toBeInViewport({ ratio: 1 });
+    const boxes = await page.locator('.entry-name, .entry-code, .entry-ways').evaluateAll((all) => all.map((one) => { const { top, bottom } = one.getBoundingClientRect(); return [top, bottom]; })); for (let i = 1; i < boxes.length; i++) expect(boxes[i][0], where).toBeGreaterThanOrEqual(boxes[i - 1][1] - 0.5);
+    expect(await page.evaluate(() => Math.max(...[...document.querySelectorAll('.entry-ways')].map((one) => one.getBoundingClientRect().bottom + scrollY)) <= document.documentElement.scrollHeight + 1), where).toBe(true);
+  }
+});
+
+test('garden_computer_without_a_file_of_its_own_gets_the_phones', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'a phone has its own'); const file = { system: 'linux', kind: 'deb', file: 'budlum-garden-9.9.9-linux-x64.deb', bytes: 33_507_212, sha256: 'ab'.repeat(32) }; await page.route('**/garden/release.json', (route) => route.fulfill({ json: { ...release('9.9.9'), desktop: { version: '9.9.9', files: [file] } } }));
+  await page.addInitScript(() => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36' }); });
+  await page.goto('garden/'); const ways = page.locator('.entry-ways'); await expect(ways.getByRole('link', { name: 'Download for Android', exact: true })).toHaveAttribute('href', /budlum-garden-9\.9\.9\.apk$/); await expect(ways.getByRole('link')).toHaveText(['Download for Android', 'Linux']);
+});
+
 test('garden_invite_leads_through_the_app_into_the_garden', async ({ page, isMobile }) => {
   await page.goto(`garden/#invite=${INVITE}`);
   await expect(page.locator('.entry-name')).toContainText('Kiraz Street'); await expect(page.locator('.entry-name')).toContainText('You are invited');

@@ -47,7 +47,7 @@ A garden is a blockchain network that belongs to the people in it. One device is
 | Android | Android 10 or newer, 64-bit ARM | `.apk` | Released, signed. The site serves it |
 | Windows | Windows 10 or 11, x64 | `.exe` installer | New. Not signed or published yet |
 | macOS | macOS 12 or newer, Apple silicon or Intel | `.dmg`, universal | New. Not signed or published yet |
-| Linux | x64, glibc 2.35 or newer, WebKitGTK 4.1, a keyring | `.deb`, `.rpm`, `.AppImage` | New. Not published yet |
+| Linux | x64, glibc 2.35 or newer, WebKitGTK 4.1, a keyring | `.deb`, `.rpm`, `.AppImage` | Released as `.deb` and `.rpm`. The site serves them |
 | iPhone, iPad | | | Not available. See below |
 
 The desktop packages are built by the [Garden desktop](.github/workflows/garden-desktop.yml) workflow, which keeps them for 14 days as artifacts of each run. The download page offers a computer its own file as soon as a release holds one; until then it leads to the phone.
@@ -239,13 +239,15 @@ Without the secrets the APK waits unsigned on the branch `garden-unsigned`. Add 
 
 ### Windows, macOS and Linux
 
-1. Start the **Garden desktop** workflow and take the files from its artifacts. They already have the names the site expects.
-2. Sign the Windows installer with a code signing certificate. Sign the Mac app with an Apple Developer ID and have Apple notarize it. Both change the file, so write its `.sha256` again afterwards.
-3. Commit the files with their `.sha256` to `garden/release/`.
+Start the **Garden desktop** workflow with `release` on, after the Android release of the same version. It builds and tests the app on all three systems and commits what may be published to `garden/release/`:
 
-GitHub takes no file over 100 MiB into a repository. The AppImage carries its own WebKit and is 108 MB, so it stays out for now: the page then offers the `.deb` first and the `.rpm` beside it.
+- **Linux** needs no certificate. The `.deb` and `.rpm` always go.
+- **macOS** goes when Apple's own check accepts the app on the runner. That takes a Developer ID Application certificate and notarization: the secrets `APPLE_CERTIFICATE` (the `.p12` in base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` (an app-specific one) and `APPLE_TEAM_ID`.
+- **Windows** goes when Windows finds the installer's signature valid. That takes a code signing certificate kept with SSL.com's eSigner: the secrets `ES_USERNAME`, `ES_PASSWORD`, `ES_CREDENTIAL_ID` and `ES_TOTP_SECRET`.
 
-The workflow does not sign them, since the project has neither certificate yet. Without them Windows warns before the installer runs, and macOS refuses to open the app at first.
+What has no valid signature is built, tested and left out, and the run says so. The page then offers that system the phone's app. The project has neither certificate yet, so neither way of signing has been tried with a real one.
+
+GitHub takes no file over 100 MiB into a repository. The AppImage carries its own WebKit and is 108 MB, so it stays among the artifacts.
 
 ### Website
 
