@@ -9,6 +9,8 @@
   "get.facts": "Android 10 · {size} · {version}",
   "get.none": "Uygulama yolda",
   "get.after": "İnince dosyaya dokun",
+  "get.unsigned.windows": "Windows durdurursa Ek bilgi, sonra Yine de çalıştır de",
+  "get.unsigned.macos": "Mac durdurursa Sistem Ayarları, Gizlilik ve Güvenlik altında Yine de Aç de",
   "get.iphone": "iPhone için henüz yok",
   "get.scan": "Telefonunla okut",
   "get.show": "Arkadaşına göster",

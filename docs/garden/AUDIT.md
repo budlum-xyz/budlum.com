@@ -52,7 +52,7 @@ It is the same native half behind the same door, so what stands above about the 
 | A key meant for another program confirms a payment when the window comes over it | Nothing is in focus that a key could press: the yes needs a press on its button | none yet |
 | Whoever sits at an open computer confirms | **Not checked.** The app asks for a yes and for no fingerprint or password, and tells the page so | none: a known limit of 1.2 |
 | Another user of the same computer reaches the door | The door is on the loopback address, which all users of a computer share, and needs the paired secret like every other visitor. A browser is started with the address it opens, and on some systems other users can read that for a moment; a new pairing ends the one before | `garden_node_refuses_unpaired_origin` (garden/ffi) |
-| A changed installer is served | The site serves a file only when its SHA-256 is the one beside it. The installers for Windows and macOS are **not signed** yet, and the release leaves out each one its system does not accept. Linux checks no signature: what is there for it is the digest and the provenance of the build | `garden_site_serves_the_files_for_computers` (tests/garden) |
+| A changed installer is served | The site serves a file only when its SHA-256 is the one beside it. The installers for Windows and macOS are **not signed** yet: they are served all the same, marked as such in `garden/release.json`, their system asks before it opens them, and the page says how. Until they are signed nothing but the digest and the build's own run ties them to this project. Linux checks no signature: what is there for it is the digest and the provenance of the build | `garden_site_serves_the_files_for_computers` (tests/garden) |
 
 ## The garden
 

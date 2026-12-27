@@ -3,7 +3,7 @@ import { hello, loopbackPermissionState, type LoopbackPermission } from './local
 
 /** The app for a computer: one file for each kind of it, all of one version. */
 export type Kind = 'exe' | 'dmg' | 'AppImage' | 'deb' | 'rpm';
-export type DesktopFile = { system: System; kind: Kind; file: string; bytes: number; sha256: string };
+export type DesktopFile = { system: System; kind: Kind; file: string; bytes: number; sha256: string; /** Its system does not know who made it, and asks before it opens it. */ unsigned?: boolean };
 export type Desktop = { version: string; files: DesktopFile[] };
 /** The signed APK this site carries, as garden/release.json describes it, and the files for computers where there are any. */
 export type Release = { published: boolean; version?: string; file?: string; bytes?: number; sha256?: string; certificate?: string; desktop?: Desktop };
