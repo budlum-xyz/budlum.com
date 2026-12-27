@@ -243,8 +243,8 @@ test('garden_buttons_are_edges_at_rest_and_a_soft_body_when_pressed', async ({ p
 
 test('garden_buttons_leave_while_the_page_moves', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'on a wide screen they stand beside the tabs');
-  // Three posts fit a tall phone, and what fits does not move.
-  await page.setViewportSize({ width: 360, height: 640 }); await page.emulateMedia({ reducedMotion: 'no-preference' }); await pair(page); await key(page, 'Mix').click(); await expect(post(page, 'The first tomatoes')).toBeAttached();
+  // Three posts fit a tall phone, and what fits does not move. Here there is more below than the wheel goes.
+  await page.setViewportSize({ width: 360, height: 560 }); await page.emulateMedia({ reducedMotion: 'no-preference' }); await pair(page); await key(page, 'Mix').click(); await expect(post(page, 'The first tomatoes')).toBeAttached();
   const inside = page.locator('.inside'); const below = key(page, 'You'); await expect(below).toBeInViewport({ ratio: 1 });
   await page.mouse.move(180, 400); for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 40); await page.waitForTimeout(40); }
   await expect(inside).toHaveClass(/is-moving/); await expect(below).not.toBeInViewport();
