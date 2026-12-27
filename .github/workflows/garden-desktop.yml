@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: garden-desktop-${{ github.ref }}
+  group: garden-desktop-${{ github.ref }}${{ inputs.release && '-release' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
