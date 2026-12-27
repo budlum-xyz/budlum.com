@@ -56,7 +56,8 @@ const FRAGMENT = `in vec2 on, lies; flat in vec3 ink; in float edge; in vec3 was
 uniform sampler2D art; uniform vec4 pen, light, fog, rim, spot[7], under[7], pull[7], bend[7], plan; uniform vec2 fogAt, paper; uniform vec3 eye; uniform float there, front, shade;
 /** Which place of the drawing is seen where a part has been pulled to. */
 vec2 was_(int r, vec2 p) { vec4 s = spot[r], k = pull[r], b = bend[r]; vec2 w = p - s.xy - k.zw * s.zw; vec2 q = vec2(w.x * cos(b.x) + w.y * sin(b.x), w.y * cos(b.x) - w.x * sin(b.x)); float u = clamp(q.x / s.z, -1.3, 1.3); q.y -= b.y * s.w * (u * u - .35); return s.xy + q / k.xy; }
-float within(int r, vec2 p) { vec2 d = (p - under[r].xy) / under[r].zw; d *= d; return 1. - smoothstep(.90, 1.06, dot(d, d)); }
+float about(int r, vec2 p, float more) { vec2 d = (p - under[r].xy) / (under[r].zw + more); d *= d; return 1. - smoothstep(.90, 1.06, dot(d, d)); }
+float within(int r, vec2 p) { return about(r, p, 0.); }
 void main() {
   if (pen.z > .5) { colour = vec4(1.); return; }
   // What has no line of its own has none where somebody can look through between two parts, either.
@@ -67,7 +68,9 @@ void main() {
   // The cover has the whole face painted on it. Where a part goes its paint goes with it, only the paint and not the paper round it, and leaves plain paper; a part that stays keeps what is painted there, whatever goes away beside it. An eye that is nearly shut is as dark as its lid.
   if (kind == 1 && own == 0 && pen.x == 0. && abs(was.z - front) < .06) {
     vec3 all_ = texture(art, lies * plan.xz + plan.yw).rgb, bare = texture(art, paper).rgb; c = all_; for (int r = 0; r < 7; r++) if (bend[r].w > .5) c = mix(c, bare, within(r, lies));
-    for (int r = 0; r < 7; r++) { if (r == 3 || r == 4) continue; if (bend[r].w < .5) { if (r < 2 && bend[r + 3].w > .5) { vec2 d = (lies - spot[r].xy) / spot[r].zw; d *= d; c = mix(c, all_, within(r, lies) * (1. - within(r + 3, lies) * step(1., max(d.x, d.y)))); } continue; }
+    // The faint edge of a mouth reaches a little further than the mouth; what is dark there is something else.
+    if (bend[2].w > .5) c = mix(c, bare, about(2, lies, .24) * smoothstep(.45, .6, min(c.r, min(c.g, c.b))));
+    for (int r = 0; r < 7; r++) { if (r == 3 || r == 4) continue; if (bend[r].w < .5) { if (r < 2 && bend[r + 3].w > .5) { vec2 d = (lies - spot[r].xy) / spot[r].zw; d *= d; c = mix(c, all_, within(r, lies) * (1. - within(r + 3, lies) * step(1., max(d.x, d.y)))); } else if (r > 4 && bend[r - 5].w > .5) c = mix(c, all_, within(r, lies)); continue; }
       vec2 p = was_(r, lies); vec3 drawn = texture(art, p * plan.xz + plan.yw).rgb; float in_ = within(r, p); if (r < 3) in_ *= (1. - within(5, p)) * (1. - within(6, p));
       if (r < 2) { vec2 d = (p - spot[r].xy) / spot[r].zw; d *= d; in_ *= 1. - within(r + 3, p) * step(1., max(d.x, d.y)); float shut = 1. - smoothstep(.10, .30, pull[r].y); drawn = mix(drawn, texture(art, (spot[r].xy + vec2(0., spot[r].w * .94)) * plan.xz + plan.yw).rgb, shut * (1. - smoothstep(.8, 1.1, d.x * d.x))); in_ *= mix(1., 1. - smoothstep(.95, 1.25, d.y * d.y), shut); }
       c = mix(c, drawn, in_ * smoothstep(.015, .045, distance(drawn, bare))); } }

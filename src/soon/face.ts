@@ -61,6 +61,8 @@ export class Face {
     ([1, -1] as const).forEach((side, i) => { const shut = clamp(Math.max(blink, side < 0 ? v.wink : 0)); this.put(i, v.wide * (1 + 0.1 * shut), Math.max(0.055, v.open * (1 - shut * 0.94) + swim * side * 0.2), v.x + gaze[0], v.y + gaze[1], swim * side * 0.12, v.arc + shut * (side < 0 && v.wink > 0.3 ? -0.3 : 0.06)); });
     this.put(2, v.mouth * (1 - 0.12 * chat), Math.max(0.3, v.tall * (1 + 0.62 * chat + shake)), v.mx + gaze[0] * 0.5, v.my - 0.16 * chat + gaze[1] * 0.3, v.lean + swim * 0.1, v.smile);
     ([1, -1] as const).forEach((side, i) => this.put(3 + i, 1, 1, gaze[0] * 0.6, v.brow * 0.62 + v.doubt * (side > 0 ? 0.55 : -0.2) + gaze[1] * 0.6 + shake * 0.4, -side * v.worry * 24 * RAD)); for (const i of [5, 6]) this.put(i, v.cheek, v.cheek, 0, 0.1 * (v.cheek - 1));
+    // Eyes and mouth are holes in one cover: they close together, or the cover between them would be pulled across the one that stays open.
+    if (this.bend[3] + this.bend[7] + this.bend[11] > 0) for (const i of [0, 1, 2]) this.bend[i * 4 + 3] = 1;
   }
 }
 /** The places of the parts, middle and half their size, as the painter wants them. What a face does not have lies where nothing is. */
