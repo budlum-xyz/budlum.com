@@ -19,15 +19,19 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: Put the files that may be published into garden/release. Linux needs no certificate, Windows and macOS go when theirs is among the secrets
+        description: Put the files into garden/release. Those for Windows and macOS are signed when their certificate is among the secrets, and marked as not signed when it is not
         type: boolean
         default: false
+      from_run:
+        description: The number of a run of this workflow whose files for Windows and macOS go into garden/release as they are, not signed. Nothing is built
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: garden-desktop-${{ github.ref }}${{ inputs.release && '-release' || '' }}
+  group: garden-desktop-${{ github.ref }}${{ (inputs.release || inputs.from_run) && '-release' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -36,6 +40,7 @@ env:
 jobs:
   app:
     name: ${{ matrix.name }}
+    if: ${{ !inputs.from_run }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
@@ -164,32 +169,37 @@ jobs:
           file_path: ${{ steps.windows.outputs.file }}
           override: 'true'
       # Asked of the system that will ask it on somebody's computer.
-      - name: Whether the file may be published
-        id: publish
+      - name: Whether its system knows who made the file
+        id: signed
         if: inputs.release
         run: |
-          ready=false
+          signed=false
           case "$RUNNER_OS" in
-            Linux) ready=true ;;
+            Linux) signed=true ;;
             Windows)
               file="$(find out -name '*.exe' -print -quit)"
               said="$(FILE="$file" powershell -NoProfile -Command "(Get-AuthenticodeSignature \$env:FILE).Status")"
               echo "signature: $said"
-              case "$said" in Valid*) ready=true ;; esac ;;
+              case "$said" in Valid*) signed=true ;; esac ;;
             macOS)
               at="$(mktemp -d)"
               hdiutil attach -nobrowse -readonly -mountpoint "$at" out/*.dmg > /dev/null
               app="$(find "$at" -maxdepth 1 -name '*.app' -print -quit)"
-              if spctl -a -vv -t exec "$app" && xcrun stapler validate "$app"; then ready=true; fi
+              # A broken seal cannot be opened by anybody, whoever made it.
+              codesign --verify --deep --strict "$app"
+              if spctl -a -vv -t exec "$app" && xcrun stapler validate "$app"; then signed=true; fi
               hdiutil detach "$at" > /dev/null ;;
           esac
-          echo "ready=$ready" >> "$GITHUB_OUTPUT"
-          if [ "$ready" = false ]; then echo "::notice::$RUNNER_OS has no valid signature and is not published"; fi
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+          if [ "$signed" = false ]; then echo "::notice::$RUNNER_OS has no valid signature: the page says how the file is opened"; fi
       - name: The digest of each
+        env:
+          SIGNED: ${{ steps.signed.outputs.signed }}
         run: |
           cd out
           for file in *; do
             if command -v sha256sum > /dev/null; then sha256sum "$file"; else shasum -a 256 "$file"; fi > "$file.sha256"
+            if [ "$SIGNED" = false ]; then echo 'not signed' > "$file.unsigned"; fi
           done
           ls -l
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -199,7 +209,7 @@ jobs:
           retention-days: 14
       # What GitHub takes into a repository is under 100 MiB. The AppImage is not.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.publish.outputs.ready == 'true'
+        if: inputs.release
         with:
           name: garden-publish-${{ runner.os }}
           path: |
@@ -210,7 +220,7 @@ jobs:
 
   release:
     name: Release
-    if: github.event_name == 'workflow_dispatch' && inputs.release
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.from_run || (inputs.release && needs.app.result == 'success')) }}
     needs: app
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -223,7 +233,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: That run is one of this workflow, passed, and built what is in this branch
+        if: inputs.from_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.from_run }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > "$RUNNER_TEMP/run.json"
+          jq -e --arg here "$GITHUB_REPOSITORY" '.path == ".github/workflows/garden-desktop.yml" and .conclusion == "success" and .event != "pull_request" and .head_repository.full_name == $here' "$RUNNER_TEMP/run.json"
+          built="$(jq -r .head_sha "$RUNNER_TEMP/run.json")"
+          said="$(gh api "repos/$GITHUB_REPOSITORY/compare/$built...$GITHUB_SHA" --jq .status)"
+          echo "$built is $said"
+          case "$said" in ahead|identical) ;; *) exit 1 ;; esac
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.from_run
+        with:
+          pattern: garden-desktop-{Windows,macOS}
+          merge-multiple: true
+          path: ${{ runner.temp }}/publish
+          run-id: ${{ inputs.from_run }}
+          github-token: ${{ github.token }}
+      - name: They are marked as not signed
+        if: inputs.from_run
+        run: |
+          cd "$RUNNER_TEMP/publish"
+          for file in *.exe *.dmg; do test -f "$file"; echo 'not signed' > "$file.unsigned"; done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !inputs.from_run }}
         with:
           pattern: garden-publish-*
           merge-multiple: true
@@ -233,18 +270,24 @@ jobs:
           cd "$RUNNER_TEMP/publish"
           sha256sum --check ./*.sha256
           ls -l
+      # Said only of what this very run built.
       - name: Provenance
+        if: ${{ !inputs.from_run }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             ${{ runner.temp }}/publish/*
             !${{ runner.temp }}/publish/*.sha256
+            !${{ runner.temp }}/publish/*.unsigned
       - name: Commit them where the site takes them from
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="$(sed -n 's/^gardenVersion=//p' garden/android/gradle.properties)"
+          version="$(find "$RUNNER_TEMP/publish" -maxdepth 1 -type f -printf '%f\n' | sed -nE 's/^budlum-garden-([0-9]+\.[0-9]+\.[0-9]+)-.*/\1/p' | sort -u)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           find garden/release -type f -name 'budlum-garden-*-*' ! -name "budlum-garden-$version-*" -delete
+          # A file that is signed now was not always.
+          for file in "$RUNNER_TEMP"/publish/*.sha256; do rm -f "garden/release/$(basename "$file" .sha256).unsigned"; done
           cp "$RUNNER_TEMP"/publish/* garden/release/
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

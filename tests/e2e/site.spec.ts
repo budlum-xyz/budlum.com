@@ -75,11 +75,13 @@ test('the flower rests as a plus and turns flat into an X', async ({ page }) => 
 test('the word above opens Garden, which says in a line what it is and has the app', async ({ page, isMobile }) => {
   await page.goto('./'); await garden(page).click(); await expect(page).toHaveURL(/\/garden\/$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Garden'); await expect(page.getByText('With your friends, on your own devices only')).toBeVisible(); await expect(page.locator('.entry-code')).toBeVisible();
-  const release = await (await page.request.get(new URL('release.json', page.url()).href)).json() as { published: boolean; version?: string; file?: string };
+  const release = await (await page.request.get(new URL('release.json', page.url()).href)).json() as { published: boolean; version?: string; file?: string; desktop?: { version: string; files: { kind: string; file: string }[] } };
   // An app this page cannot talk to is not offered.
-  if (release.published && !newer(NEEDS, release.version ?? '')) await expect(page.locator('.entry-ways a[download]').first()).toHaveAttribute('href', `/garden/${release.file}`); else await expect(page.getByText('The app is on its way')).toBeVisible();
-  // What only a phone can do is not offered on a computer.
-  await expect(page.getByRole('link', { name: 'I have the app' })).toHaveCount(isMobile ? 1 : 0);
+  const { desktop } = release; const own = isMobile || !desktop || newer(NEEDS, desktop.version) ? undefined : desktop.files.find((one) => one.kind === 'exe')?.file;
+  // The computer these tests are is one with Windows: it is offered its own file as soon as there is one, and a phone the app.
+  if (own) await expect(page.locator('.entry-ways a[download]').first()).toHaveAttribute('href', `/garden/${own}`); else if (release.published && !newer(NEEDS, release.version ?? '')) await expect(page.locator('.entry-ways a[download]').first()).toHaveAttribute('href', `/garden/${release.file}`); else await expect(page.getByText('The app is on its way')).toBeVisible();
+  // To open an app is offered only where there is one.
+  await expect(page.getByRole('link', { name: 'I have the app' })).toHaveCount(isMobile || own ? 1 : 0);
 });
 
 test('public pages contain what the product is, and nothing of how it is run', async ({ page }) => {

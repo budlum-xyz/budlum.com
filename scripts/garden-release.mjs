@@ -15,6 +15,7 @@
  * each beside its SHA-256. The newest version that has any is served, and of it
  * every file whose digest is its own; one that is not stops the build. Their
  * signatures belong to Windows and macOS, which check them when they are opened.
+ * One with .unsigned beside it has none, and the page says how it is opened.
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -44,7 +45,7 @@ export function desktopOf(names) {
   const versions = new Map();
   for (const name of names) {
     const [, version, end] = /^budlum-garden-(\d+\.\d+\.\d+)-(.+)$/.exec(name) ?? []; const kind = DESKTOP.find((one) => one[2] === end);
-    if (kind && names.includes(`${name}.sha256`)) versions.set(version, [...(versions.get(version) ?? []), { system: kind[0], kind: kind[1], file: name }]);
+    if (kind && names.includes(`${name}.sha256`)) versions.set(version, [...(versions.get(version) ?? []), { system: kind[0], kind: kind[1], file: name, ...(names.includes(`${name}.unsigned`) && { unsigned: true }) }]);
   }
   const version = [...versions.keys()].sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0]; if (!version) return null;
   const order = (one) => DESKTOP.findIndex((kind) => kind[1] === one.kind); return { version, files: versions.get(version).sort((a, b) => order(a) - order(b)) };

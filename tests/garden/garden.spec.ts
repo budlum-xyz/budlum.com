@@ -142,6 +142,21 @@ test('garden_computer_is_offered_its_own_app', async ({ page, isMobile }) => {
   }
 });
 
+test('garden_file_that_is_not_signed_says_how_it_is_opened', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'a phone has its own'); let unsigned = true; const file = (system: string, kind: string, end: string) => ({ system, kind, file: `budlum-garden-9.9.9-${end}`, bytes: 31_457_280, sha256: 'ab'.repeat(32), ...(unsigned && { unsigned }) });
+  await page.route('**/garden/release.json', (route) => route.fulfill({ json: { published: false, desktop: { version: '9.9.9', files: [file('windows', 'exe', 'windows-x64.exe'), file('macos', 'dmg', 'macos-universal.dmg')] } } })); await page.route('**/garden/budlum-garden-9.9.9-*', (route) => route.fulfill({ body: Buffer.from('a stand-in'), contentType: 'application/octet-stream' }));
+  const code = page.locator('.entry-code'); await page.setViewportSize({ width: 1366, height: 650 });
+  for (const [platform, name, how] of [['Windows NT 10.0; Win64; x64', 'Windows', 'Run anyway'], ['Macintosh; Intel Mac OS X 10_15_7', 'macOS', 'Open Anyway']] as const) {
+    await page.addInitScript((said) => { Object.defineProperty(navigator, 'userAgent', { get: () => `Mozilla/5.0 (${said}) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36`, configurable: true }); }, platform);
+    for (const now of [true, false]) {
+      unsigned = now; await page.goto('garden/'); await expect(code).toContainText('Scan it with your phone'); await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: `Download for ${name}`, exact: true }).click()]);
+      if (!now) { await expect(code).toContainText('Scan it with your phone'); continue; }
+      await expect(code).toContainText(how); await expect(code.locator('.code')).toHaveCount(0); const [text, ways] = await Promise.all([code.locator('p').boundingBox(), page.locator('.entry-ways').boundingBox()]); expect(text!.y + text!.height).toBeLessThanOrEqual(ways!.y + 0.5);
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name}.png` });
+    }
+  }
+});
+
 test('garden_app_is_offered_on_the_first_screen', async ({ page, isMobile }) => {
   const file = { system: 'linux', kind: 'deb', file: 'budlum-garden-9.9.9-linux-x64.deb', bytes: 33_507_212, sha256: 'ab'.repeat(32) }; await page.route('**/garden/release.json', (route) => route.fulfill({ json: { ...release('9.9.9'), desktop: { version: '9.9.9', files: [file] } } }));
   // What browsers with their bars leave of common phones, and of a laptop's low window.
@@ -438,11 +453,15 @@ const middle = async (one: Locator) => { const box = await one.boundingBox(); if
 test('garden_post_has_its_person_and_its_sparkle_on_its_corners', async ({ page }) => {
   await pair(page); await key(page, 'Mix').click(); await expect(tab(page, 'mix').locator('.post')).toHaveCount(3);
   for (const [text, has] of [['The stones for the path', '.post-media'], ['The plan of the path', '.post-well'], ['The first tomatoes', '.post-well']]) {
-    const one = post(page, text); await one.scrollIntoViewIfNeeded(); const [panel, face, name, line, words, spark, mean, dots] = await Promise.all([has, '.by .face', '.by strong', '.by small', '.is-words .duo', '.is-spark .sign', '.is-spark > span:first-child', '.is-more .dots'].map((part) => middle(one.locator(part).first())));
+    const one = post(page, text); await one.scrollIntoViewIfNeeded();
+    // The places are read one after another: where the page moved in between, all of them are read again.
+    await expect(async () => {
+    const [panel, face, name, line, words, spark, mean, dots] = await Promise.all([has, '.by .face', '.by strong', '.by small', '.is-words .duo', '.is-spark .sign', '.is-spark > span:first-child', '.is-more .dots'].map((part) => middle(one.locator(part).first())));
     // The middle of both lies on a corner of a picture; the ground of what is written is as wide as they are, as in the design.
     const [out, off] = has === '.post-media' ? [0, 0] : [15, 13]; expect(Math.hypot(face.x - out - panel.left, face.y - panel.top), text).toBeLessThan(1.1); expect(Math.hypot(spark.x + off - panel.right, spark.y - panel.top), text).toBeLessThan(1.1); expect(Math.abs(words.y - panel.top), text).toBeLessThan(1); expect(face.width).toBeCloseTo(30, 0); expect(spark.width).toBeCloseTo(30, 0);
     // What is written goes along the edge and not into it, and a number stands before what it counts.
     for (const part of [name, line, mean]) expect(part.bottom, text).toBeLessThanOrEqual(panel.top + 1); expect(name.left).toBeGreaterThanOrEqual(face.right - 1); expect(line.left).toBeGreaterThan(name.right); expect(dots.left).toBeGreaterThan(line.right); expect(words.left).toBeGreaterThan(dots.right); expect(mean.left).toBeGreaterThan(words.right - 1); expect(mean.right).toBeLessThanOrEqual(spark.left + 1);
+    }).toPass({ timeout: 10_000 });
     await expect(one.locator('.by time')).toHaveText(/^\d\d\.\d\d\.\d\d$/); await expect(one.locator('.by time')).toHaveAttribute('title', /2026.*\d:\d\d/);
   }
 });

@@ -22,7 +22,7 @@ const LETTERS: Record<string, readonly [wide: number, rows: string]> = {
 };
 const HEART = ['..###...###..', '.#####.#####.', '#############', '#############', '#############', '#############', '.###########.', '..#########..', '...#######...', '....#####....', '.....###.....', '......#......'];
 /** Bud's own face: two eyes of cubes and a mouth, on a wall that has room for them to look round. */
-const FACE = { wide: 30, high: 17, left: 9, top: 5 } as const;
+const FACE = { wide: 30, high: 17, left: 9, top: 6 } as const;
 
 export type Name = 'budlum' | 'bud' | 'heart';
 /** A wall: where its middle stands, which way it looks, how large its cubes are, how deep it is, and which cubes it has: 0 is none, and else one more than its colour. */
