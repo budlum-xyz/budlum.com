@@ -6,10 +6,10 @@ import { fileURLToPath } from 'node:url';
 const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
 const page = () => readFile(`${dist}soon/index.html`, 'utf8');
 
-test('the world at /soon/ is a page of its own that no search finds and no page leads to', async () => {
+test('the world at /soon/ is a page of its own, and only the first page leads to it, with one quiet word in its last corner', async () => {
   const html = await page(); assert.match(html, /<meta name="robots" content="noindex, nofollow" \/>/); assert.doesNotMatch(html, /<a\b|rel="canonical"|og:/);
-  for (const name of ['index.html', '404.html', 'docs/index.html', 'garden/index.html', 'sitemap.xml', 'robots.txt']) assert.doesNotMatch(await readFile(dist + name, 'utf8'), /\/soon\b/, name);
-  for (const name of (await readdir(`${dist}assets`)).filter((one) => /\.(js|css)$/.test(one))) assert.doesNotMatch(await readFile(`${dist}assets/${name}`, 'utf8'), /["'`(]\/?soon\//, name);
+  const first = await readFile(`${dist}index.html`, 'utf8'); assert.equal([...first.matchAll(/href="\/soon\/"/g)].length, 1); assert.match(first, /<footer><a class="to-soon" data-hole="" href="\/soon\/">Soon<\/a><\/footer>/);
+  for (const name of ['404.html', 'docs/index.html', 'garden/index.html', 'sitemap.xml', 'robots.txt']) assert.doesNotMatch(await readFile(dist + name, 'utf8'), /\/soon\b/, name);
 });
 
 test('its policy lets in nothing but what the site itself serves, and stands before any script or style', async () => {
@@ -23,5 +23,5 @@ test('it brings everything it needs, names no other host and stays light', async
   for (const who of ['lubo', 'bordo', 'green', 'white']) for (const kind of [`${who}-[\\w-]{8}\\.gz`, `${who}-[\\w-]{8}\\.webp`, `${who}-small-[\\w-]{8}\\.webp`]) assert.equal(files.filter((name) => new RegExp(`^${kind}$`).test(name)).length, 1, kind);
   for (const name of files.filter((one) => /\.(js|css)$/.test(one))) for (const match of (await readFile(`${dist}soon/assets/${name}`, 'utf8')).matchAll(/\b(?:https?|wss?):\/\/([a-z0-9.-]+)/gi)) assert.equal(match[1], 'www.w3.org', `${name} names ${match[0]}`);
   // What the first picture needs, and all of it together.
-  const first = (await size(/\.(js|css|woff2)$/)) + (await size(/^(stones|lubo-small|cube|bloom|petal|sky|signs)-/)) + (await size(/^lubo-[\w-]{8}\.gz$/)); assert.ok(first < 900_000, `${first} bytes`); assert.ok((await size(/./)) < 2_600_000);
+  const first = (await size(/\.(js|css|woff2)$/)) + (await size(/^(lubo-small|cube|eyes|lines|meteor|painting|petal|shade|signs|sparkles|star|stones|valley)-/)) + (await size(/^lubo-[\w-]{8}\.gz$/)); assert.ok(first < 950_000, `${first} bytes`); assert.ok((await size(/./)) < 2_600_000);
 });

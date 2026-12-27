@@ -37,9 +37,14 @@ test('where something does not come the page says so, and tries again', async ({
   await expect(page.getByRole('alert')).toContainText('This place could not be loaded.'); await page.unroute(/stones-[\w-]+\.webp$/); await page.getByRole('button', { name: 'Try again' }).click(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 25_000 });
 });
 
+test('the word in the last corner of the first page leads there, and the colours come along', async ({ page }) => {
+  await page.goto('./?look=light-276'); const word = page.getByRole('contentinfo').getByRole('link', { name: 'Soon' }); await word.scrollIntoViewIfNeeded(); await expect(word).toBeVisible(); await word.click(); await expect(page).toHaveURL(/\/soon\/\?look=light-276$/);
+  await expect(place(page)).toHaveAttribute('data-state', /there|missing/, { timeout: 25_000 }); if ((await place(page).getAttribute('data-state')) === 'missing') return; await expect(place(page)).toHaveAttribute('data-floor', 'light'); await expect(place(page)).toHaveAttribute('data-sky', 'light'); await expect(place(page)).toHaveAttribute('data-hue', '276');
+});
+
 test.describe('for whoever likes things that move', () => {
   test.use({ reducedMotion: 'no-preference' });
   test('somebody falls out of the sparkle, is surprised, says hello, and later does something of their own', async ({ page }) => {
-    if (!(await arrive(page))) return; await expect(place(page)).toHaveAttribute('data-act', 'surprise'); await expect(place(page)).toHaveAttribute('data-act', 'hello'); await expect(place(page)).toHaveAttribute('data-act', ''); await expect(place(page)).toHaveAttribute('data-act', /wonder|dance/); await page.keyboard.down('KeyW'); await expect(place(page)).toHaveAttribute('data-act', ''); await page.keyboard.up('KeyW');
+    if (!(await arrive(page))) return; await expect(place(page)).toHaveAttribute('data-act', 'surprise'); await expect(place(page)).toHaveAttribute('data-act', 'hello'); await expect(place(page)).toHaveAttribute('data-act', ''); await expect(place(page)).toHaveAttribute('data-act', /^(?!surprise|hello$)[a-z]+$/); await page.keyboard.down('KeyW'); await expect(place(page)).toHaveAttribute('data-act', ''); await page.keyboard.up('KeyW');
   });
 });

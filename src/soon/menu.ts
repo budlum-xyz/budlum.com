@@ -2,8 +2,9 @@
  * The only thing on the page beside the world: the sparkle in the corner. It
  * turns into a cross, and then the four stand to its left, above it is from
  * where one sees, and off its corner lie three cubes for the colours. Nothing
- * has a paper behind it. The signs, how they are pressed, the cubes and the
- * ring are those of the garden.
+ * has a paper behind it: it only becomes a little darker there. A small sparkle
+ * lies under whoever walks, and hops over when another one does. The signs, how
+ * they are pressed, the cubes and the ring are those of the garden.
  */
 import { hueAt, degreesOf, STEP, snap, type Look } from './look.ts';
 import { BLOOM, CUBE, HEART, PETALS, SIGNS, type SignName } from './shapes.ts';
@@ -49,7 +50,7 @@ export type Whom = { key: string; label: string };
 export type Asked = { who: (index: number) => void; view: (view: View) => void; floor: () => void; sky: () => void; hue: (hue: number) => void; open: (open: boolean) => void };
 const SEES: Record<View, { sign: SignName; label: string }> = { eyes: { sign: 'eye', label: 'See with their own eyes' }, behind: { sign: 'person', label: 'See them from behind' }, front: { sign: 'camera', label: 'See them from the front' } };
 export class Menu {
-  readonly root: HTMLElement; private readonly button: HTMLButtonElement; readonly people: HTMLButtonElement[]; private readonly views: Record<View, HTMLButtonElement>; private readonly cubes: Record<'floor' | 'sky' | 'ring', HTMLButtonElement>; private readonly ring: HTMLElement; private readonly groups: HTMLElement[]; open = false; private ringed = false; private hue = 0; private readonly asked: Asked;
+  readonly root: HTMLElement; private readonly button: HTMLButtonElement; readonly people: HTMLButtonElement[]; private readonly views: Record<View, HTMLButtonElement>; private readonly cubes: Record<'floor' | 'sky' | 'ring', HTMLButtonElement>; private readonly ring: HTMLElement; private readonly mark: HTMLElement; private readonly groups: HTMLElement[]; open = false; private ringed = false; private hue = 0; private readonly asked: Asked;
   constructor(people: readonly Whom[], asked: Asked) {
     this.asked = asked; const press = (more: Record<string, string>, act: () => void, ...kids: Kids) => { const one = tag('button', { type: 'button', ...more }, ...kids); one.addEventListener('click', (event) => { act(); if (event.detail > 0) one.blur(); }); return one; };
     this.button = press({ class: 'open', 'aria-label': 'Choose', 'aria-expanded': 'false', 'aria-controls': 'choices' }, () => this.show(!this.open), turns('sparkle', 'cross'));
@@ -57,8 +58,8 @@ export class Menu {
     this.views = Object.fromEntries(VIEWS.map((view) => [view, press({ class: 'view', 'data-view': view, 'aria-label': SEES[view].label, title: SEES[view].label, 'aria-pressed': 'false' }, () => asked.view(view), duo(SEES[view].sign))])) as Record<View, HTMLButtonElement>;
     const cube = (of: string, label: string, act: () => void, ...kids: Kids) => press({ class: 'cube', 'data-of': of, 'aria-label': label, title: label }, act, ...kids);
     this.cubes = { floor: cube('floor', 'Another floor', () => asked.floor(), draw('svg', { viewBox: `0 0 ${CUBE} ${CUBE}`, 'aria-hidden': 'true' }, draw('path', { d: PETALS }))), sky: cube('sky', 'Another sky', () => asked.sky(), draw('svg', { viewBox: '-60 -60 220 220', 'aria-hidden': 'true' }, draw('path', { d: SIGNS.sparkle.body[0] }))), ring: cube('ring', 'The ring of colours', () => this.circle(!this.ringed)) }; this.cubes.ring.setAttribute('aria-expanded', 'false');
-    this.ring = this.makeRing(); const group = (name: string, label: string, ...kids: Kids) => tag('div', { class: name, role: 'group', 'aria-label': label }, ...kids);
-    this.groups = [group('people', 'Who walks', ...this.people), group('views', 'From where you see', ...VIEWS.map((view) => this.views[view]).reverse()), group('colours', 'Colours', tag('span', { class: 'cubes' }, this.cubes.floor, this.cubes.sky, this.cubes.ring), this.ring)];
+    this.ring = this.makeRing(); this.mark = tag('span', { class: 'mark', 'aria-hidden': 'true' }, tag('span', { class: 'mark-hop' }, draw('svg', { viewBox: '0 0 100 100' }, draw('path', { d: SIGNS.sparkle.body[0] })))); const group = (name: string, label: string, ...kids: Kids) => tag('div', { class: name, role: 'group', 'aria-label': label }, ...kids);
+    this.groups = [group('people', 'Who walks', ...this.people, this.mark), group('views', 'From where you see', ...VIEWS.map((view) => this.views[view]).reverse()), group('colours', 'Colours', tag('span', { class: 'cubes' }, this.cubes.floor, this.cubes.sky, this.cubes.ring), this.ring)];
     const choices = tag('div', { id: 'choices', class: 'choices' }, ...this.groups); choices.inert = true; this.root = tag('div', { class: 'menu' }, this.button, choices); addEventListener('keydown', (event) => { if (event.key === 'Escape' && this.open) { this.show(false); if (choices.contains(document.activeElement)) this.button.focus(); } });
   }
   private makeRing(): HTMLElement {
@@ -73,9 +74,9 @@ export class Menu {
   show(open: boolean) { if (open === this.open) return; this.open = open; this.root.classList.toggle('is-open', open); this.button.setAttribute('aria-expanded', `${open}`); this.button.setAttribute('aria-label', open ? 'Close' : 'Choose'); (this.root.lastElementChild as HTMLElement).inert = !open; if (!open) this.circle(false); this.asked.open(open); }
   /** What is chosen now. */
   tell(who: number, view: View, look: Look) {
-    this.people.forEach((one, i) => one.setAttribute('aria-pressed', `${i === who}`)); for (const one of VIEWS) this.views[one].setAttribute('aria-pressed', `${one === view}`); this.cubes.floor.dataset.now = look.floor; this.cubes.sky.dataset.now = look.sky; this.hue = look.hue;
+    this.people.forEach((one, i) => one.setAttribute('aria-pressed', `${i === who}`)); if (this.mark.dataset.at !== `${who}`) { this.mark.style.setProperty('--at', `${who}`); const hop = this.mark.firstElementChild as HTMLElement; hop.style.animation = 'none'; if (this.mark.dataset.at) { void hop.offsetWidth; hop.style.animation = ''; } this.mark.dataset.at = `${who}`; } for (const one of VIEWS) this.views[one].setAttribute('aria-pressed', `${one === view}`); this.cubes.floor.dataset.now = look.floor; this.cubes.sky.dataset.now = look.sky; this.hue = look.hue;
     const { ring } = this; ring.setAttribute('aria-valuenow', `${look.hue}`); ring.style.setProperty('--turn', `${degreesOf(look.hue)}deg`);
   }
   /** Everything that stands over the world, to be written with what can be seen there. */
-  get over(): HTMLElement[] { return [this.button, ...VIEWS.map((view) => this.views[view]), this.cubes.floor.parentElement as HTMLElement]; }
+  get over(): HTMLElement[] { return [this.button, ...VIEWS.map((view) => this.views[view]), this.cubes.floor.parentElement as HTMLElement, this.mark]; }
 }

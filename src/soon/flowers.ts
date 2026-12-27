@@ -9,7 +9,7 @@ import { form, numbers, program, show, type GL, type M44Like, type Program } fro
 import { LIGHT, MOVES, shine, type Light, type Stir } from './light.ts';
 import { OWN, petals, type Ground, type RGBA, type Tint } from './look.ts';
 import { flat, joined, RAD, seen, type V3 } from './math.ts';
-import { CELL, PLACES, turned } from './plan.ts';
+import { CELL, PLACES, turned, type Place } from './plan.ts';
 import { HEART, LEAF, LEAF_BOX, LEAF_SIZE, PETAL, trace, type P } from './shapes.ts';
 
 /** The colours a flower can have: the four of the garden and those of the ring. */
@@ -21,11 +21,10 @@ export const tintsOf = (floor: Ground, hue: number): number[] => TINTS.flatMap((
 const SHARED = `uniform mat4 view; uniform vec3 eye; layout(location=1) in vec4 aX; layout(location=2) in vec4 aY; layout(location=3) in vec4 aZ; layout(location=4) in vec4 aMore; out vec3 where; out float light;
 vec3 put(vec3 p) { vec4 q = vec4(p, 1.); return vec3(dot(aX, q), dot(aY, q), dot(aZ, q)); } vec3 turn(vec3 n) { return normalize(vec3(dot(aX.xyz, n), dot(aY.xyz, n), dot(aZ.xyz, n))); }
 void end(vec3 at, vec3 n) { vec3 l = normalize(vec3(.32, .84, .44)); vec3 to = normalize(eye - at); if (dot(n, to) < 0.) n = -n; light = .5 + .5 * dot(n, l); where = at; gl_Position = view * vec4(at, 1.); }`;
-/** How much of its own light a flower has, wherever it stands. */
-const OWN_LIGHT = 0.62;
-const AIR = `in vec3 where; in float light; out vec4 colour; uniform vec3 eye;
+/** `self` is how much of its own light a flower has, wherever it stands: at night nearly all of it. */
+const AIR = `in vec3 where; in float light; out vec4 colour; uniform vec3 eye; uniform float self;
 ${LIGHT}
-vec4 lit(vec3 c, vec3 dark) { c = mix(dark, c, smoothstep(.0, .5, light)) * mix(seenAt(where.xz), 1., ${OWN_LIGHT.toFixed(2)}); return vec4(aired(c, where - eye), 1.); }`;
+vec4 lit(vec3 c, vec3 dark) { c = mix(dark, c, smoothstep(.0, .5, light)) * mix(seenAt(where.xz), 1., self); return vec4(aired(c, where - eye), 1.); }`;
 const PETAL_V = `layout(location=0) in vec3 aPlace; ${SHARED} uniform vec4 tints[${TINTS.length * 3}]; out vec2 p; flat out vec3 petal, foot, line;
 void main() {
   // A petal hangs in a hinge at the middle; its sides come forwards a little and its tip goes back.
@@ -48,22 +47,24 @@ const LEAF_F = `in float edge, down; ${AIR} uniform vec4 own[5]; void main() { f
  * Whoever stands far away is a picture of itself: taken here of the same
  * flower, once for every kind and colour, and again when the colours change.
  */
-const CARD = { wide: 128, high: 256, /** What one picture shows, in the drawing's units: to each side, and from below the foot to over the head. */ side: 150, low: -24, top: 576 - 24 } as const;
-const CARD_V = `layout(location=0) in vec4 aAt; layout(location=1) in vec4 aHow; uniform mat4 view; uniform vec3 eye; uniform vec4 turned; uniform vec2 origin; uniform vec3 grow; uniform uvec3 gone; uniform vec3 which; uniform float t, still, big;
+const CARD = { wide: 160, high: 320, /** What one picture shows, in the drawing's units: to each side, and from below the foot to over the head. */ side: 150, low: -24, top: 576 - 24 } as const;
+const CARD_V = `layout(location=0) in vec4 aAt; layout(location=1) in vec4 aHow; uniform mat4 view; uniform vec3 eye; uniform vec4 turned; uniform vec2 origin; uniform vec3 grow; uniform vec4 lane; uniform uvec3 gone; uniform vec3 which; uniform float t, still, big;
 ${MOVES}
 out vec2 on; out vec3 where; out float down;
 void main() {
   int n = gl_InstanceID; if (((gone[n / 32] >> uint(n % 32)) & 1u) == 1u) { gl_Position = vec4(2., 2., 2., 1.); return; }
-  vec2 q = vec2(gl_VertexID % 2, gl_VertexID / 2); vec2 p = (aAt.xy + .5) * ${CELL.toFixed(2)}; vec2 mid = origin + vec2(turned.x * p.x + turned.y * p.y, turned.z * p.x + turned.w * p.y); float there = clamp((grow.z - 52. - distance(mid, grow.xy)) / 46., 0., 1.); if (there <= 0.) { gl_Position = vec4(2., 2., 2., 1.); return; }
-  float up = there < 1. ? 1. - pow(1. - there, 3.) * cos(there * 8.) : 1.; float s = aHow.x * big * up; int row = int(aAt.w); float h = heave(mid); float y = aAt.z * (1. - sunk(mid)) + h * 1.7;
+  vec2 q = vec2(gl_VertexID % 2, gl_VertexID / 2); vec2 p = (aAt.xy + .5) * ${CELL.toFixed(2)}; vec2 mid = origin + vec2(turned.x * p.x + turned.y * p.y, turned.z * p.x + turned.w * p.y); float there = clamp((grow.z - 30. - distance(mid, grow.xy)) / 46., 0., 1.); if (there <= 0.) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  float up = there < 1. ? 1. - pow(1. - there, 3.) * cos(there * 8.) : 1.; float s = aHow.x * big * up; int row = int(aAt.w); float y = heave(mid);
   // It breathes, leans with the others in the air that goes over the bed, and hops now and then as it does in the garden.
   float beat = mod(t * still + aHow.y * 97., 6. + aHow.y * 9.); float fly = clamp((beat - .13) / .36, 0., 1.); float hop = 4. * fly * (1. - fly); float duck = smoothstep(0., .10, beat) * (1. - smoothstep(.13, .2, beat)) + smoothstep(.49, .55, beat) * (1. - smoothstep(.57, .72, beat)); y += hop * 74. * s; float tall = 1. - .13 * duck + .05 * hop;
-  float lean = still * (.024 * sin(t * 1.85 + aHow.y * 40.) + .034 * sin(dot(mid, vec2(.021, .013)) - t * .9)); vec2 to = normalize(eye.xz - mid); vec3 side = vec3(to.y, 0., -to.x); float high = mix(${CARD.low.toFixed(1)}, ${CARD.top.toFixed(1)}, q.y) * s * tall; float wide = (q.x * 2. - 1.) * ${CARD.side.toFixed(1)} * s * (1. + .06 * duck); vec3 at = vec3(mid.x, y, mid.y) + side * (wide + lean * high) + vec3(0., high - lean * wide, 0.);
+  float lean = still * (.024 * sin(t * 1.85 + aHow.y * 40.) + .034 * sin(dot(mid, vec2(.021, .013)) - t * .9)); vec2 to = normalize(eye.xz - mid); vec3 side = vec3(to.y, 0., -to.x);
+  // Whoever stands between somebody and the eye bows aside.
+  vec2 l = lane.zw - lane.xy; float k = dot(mid - lane.xy, l) / max(dot(l, l), 1.); float beside = dot(mid - lane.xy, normalize(vec2(l.y, -l.x) + 1e-5)); float bow = (1. - smoothstep(9., 26., abs(beside))) * smoothstep(-.02, .12, k) * (1. - smoothstep(1., 1.12, k)) * 1.05 * (beside * dot(side.xz, vec2(l.y, -l.x)) < 0. ? -1. : 1.); float high = mix(${CARD.low.toFixed(1)}, ${CARD.top.toFixed(1)}, q.y) * s * tall; float wide = (q.x * 2. - 1.) * ${CARD.side.toFixed(1)} * s * (1. + .06 * duck); float cb = cos(bow), sb = sin(bow); vec2 e = vec2(wide + lean * high, high - lean * wide); e = vec2(e.x * cb + e.y * sb, e.y * cb - e.x * sb); vec3 at = vec3(mid.x, y, mid.y) + side * e.x + vec3(0., max(e.y, .2), 0.);
   // Seen from above it leans back a little, so that its face stays its face.
   at.xz += -to * high * .16 * clamp((eye.y - y) / 90., 0., 1.); where = at; down = q.y; float c = which[row]; float x = aHow.z > 0. ? q.x : 1. - q.x; on = vec2((c + x) / ${TINTS.length.toFixed(1)}, (float(row) + q.y) / 3.); gl_Position = view * vec4(at, 1.); }`;
-const CARD_F = `in vec2 on; in vec3 where; in float down; out vec4 colour; uniform vec3 eye; uniform sampler2D art;
+const CARD_F = `in vec2 on; in vec3 where; in float down; out vec4 colour; uniform vec3 eye; uniform float self; uniform sampler2D art;
 ${LIGHT}
-void main() { vec4 s = texture(art, on); float a = clamp((s.a - .45) / max(fwidth(s.a), .0001) + .5, 0., 1.); if (a < .02) discard; vec3 c = s.rgb / max(s.a, .001) * mix(seenAt(where.xz), 1., ${OWN_LIGHT.toFixed(2)}); colour = vec4(aired(c, where - eye), a); }`;
+void main() { vec4 s = texture(art, on); float a = clamp((s.a - .45) / max(fwidth(s.a), .0001) + .5, 0., 1.); if (a < .02) discard; vec3 c = s.rgb / max(s.a, .001) * mix(seenAt(where.xz), 1., self) * mix(.62, 1., smoothstep(.0, .42, down)); colour = vec4(aired(c, where - eye), a); }`;
 const HALO_V = `layout(location=0) in vec4 aAt; layout(location=1) in vec4 aColour; uniform mat4 view; uniform vec3 right, up, eye; out vec2 p; out vec4 c; void main() { p = vec2(gl_VertexID % 2, gl_VertexID / 2) * 2. - 1.; c = aColour; c.a *= .22 + .40 * exp(-distance(eye, aAt.xyz) / 210.); gl_Position = view * vec4(aAt.xyz + (right * p.x + up * p.y) * aAt.w, 1.); }`;
 /** The light behind a head, in the four steps the garden has it. */
 const HALO_F = `in vec2 p; in vec4 c; out vec4 colour; void main() { float r = (length(p) - .3) / .7; if (r > 1.) discard; float a = r < 0. ? .8 : r < .4 ? mix(.8, .44, r / .4) : r < .72 ? mix(.44, .13, (r - .4) / .32) : mix(.13, 0., (r - .72) / .28); colour = vec4(c.rgb, c.a * a); }`;
@@ -99,9 +100,10 @@ function leafMesh(): [Float32Array, Uint16Array] {
 export class Flowerbed {
   private readonly gl: GL; private readonly petal: Program; private readonly core: Program; private readonly stem: Program; private readonly leaf: Program; private readonly halo: Program; private readonly petals: Many; private readonly cores: Many; private readonly stems: Many; private readonly leaves: Many; private readonly drawn: WebGLTexture; private readonly card: Program; private readonly cards: WebGLVertexArrayObject; private readonly album: Album;
   private readonly tints = new Float32Array(TINTS.length * 12); private readonly own = new Float32Array([...OWN.stem, ...OWN.stemLine, ...OWN.leaf, ...OWN.leafLine, ...OWN.heart]);
+  /** How much light of their own they have now. */ self = 0.62;
   /** Soft rounds: the shadows under them, eight numbers each, and the lights behind their heads. */ readonly spots = new Float32Array(ROOM * 8); spotCount = 0; private readonly halos = new Float32Array(ROOM * 8); private haloCount = 0; private readonly haloForm: WebGLVertexArrayObject; private readonly haloList: WebGLBuffer;
   constructor(gl: GL, drawn: WebGLTexture) {
-    this.gl = gl; this.drawn = drawn; this.card = program(gl, CARD_V, CARD_F); this.album = album(gl); this.cards = form(gl, [[numbers(gl, new Float32Array(PLACES.flatMap(({ x, z, high, row, dice }) => [x, z, high, row, SIZE * (0.9 + 0.22 * dice), dice, dice * 977 % 1 < 0.5 ? 1 : -1, 0]))), [{ at: 0, size: 4, step: 32, each: true }, { at: 1, size: 4, step: 32, from: 16, each: true }]]]); this.petal = program(gl, PETAL_V, PETAL_F); this.core = program(gl, CORE_V, CORE_F); this.stem = program(gl, STEM_V, STEM_F); this.leaf = program(gl, LEAF_V, LEAF_F); this.halo = program(gl, HALO_V, HALO_F);
+    this.gl = gl; this.drawn = drawn; this.card = program(gl, CARD_V, CARD_F); this.album = album(gl); this.cards = form(gl, [[numbers(gl, new Float32Array(PLACES.flatMap((one) => [one.x, one.z, 0, one.row, sizeOf(one), one.dice, one.dice * 977 % 1 < 0.5 ? 1 : -1, 0]))), [{ at: 0, size: 4, step: 32, each: true }, { at: 1, size: 4, step: 32, from: 16, each: true }]]]); this.petal = program(gl, PETAL_V, PETAL_F); this.core = program(gl, CORE_V, CORE_F); this.stem = program(gl, STEM_V, STEM_F); this.leaf = program(gl, LEAF_V, LEAF_F); this.halo = program(gl, HALO_V, HALO_F);
     const [p, po] = petalMesh(); const [c, co] = coreMesh(); const [s, so] = stemMesh(); const [l, lo] = leafMesh(); this.petals = new Many(gl, ROOM * 10, p, 3, po); this.cores = new Many(gl, ROOM, c, 4, co); this.stems = new Many(gl, ROOM, s, 3, so); this.leaves = new Many(gl, ROOM * 2, l, 4, lo);
     this.haloList = numbers(gl, ROOM * 32, true); this.haloForm = form(gl, [[this.haloList, [{ at: 0, size: 4, step: 32, each: true }, { at: 1, size: 4, step: 32, from: 16, each: true }]]]);
   }
@@ -138,7 +140,7 @@ export class Flowerbed {
   /** The lights lie behind everybody, so they are painted before them. */
   shine(view: M44Like, eye: V3, right: V3, up: V3) { if (!this.haloCount) return; const { gl, halo } = this; halo.use(); gl.bindVertexArray(this.haloForm); gl.bindBuffer(gl.ARRAY_BUFFER, this.haloList); gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.halos, 0, this.haloCount * 8); gl.uniformMatrix4fv(halo.at('view'), false, view); gl.uniform3f(halo.at('right'), ...right); gl.uniform3f(halo.at('up'), ...up); gl.uniform3f(halo.at('eye'), ...eye); gl.enable(gl.BLEND); gl.depthMask(false); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.haloCount); gl.depthMask(true); gl.disable(gl.BLEND); }
   paint(view: M44Like, eye: V3, light: Light) {
-    const { gl } = this; const ready = (p: Program) => { p.use(); gl.uniformMatrix4fv(p.at('view'), false, view); gl.uniform3f(p.at('eye'), ...eye); shine(gl, p, light); gl.uniform4fv(p.at('own'), this.own); };
+    const { gl } = this; const ready = (p: Program) => { p.use(); gl.uniformMatrix4fv(p.at('view'), false, view); gl.uniform3f(p.at('eye'), ...eye); shine(gl, p, light); gl.uniform4fv(p.at('own'), this.own); gl.uniform1f(p.at('self'), this.self); };
     for (const one of [this.petals, this.cores, this.stems, this.leaves]) one.send(); if (!this.cores.count && !this.stems.count) return;
     ready(this.petal); gl.uniform4fv(this.petal.at('tints'), this.tints); show(gl, 0, this.drawn, this.petal.at('drawn')); this.petals.draw(); ready(this.core); this.cores.draw(); ready(this.leaf); this.leaves.draw();
     ready(this.stem); gl.uniform1f(this.stem.at('wide'), 0); this.stems.draw(); gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.uniform1f(this.stem.at('wide'), 4.5 / 2); this.stems.draw(); gl.disable(gl.CULL_FACE);
@@ -151,15 +153,16 @@ export class Flowerbed {
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, album.many); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, album.frame); gl.blitFramebuffer(0, 0, album.width, album.height, 0, 0, album.width, album.height, gl.COLOR_BUFFER_BIT, gl.NEAREST); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, album.sheet); gl.generateMipmap(gl.TEXTURE_2D); this.begin(); this.spotCount = spots; this.haloCount = halos;
   }
   /** Everybody who stands in these beds, but for those who are there themselves. */
-  stand(view: M44Like, eye: V3, light: Light, stir: Stir, from: readonly [number, number], grown: number, t: number, still: boolean, beds: readonly Planted[]) {
-    const { gl, card: p } = this; p.use(); gl.bindVertexArray(this.cards); show(gl, 0, this.album.sheet, p.at('art')); gl.uniformMatrix4fv(p.at('view'), false, view); gl.uniform3f(p.at('eye'), ...eye); gl.uniform3f(p.at('grow'), from[0], from[1], grown); gl.uniform1f(p.at('t'), t); gl.uniform1f(p.at('still'), still ? 0 : 1); gl.uniform1f(p.at('big'), 1); shine(gl, p, light); stir.tell(gl, p); gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+  stand(view: M44Like, eye: V3, light: Light, stir: Stir, from: readonly [number, number], grown: number, t: number, still: boolean, beds: readonly Planted[], guest: readonly [number, number]) {
+    const { gl, card: p } = this; p.use(); gl.bindVertexArray(this.cards); show(gl, 0, this.album.sheet, p.at('art')); gl.uniformMatrix4fv(p.at('view'), false, view); gl.uniform3f(p.at('eye'), ...eye); gl.uniform3f(p.at('grow'), from[0], from[1], grown); gl.uniform4f(p.at('lane'), guest[0], guest[1], eye[0], eye[2]); gl.uniform1f(p.at('t'), t); gl.uniform1f(p.at('still'), still ? 0 : 1); gl.uniform1f(p.at('big'), 1); gl.uniform1f(p.at('self'), this.self); shine(gl, p, light); stir.tell(gl, p); gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     for (const { i, j, x, z, gone, tints } of beds) { const m = turned(i, j); gl.uniform2f(p.at('origin'), x, z); gl.uniform4f(p.at('turned'), m[0], m[1], m[2], m[3]); gl.uniform3ui(p.at('gone'), gone[0], gone[1], gone[2]); gl.uniform3f(p.at('which'), tints[0], tints[1], tints[2]); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, PLACES.length); } gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
   }
 }
 /** A bed as it is planted: where it is, whose places are empty because they are there themselves, and the colour of each row. */
 export type Planted = { i: number; j: number; x: number; z: number; gone: Uint32Array; tints: readonly [number, number, number] };
-/** How large they are: the drawing's units in the measure of the figures. They reach to a knee. */
-export const SIZE = 0.037;
+/** How large they are: the drawing's units in the measure of the figures. They reach to a hip; those at the edge of a garden are a little smaller than those in its middle. */
+export const SIZE = 0.066; const ROW = [0.80, 0.92, 1.04] as const;
+export const sizeOf = ({ row, dice }: Place) => SIZE * ROW[row] * (0.92 + 0.18 * dice);
 /** Which flowers stand in the three rows of a bed: small ones at the edge, the fullest in the middle. */
 export const ROWS: readonly Kind['n'][] = [4, 8, 16];
 /** How somebody stands who does nothing. */
