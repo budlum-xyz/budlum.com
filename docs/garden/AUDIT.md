@@ -1,6 +1,6 @@
 # Garden attack surface
 
-What an attacker can reach in Budlum Garden, what stops them, and the test that proves it. The page is `src/garden`, the app is `garden/android` with its native half `garden/ffi`, what everything travels as is `garden/qrv`, and the protocol is `protocol/` with `garden/patches/` on top.
+What an attacker can reach in Budlum Garden, what stops them, and the test that proves it. The page is `src/garden`, the app is `garden/android` on a phone and `garden/desktop` on a computer, both around the native half `garden/ffi`, what everything travels as is `garden/qrv` (and `garden/qrv1` reads what the app wrote before 1.2), and the protocol is `protocol/` with `garden/patches/` on top.
 
 ## The door on 127.0.0.1:47613
 
@@ -30,13 +30,29 @@ What an attacker can reach in Budlum Garden, what stops them, and the test that 
 
 | Threat | Defense | Test |
 | --- | --- | --- |
+| The phone goes on after its owner turned it off, because the service came late or Android brought it back | Only a press in the app turns the switch. After a reboot or a restart the service brings back what the switch says, and ends where it is off | `garden_switch_off_serves_nothing` (garden/ffi), `garden_service_returns_after_reboot` (garden/android) |
 | A backup copies the wallet off the phone | No backup and no device transfer; files in no-backup storage | `garden_apk_manifest_rules` (garden/android) |
 | The words are read from storage | Sealed with a secret that a Keystore key encrypts; no password is asked | `garden_wallet_is_created_without_password` (garden/ffi) |
-| A paired page shows the words, restores another wallet, sends BUD or leaves the testnet without the owner | These wait for Android's own confirmation (fingerprint or screen lock) and stay open for a minute; without a screen lock the page says that nothing was checked | `GUARDED` in `garden/ffi/src/lib.rs`, `AuthActivity` (garden/android) |
-| Other apps use its components | Only the launcher and the pairing activity are exported | `garden_apk_manifest_rules` (garden/android), gate `garden_apk_manifest` |
+| A paired page shows the words, restores another wallet, sends BUD or leaves the testnet without the owner | Each waits for the owner's yes in the app: a notification says what is asked, with the amount and both ends of the address, and Android's own window takes the fingerprint or the screen lock. One yes is good for that call, word for word, and once; a no is told to the page. Without a screen lock the owner is asked all the same, and the page says that nothing was checked | `garden_one_confirmation_is_good_for_one_deed`, `garden_a_confirmation_does_not_wait_for_ever` (garden/ffi), `garden_confirms_with_the_app_in_the_background`, `garden_confirmation_begins_with_a_notification` (garden/android) |
+| The question comes while the app is not on the screen, Android refuses to show its window, and the answer is lost | The app never comes to the front by itself. The notification leads there, one question after the other, and the confirmation is a task of its own that stays while the system asks for the screen lock | `garden_confirms_with_the_app_in_the_background`, `garden_confirmation_begins_with_a_notification` (garden/android), `garden_questions_are_told_in_their_order` (garden/ffi) |
+| Other apps use its components | Only the launcher and the activity behind the site's two links are exported; that one opens the user's browser, or a confirmation the page has already asked for | `garden_apk_manifest_rules` (garden/android), gate `garden_apk_manifest` |
 | Traffic off the phone in the clear | Cleartext is off except to 127.0.0.1; peers speak TLS or Noise, also inside a way that leads over somebody's relay | `garden_apk_manifest_rules` (garden/android) |
 | A left garden's data stays | Leaving removes the garden's directory | `garden_leaving_wipes_the_device` (garden/ffi) |
 | A server the owner cannot replace | No endpoint is written in code. `assets/meeting.json` names the first computers of the open network, which are the usual ones of every libp2p program; after the first day a phone asks those it has met. `assets/testnet.json` would name a testnet with servers of its own and is empty | `garden_names_no_fixed_server`, `garden_meeting_file_names_peers` (garden/ffi), gate `garden_no_service` |
+
+## The desktop app
+
+It is the same native half behind the same door, so what stands above about the door, the page and the wallet holds here as well. What differs is the system around it.
+
+| Threat | Defense | Test |
+| --- | --- | --- |
+| The words are read from storage | Sealed with a secret that only the system's own keeper holds: Credential Manager, the Keychain or the Secret Service. Without a keeper the app does not open, and an error of the keeper never ends in a new secret | `garden_desktop_secret_stays_with_the_computer`, `garden_desktop_secret_is_32_random_bytes` (garden/desktop) |
+| The window is made to load or run something else | It has files of its own alone, its policy allows no other host, and it may call six commands of the app and nothing of the system | gate `garden_desktop_rules` |
+| A site presses the app's link | `budlum-garden://pair` opens the user's browser at `https://budlum.com/garden/` and carries an invite or nothing; `budlum-garden://yes` shows the window. Neither answers anything | `garden_desktop_takes_only_an_invite_from_a_link` (garden/desktop) |
+| A key meant for another program confirms a payment when the window comes over it | Nothing is in focus that a key could press: the yes needs a press on its button | none yet |
+| Whoever sits at an open computer confirms | **Not checked.** The app asks for a yes and for no fingerprint or password, and tells the page so | none: a known limit of 1.2 |
+| Another user of the same computer reaches the door | The door is on the loopback address, which all users of a computer share, and needs the paired secret like every other visitor. A browser is started with the address it opens, and on some systems other users can read that for a moment; a new pairing ends the one before | `garden_node_refuses_unpaired_origin` (garden/ffi) |
+| A changed installer is served | The site serves a file only when its SHA-256 is the one beside it. The installers are **not signed** for Windows or by Apple yet, and none is published until they are | `garden_site_serves_the_files_for_computers` (tests/garden) |
 
 ## The garden
 
@@ -44,13 +60,16 @@ What an attacker can reach in Budlum Garden, what stops them, and the test that 
 | --- | --- | --- |
 | A forged, expired, used up or foreign invite | The protocol checks the signature, the inviter's membership, expiry, uses, the chain and the genesis, and says which rule failed. The app checks the signature before it writes anything | `garden_invalid_invite_says_why` (protocol), `garden_invite_carries_the_garden_and_its_refusals_say_why` (garden/ffi) |
 | A link that was cut or added to | The short form is read whole or not at all, and says what was signed | `garden_link_that_is_cut_or_longer_is_not_read`, `garden_link_reads_back_what_was_signed` (garden/ffi) |
+| Somebody guesses the twelve letters an invite can be said in, or reads them out of the open network | They are sixty bits, hashed 131072 times into the place where the two phones meet, so that every guess costs as much, and has to be made against a phone that is on. Whoever answers is asked to know them first, in the greeting every way begins with. The code ends with its invite | `garden_code_leads_two_phones_to_one_place`, `garden_code_hands_over_an_invite_and_nothing_else`, `garden_greeting_needs_the_secret_and_the_pair_it_was_made_for` (garden/ffi), `garden/tests/far.py code` |
 | The founder or any member removes or silences another | There is no transaction for it: a member leaves only themselves | `garden_founder_has_no_extra_power`, `garden_runs_after_founder_leaves` (protocol) |
 | A member who opened another garden, or had one before the invite came, is shut out as a stranger | A phone of another garden is let go and nothing is held against it. Whatever else counts against a member's phone lasts ten seconds | `garden_shuts_nobody_out` (protocol, garden/patches), `garden/tests/phones.py` |
+| Two phones share one garden and not another, and the other one keeps them apart: a phone has one name and a node for each of its gardens | A node says which garden it is in at the head of every connection. A door that leads elsewhere is closed and left alone for a while, and that phone's next one is tried at once. Two that had only just met begin anew then, so that nothing said between them went next door | `garden_phone_in_two_gardens_is_met_in_each`, `garden_next_door_is_tried_at_once`, `garden_what_was_said_next_door_is_said_again` (protocol, garden/patches), `garden/tests/phones.py` |
 | A phone that walked out of the Wi-Fi counts as here, and is not found when it comes back | A connection whose pings stay unanswered is closed, and members who are away are dialed again | `garden/tests/phones.py` |
 | A member who is away stops the garden | Every member has a turn at every height, half a second apart | `garden_every_member_has_a_turn_at_every_height`, `garden_silent_member_does_not_stall` (protocol, garden/patches) |
 | A member sends what no block can carry, so that every pool holds it and every phone makes blocks for nothing | It is carried on a copy of the state where it comes in, and refused with the reason. What becomes impossible while it waits leaves the pool, and no block is made without something in it | `garden_impossible_is_refused_and_never_waits` (protocol, garden/patches) |
 | A garden nobody used for a month refuses everyone | A block is stamped with the time it is made | `garden_old_and_quiet_still_admits_someone` (protocol, garden/patches) |
 | What somebody took back stays with the others | Its record is burnt or its message withdrawn, and every phone then drops the content, the video it came as and what was opened of it. A phone that was away does so when it is back; one that was reading it at that moment does too | `garden/tests/phones.py` (posts, words, messages, voice messages, and a phone that was away) |
+| A picture that was chosen on the page stays on the phone as it was handed over, beside the sealed one | The garden that shares it takes the file and removes it once it is sealed; the last of several gardens leaves nothing where it came. What nobody came for goes after two hours, and when the app starts | `garden_an_upload_is_left_nowhere_once_it_is_taken` (garden/ffi), `garden/tests/phones.py` |
 | A QR video that lies about its size, or is hurt on the way | Every symbol is read back and the content compared with the digest it was filmed with; sizes are held to a limit before anything is made room for | `a_made_up_object_is_refused_or_read_but_never_breaks`, `a_hurt_symbol_still_reads_and_a_hurt_object_is_refused` (garden/qrv) |
 | A signature is replayed on another chain | Every signature covers its chain id | `garden_signature_is_bound_to_chain_id`, `garden_traffic_is_separate_from_testnet` (protocol) |
 | A member outside a conversation reads it | Party sessions hold messages with their parties only | `garden_message_stays_with_its_parties` (protocol) |

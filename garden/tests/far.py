@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two phones that are not on one Wi-Fi, and nobody's server between them.
 
-    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|apart|leave|three|outage|crowd]
+    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|code|apart|leave|three|outage|crowd]
     sudo python3 garden/tests/far.py <garden-dev> <meeting.json> world
 
 A small internet of its own stands in network namespaces: a few peers of the
@@ -13,6 +13,9 @@ gets another port, as many mobile networks do, and they stay on relays.
 
 What is handed from phone to phone is the invite and nothing else. The testnet
 of the phones is looked at in the same go: both are in it, and on one chain.
+With `code` the invite is not handed over either, but the twelve letters it can
+be said in.
+
 With `apart` both homes are cut off while each phone begins a testnet of its
 own, and it is one chain once the homes are back in the open network.
 
@@ -166,6 +169,35 @@ def apart(program, meeting, home):
     before = both[1].ask("wallet")["balance"]
     both[0].confirmed("wallet.send", to=both[1].ask("status")["address"], amount=3_000_000)
     until("which one gives the other", lambda: both[1].ask("wallet")["balance"] == before + 3_000_000, 60)
+
+
+def code(program, meeting, home):
+    """Twelve letters go from one phone to the other, and nothing else."""
+    for n in (1, 2):
+        home_of(n, True)
+    rosa, milo = (Phone(n, name, program, home, "--meeting", meeting) for n, name in ((1, "Rosa"), (2, "Milo")))
+    PHONES.extend((rosa, milo))
+    rosa.ask("garden.found", name="Far")
+    until("Rosa founds a garden", rosa.open, 60)
+    until("and is in the open network", lambda: (rosa.ask("status")["wide"] or {}).get("relays", 0) > 0, 60)
+    given = rosa.ask("garden.invite")
+    assert re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){2}", given["code"]), given
+    # The same letters while they are good for another day.
+    assert rosa.ask("garden.invite")["code"] == given["code"]
+    # Read out over a telephone and written down as it was heard.
+    heard = given["code"].lower().replace("-", " ").replace("0", "o").replace("1", "l")
+    began = time.time()
+    milo.ask("garden.join", invite=heard)
+    until("Milo joins from another home by what he heard", milo.open, 60)
+    print(f"  {time.time() - began:5.1f} s  from twelve letters to the garden", flush=True)
+    for phone in PHONES:
+        phone.ask("profile.set", name=phone.name)
+    until("they know each other", lambda: rosa.names() == milo.names() == ["Milo", "Rosa"], 60)
+    # Letters nobody has given lead nowhere, and the page is told so.
+    status, body = milo.http("POST", "/v1/call", json.dumps({"method": "garden.join", "params": {"invite": "ZZZZ-ZZZZ-ZZZZ"}}).encode())
+    assert json.loads(body)["error"]["code"] == "code_unknown", (status, body)
+    print("         and letters nobody gave lead nowhere", flush=True)
+    assert all(p.app.poll() is None for p in PHONES)
 
 
 def wifi_and_mobile():
@@ -454,7 +486,7 @@ def main():
             world(program, public, home)
             return
         meeting = internet(public, home, kind == "crowd")
-        alone = {"apart": apart, "leave": leave, "three": three, "outage": outage, "crowd": crowd}
+        alone = {"apart": apart, "code": code, "leave": leave, "three": three, "outage": outage, "crowd": crowd}
         if kind in alone:
             alone[kind](program, meeting, home)
             print(f"{'three' if kind == 'three' else 'two'} homes, {kind}: done")

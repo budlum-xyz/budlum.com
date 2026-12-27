@@ -1,183 +1,93 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { call, content, LocalError, objectPath } from './local';
-import { fold, open, type Column } from './columns';
-import { Drawing } from './Drawing';
-import { Icon, type IconName } from './Icon';
+/** The small things the tabs are made of. */
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { chance, numberOf } from '../own/shapes.ts';
+import { Bloom, Sign, Thinks } from '../own/Sign.tsx';
+import type { SignName } from '../own/signs.ts';
+import { objectPath } from './local';
 import { size } from './media';
-import { useEvents } from './session';
-import type { Media, Party, Person } from './types';
-import { short, useReason, useWords } from './words';
+import { useContent } from './People';
+import { qr } from './qr';
+import type { Media } from './types';
+import { useWords } from './words';
 
-/** What somebody is called here: this user's own name for them before the one they gave. */
-export const called = (who: Party) => who.nick || who.name || short(who.address);
+/** A large number in his own letters, and what it counts beside it. One that is very long is smaller, so that it stands on one line. */
+export const Figure = ({ children, unit }: { children: string; unit?: string }) => <><strong key={children} style={{ '--n': Math.max(4, children.length), '--beside': unit ? '44px' : '0px' } as CSSProperties}>{children}</strong>{unit && <span>{unit}</span>}</>;
+/** How long something is: `0:42`, and a call `04:12`. */
+export const clock = (seconds: number, minutes = 1) => `${String(Math.floor(seconds / 60)).padStart(minutes, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
-/** The address of something that is read from the app, or why it cannot be. */
-export function useContent(path: string | null): { url: string | null; error: string | null } {
-  const [found, setFound] = useState<{ path: string | null; url: string | null; error: string | null }>({ path: null, url: null, error: null });
-  const [turn, setTurn] = useState(0);
-  useEffect(() => {
-    if (!path) return;
-    let here = true;
-    content(path).then((url) => { if (here) setFound({ path, url, error: null }); }, (error) => { if (here) setFound({ path, url: null, error: error instanceof LocalError ? error.code : 'away' }); });
-    return () => { here = false; };
-  }, [path, turn]);
-  // What was away is there when its member is back; what was taken back is not shown any longer.
-  useEvents((event) => {
-    if (!event.object || path !== objectPath(event.object)) return;
-    if (event.type === 'object' && found.error) setTurn((n) => n + 1);
-    if (event.type === 'gone') setFound({ path, url: null, error: 'gone' });
-  });
-  return found.path === path ? found : { url: null, error: null };
+/** Somebody or something in a list: a face, a name, a line under it, and the time. */
+export function Row({ face, title, line, time, news = 0, newsLabel, chosen = false, end, file, onClick }: { face: ReactNode; title: string; line?: ReactNode; time?: string; news?: number; newsLabel?: string; chosen?: boolean; end?: ReactNode; /** What it fetches, where it is that and leads nowhere. */ file?: string; onClick?: () => void }) {
+  const inside = <>{face}<span className="row-words"><strong>{title}</strong>{line !== undefined && <span>{line}</span>}</span><span className="row-end">{time && <time>{time}</time>}{news > 0 && <svg className="ribbon" viewBox="0 0 16 34" role="img" aria-label={newsLabel}><path d="M0 0H16V34L8 26.6L0 34Z" /></svg>}</span></>;
+  return <li className={`row${news > 0 ? ' is-new' : ''}${chosen ? ' is-chosen' : ''}`}>{file ? <a className="row-main" href={file} download>{inside}</a> : onClick ? <button type="button" className="row-main" aria-current={chosen || undefined} onClick={onClick}>{inside}</button> : <span className="row-main">{inside}</span>}{end}</li>;
+}
+/** One thing that can be set, or where it is set. */
+export function Line({ sign, face, label, value, on, go = false, warns = false, disabled = false, end, onClick }: { sign?: SignName; face?: ReactNode; label: string; value?: ReactNode; /** On or off, where it is one of the two. */ on?: boolean; go?: boolean; warns?: boolean; disabled?: boolean; end?: ReactNode; onClick?: () => void }) {
+  const inside = <>{sign && <Sign name={sign} size={21} />}{face}<span className="line-label">{label}</span>{value !== undefined && <span className="line-value">{value}</span>}{on !== undefined && <Bloom on={on} size={28} />}{go && <Sign name="tip" size={17} />}</>;
+  return <div className={`line${warns ? ' is-warning' : ''}`}>{onClick ? <button type="button" className="line-main" {...(on === undefined ? {} : { role: 'switch', 'aria-checked': on })} disabled={disabled} onClick={onClick}>{inside}</button> : <span className="line-main">{inside}</span>}{end}</div>;
+}
+/** Something that cannot be undone is pressed twice: the second time its own name asks for it. */
+export function Twice({ label, sure, note, sign, onYes }: { label: string; sure: string; note?: string; sign?: SignName; onYes: () => void }) {
+  const [asked, setAsked] = useState(false); useEffect(() => { if (!asked) return; const timer = window.setTimeout(() => setAsked(false), 6000); return () => window.clearTimeout(timer); }, [asked]);
+  return <div className="line is-warning"><button type="button" className="line-main" onClick={() => { if (asked) onYes(); else setAsked(true); }}>{sign && <Sign name={sign} size={21} />}<span className="line-label">{asked ? sure : label}</span></button>{asked && note && <p className="note" role="status">{note}</p>}</div>;
+}
+/** A place to write in. */
+export function Field({ label, value, onChange, sign, type = 'text', placeholder, max, focus = false, mode, end, onEnter, className = '' }: { label: string; value: string; onChange: (value: string) => void; sign?: SignName; type?: string; placeholder?: string; max?: number; focus?: boolean; mode?: 'decimal' | 'search' | 'url'; end?: ReactNode; onEnter?: () => void; className?: string }) {
+  const place = useRef<HTMLInputElement>(null); useEffect(() => { if (focus && window.matchMedia('(hover: hover)').matches) place.current?.focus({ preventScroll: true }); }, [focus]);
+  return <label className={`field ${className}`}>{sign && <Sign name={sign} size={21} />}<input ref={place} type={type} aria-label={label} placeholder={placeholder} value={value} maxLength={max} inputMode={mode} enterKeyHint={mode === 'search' ? 'search' : undefined} autoComplete="off" autoCapitalize={type === 'url' ? 'none' : undefined} spellCheck={false} onChange={(event) => onChange(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && onEnter) { event.preventDefault(); onEnter(); } }} />{end}</label>;
+}
+/** Something to wait for. */
+export const Waits = ({ children }: { children?: ReactNode }) => <span className="waits" role="status"><Thinks size={17} />{children && <span>{children}</span>}</span>;
+/** Nothing is there, or it did not work. */
+export function Nothing({ children, sign, again, onAgain }: { children: ReactNode; sign?: SignName; again?: string; onAgain?: () => void }) { return <div className="nothing">{sign && <Sign name={sign} size={33} />}<p role="status">{children}</p>{again && onAgain && <button type="button" className="button is-line" onClick={onAgain}>{again}</button>}</div>; }
+/** What can be taken along: a touch copies it, and the sign says that it did. */
+export function Copy({ text, shown, label, className = '' }: { text: string; shown: ReactNode; label: string; className?: string }) {
+  const { t } = useWords(); const [done, setDone] = useState(false); useEffect(() => { if (!done) return; const timer = window.setTimeout(() => setDone(false), 1800); return () => window.clearTimeout(timer); }, [done]);
+  return <button type="button" className={`copy ${className}`} aria-label={`${label}: ${done ? t('copied') : t('copy')}`} title={done ? t('copied') : t('copy')} onClick={() => { void navigator.clipboard?.writeText(text).then(() => setDone(true), () => undefined); }}><span>{shown}</span><span className={`duo${done ? ' is-on' : ''}`} style={{ width: 17, height: 17 }}><Sign name="copy" size={17} className="duo-rest" /><Bloom on={done} size={17} className="duo-on" /></span></button>;
 }
 
-export function Avatar({ who, size: side = 'row' }: { who: Party; size?: 'small' | 'row' | 'big' }) {
-  const { url } = useContent(who.avatar ? objectPath(who.avatar.object) : null); const letter = (who.nick || who.name || '').trim().slice(0, 1).toUpperCase();
-  return <span className={`avatar is-${side}`} aria-hidden="true">{url ? <img src={url} alt="" /> : letter ? <span>{letter}</span> : <Icon name="sparkle" full />}</span>;
+/** A code that a camera reads. Nothing lies behind it: it is made of the cubes themselves. */
+export function Code({ text, size: side, label }: { text: string; size: number; label: string }) {
+  const { d, n } = useMemo(() => {
+    const modules = qr(text); const n = modules.length; const eye = (r: number, c: number) => (r < 7 && c < 7) || (r < 7 && c > n - 8) || (r > n - 8 && c < 7); let d = '';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { if (!modules[r][c] || eye(r, c)) continue; let end = c; while (end + 1 < n && modules[r][end + 1] && !eye(r, end + 1)) end += 1; d += `M${c} ${r}H${end + 1}V${r + 1}H${c}Z`; c = end; } return { d, n };
+  }, [text]);
+  return <svg className="code" viewBox={`0 0 ${n} ${n}`} width={side} height={side} role="img" aria-label={label}><path d={d} shapeRendering="crispEdges" />{[[0, 0], [n - 7, 0], [0, n - 7]].map(([x, y]) => <g key={`${x} ${y}`}><rect className="code-eye" x={x + 0.5} y={y + 0.5} width="6" height="6" rx="1.3" /><rect x={x + 2} y={y + 2} width="3" height="3" rx="0.8" /></g>)}</svg>;
 }
 
-export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
-
-/** A voice: one button, and a line that fills while it is heard. */
-function Sound({ url }: { url: string }) {
-  const { t } = useWords(); const sound = useRef<HTMLAudioElement>(null);
-  const [on, setOn] = useState(false); const [at, setAt] = useState(0); const [long, setLong] = useState(0);
+/** His petal standing up: a voice is made of them. */
+const PETAL = 'M0-1C.6-.62 .6.62 0 1C-.6.62-.6-.62 0-1Z';
+/** How loud a voice is from its beginning to its end. */
+async function peaks(url: string, count: number): Promise<number[]> {
+  const room = new OfflineAudioContext(1, 1, 22_050); const sound = await room.decodeAudioData(await (await fetch(url)).arrayBuffer()); const all = sound.getChannelData(0); const each = Math.max(1, Math.floor(all.length / count)); const out = Array.from({ length: count }, (_, i) => { let sum = 0; for (let k = i * each; k < (i + 1) * each; k += 8) sum += all[k] * all[k]; return Math.sqrt((sum * 8) / each); });
+  const most = Math.max(...out, 0.0001); return out.map((one) => one / most);
+}
+export function Wave({ count = 22, part = 1, levels, of = '', height = 20 }: { count?: number; /** How much of it was heard. */ part?: number; levels?: readonly number[] | null; of?: string; height?: number }) {
+  const guess = useMemo(() => { const next = chance(numberOf(of) || 9); return Array.from({ length: count }, (_, i) => Math.abs(Math.sin(i * 0.62 + next() * 1.4)) * (0.55 + 0.45 * next())); }, [count, of]); const all = levels ?? guess;
+  return <svg className="wave" viewBox={`0 0 ${count * 7} ${height}`} height={height} preserveAspectRatio="none" aria-hidden="true">{all.slice(0, count).map((level, i) => <path key={i} className={i / count < part ? undefined : 'is-left'} d={PETAL} transform={`translate(${i * 7 + 3.5} ${height / 2}) scale(5.2 ${(height / 2) * (0.24 + 0.76 * Math.min(1, level))})`} />)}</svg>;
+}
+/** Something that was spoken: one touch, and its petals fill while it is heard. */
+export function Voice({ url, of }: { url: string; of: string }) {
+  const { t } = useWords(); const sound = useRef<HTMLAudioElement>(null); const [on, setOn] = useState(false); const [at, setAt] = useState(0); const [long, setLong] = useState(0); const [levels, setLevels] = useState<number[] | null>(null);
   const look = () => { const now = sound.current; if (!now) return; setAt(now.currentTime); if (Number.isFinite(now.duration)) setLong(now.duration); };
-  return <span className={`sound${on ? ' is-on' : ''}`}>
-    <audio ref={sound} src={url} preload="metadata" onLoadedMetadata={look} onTimeUpdate={look} onPlay={() => setOn(true)} onPause={() => setOn(false)} onEnded={() => { if (sound.current) sound.current.currentTime = 0; }} />
-    <button type="button" className="press" aria-label={t(on ? 'sound.pause' : 'sound.play')} onClick={() => { const now = sound.current; if (now?.paused) void now.play().catch(() => undefined); else now?.pause(); }}><Icon name="fold" className={on ? 'is-down' : 'is-right'} /></button>
-    <input type="range" min={0} max={long || 1} step={0.01} value={Math.min(at, long || 1)} aria-label={t('sound.place')} aria-valuetext={clock(at)} style={{ '--part': `${long ? (at / long) * 100 : 0}%` } as CSSProperties} onChange={(event) => { if (sound.current) sound.current.currentTime = Number(event.target.value); setAt(Number(event.target.value)); }} />
-    <span className="sound-clock">{clock(on || at ? at : long)}</span>
-  </span>;
+  useEffect(() => { let here = true; peaks(url, 22).then((all) => { if (here) setLevels(all); }, () => undefined); return () => { here = false; }; }, [url]);
+  // A recording says how long it is only once its end was seen.
+  const loaded = () => { const now = sound.current; if (!now) return; if (Number.isFinite(now.duration)) { look(); return; } const back = () => { now.removeEventListener('durationchange', back); now.currentTime = 0; look(); }; now.addEventListener('durationchange', back); now.currentTime = 1e6; };
+  return <span className="voice"><audio ref={sound} src={url} preload="metadata" onLoadedMetadata={loaded} onTimeUpdate={look} onPlay={() => setOn(true)} onPause={() => setOn(false)} onEnded={() => { setOn(false); setAt(0); }} />
+    <button type="button" className={`voice-play${on ? ' is-on' : ''}`} aria-label={on ? t('sound.pause') : t('sound.play')} onClick={() => { const now = sound.current; if (now) void (now.paused ? now.play().catch(() => undefined) : now.pause()); }}>{on ? <svg viewBox="0 0 100 100" width="17" height="17" aria-hidden="true"><path className="sign-line" d="M34 18V82M66 18V82" strokeWidth="9" /></svg> : <Sign name="tip" size={17} />}</button>
+    <span className="voice-line"><Wave part={long && (on || at) ? at / long : on ? 0 : 1} levels={levels} of={of} /><input type="range" min="0" max={long || 1} step="0.1" value={at} aria-label={t('sound.place')} onChange={(event) => { const now = sound.current; if (now) { now.currentTime = Number(event.target.value); look(); } }} /></span><time>{clock(on || at ? at : long)}</time></span>;
 }
 
-/** A picture, a video, a sound or a file, wherever it stands. */
-export function Shown({ media, path, onOpen }: { media: Pick<Media, 'type' | 'width' | 'height' | 'name' | 'bytes'>; path: string; onOpen?: () => void }) {
-  const { t, language } = useWords();
-  const { url, error } = useContent(path);
-  const kind = media.type.split('/')[0];
-  const ratio = media.width && media.height ? `${media.width} / ${media.height}` : undefined;
-  const wait = (other: string) => <span className={`shown-wait${error ? '' : ' is-coming'}`} style={{ aspectRatio: ratio ?? other }}>{error ? t(error === 'gone' ? 'media.gone' : 'media.away') : ''}</span>;
-  if (kind === 'image' && !/svg/.test(media.type)) {
-    const picture = url ? <img src={url} alt={media.name || t('media.picture')} style={{ aspectRatio: ratio }} /> : wait('4 / 3');
-    return onOpen && url ? <button type="button" className="shown" onClick={onOpen}>{picture}</button> : <span className="shown">{picture}</span>;
-  }
-  if (kind === 'video') return url ? <video className="shown" src={url} controls playsInline style={{ aspectRatio: ratio }} /> : <span className="shown">{wait('16 / 9')}</span>;
-  if (kind === 'audio') return url ? <Sound url={url} /> : <span className="sound is-away">{error ? t(error === 'gone' ? 'media.gone' : 'media.away') : ''}</span>;
-  return <a className="shown-file" href={url ?? undefined} download={media.name || 'file'} aria-disabled={!url}><Icon name="page" /><span><strong>{media.name || t('media.file')}</strong><span>{error ? t(error === 'gone' ? 'media.gone' : 'media.away') : size(media.bytes, language)}</span></span></a>;
+/** A file: what it is called, how large it is, and it can be taken out. */
+export function FileLine({ name, bytes, url, error }: { name: string; bytes: number; url: string | null; error?: string | null }) {
+  const { t, language } = useWords(); const inside = <><Sign name="page" size={22} /><span className="file-words"><span>{name}</span><small>{error ? t(error === 'gone' ? 'media.gone' : 'media.away') : size(bytes, language)}</small></span>{url && <Sign name="down" size={20} />}</>;
+  return url ? <a className="file" href={url} download={name || 'file'}>{inside}</a> : <span className="file">{inside}</span>;
 }
-
-/** One line of a menu. `on` may answer with the lines that take its place. */
-export type Choice = { label: string; on: () => void; danger?: boolean; checked?: boolean };
-
-/** The panel of the design's menus: short lines in the middle, a hair between them. */
-export function Menu({ label, choices, onClose, over = false }: { label: string; choices: Choice[]; onClose: () => void; over?: boolean }) {
-  const box = useRef<HTMLDivElement>(null); const latest = useRef(onClose);
-  useEffect(() => { latest.current = onClose; });
-  useEffect(() => {
-    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null; const lines = () => [...(box.current?.querySelectorAll('button') ?? [])];
-    lines()[0]?.focus({ preventScroll: true });
-    const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.stopPropagation(); latest.current(); before?.focus({ preventScroll: true }); return; }
-      const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-      if (step) { event.preventDefault(); const all = lines(); const at = all.indexOf(document.activeElement as HTMLButtonElement); all.at((at + step) % all.length)?.focus(); }
-    };
-    // The button that opened it closes it by itself.
-    const press = (event: PointerEvent) => { const inside = box.current?.parentElement ?? box.current; if (!inside?.contains(event.target as Node)) latest.current(); };
-    document.addEventListener('keydown', key, true); document.addEventListener('pointerdown', press);
-    return () => { document.removeEventListener('keydown', key, true); document.removeEventListener('pointerdown', press); };
-  }, []);
-  return <div ref={box} className={`menu${over ? ' is-over' : ''}`} role="group" aria-label={label}>
-    {choices.map((one) => <button key={one.label} type="button" className={one.danger ? 'is-danger' : undefined} aria-pressed={one.checked} onClick={one.on}>{one.label}</button>)}
-  </div>;
-}
-
-/** An icon that is pressed, and what it says to who does not see it. */
-export function Press({ icon, label, onClick, full = false, on, className = '', disabled = false, type = 'button', children }: { icon: IconName; label: string; onClick?: () => void; full?: boolean; on?: boolean; className?: string; disabled?: boolean; type?: 'button' | 'submit'; children?: ReactNode }) {
-  return <button type={type} className={`press ${className}`} aria-label={label} title={label} aria-expanded={on} disabled={disabled} onClick={onClick}><Icon name={icon} full={full} />{children}</button>;
-}
-
-/** The green sparkle in the corner of a column: something new. It turns to an X while its menu is open. */
-export function Add({ label, choices, onClick }: { label: string; choices?: Choice[]; onClick?: () => void }) {
-  const [shown, setShown] = useState(false);
-  const lines = choices?.map((one) => ({ ...one, on: () => { setShown(false); one.on(); } }));
-  return <div className={`add${shown ? ' is-open' : ''}`}>
-    {shown && lines && <Menu over label={label} choices={lines} onClose={() => setShown(false)} />}
-    <button type="button" className="press add-sparkle" aria-label={label} title={label} aria-expanded={choices ? shown : undefined} onClick={() => (choices ? setShown(!shown) : onClick?.())}><Icon name="sparkle" full /></button>
-  </div>;
-}
-
-/** The gear of a column, and the menu under it. */
-export function Gear({ label, choices, icon = 'gear' }: { label: string; choices: Choice[]; icon?: IconName }) {
-  const [shown, setShown] = useState(false);
-  return <span className={`gear${shown ? ' is-open' : ''}`}><Press icon={icon} label={label} on={shown} onClick={() => setShown(!shown)} />
-    {shown && <Menu label={label} choices={choices.map((one) => ({ ...one, on: () => { setShown(false); one.on(); } }))} onClose={() => setShown(false)} />}</span>;
-}
-
-/** What a column needs to know to stand among the others. */
-export type Standing = { column: Column; one: boolean };
-
-/** One column: its arrow, what is in it, a bar below when something is said there, and the sparkle for something new. */
-export function Shell({ column, one, label, children, bar, add, paper = false, className = '' }: Standing & { label: string; children: ReactNode; bar?: ReactNode; add?: ReactNode; paper?: boolean; className?: string }) {
-  const { t } = useWords(); const place = useRef<HTMLElement>(null);
-  // Whoever opened it stands in it: the first thing a keyboard reaches next is its own.
-  useEffect(() => { const seat = place.current; if (seat && !document.activeElement?.closest('input, textarea') && window.location.hash.startsWith('#/')) seat.focus({ preventScroll: true }); }, []);
-  return <section ref={place} tabIndex={-1} className={`column is-${column.kind}${paper ? ' is-paper' : ''} ${className}`} aria-label={label} style={{ viewTransitionName: nameOf(column) } as CSSProperties}>
-    {!one && <Press className="fold" icon="fold" label={t('column.fold', { name: label })} onClick={() => fold(column)} />}
-    <div className="column-body">{children}</div>
-    {bar}{add}
-  </section>;
-}
-
-const nameOf = (column: Column) => `column-${column.kind}${column.rest ? `-${column.rest.replace(/[^a-z0-9]/gi, '').slice(-16)}` : ''}`;
-
-/** A folded column: its arrow, pointing down. */
-export function Folded({ column }: { column: Column }) {
-  const { t } = useWords(); const name = t(`column.${column.kind}`);
-  return <button type="button" className="folded" style={{ viewTransitionName: nameOf(column) } as CSSProperties} aria-label={t('column.open', { name })} title={name} onClick={() => open(column.kind, column.rest)}><Icon name="fold" className="is-down" /><span aria-hidden="true">{name}</span></button>;
-}
-
-/** Nothing here yet: the bare ground, and what to do with it. */
-export function Empty({ text, children }: { text: string; children?: ReactNode }) {
-  return <div className="empty"><Drawing grass={false} /><p>{text}</p>{children}</div>;
-}
-export function Waiting({ label }: { label: string }) {
-  return <div className="empty is-waiting" role="status"><Drawing flowers={[]} /><p>{label}</p></div>;
-}
-export function Trouble({ code, onAgain }: { code: string; onAgain?: () => void }) {
-  const { t } = useWords(); const reason = useReason();
-  return <div className="empty" role="alert"><Drawing grass={false} /><p>{reason(code)}</p>{onAgain && <button type="button" className="button" onClick={onAgain}>{t('again')}</button>}</div>;
-}
-
-/** Do something with the app, say when it is under way and why it did not work. */
-export function useDoing(): { doing: boolean; error: string | null; run: (work: () => Promise<unknown>) => Promise<boolean>; clear: () => void } {
-  const [doing, setDoing] = useState(false); const [error, setError] = useState<string | null>(null);
-  const run = async (work: () => Promise<unknown>) => {
-    setDoing(true); setError(null);
-    try { await work(); return true; } catch (reason) { setError(reason instanceof LocalError ? reason.code : 'error'); return false; } finally { setDoing(false); }
-  };
-  return { doing, error, run, clear: () => setError(null) };
-}
-
-/**
- * A call that Android asks the user to confirm first: the phone shows its own
- * window, and the call is made again until the user has answered there.
- */
-export async function confirmed<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
-  const until = Date.now() + 60_000;
-  for (;;) {
-    try { return await call<T>(method, params); } catch (reason) {
-      if (!(reason instanceof LocalError) || reason.code !== 'auth_required' || Date.now() > until) throw reason;
-      await new Promise((resolve) => window.setTimeout(resolve, 1500));
-    }
-  }
-}
-
-export function Reason({ code }: { code: string | null }) {
-  const reason = useReason();
-  return code ? <p className="reason" role="alert">{reason(code)}</p> : null;
-}
-
-/** Somebody in a row of a column. */
-export function Someone({ who, line, end, onClick, on }: { who: Person | Party; line?: ReactNode; end?: ReactNode; onClick?: () => void; on?: boolean }) {
-  return <button type="button" className={`row${on ? ' is-on' : ''}`} aria-pressed={on} onClick={onClick}><Avatar who={who} /><span className="row-words"><strong>{called(who)}</strong>{line !== undefined && <span>{line}</span>}</span>{end}</button>;
+/** A picture, a film, a voice or a file of a post. Its place is there before it is. */
+export function Shown({ media, onOpen }: { media: Media; onOpen?: () => void }) {
+  const { t } = useWords(); const { url, error } = useContent(objectPath(media.object)); const picture = media.type.startsWith('image/'); const video = media.type.startsWith('video/'); const ratio = media.width && media.height ? Math.min(2.6, Math.max(0.72, media.width / media.height)) : 1.6;
+  if (media.type.startsWith('audio/')) return url ? <span className="bubble is-voice"><Voice url={url} of={media.object} /></span> : <FileLine name={t('chat.voice')} bytes={media.bytes} url={null} error={error} />;
+  if (!picture && !video) return <FileLine name={media.name || t('media.file')} bytes={media.bytes} url={url} error={error} />;
+  const style = { '--ratio': ratio } as CSSProperties; if (!url) return <span className="picture is-empty" style={style}>{error && <span>{t(error === 'gone' ? 'media.gone' : 'media.away')}</span>}</span>;
+  if (video) return <span className="picture" style={style}><video src={url} controls playsInline preload="metadata" /></span>;
+  return <button type="button" className="picture" style={style} aria-label={t('media.open')} onClick={onOpen}><img src={url} alt={media.name ?? ''} /></button>;
 }

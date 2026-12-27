@@ -6,10 +6,16 @@ extend-exclude = [
   "garden/android/app/src/main/res/values-tr/",
   "garden/android/gradle/verification-metadata.xml",
   "garden/ffi/Cargo.lock",
+  # Outlines and colours, as numbers.
+  "garden/android/app/src/test/resources/drawing.txt",
   # budlum-xyz/budlum at the commit protocol/SOURCE names, spell checked there.
   "protocol/",
   "garden/patches/",
 ]
+
+[default]
+# A word with a letter written as an escape is no English one.
+extend-ignore-re = ['\w*(\\u[0-9a-f]{4}\w*)+']
 
 [default.extend-words]
 # A member of the gardens the tests tell of.
@@ -17,3 +23,6 @@ Ines = "Ines"
 ines = "ines"
 # Alan W. Paeth, whose filter codes of pictures are packed with.
 paeth = "paeth"
+# Words of the PDF and Type 1 formats.
+ND = "ND"
+Flate = "Flate"

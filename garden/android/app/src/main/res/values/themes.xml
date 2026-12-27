@@ -1,21 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The colours of the Budlum Figma file: the ground and the white of every page, and those the layered garden is drawn in. -->
+<!-- The app's screen takes its colours from the look the user chose on the page (drawing/Look.kt). These are what stands there before it has. -->
 <resources>
-    <color name="ground">#FF060705</color>
-    <color name="white">#FFFBFCFA</color>
-    <color name="sage">#FF98AE89</color>
-    <color name="sage_deep">#FF7D8E71</color>
-    <color name="soil">#FFAEA889</color>
-    <color name="soil_deep">#FF948E75</color>
-    <color name="heart">#FFAEAE8A</color>
-    <color name="muted">#FFA0A797</color>
-    <color name="light">#2EFBFCFA</color>
-    <style name="Garden" parent="@android:style/Theme.Material.NoActionBar">
+    <color name="ground">#FFFBFCFA</color>
+    <color name="ink">#FF060705</color>
+    <color name="ring">#FF98AE89</color>
+    <style name="Garden" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/ground</item>
-        <item name="android:colorAccent">@color/sage</item>
+        <item name="android:colorAccent">@color/ring</item>
         <item name="android:colorControlHighlight">@android:color/transparent</item>
-        <item name="android:textColorPrimary">@color/white</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+    <!-- Nothing of its own: Android's window stands over whatever was there. -->
+    <style name="Over" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:colorAccent">@color/ring</item>
     </style>
 </resources>

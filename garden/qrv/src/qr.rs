@@ -197,19 +197,38 @@ fn generator(n: usize) -> Vec<u8> {
     g
 }
 
-fn checks(data: &[u8], g: &[u8]) -> Vec<u8> {
-    let mut rest = vec![0u8; g.len()];
+/// The multiples of a generator: what one lead byte adds to the check
+/// codewords, 32 bytes in four words.
+type Multiples = Box<[[u64; 4]; 256]>;
+
+fn words(bytes: &[u8]) -> [u64; 4] {
+    let mut out = [0u64; 4];
+    for (i, &b) in bytes.iter().enumerate().take(32) {
+        out[i / 8] |= u64::from(b) << (8 * (i % 8));
+    }
+    out
+}
+
+fn multiples(g: &[u8]) -> Multiples {
+    let mut out = Box::new([[0u64; 4]; 256]);
+    for (lead, row) in (0u8..=255).zip(out.iter_mut()) {
+        let line: Vec<u8> = g.iter().map(|&c| times(lead, c)).collect();
+        *row = words(&line);
+    }
+    out
+}
+
+/// The check codewords of `data`, first ones lowest.
+fn checks(data: &[u8], by: &Multiples) -> [u64; 4] {
+    let mut rest = [0u64; 4];
     for &d in data {
-        let lead = d ^ rest[0];
-        rest.rotate_left(1);
-        if let Some(last) = rest.last_mut() {
-            *last = 0;
-        }
-        if lead != 0 {
-            for (r, &c) in rest.iter_mut().zip(g) {
-                *r ^= times(lead, c);
-            }
-        }
+        let row = &by[usize::from(d ^ rest[0] as u8)];
+        rest = [
+            (rest[0] >> 8 | rest[1] << 56) ^ row[0],
+            (rest[1] >> 8 | rest[2] << 56) ^ row[1],
+            (rest[2] >> 8 | rest[3] << 56) ^ row[2],
+            (rest[3] >> 8) ^ row[3],
+        ];
     }
     rest
 }
@@ -311,13 +330,13 @@ fn repair(block: &mut [u8], n: usize) -> Result<usize, QrError> {
 pub struct Layout {
     version: usize,
     side: usize,
-    /// The function patterns, mask 0's format cells included; data cells 0.
+    /// The symbol whose codewords are all zero, under mask 0.
     base: Vec<u8>,
-    /// The cells of the codeword bits, in order.
-    cells: Vec<u32>,
-    /// The cells after the last codeword.
-    rest: Vec<u32>,
-    generator: Vec<u8>,
+    /// The cells of every codeword's bits, in order.
+    cells: Vec<[u32; 8]>,
+    /// Check codewords in a block.
+    checks: usize,
+    by: Multiples,
 }
 
 const fn main_format(i: usize) -> (usize, usize) {
@@ -450,14 +469,19 @@ impl Layout {
                 _ => right -= 2,
             }
         }
-        let rest = cells.split_off(total);
+        // The cells no codeword reaches hold zero, masked like the others.
+        for &at in &cells {
+            let at = at as usize;
+            base[at] = u8::from(masked(0, at / side, at % side));
+        }
+        let checks = usize::from(BLOCKS[version - 1].1);
         Ok(Self {
             version,
             side,
             base,
-            cells,
-            rest,
-            generator: generator(usize::from(BLOCKS[version - 1].1)),
+            cells: cells[..total].as_chunks().0.to_vec(),
+            checks,
+            by: multiples(&generator(checks)),
         })
     }
 
@@ -519,12 +543,12 @@ impl Layout {
         while data.len() < room {
             data.push(pad.next().unwrap_or(0));
         }
-        let check: Vec<Vec<u8>> = blocks
+        let check: Vec<[u64; 4]> = blocks
             .iter()
-            .map(|&(at, len)| checks(&data[at..at + len], &self.generator))
+            .map(|&(at, len)| checks(&data[at..at + len], &self.by))
             .collect();
         let longest = blocks.iter().map(|b| b.1).max().unwrap_or(0);
-        let mut stream = Vec::with_capacity(self.cells.len() / 8);
+        let mut stream = Vec::with_capacity(self.cells.len());
         for i in 0..longest {
             for &(at, len) in &blocks {
                 if i < len {
@@ -532,21 +556,14 @@ impl Layout {
                 }
             }
         }
-        for i in 0..self.generator.len() {
-            stream.extend(check.iter().map(|c| c[i]));
+        for i in 0..self.checks {
+            stream.extend(check.iter().map(|c| (c[i / 8] >> (8 * (i % 8))) as u8));
         }
         let mut modules = self.base.clone();
-        for (cells, &byte) in self.cells.chunks(8).zip(&stream) {
+        for (cells, &byte) in self.cells.iter().zip(&stream) {
             for (q, &at) in cells.iter().enumerate() {
-                let at = at as usize;
-                let flip = u8::from(masked(0, at / self.side, at % self.side));
-                modules[at] = ((byte >> (7 - q)) & 1) ^ flip;
+                modules[at as usize] ^= (byte >> (7 - q)) & 1;
             }
-        }
-        // The cells no codeword reaches hold zero, masked like the others.
-        for &at in &self.rest {
-            let at = at as usize;
-            modules[at] = u8::from(masked(0, at / self.side, at % self.side));
         }
         Ok(Symbol {
             side: self.side,
@@ -566,18 +583,21 @@ impl Layout {
             return Err(QrError::Side(self.side));
         }
         let mask = self.read_mask(modules)?;
-        let mut stream = Vec::with_capacity(self.cells.len() / 8);
-        for cells in self.cells.as_chunks::<8>().0 {
+        let mut stream = Vec::with_capacity(self.cells.len());
+        for cells in &self.cells {
             let mut byte = 0u8;
             for &at in cells {
                 let at = at as usize;
-                let flip = u8::from(masked(mask, at / self.side, at % self.side));
+                let flip = match mask {
+                    0 => self.base[at],
+                    _ => u8::from(masked(mask, at / self.side, at % self.side)),
+                };
                 byte = (byte << 1) | ((modules[at] & 1) ^ flip);
             }
             stream.push(byte);
         }
         let blocks = self.blocks();
-        let n = self.generator.len();
+        let n = self.checks;
         let longest = blocks.iter().map(|b| b.1).max().unwrap_or(0);
         let mut parts: Vec<Vec<u8>> = blocks.iter().map(|b| Vec::with_capacity(b.1 + n)).collect();
         let mut next = stream.into_iter();
@@ -596,7 +616,11 @@ impl Layout {
         let mut repaired = 0;
         let mut data = Vec::new();
         for (part, b) in parts.iter_mut().zip(&blocks) {
-            repaired += repair(part, n)?;
+            // A symbol nothing harmed only has to say the same twice.
+            let (said, check) = part.split_at(b.1);
+            if checks(said, &self.by) != words(check) {
+                repaired += repair(part, n)?;
+            }
             data.extend_from_slice(&part[..b.1]);
         }
         let nibble = |i: usize| {

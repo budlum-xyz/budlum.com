@@ -1,0 +1,40 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Budlum Garden",
+  "mainBinaryName": "budlum-garden",
+  "identifier": "com.budlum.garden",
+  "version": "1.2.0",
+  "build": {
+    "beforeBuildCommand": "npm run desktop:ui",
+    "frontendDist": "ui/dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "dmg", "deb", "rpm", "appimage"],
+    "publisher": "Budlum",
+    "homepage": "https://budlum.com/garden/",
+    "copyright": "Budlum",
+    "category": "SocialNetworking",
+    "shortDescription": "A network of your own, on your own devices",
+    "longDescription": "Budlum Garden turns this computer into a member and validator of your group's own network. One switch; everything else is at budlum.com/garden.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser", "languages": ["English", "Turkish"], "displayLanguageSelector": false }
+    },
+    "macOS": { "minimumSystemVersion": "12.0", "signingIdentity": "-" },
+    "linux": {
+      "deb": { "depends": ["libsecret-1-0"] }
+    }
+  },
+  "plugins": {
+    "deep-link": { "desktop": { "schemes": ["budlum-garden"] } }
+  }
+}

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { checkRelease, newest } from '../../scripts/garden-release.mjs';
-import { loadRelease } from '../../src/garden/release.ts';
+import { checkDesktop, checkRelease, desktopOf, newest } from '../../scripts/garden-release.mjs';
+import { deviceOf } from '../../src/garden/device.ts';
+import { KINDS, loadRelease } from '../../src/garden/release.ts';
 
 const apk = Buffer.from('a signed file, as it lies in garden/release');
 const digest = createHash('sha256').update(apk).digest('hex');
@@ -32,4 +33,25 @@ test('garden_download_matches_published_digest', async () => {
   assert.throws(() => checkRelease({ ...good, name: 'other.apk' }), /no version/);
   assert.throws(() => checkRelease({ ...good, signer: 'cd'.repeat(32) }), /signed with/);
   assert.throws(() => checkRelease({ ...good, pinned: '' }), /signed with/);
+});
+
+test('garden_site_serves_the_files_for_computers', async () => {
+  const all = (version) => Object.values(KINDS).flatMap(({ end }) => [`budlum-garden-${version}-${end}`, `budlum-garden-${version}-${end}.sha256`]);
+  const found = desktopOf([...all('1.9.0'), ...all('1.10.0'), name, `${name}.sha256`, 'budlum-garden-2.0.0-windows-x64.exe', 'budlum-garden-3.0.0-amiga.lha', 'budlum-garden-3.0.0-amiga.lha.sha256']);
+  assert.equal(found.version, '1.10.0'); assert.deepEqual(found.files.map((one) => one.kind), ['exe', 'dmg', 'AppImage', 'deb', 'rpm']);
+  assert.equal(desktopOf([name, `${name}.sha256`]), null);
+  const files = found.files.map((one) => checkDesktop(one, apk, digest)); assert.throws(() => checkDesktop(found.files[0], Buffer.from('other'), digest), /digest/);
+  // The page takes what the script writes, file by file, with the phone's app or without it.
+  const answer = globalThis.fetch; const told = async (body) => { globalThis.fetch = async () => new Response(JSON.stringify(body), { status: 200 }); return loadRelease('/'); };
+  try {
+    const desktop = { version: '1.10.0', files }; assert.deepEqual(await told({ published: false, desktop }), { published: false, desktop });
+    assert.deepEqual(await told({ ...checkRelease(good), desktop }), { ...checkRelease(good), desktop });
+    const one = await told({ published: false, desktop: { ...desktop, files: [{ ...files[0], file: 'https://elsewhere.example/a.exe' }, { ...files[1], sha256: 'x' }, files[2]] } }); assert.deepEqual(one.desktop.files, [files[2]]);
+    assert.equal((await told({ published: false, desktop: { version: '1.10.0', files: [] } })).desktop, undefined);
+  } finally { globalThis.fetch = answer; }
+});
+
+test('garden_page_knows_what_it_is_open_on', () => {
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15';
+  for (const [agent, touches, device] of [['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 0, 'windows'], ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 10, 'windows'], [mac, 0, 'macos'], [mac, 5, 'iphone'], ['Mozilla/5.0 (X11; Linux x86_64)', 0, 'linux'], ['Mozilla/5.0 (X11; CrOS x86_64 14541.0.0)', 0, 'computer'], ['Mozilla/5.0 (Linux; Android 10; K)', 5, 'android'], ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 5, 'iphone'], ['', 0, 'computer']]) assert.equal(deviceOf(agent, touches), device, agent);
 });

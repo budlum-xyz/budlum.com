@@ -6,9 +6,14 @@
 set -uo pipefail
 cd "$(dirname "$0")/../android"
 
-said() { adb logcat -d -v time BudlumGarden:V AndroidRuntime:E DEBUG:F libc:F '*:S' | tail -n "$1"; }
-
 beside="$(mktemp -d)"
+# Whatever the phone says is written down while it says it. An emulator can
+# go, and nothing asked of it after that is ever answered: each question has
+# an end.
+said() {
+  grep -aE ' ([VDIWEF]/BudlumGarden|E/AndroidRuntime|F/(DEBUG|libc)|[WE]/ActivityTaskManager)' "$beside/phone" | grep -avE 'Cannot compute consensus validator set hash' | tail -n "$1"
+}
+phone() { timeout 60 adb "$@"; }
 invited=()
 if [ -n "${GARDEN_DEV:-}" ]; then
   python3 ../tests/neighbour.py "$GARDEN_DEV" "$beside/invite" > "$beside/log" 2>&1 &
@@ -18,7 +23,9 @@ if [ -n "${GARDEN_DEV:-}" ]; then
   invited=("-Pandroid.testInstrumentationRunnerArguments.invite=$(cat "$beside/invite")")
 fi
 
-adb logcat -c || true
+phone logcat -c || true
+adb logcat -v time > "$beside/phone" 2> /dev/null &
+listens=$!
 ./gradlew --no-daemon --dependency-verification lenient connectedDebugAndroidTest "${invited[@]}"
 tests=$?
 if [ -n "${neighbour:-}" ]; then
@@ -33,27 +40,34 @@ echo "::group::What the app said"; said 300; echo "::endgroup::"
 picture() {
   echo "::group::picture $1"
   echo "PICTURE $1"
-  adb exec-out screencap -p | base64 -w 160
+  phone exec-out screencap -p | base64 -w 160
   echo "PICTURE END"
   echo "::endgroup::"
 }
 
-# The app as a person meets it: closed, opening, open, on a screen of the size
-# most phones have.
-adb shell wm size 720x1600
-adb shell wm density 320
-adb install -r -g app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -W -n com.budlum.garden/.MainActivity
+# The app as a person meets it, on a screen of the size most phones have: off,
+# opening, on with its groups, and the page in the browser. Then the question
+# a page asks, and its yes. The switch is in the middle of the screen, a little
+# under a quarter of it down.
+phone shell wm size 720x1600
+phone shell wm density 320
+phone install -r -g app/build/outputs/apk/debug/app-debug.apk
+phone shell am start -W -n com.budlum.garden/.MainActivity
 sleep 4
-picture closed
-size="$(adb shell wm size | tail -1 | tr -dc '0-9x')"
-adb shell input tap $((${size%x*} / 2)) $((${size#*x} / 2))
+picture off
+phone shell input tap 360 440
 sleep 1
 picture opening
+sleep 8
+picture on
+phone shell am start -W -n com.budlum.garden/.PairActivity
 sleep 9
-picture site
-adb shell am start -W -n com.budlum.garden/.MainActivity
-sleep 4
-picture open
+picture page
 echo "::group::What the app said"; said 60; echo "::endgroup::"
+if [ "$(phone get-state 2> /dev/null)" != device ]; then
+  echo "::warning::the emulator was gone before the last picture"
+  sudo dmesg | grep -iE 'killed process|out of memory|segfault|trap' | tail -n 20
+  tail -n 60 "$beside/phone"
+fi
+kill "$listens" 2> /dev/null
 exit "$tests"

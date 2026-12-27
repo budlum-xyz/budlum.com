@@ -17,6 +17,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import com.budlum.garden.drawing.Tone
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -50,7 +51,7 @@ class GardenService : Service() {
             ACTION_PAUSE -> userPaused = true
             ACTION_RESUME -> userPaused = false
         }
-        startForeground(NOTIFICATION_ID, notification(getString(R.string.testnet_looking), null), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        startForeground(NOTIFICATION_ID, notification(null), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (multicast == null) {
             multicast = applicationContext.getSystemService(WifiManager::class.java)
                 ?.createMulticastLock("garden")
@@ -58,8 +59,12 @@ class GardenService : Service() {
         }
         val worker = ticker ?: Executors.newSingleThreadScheduledExecutor().also { ticker = it }
         if (moves == null) moves = follow(worker)
-        if (intent?.action == null) {
-            worker.execute { runCatching { app.switchOn() }.onFailure { stopSelf() } }
+        // Only a press in the app turns the switch. After a reboot, or when
+        // Android took the app away, the service brings back what the switch
+        // says, and it may have been turned off since it was called.
+        when (intent?.action) {
+            ACTION_ON -> worker.execute { runCatching { app.switchOn() }.onFailure { stopSelf() } }
+            null -> worker.execute { runCatching { app.wake() }.onFailure { stopSelf() } }
         }
         worker.execute { step() }
         if (!scheduled) {
@@ -105,15 +110,14 @@ class GardenService : Service() {
         runCatching { app.setPaused(reason) }
         // Only while the nodes run: it costs battery.
         runCatching { if (reason == null) multicast?.acquire() else multicast?.release() }
-        val code = runCatching { app.tick() }.getOrDefault("error")
+        runCatching { app.tick() }
         // The switch alone ends the service: a testnet the user left is off
         // while the garden goes on.
         if (!app.isOn()) {
             stopSelf()
             return
         }
-        getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, notification(Garden.testnetLabel(this, code), reason))
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(reason))
     }
 
     /** Why the nodes should pause now, or null to run. */
@@ -149,26 +153,28 @@ class GardenService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(testnet: String, paused: String?): Notification {
+    /** That it runs, and when it is paused, why. A tap leads to the page. */
+    private fun notification(paused: String?): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW))
-        // The notification is the way back to the page from anywhere.
         val open = PendingIntent.getActivity(this, 0, PairActivity.own(this), PendingIntent.FLAG_IMMUTABLE)
         val toggle = Intent(this, GardenService::class.java).setAction(if (paused == "user") ACTION_RESUME else ACTION_PAUSE)
         val action = PendingIntent.getService(this, 1, toggle, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val text = if (paused == null) getString(R.string.notification_testnet, testnet) else getString(pausedText(paused))
+        val shown = runCatching { Garden.app(this).shown() }.getOrNull()
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(getString(if (paused == null) R.string.notification_on else R.string.notification_paused))
-            .setContentText(text)
+            .setColor(look(shown?.look).of(Tone.MAIN))
+            .setContentTitle(getString(R.string.switch_label))
+            .setContentText(paused?.let { getString(pausedText(it)) } ?: shown?.here?.toInt()?.takeIf { it > 0 }?.let { resources.getQuantityString(R.plurals.here, it, it) })
             .setContentIntent(open)
             .setOngoing(true)
+            .setShowWhen(false)
             .addAction(Notification.Action.Builder(null, getString(if (paused == "user") R.string.resume else R.string.pause), action).build())
             .build()
     }
 
     companion object {
-        /** Why the nodes are paused, in a sentence. */
+        /** Why the nodes are paused, in a word or two. */
         fun pausedText(reason: String): Int = when (reason) {
             "battery" -> R.string.paused_battery
             "heat" -> R.string.paused_heat
@@ -180,6 +186,7 @@ class GardenService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val TICK_SECONDS = 60L
         private const val LOW_BATTERY_PERCENT = 20
+        private const val ACTION_ON = "com.budlum.garden.ON"
         private const val ACTION_PAUSE = "com.budlum.garden.PAUSE"
         private const val ACTION_RESUME = "com.budlum.garden.RESUME"
 
@@ -193,8 +200,9 @@ class GardenService : Service() {
         @Volatile
         private var userPaused: Boolean = false
 
-        fun start(context: Context) {
-            context.startForegroundService(Intent(context, GardenService::class.java))
+        /** `pressed` where its user turns the switch on now, and not where it is on already. */
+        fun start(context: Context, pressed: Boolean = false) {
+            context.startForegroundService(Intent(context, GardenService::class.java).setAction(if (pressed) ACTION_ON else null))
         }
 
         fun stop(context: Context) {

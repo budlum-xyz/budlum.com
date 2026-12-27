@@ -60,20 +60,26 @@ await ask('chat.send', { session: chat.session, text: 'Something to answer to' }
 const said = (await ask('chat.messages', { session: chat.session })).messages.at(-1);
 await ask('chat.send', { session: chat.session, text: 'And the answer', to: said.id });
 const other = chat.with[0].address;
+await ask('chat.send', { group: true, text: 'Something for everybody' });
+await until('what is said to everybody', async () => (await ask('talk')).messages.length > 0);
 
 await both('status'); await both('settings'); await both('settings.set', { start_on_boot: true });
 await both('members'); await both('nick', { address: other, name: 'The baker' }, { address: stand.milo.address, name: 'The baker' });
 await both('profile'); await both('profile', { address: other }, { address: stand.milo.address });
-await both('feed'); await both('search', { q: 'a' }); await both('search', { q: '', kind: 'words' });
+await both('feed'); await both('feed', { garden: status.current }, { garden: stand.chain }); await both('search', { q: 'a' }); await both('search', { q: '', kind: 'words' });
 await both('mark', { post: post.id, step: 3 }, { post: 3, step: 3 }); await both('words', { post: post.id }, { post: 3 });
 await both('post.holders', { object: post.object });
 await both('lists'); await both('list', { id: list.id }, { id: 6 });
 await both('chats'); await both('chat.messages', { session: chat.session }, { session: stand.chat });
+await both('talk'); await both('talk.prefs', { garden: status.current, muted_until: 0 }, { garden: stand.chain, muted_until: 0 });
+await both('chat.where', { session: chat.session }, { session: stand.chat }); await both('chat.where', { session: status.current }, { session: stand.chain });
 await both('chat.prefs', { session: chat.session, muted_until: 0, pinned: true }, { session: stand.chat, muted_until: 0, pinned: true });
-await both('garden.invite'); await both('garden.open', { chain_id: status.current });
+await both('garden.invite'); await both('garden.open', { chain_id: status.current }, { chain_id: stand.chain });
 await both('data'); await both('data.quota', { bytes: 536_870_912 });
-await both('node'); await both('wallet'); await both('testnet'); await both('testnet.set', { serve: true });
+await both('node'); await both('node', { garden: 'budlum' }); await both('wallet'); await both('testnet'); await both('testnet.set', { serve: true });
 await ask('chat.prefs', { session: chat.session, pinned: false }); await ask('nick', { address: other, name: '' });
+// What the whole garden said stands nowhere else.
+if ((await ask('chats')).chats.some((one) => one.last?.text === 'Something for everybody')) wrong.push('chats: what is said to everybody stands among them');
 
 /** The symbols something travels as: a count, and then each with its side before it. */
 async function symbols(path) {

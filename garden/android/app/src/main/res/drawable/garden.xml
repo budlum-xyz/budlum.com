@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Written by scripts/garden-drawing.mjs from src/garden/drawing.json. -->
-<animated-selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:id="@+id/open" android:drawable="@drawable/garden_open" android:state_checked="true" />
-    <item android:id="@+id/closed" android:drawable="@drawable/garden_closed" />
-    <transition android:drawable="@drawable/garden_opening" android:fromId="@id/closed" android:toId="@id/open" />
-    <transition android:drawable="@drawable/garden_closing" android:fromId="@id/open" android:toId="@id/closed" />
-</animated-selector>

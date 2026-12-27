@@ -1,6 +1,7 @@
-//! The calls the page makes. Each is answered from the open garden as this
-//! phone lives in it ([`crate::life`]), from the testnet node or from the
-//! device file; every chain rule is the node's.
+//! The calls the page makes. Each is answered from a garden as this phone
+//! lives in it ([`crate::life`]), from the testnet node or from the device
+//! file; every chain rule is the node's. A call says which garden it is about,
+//! and without a word it is the one that was opened last.
 //!
 //! Two kinds, by what they may wait for. A device call reads and changes this
 //! phone's own choices and returns at once. A garden call may wait for a
@@ -20,7 +21,7 @@ use budlum_core::garden::invite::{GardenInvite, InviteContext, InviteRefusal};
 use budlum_core::garden::GardenGenesis;
 use serde_json::{json, Value};
 
-use crate::device::{ChatMarks, Device, GardenEntry};
+use crate::device::{ChatMarks, Device, GardenEntry, MOST_KEPT};
 use crate::life::{
     is_message_id, now, Doc, Kind, Life, Media, Pick, Seed, MAX_MEDIA, MAX_TEXT_BYTES,
 };
@@ -52,8 +53,12 @@ pub struct Ctx<'a> {
     pub device: &'a mut Device,
     /// The phone's key.
     pub key: &'a KeyPair,
-    /// The open garden, if its node was started.
+    /// The garden the call is about, if its node runs.
     pub life: Option<&'a Arc<Life>>,
+    /// Every garden whose node runs.
+    pub lives: &'a [Arc<Life>],
+    /// What is known now of each garden whose node runs, by chain id.
+    pub kept: &'a BTreeMap<String, Value>,
     /// Whether the testnet node runs.
     pub testnet_runs: bool,
     /// The testnet step code, as the duty last saw it.
@@ -137,7 +142,20 @@ impl Ctx<'_> {
         self.device
             .gardens
             .values()
-            .map(|g| json!({ "chain_id": g.chain_id, "name": g.name }))
+            .map(|g| {
+                let marks = self.device.chats.get(&g.chain_id);
+                let mut one = json!({
+                    "chain_id": g.chain_id,
+                    "name": g.name,
+                    "serve": g.serve,
+                    "muted_until": marks.map_or(0, |m| m.muted_until),
+                });
+                let now = self.kept.get(&g.chain_id).and_then(Value::as_object);
+                if let (Some(map), Some(now)) = (one.as_object_mut(), now) {
+                    map.extend(now.clone());
+                }
+                one
+            })
             .collect()
     }
 }
@@ -181,6 +199,27 @@ pub fn device_call(
             ctx.device.current = Some(id.clone());
             ctx.save()?;
             Ok((json!({ "current": id }), Effect::Reconcile))
+        })(),
+        "garden.serve" => (|| {
+            // Whether this phone validates the garden: its node runs also
+            // while the page has another one open.
+            let id = need(params, "chain_id")?;
+            let serve = params
+                .get("serve")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| refuse("bad_request", "serve"))?;
+            let room = ctx.device.has_room();
+            let garden = ctx
+                .device
+                .gardens
+                .get_mut(&id)
+                .ok_or_else(|| refuse("no_garden", &id))?;
+            if serve && !garden.serve && !room {
+                return Err(refuse("too_many", MOST_KEPT));
+            }
+            garden.serve = serve;
+            ctx.save()?;
+            Ok((json!({ "chain_id": id, "serve": serve }), Effect::Reconcile))
         })(),
         "testnet" => Ok((ctx.testnet(), none)),
         "testnet.exit" => (|| {
@@ -249,10 +288,30 @@ pub fn device_call(
                 ctx.device.nicks.insert(who.clone(), nick.clone());
             }
             ctx.save()?;
-            if let Some(life) = ctx.life {
+            for life in ctx.lives {
                 life.set_nicks(&ctx.device.nicks);
             }
             Ok((json!({ "address": who, "nick": nick }), Effect::None))
+        })(),
+        "talk.prefs" => (|| {
+            // How loud a whole garden is, on this phone and nowhere else.
+            let id = match text(params, "garden") {
+                Some(id) => id,
+                None => ctx.device.current.clone().unwrap_or_default(),
+            };
+            if !ctx.device.gardens.contains_key(&id) {
+                return Err(refuse("no_garden", id));
+            }
+            let marks = ctx.device.chats.entry(id).or_default();
+            if let Some(until) = params.get("muted_until").and_then(Value::as_u64) {
+                marks.muted_until = until;
+            }
+            let answer = json!({ "muted_until": marks.muted_until });
+            ctx.save()?;
+            if let Some(life) = ctx.life {
+                life.tell(&json!({ "type": "chats" }));
+            }
+            Ok((answer, Effect::None))
         })(),
         "chat.prefs" => (|| {
             // Muted, unread and pinned are this phone's own choices.
@@ -433,6 +492,8 @@ fn add_garden(ctx: &mut Ctx<'_>, genesis: &GardenGenesis, key: &[u8; 32]) -> Res
             chain_id: id.clone(),
             name: genesis.name.clone(),
             dir: rel,
+            serve: ctx.device.has_room(),
+            seat: Some(ctx.device.free_seat()),
         },
     );
     ctx.device.current = Some(id);
@@ -448,14 +509,18 @@ pub fn garden_key(dir: &Path) -> Option<[u8; 32]> {
 /// This phone's own choices, as a garden call reads them.
 #[derive(Debug, Clone, Default)]
 pub struct View {
+    /// The garden the call is about, as its chain id is written.
+    pub garden: String,
     /// The members it blocked.
     pub blocked: Vec<String>,
     /// Its marks on chats.
     pub chats: BTreeMap<String, ChatMarks>,
     /// The app's private directory.
     pub data_dir: PathBuf,
-    /// The open garden's own directory.
+    /// That garden's own directory.
     pub garden_dir: PathBuf,
+    /// The block of ports its node has.
+    pub seat: u16,
     /// The space given to storage.
     pub quota_bytes: u64,
     /// The place a relay keeps for this phone now, for an invite to name.
@@ -531,11 +596,9 @@ pub fn garden_call(
         }
         "profile.set" => {
             let seeds = seeds(params)?;
-            let kept: Option<Media> = params
-                .get("keep_avatar")
-                .cloned()
-                .and_then(|m| serde_json::from_value(m).ok())
-                .filter(|m: &Media| parse32(&m.object).is_some());
+            // Every garden has its own copy of a face: the one it has stays.
+            let stays = params.get("keep_avatar").is_some_and(|k| !k.is_null());
+            let kept = stays.then(|| life.face()).flatten();
             let doc = Doc::Profile {
                 at: crate::life::now_ms(),
                 name: need(params, "name")?,
@@ -543,7 +606,10 @@ pub fn garden_call(
                 avatar: kept,
             };
             checked(&doc)?;
-            Ok((json!({ "pending": life.share(doc, seeds)? }), none))
+            Ok((
+                json!({ "pending": life.share(doc, seeds, shared(params))? }),
+                none,
+            ))
         }
         "post" => {
             let body = text(params, "text").unwrap_or_default();
@@ -560,7 +626,10 @@ pub fn garden_call(
                 text: body,
                 media: Vec::new(),
             };
-            Ok((json!({ "pending": life.share(doc, seeds)? }), none))
+            Ok((
+                json!({ "pending": life.share(doc, seeds, shared(params))? }),
+                none,
+            ))
         }
         "mark" => {
             let step = need_id(params, "step")?;
@@ -599,7 +668,7 @@ pub fn garden_call(
             let q = text(params, "q").unwrap_or_default().trim().to_lowercase();
             if q.is_empty() && pick.kind.is_none() {
                 return Ok((
-                    json!({ "q": q, "posts": [], "members": [], "more": false }),
+                    json!({ "q": q, "posts": [], "members": [], "messages": [], "more": false }),
                     none,
                 ));
             }
@@ -619,9 +688,15 @@ pub fn garden_call(
                 })
                 .map(|m| view.mark(m))
                 .collect();
+            let messages = if q.is_empty() || pick.kind.is_some() {
+                Vec::new()
+            } else {
+                life.heard(&q, &view.blocked, PAGE)
+            };
             if let Some(map) = answer.as_object_mut() {
                 map.insert("q".into(), json!(q));
                 map.insert("members".into(), json!(members));
+                map.insert("messages".into(), json!(messages));
             }
             Ok((answer, none))
         }
@@ -646,7 +721,10 @@ pub fn garden_call(
                 name: need(params, "name")?,
             };
             checked(&doc)?;
-            Ok((json!({ "pending": life.share(doc, Vec::new())? }), none))
+            Ok((
+                json!({ "pending": life.share(doc, Vec::new(), false)? }),
+                none,
+            ))
         }
         "list.add" | "list.remove" => {
             let member = need_id(params, "post")?;
@@ -709,38 +787,59 @@ pub fn garden_call(
             };
             Ok((answer, effect))
         }
+        "talk" => {
+            // What everybody in the garden says to each other. It is marked
+            // as read under the garden's own name.
+            let (mut answer, theirs) = life.talk(&view.blocked);
+            let marks = view.chats.get(&view.garden).cloned().unwrap_or_default();
+            if let Some(map) = answer.as_object_mut() {
+                map.insert("muted_until".into(), json!(marks.muted_until));
+            }
+            let effect = if marks.read >= theirs {
+                none
+            } else {
+                Effect::Read(view.garden.clone(), theirs)
+            };
+            Ok((answer, effect))
+        }
         "chat.send" => {
-            let session = session()?;
             let body = need(params, "text")?;
             if body.trim().is_empty() || body.len() > MAX_TEXT_BYTES {
                 return Err(refuse("bad_request", "text"));
             }
-            life.say(
-                &session,
-                &crate::life::write_message("text", "", "", answered(params)?, body.as_bytes()),
+            tell(
+                life,
+                view,
+                params,
+                &Said {
+                    kind: "text",
+                    name: "",
+                    media: "",
+                    body: body.as_bytes(),
+                },
             )?;
             Ok((json!({}), none))
         }
         "chat.attach" => {
             // A voice message, a picture or a file is one more message of the
             // session: its bytes go to the parties and nowhere else.
-            let session = session()?;
             let kind = need(params, "kind")?;
             if !matches!(kind.as_str(), "voice" | "image" | "file") {
                 return Err(refuse("bad_request", "kind"));
             }
-            let file = life.upload_path(&need(params, "upload")?)?;
+            let file = life.take_upload(&need(params, "upload")?, false)?;
             let body = std::fs::read(&file).map_err(|e| refuse("storage", e))?;
             let media = media_type(params)?;
-            life.say(
-                &session,
-                &crate::life::write_message(
-                    &kind,
-                    &text(params, "name").unwrap_or_default(),
-                    &media,
-                    answered(params)?,
-                    &body,
-                ),
+            tell(
+                life,
+                view,
+                params,
+                &Said {
+                    kind: &kind,
+                    name: &text(params, "name").unwrap_or_default(),
+                    media: &media,
+                    body: &body,
+                },
             )?;
             let _ = std::fs::remove_file(file);
             Ok((json!({}), none))
@@ -811,6 +910,34 @@ pub fn garden_call(
     }
 }
 
+/// What is said, before it is written for the wire.
+struct Said<'a> {
+    kind: &'a str,
+    name: &'a str,
+    media: &'a str,
+    body: &'a [u8],
+}
+
+/// Say it in the chat the call names, or to the whole garden.
+fn tell(life: &Life, view: &View, params: &Value, said: &Said<'_>) -> Result<(), Refusal> {
+    let to = answered(params)?;
+    let write = |group: Option<u64>| {
+        crate::life::write_message(
+            said.kind,
+            said.name,
+            said.media,
+            to.clone(),
+            group,
+            said.body,
+        )
+    };
+    if params.get("group").and_then(Value::as_bool) == Some(true) {
+        life.say_to_all(&view.blocked, &|number| write(Some(number)))
+    } else {
+        life.say(&need(params, "session")?, &write(None))
+    }
+}
+
 fn need_id(params: &Value, name: &str) -> Result<u64, Refusal> {
     params
         .get(name)
@@ -847,6 +974,11 @@ fn parties(params: &Value, view: &View) -> Result<Vec<String>, Refusal> {
         return Err(refuse("blocked", "a party is blocked on this phone"));
     }
     Ok(with)
+}
+
+/// Whether another garden takes the same files after this one.
+fn shared(params: &Value) -> bool {
+    params.get("shared").and_then(Value::as_bool) == Some(true)
 }
 
 /// The files a share carries: uploads the page made, each with a media type.
@@ -930,7 +1062,7 @@ fn invite(key: &KeyPair, view: &View) -> Result<(Value, Effect), Refusal> {
         nonce,
         crate::peers::invite_peers(
             &key.public_key_bytes(),
-            crate::nodes::GARDEN_PORTS,
+            crate::nodes::garden_ports(view.seat),
             view.place.clone(),
         ),
     );
@@ -1046,12 +1178,16 @@ mod tests {
         }
     }
 
+    static NONE: BTreeMap<String, Value> = BTreeMap::new();
+
     fn ctx<'a>(dir: &'a Path, device: &'a mut Device, key: &'a KeyPair, step: &'a str) -> Ctx<'a> {
         Ctx {
+            kept: &NONE,
             data_dir: dir,
             device,
             key,
             life: None,
+            lives: &[],
             testnet_runs: false,
             testnet_step: step,
             testnet_retry_at: None,
@@ -1172,6 +1308,44 @@ mod tests {
         assert!(ctx.device.gardens.is_empty());
         assert_eq!(ctx.device.current, None);
         assert!(Device::load(&dir).gardens.is_empty());
+    }
+
+    #[test]
+    fn garden_the_user_says_which_gardens_this_phone_validates() {
+        let dir = tempfile::tempdir().map(|d| d.keep()).unwrap_or_default();
+        let (mut device, key) = (Device::fresh(), key());
+        let mut ctx = ctx(&dir, &mut device, &key, "looking");
+        let ids: Vec<String> = (0..=MOST_KEPT)
+            .filter_map(|n| {
+                let name = format!("Allotment {n}");
+                let (made, _) = ask(&mut ctx, "garden.found", json!({ "name": name })).ok()?;
+                text(&made, "chain_id")
+            })
+            .collect();
+        assert_eq!(ids.len(), MOST_KEPT + 1);
+        // One's own gardens are validated as long as the phone carries them.
+        let serves = |ctx: &Ctx<'_>, id: &str| ctx.device.gardens.get(id).map(|g| g.serve);
+        assert_eq!(serves(&ctx, &ids[0]), Some(true));
+        assert_eq!(serves(&ctx, &ids[MOST_KEPT]), Some(false));
+        let more = json!({ "chain_id": ids[MOST_KEPT], "serve": true });
+        let refused = ask(&mut ctx, "garden.serve", more.clone());
+        assert_eq!(refused.err().map(|r| r.0), Some("too_many".to_string()));
+        // Another one is let go for it, and stays this phone's garden.
+        let less = json!({ "chain_id": ids[0], "serve": false });
+        assert_eq!(
+            ask(&mut ctx, "garden.serve", less).map(|r| r.1).ok(),
+            Some(Effect::Reconcile)
+        );
+        assert!(ask(&mut ctx, "garden.serve", more).is_ok());
+        let after = Device::load(&dir);
+        assert_eq!(after.gardens.len(), MOST_KEPT + 1);
+        assert_eq!(after.gardens.get(&ids[0]).map(|g| g.serve), Some(false));
+        // No two of them have the same ports.
+        let seats: std::collections::BTreeSet<_> =
+            after.gardens.values().filter_map(|g| g.seat).collect();
+        assert_eq!(seats.len(), MOST_KEPT + 1);
+        let nowhere = json!({ "chain_id": "0x1", "serve": true });
+        assert!(ask(&mut ctx, "garden.serve", nowhere).is_err());
     }
 
     #[test]
