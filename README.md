@@ -44,7 +44,7 @@ A garden is a blockchain network that belongs to the people in it. One device is
 
 | Platform | Needs | Package | State of 1.2 |
 | --- | --- | --- | --- |
-| Android | Android 10 or newer, 64-bit ARM | `.apk` | In this tree, not released yet. The site offers the newest signed release |
+| Android | Android 10 or newer, 64-bit ARM | `.apk` | Released, signed. The site serves it |
 | Windows | Windows 10 or 11, x64 | `.exe` installer | New. Not signed or published yet |
 | macOS | macOS 12 or newer, Apple silicon or Intel | `.dmg`, universal | New. Not signed or published yet |
 | Linux | x64, glibc 2.35 or newer, WebKitGTK 4.1, a keyring | `.deb`, `.rpm`, `.AppImage` | New. Not published yet |
