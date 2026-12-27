@@ -1,7 +1,7 @@
 import site from '../site.config.json';
 
 export { site };
-export const publicPaths = ['/', '/docs/', '/garden/'];
+export const publicPaths = ['/', '/docs/', '/garden/', '/scan/'];
 /** An invite is `/g#` and its twelve letters: the garden's own page, at an address that can be read aloud. */
 export const renderPaths = [...publicPaths, '/g/', '/404'];
 export const basePath = import.meta.env.BASE_URL;
@@ -33,6 +33,7 @@ export function getPageMetadata(path: string): PageMetadata {
       canonicalPath: '/docs/', indexable: true,
     },
     '/garden': { title: 'Garden · Budlum', description: 'A garden for you and your friends, kept on your own devices. This page keeps nothing.', canonicalPath: '/garden/', indexable: true },
+    '/scan': { title: 'Scan · Budlum', description: 'The testnet of Budlum, block by block, read from the node on your own device.', canonicalPath: '/scan/', indexable: true },
     '/g': { title: 'Garden · Budlum', description: 'You are invited.', canonicalPath: '/g/', indexable: false },
     '/404': { title: 'Page not found · Budlum', description: 'Find your way back to Budlum.', canonicalPath: '/404', indexable: false },
   };

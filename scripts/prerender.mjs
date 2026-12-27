@@ -15,7 +15,7 @@ if (!template.includes(bodyMarker) || !template.includes(headMarker) || !/<meta 
  * device's loopback address; nothing may frame, post forms to or rebase it.
  */
 const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "media-src 'self' blob:",
+  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "media-src 'self' blob: http://127.0.0.1:47613",
   "font-src 'self'", "connect-src 'self' http://127.0.0.1:47613 ws://127.0.0.1:47613", "worker-src 'none'", "manifest-src 'self'", "object-src 'none'",
   "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
 ].join('; ');
