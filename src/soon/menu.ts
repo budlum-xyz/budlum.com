@@ -6,7 +6,7 @@
  * ring are those of the garden.
  */
 import { hueAt, degreesOf, STEP, snap, type Look } from './look.ts';
-import { BLOOM, CUBE, HEART, PETALS, SIGNS, type SignName } from './shapes.ts';
+import { BLOOM, CUBE, HEART, PETALS, SIGNS, THOUGHT, type SignName } from './shapes.ts';
 import { VIEWS, type View } from './eyes.ts';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -31,6 +31,9 @@ export function pad(): { pad: HTMLElement; knob: HTMLElement } {
   const outline = `M${HEART.map(([x, y], i) => `${i === 1 ? 'C' : ''}${x.toFixed(2)} ${(-y).toFixed(2)}`).join(' ')}Z`; const knob = tag('span', { class: 'pad-knob' }, draw('svg', { viewBox: '-100 -100 200 200' }, draw('path', { d: outline })));
   return { pad: tag('div', { class: 'pad', 'aria-hidden': 'true' }, draw('svg', { class: 'pad-petals', viewBox: `0 0 ${CUBE} ${CUBE}` }, draw('path', { d: PETALS })), knob), knob };
 }
+
+/** Bud thinks, his four petals one after another, as he does in the garden while something is on its way. Who does not wait never sees him. */
+export const thinks = (): HTMLElement => tag('div', { class: 'thinks', 'aria-hidden': 'true' }, draw('svg', { viewBox: '0 0 184 184' }, ...[0, 1, 2, 3].map((i) => draw('g', { transform: `rotate(${i * 90} 92 92)` }, draw('path', { d: THOUGHT, style: `--i: ${i}` })))));
 
 export type Whom = { key: string; label: string };
 export type Asked = { who: (index: number) => void; view: (view: View) => void; floor: () => void; sky: () => void; hue: (hue: number) => void; open: (open: boolean) => void };

@@ -19,7 +19,7 @@ import { Keys } from './keys.ts';
 import { css, FIRST, floorOf, following, hex, hsl, main, over, skyOf, type Floor, type Ground as Kind, type Look, type RGBA, type Sky as Colours } from './look.ts';
 import { all, clamp, flat, joined, mix, moved, put, RAD, scaled, seen, smooth, TAU, turnY, type M44, type V3 } from './math.ts';
 import { Meadow } from './meadow.ts';
-import { light, Menu, pad } from './menu.ts';
+import { light, Menu, pad, thinks } from './menu.ts';
 import { SIGNS } from './shapes.ts';
 import { clearOf, Sky } from './sky.ts';
 import { curve } from './time.ts';
@@ -46,7 +46,7 @@ const canvas = document.createElement('canvas'); canvas.className = 'world'; can
 const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, stencil: false, powerPreference: 'high-performance' });
 /** What is said where there is no world to be seen, under a sparkle, and what can be done about it. */
 function say(what: string, again?: string) {
-  root.dataset.state = 'missing'; const sign = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); sign.setAttribute('viewBox', '0 0 100 100'); sign.setAttribute('aria-hidden', 'true'); const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', SIGNS.sparkle.body[0]); sign.append(path); const text = document.createElement('p'); text.textContent = what; const box = document.createElement('div'); box.className = 'missing'; box.setAttribute('role', 'alert'); box.append(sign, text);
+  root.dataset.state = 'missing'; root.removeAttribute('aria-busy'); const sign = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); sign.setAttribute('viewBox', '0 0 100 100'); sign.setAttribute('aria-hidden', 'true'); const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', SIGNS.sparkle.body[0]); sign.append(path); const text = document.createElement('p'); text.textContent = what; const box = document.createElement('div'); box.className = 'missing'; box.setAttribute('role', 'alert'); box.append(sign, text);
   if (again) { const button = document.createElement('button'); button.type = 'button'; button.textContent = again; button.addEventListener('click', () => location.reload()); box.append(button); } root.replaceChildren(box);
 }
 if (gl) begin(gl); else say('This place needs WebGL 2, and this browser does not have it.');
@@ -57,7 +57,7 @@ function begin(gl: WebGL2RenderingContext) {
   const eyes = new Eyes(); let walker: Walker | null = null; let spin = -9; let next: number | null = null; let start = 0; let landed = false; let went = 0; let peek: [number, number] | null = null; const figures: (Figure | undefined)[] = []; const idle: (Walker | undefined)[] = []; let menuAt = -9;
 
   const { pad: petals, knob } = pad(); petals.dataset.on = 'dark'; const menu = new Menu(WHO, { who: (i) => choose(i), view: (view) => { if (walker) eyes.go(view, walker); tell(); }, floor: () => change({ floor: following(look.floor) }, true), sky: () => change({ sky: following(look.sky) }, false), hue: (hue) => change({ hue }, false), open: (open) => { menuAt = t; petals.classList.toggle('is-away', open && innerWidth < 700); if (open) void Promise.all(WHO.map((_, i) => fetchOne(i))).catch(() => undefined); } });
-  root.replaceChildren(canvas, light(), petals, menu.root); menu.over.forEach((one) => { one.dataset.on = 'dark'; }); (root.querySelector('.light') as SVGElement).dataset.on = 'dark'; const hands = new Hands(canvas, petals, knob); addEventListener('pointermove', (event) => { peek = [event.clientX, event.clientY]; });
+  const waits = thinks(); root.setAttribute('aria-busy', 'true'); root.replaceChildren(canvas, light(), waits, petals, menu.root); menu.over.forEach((one) => { one.dataset.on = 'dark'; }); (root.querySelector('.light') as SVGElement).dataset.on = 'dark'; const hands = new Hands(canvas, petals, knob); addEventListener('pointermove', (event) => { peek = [event.clientX, event.clientY]; });
   const tell = () => { menu.tell(next ?? who, eyes.view, look); Object.assign(root.dataset, { who: WHO[next ?? who].key, view: eyes.view, floor: look.floor, sky: look.sky, hue: `${look.hue}` }); };
 
   /* The world, as the graphics card has it. It is made again if the card forgets it. */
@@ -135,7 +135,7 @@ function begin(gl: WebGL2RenderingContext) {
   const lost = () => { cancelAnimationFrame(frame); stage = null; say('This place could not be loaded.', 'Try again'); };
   async function open() {
     const [image] = await Promise.all([stones ?? (async () => { const one = new Image(); one.src = stonesUrl; await one.decode(); return one; })(), document.fonts.load('56px Budlum').catch(() => [])]); stones = image; stage = build(image); figures.length = 0; const own = stage; const figure = await fetchOne(who); if (!figure || own !== stage) return; void figure.sharpen(); if (next !== null) void fetchOne(next).catch(() => { next = null; wish = who; tell(); }); if (menu.open) void Promise.all(WHO.map((_, i) => fetchOne(i))).catch(() => undefined); meadow ??= new Meadow(stage.ground.cubes, narrow ? 320 : 400, narrow ? 110 : 190); meadow.cubes = stage.ground.cubes; meadow.covers = covers;
-    if (!walker) { walker = new Walker(figure.head, MANNERS[WHO[who].key], 3); walker.place(0, 0, 0); if (!calm.matches) { eyes.arrive(); start = 1.05; stage.sky.drop(0.25, [0, 0.62, 0.78]); } eyes.settle(walker); } tell(); root.classList.add('is-there'); root.dataset.state ??= 'comes'; const meta = document.querySelector('meta[name="theme-color"]'); meta?.setAttribute('content', css(tone.floor.ground)); last = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(step);
+    if (!walker) { walker = new Walker(figure.head, MANNERS[WHO[who].key], 3); walker.place(0, 0, 0); if (!calm.matches) { eyes.arrive(); start = 1.05; stage.sky.drop(0.25, [0, 0.62, 0.78]); } eyes.settle(walker); } tell(); root.classList.add('is-there'); root.removeAttribute('aria-busy'); setTimeout(() => waits.remove(), 500); root.dataset.state ??= 'comes'; const meta = document.querySelector('meta[name="theme-color"]'); meta?.setAttribute('content', css(tone.floor.ground)); last = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(step);
   }
   canvas.addEventListener('webglcontextlost', (event) => { event.preventDefault(); cancelAnimationFrame(frame); stage = null; }); canvas.addEventListener('webglcontextrestored', () => { void open().catch(lost); }); document.addEventListener('visibilitychange', () => { cancelAnimationFrame(frame); last = 0; if (!document.hidden && stage) frame = requestAnimationFrame(step); });
   void open().catch(lost);

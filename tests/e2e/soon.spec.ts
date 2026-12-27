@@ -27,6 +27,11 @@ test('who drags looks round and up into the sky, and nothing is kept for the nex
   expect(await page.evaluate(() => [document.cookie, Object.keys(window.localStorage).length, Object.keys(window.sessionStorage).length])).toEqual(['', 0, 0]); await page.reload(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 25_000 }); await expect.poll(up).toBeLessThan(0);
 });
 
+test('while the world is on its way Bud thinks, and then he is gone', async ({ page }) => {
+  let come = () => {}; const held = new Promise<void>((done) => { come = done; }); await page.route(/stones-[\w-]+\.webp$/, async (route) => { await held; await route.continue(); }); await page.goto('soon/', { waitUntil: 'domcontentloaded' }); if (await page.getByText('This place needs WebGL 2').isVisible()) return;
+  await expect(place(page)).toHaveAttribute('aria-busy', 'true'); await expect(page.locator('.thinks svg')).toHaveCSS('opacity', '1'); come(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 25_000 }); await expect(page.locator('.thinks')).toHaveCount(0); await expect(place(page)).not.toHaveAttribute('aria-busy', 'true');
+});
+
 test('where something does not come the page says so, and tries again', async ({ page }) => {
   await page.route(/stones-[\w-]+\.webp$/, (route) => route.abort()); await page.goto('soon/'); await expect(place(page)).toHaveAttribute('data-state', 'missing'); if (await page.getByText('This place needs WebGL 2').isVisible()) return;
   await expect(page.getByRole('alert')).toContainText('This place could not be loaded.'); await page.unroute(/stones-[\w-]+\.webp$/); await page.getByRole('button', { name: 'Try again' }).click(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 25_000 });
