@@ -47,7 +47,10 @@ html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: non
 .is-open .view { opacity: 1; translate: 0 0; scale: 1; transition: opacity .14s linear var(--d), translate .42s cubic-bezier(.34, 1.45, .5, 1) var(--d), scale .42s cubic-bezier(.34, 1.45, .5, 1) var(--d), transform .16s cubic-bezier(.23, 1, .32, 1); }
 .view:nth-child(3) { --d: 0s; } .view:nth-child(2) { --d: .045s; } .view:nth-child(1) { --d: .09s; }
 .people { position: absolute; right: calc(var(--far) + var(--box) + 10px); bottom: var(--low); display: flex; flex-direction: row-reverse; }
-.person { width: var(--wide); height: var(--tall); }
+.person { width: var(--wide); height: var(--tall); border-radius: 14px; }
+.mark { position: absolute; right: calc(var(--wide) / 2 - 6px); bottom: -9px; width: 12px; height: 12px; pointer-events: none; opacity: 0; translate: calc(var(--at, 0) * var(--wide) * -1) 0; transition: opacity .12s linear, translate .46s cubic-bezier(.32, .72, 0, 1); } .is-open .mark { opacity: 1; transition: opacity .2s linear .26s, translate .46s cubic-bezier(.32, .72, 0, 1); }
+.mark-hop { display: block; animation: hop .46s cubic-bezier(.32, .72, 0, 1); } .mark svg { display: block; width: 100%; height: 100%; overflow: visible; } .mark path { fill: var(--sign); transition: fill .25s linear; }
+@keyframes hop { 0%, 100% { translate: 0 0; rotate: 0deg; } 45% { translate: 0 -9px; rotate: 90deg; scale: 1.25; } 100% { rotate: 180deg; } }
 .colours { position: absolute; right: calc(var(--far) + var(--box) + 12px); bottom: calc(var(--low) + var(--tall) + 14px); }
 .cubes { display: flex; width: calc(var(--c) * 3); opacity: 0; translate: 22px 22px; scale: .5; transform-origin: 100% 100%; transition: opacity .12s linear, translate .22s cubic-bezier(.65, 0, .35, 1), scale .22s cubic-bezier(.65, 0, .35, 1); }
 .is-open .cubes { opacity: 1; translate: 0 0; scale: 1; transition: opacity .14s linear .07s, translate .42s cubic-bezier(.34, 1.45, .5, 1) .07s, scale .42s cubic-bezier(.34, 1.45, .5, 1) .07s; }

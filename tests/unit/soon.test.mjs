@@ -10,20 +10,22 @@ import { Cubes } from '../../src/soon/cubes.ts';
 import { Face, FACES, MIENS, PARTS } from '../../src/soon/face.ts';
 import { marked, plan, read } from '../../src/soon/figure.ts';
 import { BONE, BONES, HEAVEN, MANNERS, RUN, WALK, Walker } from '../../src/soon/gait.ts';
+import { Keys } from '../../src/soon/keys.ts';
 import { Stir } from '../../src/soon/light.ts';
-import { degreesOf, FIRST, floorOf, following, gardenOf, GROUNDS, hueAt, petals, RING, skyOf, STEP } from '../../src/soon/look.ts';
+import { degreesOf, FIRST, floorOf, following, GROUNDS, hueAt, inkOf, kindsOf, lookOf, petals, RING, skyOf, STEP } from '../../src/soon/look.ts';
 import { chance, put, RAD } from '../../src/soon/math.ts';
 import { Meadow, tintsOfBed } from '../../src/soon/meadow.ts';
-import { away, BED, bedOf, beside, CELL, cubesOf, middle, OPEN, PERIOD, PLACES, placed, SIGNS, signOf, SPAN, sparkle, TIP, turned, WORD } from '../../src/soon/plan.ts';
+import { away, BED, bedOf, CELL, middle, PERIOD, PLACES, placed, REST, SPAN, sparkle, TIP, turned } from '../../src/soon/plan.ts';
 import { HEART, LEAF, PETAL } from '../../src/soon/shapes.ts';
 import { MOON } from '../../src/soon/sky.ts';
 import { Spring, Track } from '../../src/soon/time.ts';
+import { Town } from '../../src/soon/towers.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const NAMES = ['lubo', 'bordo', 'green', 'white'];
 const shapes = new Map();
 const shapeOf = (name) => { if (!shapes.has(name)) { const raw = gunzipSync(readFileSync(`${root}src/soon/figures/${name}.gz`)); shapes.set(name, read(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength))); } return shapes.get(name); };
-const walkerOf = (name) => new Walker(shapeOf(name).head, MANNERS[name]);
+const walkerOf = (name) => new Walker(shapeOf(name).head, MANNERS[name], 5, FACES[name]);
 const bone = (walker, name) => walker.bones.subarray(BONE[name] * 12, BONE[name] * 12 + 12);
 const world = (walker, p) => { const [c, s] = [Math.cos(walker.yaw), Math.sin(walker.yaw)]; return [walker.x + p[0] * c + p[2] * s, walker.y + p[1], walker.z - p[0] * s + p[2] * c]; };
 const go = (walker, seconds, want, each) => { for (let i = 0; i < seconds * 60; i++) { walker.step(1 / 60, typeof want === 'function' ? want(i / 60) : want); each?.(i / 60); } };
@@ -84,59 +86,97 @@ test('a flower is the one of the garden: four, eight or sixteen petals in rings,
   const [up, side] = aim(10, 10, 0, 0); assert.ok(Math.abs(up) < 1e-9); assert.ok(Math.abs(side - 45) < 1e-9);
 });
 
-const guest = (more = {}) => ({ x: 0, z: 0, y: 0, eye: 37, seen: null, far: 150, eyeAt: [0, -150], ahead: 0, speed: 0, way: [0, 0], rest: 2, ...more });
+const guest = (more = {}) => ({ x: 0, z: 0, y: 0, eye: 37, seen: null, far: 150, eyeAt: [0, -150], ahead: 0, sky: 0, speed: 0, way: [0, 0], rest: 2, night: 0, ...more });
 const live = (meadow, from, seconds, who, each) => { let t = from; for (let i = 0; i < seconds * 60; i++) { t += 1 / 60; const one = who(t - from); meadow.step(t, 1 / 60, one); each?.(t, one); } return t; };
-const everybody = (meadow) => meadow['minds']; const garden = () => { const meadow = new Meadow(new Cubes(), new Stir(), 700); meadow.begin(1, 0, 0); return meadow; };
-/** The edge of the bed ahead of the first place, on its left, where somebody has flowers round them. */
-const EDGE = (() => { const [x, , z] = [0, 1, 2].map((k) => { const [bx, bz] = middle(0, 0); return [bx - 62, 0, bz - 62][k]; }); return { x, z }; })();
+const everybody = (meadow) => meadow['minds']; const garden = (taken = () => false) => { const meadow = new Meadow(new Cubes(), new Stir(), 700, taken); meadow.begin(1, 0, 0, 0); return meadow; };
+const roamers = (meadow) => everybody(meadow).filter((one) => one.roams && !one.leaving); const bits = (list) => [...list].reduce((n, v) => n + v.toString(2).replaceAll('0', '').length, 0);
 
-test('a bed is the sparkle in cubes: the same on both sides, lowest at its edge, with a flower on every cube but those round it', () => {
-  assert.ok(Math.abs(sparkle(1, 0)) < 1e-9 && Math.abs(sparkle(0, -1)) < 1e-9); assert.ok(sparkle(0, 0) < -0.4 && sparkle(0.6, 0.6) > 0.2); const at = new Map(BED.map((one) => [`${one.x} ${one.z}`, one])); for (const { x, z, deep, high, flower } of BED) { assert.equal(at.get(`${-1 - x} ${z}`)?.deep, deep); assert.equal(at.get(`${z} ${x}`)?.deep, deep); assert.equal(flower, deep > 1); assert.ok(flower ? high > 3 && high < 9 : high < 2); }
-  const [first] = BED; assert.deepEqual(beside(first).map((high) => high > 0).filter(Boolean).length > 0, true); assert.ok(PLACES.length > 50 && PLACES.every(({ x, z }) => at.get(`${x} ${z}`)?.flower)); assert.deepEqual([...new Set(PLACES.map((one) => one.row))].sort(), [0, 1, 2]);
-  // Two flowers never stand on cubes that touch.
-  for (const one of PLACES) for (const two of PLACES) if (one !== two) assert.ok(Math.hypot(one.x - two.x, one.z - two.z) >= 2);
+test('the floor is flat: nothing on it has a height, and somebody walks over a garden as over everything else', () => {
+  for (const one of [...BED, ...PLACES]) assert.ok(!('high' in one)); const floor = readFileSync(`${root}src/soon/cubes.ts`, 'utf8'); assert.match(floor, /at = vec3\(eye\.x \+ p\.x \* reach, 0\., eye\.z \+ p\.y \* reach\)/); assert.match(floor, /vec4\(p\.x, \.05, p\.y, 1\.\)/, 'and what is written on it lies on it');
+  const walker = walkerOf('lubo'); const [x, z] = middle(0, 0); walker.place(x, z - SPAN, 0); go(walker, 9, { x: 0, z: WALK }, () => { assert.equal(walker.y, 0); });
 });
 
-test('beds lie on the floor like the petals of a cube, and between four of them one can walk through', () => {
+test('a garden is the sparkle in cubes, the same on both sides, and its flowers stand so close that their heads touch', () => {
+  assert.ok(Math.abs(sparkle(1, 0)) < 1e-9 && Math.abs(sparkle(0, -1)) < 1e-9); assert.ok(sparkle(0, 0) < -0.4 && sparkle(0.6, 0.6) > 0.2); const at = new Map(BED.map((one) => [`${one.x} ${one.z}`, one])); for (const { x, z, deep } of BED) { assert.equal(at.get(`${-1 - x} ${z}`)?.deep, deep); assert.equal(at.get(`${z} ${x}`)?.deep, deep); }
+  assert.ok(PLACES.length > 80); assert.deepEqual([...new Set(PLACES.map((one) => one.row))].sort(), [0, 1, 2]); for (const one of PLACES) { assert.ok(at.get(`${one.x} ${one.z}`)?.deep > 1); const near = PLACES.filter((two) => two !== one).map((two) => Math.hypot(one.x - two.x, one.z - two.z)); assert.ok(Math.min(...near) >= 1.4, 'two never stand on cubes side by side'); assert.ok(Math.min(...near) < 2.3, 'and nobody stands alone'); }
+});
+
+test('gardens lie on the floor like the petals of a cube, in flower, and between four of them one can walk through', () => {
   for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) { const [a, b, c, d] = turned(i, j); assert.equal(Math.abs(a * d - b * c), 1); const [x, z] = placed(i, j, 0, 0); assert.deepEqual(bedOf(x, z), [i, j]); assert.ok(away(...middle(i, j)) < -30); assert.ok(away(i * SPAN, j * SPAN) > 100, 'a place is free'); assert.ok(away((i + 0.5) * SPAN, j * SPAN) > 2.5 * CELL, 'and so are its gates'); }
-  assert.ok(PERIOD - 2 * TIP >= 5); let open = 0; for (let r = 0; r < PERIOD; r++) for (let c = 0; c < PERIOD; c++) { const v = OPEN[r * PERIOD + c]; assert.ok([0, 0.32, 0.62, 1].some((one) => Math.abs(one - v) < 1e-6)); if (v) { open += 1; assert.ok(away((c + 0.5) * CELL, (r + 0.5) * CELL) > -CELL * 1.5, 'no cube is open under a bed'); } } assert.ok(open > 150 && open < 500, `${open}`);
+  let [open, blooms, closed] = [0, 0, 0]; for (let r = 0; r < PERIOD; r++) for (let c = 0; c < PERIOD; c++) { const [much, flower, kind] = REST.subarray((r * PERIOD + c) * 3, (r * PERIOD + c) * 3 + 3); assert.ok([0, 0.32, 0.62, 1].some((one) => Math.abs(one - much) < 1e-6)); assert.ok([0, 0.55, 1].some((one) => Math.abs(one - flower) < 1e-6)); assert.ok([0, 1, 2, 3].includes(kind)); if (flower) { blooms += 1; assert.ok(away((c + 0.5) * CELL, (r + 0.5) * CELL) < 0, 'nothing flowers outside of a garden by itself'); } else if (much) open += 1; else closed += 1; }
+  assert.ok(blooms > 200 && open > 150 && closed > open, `${blooms} ${open} ${closed}`);
 });
 
-test('straight ahead one reads the name of the brand, and every sign is thirteen cubes wide', () => {
-  assert.equal([1, 2, 3, 4, 5, 6].map((j) => signOf(0, j)).join(''), 'budlum'); assert.equal(WORD.join(''), 'budlum'); assert.equal(signOf(0, 0), 'sparkle'); for (const [name, rows] of Object.entries(SIGNS)) { assert.equal(rows.length, 13, name); for (const row of rows) assert.match(row, /^[.#]{13}$/, name); assert.equal(cubesOf(name).length, rows.join('').replaceAll('.', '').length); }
-  // Its left as one reads it is where x is more: the stem of the b.
-  const b = cubesOf('b'); assert.ok(b.filter(([x]) => x === 6).length > b.filter(([x]) => x === -6).length);
+test('under the star stands the name of the brand, upright and built of cubes, and one reads it from where one arrives', () => {
+  for (const narrow of [false, true]) {
+    const [name, bud, heart] = new Town(narrow).first; assert.deepEqual([name.name, bud.name, heart.name], ['budlum', 'bud', 'heart']); assert.equal(name.x, 0); assert.ok(name.z > 1500 && MOON[2] > 0.9); assert.ok(name.rows * name.size > 3 * 52, 'as high as a house'); assert.ok(name.along[0] === -1, 'its left as one reads it is where x is more');
+    const solid = (c) => Array.from({ length: name.rows }, (_, r) => name.grid[r * name.cols + c]).filter(Boolean).length; const columns = Array.from({ length: name.cols }, (_, c) => solid(c)); assert.equal(columns[0], name.rows, 'the stem of the b'); assert.equal(columns.at(-1), name.rows, 'and that of the m'); assert.equal(columns.join(' ').split(/(?:\b0 ){3,}/).length, 6, 'six letters');
+    const far = new Town(narrow).round(0, name.z + 2000, 4000).filter((one) => one !== name && one.z > name.z && one.z < name.z + 5000 && Math.abs(one.x) < one.z * 0.4); assert.equal(far.length, 0, 'behind it there is only the sky');
+    // Both of the others can be seen from there as soon as one turns round, one to each side.
+    assert.ok(bud.x > 600 && heart.x < -600); const wide = Math.atan((name.cols * name.size) / 2 / name.z) * 2; assert.ok(wide < (narrow ? 0.48 : 0.84) && wide > 0.3, `${wide}`);
+  }
 });
 
-test('the cubes under somebody go down like keys, and rise where they land', () => {
-  const stir = new Stir(); stir.step(1, 0, 0, 1); assert.ok(stir.sunk(0, 0) > 0.99 && stir.sunk(5, 5) > 0.9); assert.equal(stir.sunk(40, 0), 0); assert.ok(stir.top(0, 0, 6) < 0.1); assert.equal(stir.top(60, 0, 6), 6); for (let t = 1; t < 2.2; t += 1 / 60) stir.step(t, 80, 0, 1); assert.equal(stir.sunk(0, 0), 0, 'and come up again behind them'); stir.step(3, 0, 0, 0); assert.equal(stir.sunk(0, 0), 0, 'nobody presses them out of the air');
-  stir.wave(0, 0, 4, 1); let [near, far] = [0, 0]; for (let t = 4; t < 6.4; t += 1 / 60) { stir.step(t, 0, 0, 0); near = Math.max(near, stir.heave(12, 0)); far = Math.max(far, stir.heave(60, 0)); } assert.ok(near > far && far > 0.2, `${near} ${far}`); assert.equal(stir.heave(12, 0), 0); assert.equal(stir.rolls, false);
+test('nobody walks through a wall: they are held before it, can stand under it, and no flower grows in it', () => {
+  const town = new Town(false); const [name] = town.first; const at = (col, off) => [name.x + name.along[0] * (col * name.size - name.wide), name.z + off]; const front = -name.deep / 2; const [x, z] = at(1.5, front - 3); const hit = town.hit(x, z, 0, 10); assert.ok(hit); assert.equal(hit.wall, name); assert.ok(hit.from[1] < -0.99 && Math.abs(hit.z - (name.z + front - 10)) < 1e-6); assert.equal(town.hit(hit.x, hit.z - 0.01, 0, 10), null);
+  assert.equal(town.hit(...at(33, 0), 0, 10), null, 'between two letters there is a way'); assert.equal(town.hit(x, z, name.rows * name.size + 1, 10), null, 'and over them'); assert.equal(town.hit(0, 0, 0, 10), null); assert.ok(town.taken(...at(1.5, 0)) && !town.taken(0, 0));
+  assert.equal(town.free([0, 40, 0], [0, 60, -150]), 1); assert.ok(town.free([x, 40, name.z - 60], [x, 40, name.z + 60]) < 0.5, 'and the eye does not stand behind one'); const close = town.free([x, 40, name.z + front - 10], [x, 40, name.z + front + 146]); assert.ok(close * 156 < 10, `nor in one: ${close}`);
+  const walker = walkerOf('green'); walker.place(x, name.z - 160, 0); let thrown = 0; go(walker, 3, { x: 0, z: RUN }, () => { const wall = town.hit(walker.x, walker.z, walker.y, 10); if (!wall) return; const fast = walker.speed; walker.x = wall.x; walker.z = wall.z; if (fast > WALK) { thrown += 1; walker.bump(wall.from[0], wall.from[1], fast / RUN); } assert.ok(walker.z <= name.z + front - 9.99); }); assert.ok(thrown > 0 && walker.acts === 'bump');
 });
 
-test('flowers stand on cubes of their own, always the same ones, and only those near somebody are there themselves', () => {
-  const names = () => { const meadow = garden(); live(meadow, 1, 4, () => guest({ ...EDGE })); return everybody(meadow).filter((one) => !one.roams).map(({ bed, place, rig }) => [bed.i, bed.j, place, rig.kind.n, rig.kind.tint].join()).sort().join(' '); }; assert.equal(names(), names());
-  const meadow = garden(); assert.equal(meadow.size, 0); const t = live(meadow, 1, 5, () => guest({ ...EDGE })); assert.ok(meadow.size > 12, `${meadow.size}`); const gone = meadow.round(EDGE.x, EDGE.z).reduce((n, bed) => n + [...bed.gone].reduce((m, v) => m + v.toString(2).replaceAll('0', '').length, 0), 0); assert.equal(gone, meadow.size, 'the place of each is empty meanwhile');
-  live(meadow, t, 14, (u) => guest({ x: EDGE.x + u * RUN, z: EDGE.z, speed: RUN, way: [RUN, 0], rest: 0 }), () => assert.ok(meadow.size <= meadow.most)); for (const bed of meadow.round(EDGE.x, EDGE.z)) if (Math.hypot(bed.x - EDGE.x, bed.z - EDGE.z) < 200) assert.deepEqual([...bed.gone], [0, 0, 0], 'and full again when nobody is there');
+test('whatever comes down goes through the floor like a wave, and out again', () => {
+  const stir = new Stir(); stir.wave(0, 0, 4, 1); let [near, far] = [0, 0]; for (let t = 4; t < 6.4; t += 1 / 60) { stir.step(t); near = Math.max(near, stir.heave(12, 0)); far = Math.max(far, stir.heave(60, 0)); } assert.ok(near > far && far > 0.2, `${near} ${far}`); assert.equal(stir.heave(12, 0), 0); stir.wave(0, 0, 7, 1); stir.clear(); stir.step(7.1); assert.equal(stir.heave(2, 0), 0);
 });
 
-test('the curious climb down when somebody stands still, come along, and never stand in the way of whoever watches', () => {
-  const meadow = garden(); const { x, z } = EDGE; const seen = Math.PI; const looks = (more = {}) => guest({ x, z, seen, eyeAt: [x, z - 150], ...more }); let t = live(meadow, 1, 16, () => looks()); assert.ok(meadow.along > 0 && meadow.along <= 5, `${meadow.along}`); for (const { rig, roams } of everybody(meadow)) if (roams) assert.ok(away(rig.x.end, rig.z.end) > 0, 'they stand on the floor, not in a bed');
-  const way = everybody(meadow).filter(({ rig, roams, leaving }) => { const [dx, dz] = [rig.x.end - x, rig.z.end - z]; return roams && !leaving && dz < -10 && Math.abs(dx) < -dz * 0.3; }); assert.equal(way.length, 0);
-  t = live(meadow, t, 9, (u) => looks({ z: z + u * RUN, speed: RUN, way: [0, RUN], rest: 0, eyeAt: [x, z + u * RUN - 150] })); live(meadow, t, 4, () => looks({ z: z + 9 * RUN, eyeAt: [x, z + 9 * RUN - 150] })); assert.ok(everybody(meadow).every(({ rig, roams }) => !roams || Math.hypot(rig.x.end - x, rig.z.end - z - 9 * RUN) < 240), 'whoever is left behind goes home');
+test('the crosses in the cubes open where somebody steps, flower where a flower stands, and shut again behind them', () => {
+  const cubes = new Cubes(); const at = (c, r) => [...cubes.now.subarray((r * 128 + c) * 4, (r * 128 + c) * 4 + 4)]; cubes.step(CELL * 3.5, CELL * 2.5, 0); cubes.read(0.3); assert.ok(at(3, 2)[0] > 200); assert.equal(at(4, 2)[0], 0); cubes.read(3); assert.deepEqual(at(3, 2), [0, 0, 0, 0]);
+  cubes.keep(CELL * 5.5, CELL * 5.5, 4, 3); cubes.read(5.5); assert.deepEqual(at(5, 5).slice(2), [255, 4]); cubes.step(CELL * 5.5, CELL * 5.5, 6); cubes.read(60); assert.equal(at(5, 5)[2], 255, 'it flowers as long as somebody stands on it'); cubes.leave(CELL * 5.5, CELL * 5.5, 61); cubes.read(64); assert.deepEqual(at(5, 5), [0, 0, 0, 0]);
+  const wave = new Cubes(); wave.wave(0.5, 0.5, 0, 6); const open = (t) => { wave.read(t); let n = 0; for (let i = 0; i < wave.now.length; i += 4) n += wave.now[i] ? 1 : 0; return n; }; assert.ok(open(0.05) < open(0.3)); assert.equal(open(3), 0);
+});
+
+test('the keys are words that lie on the floor, and go when somebody knows them', () => {
+  for (const touch of [false, true]) { const keys = new Keys(touch); keys.shown = true; const none = new Set(); for (let i = 0; i < 90; i++) keys.step(1 / 60, none, true, () => undefined); const { list } = keys; assert.equal(list.length, touch ? 1 : 6); for (const one of list) { assert.ok(one.there > 0.9 && one.wide > 0 && one.long > 0); assert.ok(!('high' in one)); } keys.shown = false; for (let i = 0; i < 90; i++) keys.step(1 / 60, none, true, () => undefined); assert.ok(keys.list.every((one) => one.there < 0.05)); }
+});
+
+test('the first friends come up right beside whoever arrives, each on a cube of its own that flowers under it', () => {
+  const meadow = garden(); meadow.calm = true; const t = live(meadow, 1, 6, () => guest({ seen: Math.PI })); const all = roamers(meadow); assert.ok(all.length >= 9, `${all.length}`); for (const { rig, on } of all) { assert.ok(Math.hypot(rig.x.end, rig.z.end) < 60); assert.ok(on && Math.abs(on[0] - rig.x.end) < 1e-6); }
+  for (const one of all) for (const two of all) if (one !== two) assert.ok(Math.hypot(one.rig.x.end - two.rig.x.end, one.rig.z.end - two.rig.z.end) > CELL - 0.01, 'never two on one cube'); meadow.cubes.read(t); let blooms = 0; for (let i = 2; i < meadow.cubes.now.length; i += 4) blooms += meadow.cubes.now[i] === 255 ? 1 : 0; assert.equal(blooms, all.length);
+});
+
+test('flowers stand in the gardens, always the same ones, and only those near somebody are there themselves', () => {
+  const [x, z] = middle(0, 0); const names = () => { const meadow = garden(); live(meadow, 1, 4, () => guest({ x: x - 40, z: z - 40 })); return everybody(meadow).filter((one) => !one.roams).map(({ bed, place, rig }) => [bed.i, bed.j, place, rig.kind.n, rig.kind.tint].join()).sort().join(' '); }; assert.equal(names(), names()); assert.ok(names().length > 40);
+  const meadow = garden(); meadow.calm = true; assert.equal(everybody(meadow).filter((one) => !one.roams).length, 0); const t = live(meadow, 1, 5, () => guest({ x: x - 40, z: z - 40 })); const gone = meadow.round(x, z).reduce((n, bed) => n + bits(bed.gone), 0); assert.equal(gone, everybody(meadow).filter((one) => one.bed).length, 'the place of each is empty meanwhile');
+  live(meadow, t, 16, (u) => guest({ x: x + u * RUN, z, speed: RUN, way: [RUN, 0], rest: 0 }), () => assert.ok(meadow.size <= meadow.most + 16)); assert.equal(meadow.round(x, z).filter((bed) => Math.hypot(bed.x - x, bed.z - z) < 200).reduce((n, bed) => n + bits(bed.gone), 0), 0, 'and full again when nobody is there');
+});
+
+test('they gather round whoever stands still, look at them, and never stand in the way of whoever watches', () => {
+  const meadow = garden(); const [x, z] = [SPAN, SPAN]; const looks = (more = {}) => guest({ x, z, seen: Math.PI, eyeAt: [x, z - 150], ...more }); let t = live(meadow, 1, 4, (u) => guest({ x: (x * u) / 4, z: (z * u) / 4, seen: Math.PI, eyeAt: [(x * u) / 4, (z * u) / 4 - 150], speed: 90, way: [64, 64], rest: 0 })); t = live(meadow, t, 18, (u) => looks({ rest: u })); assert.ok(meadow.along > 8 && meadow.along <= meadow.crowd, `${meadow.along}`);
+  assert.equal(roamers(meadow).filter(({ rig }) => { const [dx, dz] = [rig.x.end - x, rig.z.end - z]; return dz < -14 && Math.abs(dx) < 8; }).length, 0); const turned_ = roamers(meadow).filter(({ rig, see }) => { const to = Math.atan2(x - rig.x.end, z - 80 - rig.z.end); const sees = rig.yaw.end + (see[1].x * Math.PI) / 180; return Math.cos(to - sees) > 0.5; }).length; assert.ok(turned_ > meadow.along * 0.7, `${turned_} of ${meadow.along} look`);
+  t = live(meadow, t, 9, (u) => looks({ z: z + u * WALK, speed: WALK, way: [0, WALK], rest: 0, eyeAt: [x, z + u * WALK - 150] })); t = live(meadow, t, 5, () => looks({ z: z + 9 * WALK, eyeAt: [x, z + 9 * WALK - 150] })); assert.ok(meadow.close(x, z + 9 * WALK, 80) > 6, 'and they come along'); let fewest = 99; t = live(meadow, t, 14, (u) => looks({ z: z + 9 * WALK + u * RUN, speed: RUN, way: [0, RUN], rest: 0, eyeAt: [x, z + 9 * WALK + u * RUN - 150] }), () => { fewest = Math.min(fewest, meadow.along); }); assert.ok(fewest > 5, `nobody runs alone: ${fewest}`);
+});
+
+test('nobody stands in a wall, and new ones come up where something fell', () => {
+  const taken = (x) => x > 12; const meadow = garden(taken); const t = live(meadow, 1, 14, () => guest({ seen: Math.PI })); for (const { rig } of roamers(meadow)) assert.ok(!taken(rig.x.end)); for (const bed of meadow.round(0, 0)) if (bed.x > 100) assert.ok(bits(bed.never) > 80);
+  const other = garden(); const before = other.along; other.sprout(1.2, 90, 60, 7); assert.equal(other.along, before + 7); for (const { rig } of roamers(other).slice(-7)) assert.ok(Math.hypot(rig.x.end - 90, rig.z.end - 60) < 30); assert.ok(t > 0);
+});
+
+test('two never have one cube, however they are thrown about, and there are never too many of them', () => {
+  const meadow = garden(); let t = live(meadow, 1, 5, () => guest({ seen: Math.PI })); const apart = () => { const all = roamers(meadow); for (const one of all) for (const two of all) if (one !== two) assert.ok(Math.hypot(one.rig.x.end - two.rig.x.end, one.rig.z.end - two.rig.z.end) > CELL * 0.85); };
+  for (let i = 0; i < 14; i++) { meadow.landed(t, 0, 0, 1.2); apart(); meadow.sprout(t, 60 + i, 70, 7); apart(); t = live(meadow, t, 3, () => guest({ seen: Math.PI })); apart(); } t = live(meadow, t, 12, () => guest({ seen: Math.PI })); assert.ok(meadow.along <= meadow.crowd + 3, `${meadow.along}`);
+  // The floor is made again, and still flowers where somebody stands.
+  meadow.calm = true; t = live(meadow, t, 3, () => guest({ seen: Math.PI })); const cubes = new Cubes(); meadow.lie(cubes, t); cubes.read(t + 2); let blooms = 0; for (let i = 2; i < cubes.now.length; i += 4) blooms += cubes.now[i] === 255 ? 1 : 0; assert.equal(blooms, roamers(meadow).length);
 });
 
 test('whoever walks through them takes the flowers along, and they stand up again', () => {
-  const meadow = garden(); meadow.calm = true; let t = live(meadow, 1, 4, () => guest({ ...EDGE })); const one = everybody(meadow)[0]; const leans = () => Math.hypot(one.push[0].x, one.push[1].x); assert.ok(leans() < 5); const [x, z] = [one.rig.x.end, one.rig.z.end]; t = live(meadow, t, 0.5, () => guest({ x: x + 4, z, speed: WALK, way: [-WALK, 0], rest: 0 })); assert.ok(leans() > 24, `${leans()}`); live(meadow, t, 2, () => guest({ x: x + 50, z, rest: 0 })); assert.ok(leans() < 5, `${leans()}`);
+  const meadow = garden(); meadow.calm = true; const [mx, mz] = middle(0, 0); let t = live(meadow, 1, 4, () => guest({ x: mx - 30, z: mz - 30 })); const one = everybody(meadow).find((mind) => !mind.roams); const leans = () => Math.hypot(one.push[0].x, one.push[1].x); assert.ok(leans() < 5); const [x, z] = [one.rig.x.end, one.rig.z.end]; t = live(meadow, t, 0.5, () => guest({ x: x + 4, z, speed: WALK, way: [-WALK, 0], rest: 0 })); assert.ok(leans() > 24, `${leans()}`); live(meadow, t, 2, () => guest({ x: x + 60, z })); assert.ok(leans() < 4, `${leans()}`);
 });
 
-test('whoever lands throws up those who stand near, and the cubes run out like a wave', () => {
-  const cubes = new Cubes(); const meadow = new Meadow(cubes, new Stir(), 700); meadow.begin(1, 0, 0); const t = live(meadow, 1, 4, () => guest({ ...EDGE })); meadow.landed(t, EDGE.x, EDGE.z, 1); let lifted = 0; live(meadow, t, 1.5, () => guest({ ...EDGE }), (now) => { lifted = Math.max(lifted, ...everybody(meadow).map((one) => one.rig.pose(now).lift)); }); assert.ok(lifted > 3);
-  const wave = new Cubes(); wave.wave(0.5, 0.5, 0, 6); const open = (at) => { wave.read(at); let n = 0; for (let i = 0; i < wave.now.length; i += 4) n += wave.now[i] ? 1 : 0; return n; }; assert.ok(open(0.05) < open(0.3)); assert.equal(open(3), 0);
-  const step = new Cubes(); step.step(CELL * 3.5, CELL * 2.5, 0); step.read(0.3); assert.ok(step.now[(2 * 128 + 3) * 4] > 200);
+test('whoever lands throws up those who stand near', () => {
+  const meadow = garden(); const t = live(meadow, 1, 4, () => guest()); meadow.landed(t, 0, 0, 1); let lifted = 0; live(meadow, t, 1.5, () => guest(), (now) => { lifted = Math.max(lifted, ...everybody(meadow).map((one) => one.rig.pose(now).lift)); }); assert.ok(lifted > 3);
 });
 
 test('nobody who is not seen keeps anything that is over', () => {
-  const meadow = garden(); const bed = { add() { assert.fail('nobody is seen'); } }; const none = [0, 0, 0, 0]; live(meadow, 1, 40, () => guest({ ...EDGE }), (t) => meadow.give(bed, t, false, none, none, () => false)); assert.ok(meadow.size > 12); for (const { rig } of everybody(meadow)) for (const track of rig['line']) assert.ok(track['parts'].length < 60, `${track['parts'].length}`);
+  const meadow = garden(); const bed = { add() { assert.fail('nobody is seen'); } }; const none = [0, 0, 0, 0]; live(meadow, 1, 40, () => guest(), (t) => meadow.give(bed, t, false, none, none, () => false)); assert.ok(meadow.size >= 12); for (const { rig } of everybody(meadow)) for (const track of rig['line']) assert.ok(track['parts'].length < 60, `${track['parts'].length}`);
 });
 
 test('a book flies: it claps its covers and rises, never higher than it may, and comes down slowly on open ones', () => {
@@ -149,27 +189,35 @@ test('a book flies: it claps its covers and rises, never higher than it may, and
 test('every act begins and ends in the way they stand, bends no elbow further than it can, and shows only signs that are drawn', () => {
   const drawn = ['flower', 'shut', 'more', 'key', 'book', 'clock', 'bell', 'eye', 'word', 'pencil', 'heart', 'sparkle', 'stars'];
   for (const [name, act] of Object.entries(ACTS)) { const long = Math.min(act.long, 6); for (const t of act.stays ? [0] : [0, long]) for (const key of HOLDS) assert.ok(Math.abs(act.hold(t)[key] ?? 0) < 0.6, `${name}: ${key} at ${t}`); for (let t = 0; t < long; t += 0.02) { const hold = act.hold(t); assert.ok(act.mien(t) in MIENS, name); assert.ok(Math.abs(hold.bendS ?? 0) <= 41 && Math.abs(hold.bendB ?? 0) <= 41, name); assert.ok((hold.front ?? 0) < 41 && (hold.back ?? 0) < 41, name); } for (const [at, sign] of act.signs ?? []) { assert.ok(drawn.includes(sign)); assert.ok(at < long); } }
-  for (const name of NAMES) for (const act of Object.keys(ACTS)) { const walker = walkerOf(name); go(walker, 0.5, { x: 0, z: 0 }); walker.do(act); const said = []; go(walker, 6, { x: 0, z: 0 }, () => { said.push(...walker.says); for (const v of walker.bones) assert.ok(Number.isFinite(v)); }); assert.ok(said.length > 0, `${act} shows a sign`); assert.equal(walker.acts, ACTS[act].stays ? act : null); go(walker, 0.4, { x: 0, z: WALK }); assert.equal(walker.acts === 'surprise' ? null : walker.acts, null, `${act}: whoever walks on does nothing else`); }
+  for (const name of NAMES) for (const act of Object.keys(ACTS)) { const walker = walkerOf(name); go(walker, 0.5, { x: 0, z: 0 }); walker.do(act); const said = []; go(walker, 6, { x: 0, z: 0 }, () => { said.push(...walker.says); for (const v of walker.bones) assert.ok(Number.isFinite(v)); }); assert.equal(said.length > 0, !!ACTS[act].signs, `${act} shows its sign`); assert.equal(walker.acts, ACTS[act].stays ? act : null); go(walker, 0.4, { x: 0, z: WALK }); assert.equal(walker.acts === 'surprise' ? null : walker.acts, null, `${act}: whoever walks on does nothing else`); }
 });
 
-test('what they feel like has to do with where they stand', () => {
-  const feels = (scene, seconds = 60) => { const mood = new Mood(chance(4)); const out = []; for (let rest = 0; rest < seconds; rest += 1 / 30) { const one = mood.step({ t: rest, rest, sign: null, along: 0, falls: false, alone: false, ...scene }); if (one) out.push(one); } return out; }; assert.equal(feels({ sign: 'heart' })[0], 'love'); assert.equal(feels({ sign: 'key' })[0], 'find'); assert.ok(['write', 'read'].includes(feels({ sign: 'b' })[0])); assert.equal(feels({ falls: true }, 1)[0], 'wonder'); assert.deepEqual(feels({ alone: true }), []); const all = feels({}, 70); assert.ok(new Set(all).size > 4); all.forEach((one, i) => assert.notEqual(one, all[i + 1]));
+test('what they feel like has to do with where they are, and every look has a place where it is worn', () => {
+  const calm = { close: 0, along: 0, falls: false, night: 0, sky: false, wall: null, glad: false, ran: 0, alone: false }; const feels = (scene, seconds = 60) => { const mood = new Mood(chance(4)); const out = []; for (let rest = 0; rest < seconds; rest += 1 / 30) { const one = mood.step({ ...calm, t: rest, rest, ...scene }); if (one) out.push(one); } return out; };
+  assert.ok(['love', 'dance'].includes(feels({ wall: 'heart' })[0])); assert.equal(feels({ wall: 'bud', glad: true })[0], 'laugh'); assert.ok(['wonder', 'read', 'write'].includes(feels({ wall: 'budlum' })[0])); assert.equal(feels({ ran: 5 })[0], 'pant'); assert.equal(feels({ sky: true })[0], 'gaze'); assert.equal(feels({ night: 1 })[0], 'awe'); assert.equal(feels({ falls: true })[0], 'wonder'); assert.ok(['hello', 'love'].includes(feels({ along: 5 })[0]));
+  assert.ok(feels({ close: 9 }, 120).filter((one) => ['pet', 'love', 'laugh', 'dance', 'hello', 'wink'].includes(one)).length > 4); assert.ok(feels({}, 150).includes('sleep')); assert.deepEqual(feels({ alone: true }), []); const mood = new Mood(chance(2)); assert.deepEqual([mood.look(calm, 1), mood.look({ ...calm, night: 1 }, 0), mood.look({ ...calm, wall: 'bud' }, 0), mood.look({ ...calm, close: 6 }, 0), mood.look(calm, 0)], ['love', 'wonder', 'joy', 'joy', null]);
+  const worn = new Set([...readFileSync(`${root}src/soon/gait.ts`, 'utf8').matchAll(/'(shut|fright|joy|glad|will|calm)'/g)].map((one) => one[1])); for (const act of Object.values(ACTS)) for (let t = 0; t < Math.min(act.long, 6); t += 0.02) worn.add(act.mien(t)); assert.deepEqual(Object.keys(MIENS).filter((one) => !worn.has(one)), []);
 });
 
-test('a face is only what is drawn: its own parts are pulled, and at rest nothing is', () => {
+test('of an eye only its lids and its pupil ever move: it never becomes larger, and its pupil never leaves it', () => {
   for (const name of NAMES) {
-    const shape = shapeOf(name); const face = FACES[name]; const bones = shape.bone.slice(); const under = marked({ ...shape, bone: bones }, face); const [ax, bx, ay, by] = plan(shape); const { head, place, on, normal } = shape; const parts = new Set(); let flat = 0;
-    for (let i = 0; i < head.v; i++) { assert.equal(bones[i * 4 + 3] & 7, shape.bone[i * 4 + 3], 'its kind stays'); parts.add(bones[i * 4 + 3] >> 3); const [x, y, z] = [0, 1, 2].map((k) => (place[i * 3 + k] / 32767) * head.half + head.mid[k]); if (shape.bone[i * 4 + 3] === 1 && normal[i * 3 + 2] > 118 && Math.abs(z - head.book.front) < 0.01) { flat += 1; assert.ok(Math.abs(x * ax + bx - on[i * 2] / 65535) < 2e-3 && Math.abs(y * ay + by - on[i * 2 + 1] / 65535) < 2e-3, `${name}: the cover is painted flat`); } } assert.ok(flat > 100);
-    for (const [i, part] of PARTS.entries()) { if (!face[part]) { assert.equal(under[i * 4 + 1], 900, `${name} has no ${part}`); continue; } const [left, low, right, high] = face[part]; assert.ok(left < right && low < high); assert.ok(under[i * 4 + 2] >= (right - left) / 2 && under[i * 4 + 3] >= (high - low) / 2); assert.ok(left > head.book.x[0] && right < head.book.x[1] && low > head.book.y[0] && high < head.book.y[1], `${name}: ${part} lies on the cover`); }
+    const shape = shapeOf(name); const drawn = FACES[name]; const bones = shape.bone.slice(); const under = marked({ ...shape, bone: bones }, drawn); const { head } = shape; for (let i = 0; i < head.v; i++) assert.equal(bones[i * 4 + 3] & 7, shape.bone[i * 4 + 3], 'its kind stays');
+    for (const [i, part] of PARTS.entries()) { if (!drawn[part]) { assert.equal(under[i * 4 + 1], 900, `${name} has no ${part}`); continue; } const [left, low, right, high] = drawn[part]; assert.ok(left < right && low < high); assert.ok(left > head.book.x[0] && right < head.book.x[1] && low > head.book.y[0] && high < head.book.y[1], `${name}: ${part} lies on the cover`); }
+    for (const mien of Object.keys(MIENS)) for (const [x, y] of [[0, 0], [1, 0], [-1, 0.4], [0.3, 1], [0, -1]]) for (const blink of [0, 0.5, 1]) {
+      const face = new Face(drawn); face.gaze = [x, y]; for (let i = 0; i < 60; i++) { face.step(1 / 60, mien, blink); drawn.eyes.forEach((eye, k) => { if (!eye) return; const [px, py] = face.pupils.subarray(k * 2, k * 2 + 2); assert.ok(Math.abs(px - eye.box[0]) + drawn.pupil[0] / 2 < eye.inner[0] / 2 + drawn.pupil[0] * 0.3, `${name} ${mien}: a pupil at the side`); assert.ok(Math.abs(py - eye.box[1]) + drawn.pupil[1] / 2 < eye.inner[1] / 2 + drawn.pupil[1] * 0.3, `${name} ${mien}: a pupil above`); }); }
+      drawn.eyes.forEach((eye, k) => { if (!eye) return; const [up, low] = face.lids.subarray(k * 4, k * 4 + 2); assert.ok(up >= 0 && up <= 1 && low >= 0 && low <= 1); if (blink === 1) assert.ok(up > 0.98 && low > 0.98, `${name}: shut is shut`); }); const [wide, high] = face.mouth; assert.ok(wide >= 0.8 && wide <= 1.08 && high >= 0.7 && high <= 1.3, `${name} ${mien}: a mouth opens a little`);
+    }
+    // At rest it is as it is drawn.
+    const face = new Face(drawn); face.settle(); drawn.eyes.forEach((eye, k) => { if (!eye) return; assert.ok(Math.abs(face.lids[k * 4] - eye.rest[0]) < 1e-3 && Math.abs(face.lids[k * 4 + 1] - eye.rest[1]) < 1e-3); assert.ok(Math.abs(face.pupils[k * 2] - eye.pupil[0]) < 1e-3 && Math.abs(face.pupils[k * 2 + 1] - eye.pupil[1]) < 1e-3); }); assert.ok(Math.abs(face.mouth[0] - 1) < 1e-3 && Math.abs(face.mouth[1] - 1) < 1e-3);
   }
-  const face = new Face(); for (let i = 0; i < 60; i++) face.step(1 / 60, 'calm', 0); PARTS.forEach((_, i) => { assert.equal(face.bend[i * 4 + 3], 0); assert.deepEqual([...face.pull.subarray(i * 4, i * 4 + 2)], [1, 1]); }); for (let i = 0; i < 90; i++) face.step(1 / 60, 'surprise', 0); assert.ok(face.pull[8] < 0.8 && face.pull[9] > 1.8, 'a mouth that wonders is narrow and tall'); assert.ok(face.pull[1] > 1.1); for (let i = 0; i < 90; i++) face.step(1 / 60, 'wink', 0); assert.ok(face.pull[1] > 0.9 && face.pull[5] < 0.12, 'one eye is shut'); for (let i = 0; i < 90; i++) face.step(1 / 60, 'calm', 1); assert.ok(face.pull[1] < 0.1 && face.pull[5] < 0.1, 'and both when they blink');
+  assert.deepEqual(Object.keys(new Face()).filter((key) => /size|scale|bend|pull/.test(key)), []);
 });
 
-test('every ground has its own sky, beds and flowers, and one follows the other', () => {
-  const numbers = (one) => (Array.isArray(one) ? one.flatMap(numbers) : typeof one === 'object' ? Object.values(one).flatMap(numbers) : [one]); const light = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  for (const ground of GROUNDS) for (let hue = 0; hue < 360; hue += STEP) { const sky = skyOf(ground, hue); const garden_ = gardenOf(ground, hue); for (const v of [...numbers(sky), ...numbers(garden_)]) assert.ok(v >= -1e-9 && v <= 1.0001, `${ground} ${hue}: ${v}`); assert.equal(sky.small.length, RING.length); const { ground: floor } = floorOf(ground, hue); for (const { full, side, foot } of garden_.beds) { assert.ok(Math.abs(light(full) - light(floor)) > 0.08, 'a bed is seen on its floor'); assert.ok(light(full) > light(side) && light(side) > light(foot), 'and has light from above'); } assert.ok(Math.abs(light(sky.moon[1]) - light(sky.half)) > 0.12, `the sparkle is seen in its sky: ${ground} ${hue}`); }
+test('every ground has its own sky, floor and flowers, and one follows the other', () => {
+  const numbers = (one) => (Array.isArray(one) ? one.flatMap(numbers) : typeof one === 'object' ? Object.values(one).flatMap(numbers) : [one]); const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); const light = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b); const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+  for (const ground of GROUNDS) for (let hue = 0; hue < 360; hue += STEP) { const sky = skyOf(ground, hue); const kinds = kindsOf(ground, hue); assert.equal(kinds.length, 48, 'four colours, each with its petal, its foot and its line'); for (const v of [...numbers(sky), ...kinds]) assert.ok(v >= -1e-9 && v <= 1.0001, `${ground} ${hue}: ${v}`); assert.equal(sky.small.length, RING.length); assert.ok(contrast(inkOf(ground, hue), floorOf(ground, hue).ground) > 4.5, `${ground} ${hue}: what is written on the floor can be read`); }
   assert.deepEqual(GROUNDS.map(following), ['dark', 'colored', 'light']); assert.deepEqual(FIRST, { floor: 'dark', sky: 'dark', hue: 96 }); for (let hue = 0; hue < 360; hue += STEP) assert.equal(hueAt(degreesOf(hue)), hue); for (const floor of GROUNDS) { assert.equal(floorOf(floor, 96).ground[3], 1); assert.equal(petals('white', floor, 96).petal.length, 4); }
-  assert.ok(Math.abs(Math.hypot(...MOON) - 1) < 1e-9 && MOON[2] > 0.9 && Math.abs(MOON[0]) < 1e-9, 'it stands straight ahead'); assert.equal(new Set([0, 1, 2, 3, 4, 5, 6].map((i) => tintsOfBed(i, 0)[2])).size, 7, 'no two beds beside each other have the same middle');
+  assert.ok(Math.abs(Math.hypot(...MOON) - 1) < 1e-9 && MOON[2] > 0.9 && Math.abs(MOON[0]) < 1e-9, 'it stands straight ahead'); assert.equal(new Set([0, 1, 2, 3, 4, 5, 6].map((i) => tintsOfBed(i, 0)[2])).size, 7, 'no two gardens beside each other have the same middle');
 });
 
 test('what is written over the world can be read there, at every place of the ring', () => {
@@ -181,20 +229,24 @@ test('what is written over the world can be read there, at every place of the ri
   for (const [on, range] of Object.entries(grounds)) { const rule = new RegExp(`\\[data-on='${on}'\\] \\{([^}]+)\\}`).exec(css)?.[1] ?? ''; const sign = /--sign: ([^;]+);/.exec(rule)?.[1] ?? ''; for (let hue = 0; hue < 360; hue += STEP) { const parts = /hsl\((?:calc\(var\(--hue\) ([-+]) ([\d.]+)\)|var\(--hue\)) ([\d.]+)% ([\d.]+)%\)/.exec(sign); const colour = parts ? hsl(hue + (parts[2] ? Number(`${parts[1]}${parts[2]}`) : 0), Number(parts[3]), Number(parts[4])) : [1, 3, 5].map((i) => parseInt(sign.slice(i, i + 2), 16) / 255); for (const grey of range) assert.ok(contrast(light(colour), light([grey, grey, grey])) >= 3, `${on} at ${hue}`); } }
 });
 
+test('whoever comes from the site brings its colours along', () => {
+  assert.deepEqual(lookOf(null), FIRST); assert.deepEqual(lookOf('light-276'), { floor: 'light', sky: 'light', hue: 276 }); assert.deepEqual(lookOf('colored-w'), { floor: 'colored', sky: 'colored', hue: 96 }); for (const word of ['', 'red', 'dark-999', '<b>', 'light-276-x']) assert.deepEqual(lookOf(word), FIRST);
+});
+
 test('a track goes on from where it is, and a spring comes to rest', () => {
   const track = new Track(0); track.to(0, 1, 10, 'l'); track.to(0.5, 1, 0, 'l'); assert.ok(Math.abs(track.at(0.5) - 5) < 0.01); assert.equal(track.at(2), 0); assert.equal(track.busy(1), true); assert.equal(track.busy(2), false); const spring = new Spring(0); spring.aim = 1; for (let i = 0; i < 240; i++) spring.step(1 / 60); assert.ok(Math.abs(spring.x - 1) < 0.001);
 });
 
 test('no shader steps down from a higher number to a lower one: that is not defined on every card', () => {
-  for (const name of ['cubes', 'figure', 'flowers', 'light', 'signs', 'sky']) for (const [all, from, to] of readFileSync(`${root}src/soon/${name}.ts`, 'utf8').matchAll(/smoothstep\(([^,()]+), ([^,()]+), /g)) { if (/^-?[\d.]+$/.test(from) && /^-?[\d.]+$/.test(to)) assert.ok(Number(from) < Number(to), `${name}: ${all}`); else assert.ok(!(to.startsWith(`${from} - `)), `${name}: ${all}`); }
+  for (const name of ['cubes', 'figure', 'flowers', 'light', 'signs', 'sky', 'towers']) for (const [all, from, to] of readFileSync(`${root}src/soon/${name}.ts`, 'utf8').matchAll(/smoothstep\(([^,()]+), ([^,()]+), /g)) { if (/^-?[\d.]+$/.test(from) && /^-?[\d.]+$/.test(to)) assert.ok(Number(from) < Number(to), `${name}: ${all}`); else assert.ok(!(to.startsWith(`${from} - `)), `${name}: ${all}`); }
 });
 
-test('no page leads to the world at /soon/, no search finds it, and nothing of it is kept', () => {
-  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src', 'public', 'index.html', 'scripts'], { cwd: root, encoding: 'utf8' }).split('\n').filter((name) => /\.(tsx?|mjs|js|css|html|svg|json|txt|xml)$/.test(name) && !name.startsWith('src/soon/')); for (const name of files) assert.doesNotMatch(readFileSync(root + name, 'utf8'), /["'`(/]soon\/?["'`)?#]/, name);
+test('one word on the first page leads to the world at /soon/ and nothing else does, no search finds it, and nothing of it is kept', () => {
+  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src', 'public', 'index.html', 'scripts'], { cwd: root, encoding: 'utf8' }).split('\n').filter((name) => /\.(tsx?|mjs|js|css|html|svg|json|txt|xml)$/.test(name) && !name.startsWith('src/soon/')); assert.deepEqual(files.filter((name) => /["'`(/]soon\/?["'`)?#]/.test(readFileSync(root + name, 'utf8'))), ['src/pages/Home.tsx']);
   const page = readFileSync(`${root}src/soon/index.html`, 'utf8'); assert.match(page, /<meta name="robots" content="noindex, nofollow" \/>/); assert.match(page, /script-src 'self';/); assert.doesNotMatch(page, /<a\b/);
 });
 
 test('nothing here is drawn anew: every picture is one that came out of the design file', () => {
   const pictures = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src/soon'], { cwd: root, encoding: 'utf8' }).split('\n').filter((name) => /\.(webp|png|jpe?g|svg|avif)$/.test(name) && existsSync(root + name)).map((name) => name.replace('src/soon/', '')).sort();
-  assert.deepEqual(pictures, ['art/bloom.webp', 'art/cube.webp', 'art/petal.webp', 'art/signs.webp', 'art/sky.webp', ...NAMES.toSorted().flatMap((name) => [`figures/${name}-small.webp`, `figures/${name}.webp`]), 'ring.webp', 'stones.webp']); for (const name of ['sky', 'cubes']) assert.doesNotMatch(readFileSync(`${root}src/soon/${name}.ts`, 'utf8'), /cloud|ridge|mist|nebula/i, name);
+  assert.deepEqual(pictures, [...['cube', 'eyes', 'lines', 'meteor', 'painting', 'petal', 'shade', 'signs', 'sparkles', 'star', 'stones', 'valley'].map((name) => `art/${name}.webp`), ...NAMES.toSorted().flatMap((name) => [`figures/${name}-small.webp`, `figures/${name}.webp`]), 'ring.webp']); const code = readFileSync(`${root}src/soon/main.ts`, 'utf8'); for (const name of pictures.filter((one) => one.startsWith('art/'))) assert.ok(code.includes(`'./${name}?url'`), `${name} is used`);
 });

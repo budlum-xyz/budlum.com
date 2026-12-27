@@ -1,23 +1,33 @@
 /**
- * What a face says. Nothing is drawn for it: the eyes, the brows, the cheeks
- * and the mouth are those of the drawings, and all that can happen to them is
- * what can happen to something soft that lies on a cover. They are pressed
- * flat, pulled long, bent and moved, and the paper round them goes along.
+ * What a face says. Of an eye only two things ever move: its lids, which open
+ * and shut, and its pupil, the hollow in the middle, which goes about inside of
+ * it. The eye itself never becomes larger or smaller, and is never bent. The
+ * inside of each eye, its pupil and the colours of its lids are cut out of the
+ * drawings of the four. A mouth opens a little; brows and cheeks stay as they
+ * are drawn.
  */
-import { clamp, mix, RAD } from './math.ts';
+import { clamp, mix } from './math.ts';
 import { Spring } from './time.ts';
 
 /** The parts of a face, in the order the painter counts them. The right is the right as one looks at it. */
 export const PARTS = ['eyeR', 'eyeL', 'mouth', 'browR', 'browL', 'cheekR', 'cheekL'] as const; export type Part = (typeof PARTS)[number];
 /** Where a part lies on the cover: from left to right and from below to above, in the measure of the drawing. */
 export type Box = readonly [left: number, low: number, right: number, high: number];
-/** The parts a face has, and a place on its cover where there is nothing but paper. */
-export type Drawn = Partial<Record<Part, Box>> & { readonly paper: readonly [number, number]; /** How far round a part its line reaches. */ readonly more?: number };
+/** One eye: the middle of its picture and how far that reaches, how wide and high it is inside, where its pupil is at rest, and how far its lids are shut as it is drawn. */
+export type Eye = { box: readonly [x: number, y: number, wide: number, high: number]; inner: readonly [wide: number, high: number]; pupil: readonly [x: number, y: number]; rest: readonly [up: number, low: number]; /** How the edge of its upper and its lower lid lean. */ lean: readonly [up: number, low: number] };
+type RGB = readonly [number, number, number];
+export type Drawn = Partial<Record<Part, Box>> & {
+  readonly paper: readonly [number, number]; /** How far round a part its line reaches. */ readonly more?: number; readonly tile: number; readonly eyes: readonly [right: Eye | null, left: Eye]; /** How large the picture of a pupil is, and how far it can go from its place. */ readonly pupil: readonly [wide: number, high: number]; readonly roam: readonly [x: number, y: number];
+  /** The edge of a lid is a roof, as high as this, or straight; how wide its line is, and how far both are shut in the look of love. */ readonly lid: { roof: number; line: number; love: readonly [up: number, low: number] }; readonly white: RGB; readonly skin: RGB; readonly dark: RGB; readonly ink: RGB };
 export const FACES: Record<string, Drawn> = {
-  lubo: { paper: [0.4, 2.2], eyeR: [2.63, -1.2, 4.37, 5.24], eyeL: [-3.51, -1.37, -1.85, 5.07], mouth: [-1.3, -1.86, 1.92, 0.12], browR: [3.47, 4.15, 4.67, 5.7], browL: [-3.85, 4.01, -2.66, 5.5] },
-  bordo: { paper: [0.1, -4.4], eyeR: [1.86, -7.06, 4.39, -1.99], eyeL: [-4.25, -7.19, -1.72, -2.13], mouth: [-1.19, -7.86, 1.52, -6.04], browR: [3.07, -1.89, 4.15, -0.55], browL: [-4.32, -2.14, -3.27, -0.82], cheekR: [4.8, -7.6, 6.21, -6.19], cheekL: [-5.78, -8.12, -4.37, -6.7] },
-  green: { paper: [-0.1, -2.2], eyeR: [1.8, -4.34, 5.1, -1.01], eyeL: [-5.28, -4.47, -1.96, -1.15], mouth: [-1.62, -5.14, 1.45, -3.35], browR: [2.49, -0.63, 4.42, 0.34], browL: [-4.55, -0.75, -2.75, 0.27] },
-  white: { paper: [-1.4, 4.3], more: 0.1, eyeL: [-4.29, 1.6, -2.46, 6.7], mouth: [-1.77, 1.05, 1.03, 2.75] },
+  lubo: { paper: [0.4, 2.2], eyeR: [2.63, -1.2, 4.37, 5.24], eyeL: [-3.51, -1.37, -1.85, 5.07], mouth: [-1.3, -1.86, 1.92, 0.12], browR: [3.47, 4.15, 4.67, 5.7], browL: [-3.85, 4.01, -2.66, 5.5], tile: 0, pupil: [0.282, 1.016], roam: [0.29, 1.08], lid: { roof: 0.72, line: 0.052, love: [0.785, 0.785] }, white: [255, 232, 178], skin: [255, 208, 101], dark: [255, 203, 90], ink: [255, 178, 6],
+    eyes: [{ box: [3.456, 2.033, 0.947, 3.414], inner: [0.796, 3.171], pupil: [3.507, 1.96], rest: [0, 0], lean: [0, 0] }, { box: [-2.689, 1.848, 0.954, 3.408], inner: [0.801, 3.165], pupil: [-2.66, 1.83], rest: [0.785, 0.785], lean: [0, 0] }] },
+  bordo: { paper: [0.1, -4.4], eyeR: [1.86, -7.06, 4.39, -1.99], eyeL: [-4.25, -7.19, -1.72, -2.13], mouth: [-1.19, -7.86, 1.52, -6.04], browR: [3.07, -1.89, 4.15, -0.55], browL: [-4.32, -2.14, -3.27, -0.82], cheekR: [4.8, -7.6, 6.21, -6.19], cheekL: [-5.78, -8.12, -4.37, -6.7], tile: 1, pupil: [0.51, 0.897], roam: [0.36, 0.76], lid: { roof: 0, line: 0.085, love: [0.46, 0.30] }, white: [243, 228, 231], skin: [226, 140, 156], dark: [212, 122, 141], ink: [208, 118, 138],
+    eyes: [{ box: [3.119, -4.529, 1.434, 2.693], inner: [1.11, 2.371], pupil: [3.134, -4.49], rest: [0.235, 0.115], lean: [0.12, 0.17] }, { box: [-2.998, -4.647, 1.445, 2.683], inner: [1.12, 2.361], pupil: [-3.05, -4.67], rest: [0.235, 0.115], lean: [-0.12, -0.17] }] },
+  green: { paper: [-0.1, -2.2], eyeR: [1.8, -4.34, 5.1, -1.01], eyeL: [-5.28, -4.47, -1.96, -1.15], mouth: [-1.62, -5.14, 1.45, -3.35], browR: [2.49, -0.63, 4.42, 0.34], browL: [-4.55, -0.75, -2.75, 0.27], tile: 2, pupil: [0.474, 0.481], roam: [0.56, 0.54], lid: { roof: 0, line: 0.11, love: [0.42, 0.34] }, white: [254, 244, 235], skin: [255, 184, 122], dark: [250, 164, 92], ink: [244, 128, 34],
+    eyes: [{ box: [3.435, -2.656, 1.846, 1.768], inner: [1.466, 1.466], pupil: [3.42, -2.686], rest: [0.10, 0.165], lean: [-0.03, 0] }, { box: [-3.645, -2.788, 1.846, 1.762], inner: [1.466, 1.466], pupil: [-3.62, -2.81], rest: [0.10, 0.165], lean: [0.03, 0] }] },
+  white: { paper: [-1.4, 4.3], more: 0.1, eyeL: [-4.29, 1.6, -2.46, 6.7], mouth: [-1.77, 1.05, 1.03, 2.75], tile: 3, pupil: [0.327, 1.035], roam: [0.29, 0.74], lid: { roof: 0, line: 0.075, love: [0.48, 0.32] }, white: [224, 232, 253], skin: [190, 206, 250], dark: [172, 191, 245], ink: [166, 186, 243],
+    eyes: [null, { box: [-3.41, 4.169, 1.087, 2.749], inner: [0.841, 2.463], pupil: [-3.27, 4.318], rest: [0.15, 0.155], lean: [0.10, -0.10] }] },
 };
 /** What a loose piece of the face belongs to: lashes and lids go with their eye. */
 export function partOf(face: Drawn, [left, low, right, high]: Box): number {
@@ -26,44 +36,36 @@ export function partOf(face: Drawn, [left, low, right, high]: Box): number {
   for (const name of ['eyeR', 'eyeL'] as const) if (inside(face[name], 0.9)) return PARTS.indexOf(name) + 1; return 0;
 }
 
-/** Everything a face can do. One is as it is drawn; what is added is in parts of its own size. */
-export type Mien = { /** How far the eyes are open, how wide, how their line bends, and where they look. */ open: number; wide: number; arc: number; x: number; y: number; /** How far the left eye is shut by itself. */ wink: number;
-  /** The mouth: how wide, how tall, how its ends go up, where it goes and how it leans. */ mouth: number; tall: number; smile: number; mx: number; my: number; lean: number;
-  /** The brows: up, their inner ends up, and one more than the other. */ brow: number; worry: number; doubt: number; cheek: number };
-const CALM: Mien = { open: 1, wide: 1, arc: 0, x: 0, y: 0, wink: 0, mouth: 1, tall: 1, smile: 0, mx: 0, my: 0, lean: 0, brow: 0, worry: 0, doubt: 0, cheek: 1 };
+/** What a face can do. Lids: at nothing they are as drawn, at one shut, and at minus one as far open as they go. */
+export type Mien = { up: number; low: number; /** One eye more than the other. */ more: number; /** One of them alone. */ wink: number; /** How far both are shut as in love. */ love: number; /** Shut, their edge is a roof, or, less than nothing, hangs. */ bend: number; /** Where it looks: to the side and up, as far as a pupil can go. */ x: number; y: number; /** How much its pupils go round by themselves, and how much they tremble. */ swim: number; shake: number; /** How wide and how high the mouth is. */ mouth: number; tall: number };
+const CALM: Mien = { up: 0, low: 0, more: 0, wink: 0, love: 0, bend: 0, x: 0, y: 0, swim: 0, shake: 0, mouth: 1, tall: 1 };
 export const MIENS = {
-  calm: {},
-  glad: { mouth: 1.1, tall: 1.14, smile: 0.1, brow: 0.25, cheek: 1.08 },
-  laugh: { open: 0.15, wide: 1.12, arc: -0.34, mouth: 1.24, tall: 1.72, my: -0.12, brow: 0.7, cheek: 1.3 },
-  surprise: { open: 1.17, wide: 1.1, mouth: 0.64, tall: 2.1, my: -0.34, brow: 1.15, worry: 0.1, cheek: 0.9 },
-  wonder: { open: 1.12, wide: 1.06, y: 0.1, mouth: 0.72, tall: 1.34, my: -0.05, brow: 0.8, cheek: 1.1 },
-  will: { open: 0.8, wide: 1.03, mouth: 1.08, tall: 0.84, brow: -0.35, worry: -0.42 },
-  joy: { open: 1.06, wide: 1.04, mouth: 1.22, tall: 1.62, my: -0.14, smile: 0.12, brow: 0.8, cheek: 1.2 },
-  fright: { open: 1.2, wide: 1.06, mouth: 1.2, tall: 1.86, smile: -0.32, my: -0.2, brow: 0.9, worry: 0.75 },
-  shut: { open: 0.07, wide: 1.14, arc: 0.1, mouth: 0.92, tall: 0.62, brow: -0.6, worry: -0.2 },
-  sleep: { open: 0.075, wide: 1.05, arc: 0.2, mouth: 0.62, tall: 0.72, brow: -0.2 },
-  yawn: { open: 0.09, wide: 1.08, arc: -0.12, mouth: 0.86, tall: 2.5, my: -0.55, brow: 0.7, worry: 0.3 },
-  love: { open: 0.42, wide: 1.1, arc: -0.26, mouth: 1.12, tall: 1.3, smile: 0.14, brow: 0.6, worry: 0.3, cheek: 1.62 },
-  think: { open: 0.92, x: 0.2, y: 0.12, mouth: 0.66, tall: 0.7, mx: 0.26, lean: 0.16, brow: 0.35, doubt: 0.8 },
-  dizzy: { open: 0.52, wide: 1.06, mouth: 0.94, tall: 0.9, smile: -0.3, brow: 0.5, worry: 0.7 },
-  wink: { wink: 1, open: 1.04, mouth: 1.16, tall: 1.3, lean: 0.1, smile: 0.12, brow: 0.5, doubt: 0.3, cheek: 1.24 },
+  calm: {}, glad: { low: 0.16, mouth: 1.04, tall: 1.08 }, joy: { up: -0.5, low: 0.24, mouth: 1.06, tall: 1.2 }, laugh: { up: 1, low: 1, bend: 1, mouth: 1.06, tall: 1.22 }, love: { love: 1, mouth: 1.05, tall: 1.1 },
+  surprise: { up: -1, low: -1, y: 0.1, mouth: 0.84, tall: 1.2 }, wonder: { up: -1, low: -0.5, y: 0.8, mouth: 0.88, tall: 1.08 }, will: { up: 0.3, low: 0.15, y: -0.04, mouth: 1.02, tall: 0.86 }, fright: { up: -1, low: -1, shake: 1, mouth: 1.03, tall: 1.16 },
+  shut: { up: 1, low: 1, mouth: 0.94, tall: 0.74 }, sleep: { up: 1, low: 1, bend: -1, mouth: 0.86, tall: 0.82 }, yawn: { up: 1, low: 1, bend: -0.5, mouth: 0.95, tall: 1.28 }, tired: { up: 0.6, low: 0.1, y: -0.2, mouth: 0.94, tall: 0.86 },
+  think: { up: 0.22, low: 0.1, more: 0.24, x: 0.62, y: 0.66, mouth: 0.84, tall: 0.86 }, dizzy: { up: 0.2, low: 0.16, swim: 1, mouth: 0.95, tall: 0.92 }, wink: { wink: 1, low: 0.14, mouth: 1.05, tall: 1.12 }, sly: { up: 0.42, low: 0.3, x: 0.5, mouth: 1.04, tall: 0.94 },
 } satisfies Record<string, Partial<Mien>>;
-export type MienName = keyof typeof MIENS; const KEYS = Object.keys(CALM) as (keyof Mien)[];
+export type MienName = keyof typeof MIENS; const KEYS = Object.keys(CALM) as (keyof Mien)[]; const LIDS = new Set<keyof Mien>(['up', 'low', 'wink', 'love', 'more']);
+/** From how it is drawn towards open or shut. */
+const lid = (rest: number, v: number) => (v < 0 ? rest * (1 + Math.max(-1, v)) : rest + (1 - rest) * Math.min(1, v));
 
 export class Face {
-  private readonly at = Object.fromEntries(KEYS.map((key) => [key, new Spring(CALM[key], key === 'open' || key === 'wink' ? 420 : 250, key === 'open' || key === 'wink' ? 34 : 21)])) as Record<keyof Mien, Spring>;
-  now: MienName = 'calm'; /** How much it speaks, and how much its mouth trembles. */ talks = 0; private talk = new Spring(0, 120, 18); private time = 0; /** Where it looks besides. */ gaze: [number, number] = [0, 0];
-  /** For each part: how it is pulled and where it goes; and how it leans and bends, and whether it does anything at all. */ readonly pull = new Float32Array(PARTS.length * 4).fill(1); readonly bend = new Float32Array(PARTS.length * 4);
-  private put(i: number, wide: number, tall: number, x: number, y: number, lean = 0, arc = 0) { const off = Math.abs(wide - 1) + Math.abs(tall - 1) + (Math.abs(x) + Math.abs(y)) * 0.7 + Math.abs(arc) + Math.abs(lean) > 0.014 ? 1 : 0; this.pull.set([wide, tall, x, y], i * 4); this.bend.set([lean, arc, 0, off], i * 4); }
+  private readonly at = Object.fromEntries(KEYS.map((key) => [key, new Spring(CALM[key], LIDS.has(key) ? 420 : key === 'x' || key === 'y' ? 330 : 240, LIDS.has(key) ? 35 : key === 'x' || key === 'y' ? 31 : 22)])) as Record<keyof Mien, Spring>;
+  now: MienName = 'calm'; /** How much it speaks. */ talks = 0; private talk = new Spring(0, 120, 18); private time = 0; /** Where it looks besides, as far as a pupil can go. */ gaze: [number, number] = [0, 0]; private readonly drawn: Drawn;
+  /** For each eye: how far the upper and the lower lid are shut, how their edge is bent, and whether the lower one lies above. */ readonly lids = new Float32Array(8); /** Where the middle of each pupil is. */ readonly pupils = new Float32Array(4); /** How wide and how high the mouth is, and where it goes. */ readonly mouth = new Float32Array([1, 1, 0, 0]);
+  constructor(drawn: Drawn = FACES.lubo) { this.drawn = drawn; this.step(0, 'calm', 0); }
   step(dt: number, mien: MienName, blink: number, how = 1) {
     this.now = mien; this.time += dt; const goal: Partial<Mien> = MIENS[mien]; const v = {} as Mien; for (const key of KEYS) v[key] = this.at[key].step(dt, mix(CALM[key], goal[key] ?? CALM[key], how));
-    const { time, gaze } = this; const say = this.talk.step(dt, this.talks); const chat = say * (0.5 + 0.5 * Math.sin(time * 23) * Math.sin(time * 9.1 + 1)); const shake = mien === 'laugh' ? 0.16 * Math.sin(time * 38) : mien === 'fright' ? 0.1 * Math.sin(time * 52) : 0; const swim = mien === 'dizzy' ? Math.sin(time * 5.4) : 0;
-    ([1, -1] as const).forEach((side, i) => { const shut = clamp(Math.max(blink, side < 0 ? v.wink : 0)); this.put(i, v.wide * (1 + 0.1 * shut), Math.max(0.055, v.open * (1 - shut * 0.94) + swim * side * 0.2), v.x + gaze[0], v.y + gaze[1], swim * side * 0.12, v.arc + shut * (side < 0 && v.wink > 0.3 ? -0.3 : 0.06)); });
-    this.put(2, v.mouth * (1 - 0.12 * chat), Math.max(0.3, v.tall * (1 + 0.62 * chat + shake)), v.mx + gaze[0] * 0.5, v.my - 0.16 * chat + gaze[1] * 0.3, v.lean + swim * 0.1, v.smile);
-    ([1, -1] as const).forEach((side, i) => this.put(3 + i, 1, 1, gaze[0] * 0.6, v.brow * 0.62 + v.doubt * (side > 0 ? 0.55 : -0.2) + gaze[1] * 0.6 + shake * 0.4, -side * v.worry * 24 * RAD)); for (const i of [5, 6]) this.put(i, v.cheek, v.cheek, 0, 0.1 * (v.cheek - 1));
-    // Eyes and mouth are holes in one cover: they close together, or the cover between them would be pulled across the one that stays open.
-    if (this.bend[3] + this.bend[7] + this.bend[11] > 0) for (const i of [0, 1, 2]) this.bend[i * 4 + 3] = 1;
+    const { time, gaze, drawn } = this; const say = this.talk.step(dt, this.talks); const chat = say * (0.5 + 0.5 * Math.sin(time * 23) * Math.sin(time * 9.1 + 1));
+    drawn.eyes.forEach((eye, i) => {
+      if (!eye) return; const side = i ? -1 : 1; const shut = clamp(Math.max(blink, side < 0 || !drawn.eyes[0] ? v.wink : 0)); let up = lid(eye.rest[0], v.up + side * v.more); let low = lid(eye.rest[1], v.low); up = mix(up, drawn.lid.love[0], v.love); low = mix(low, drawn.lid.love[1], v.love); up = mix(up, 1, shut); low = mix(low, 1, shut); const bend = mix(v.bend, v.wink > 0.3 ? 0.8 : -0.15, shut); this.lids.set([clamp(up), clamp(low), bend, (drawn.lid.roof ? bend < -0.1 : bend > 0.1) ? 1 : 0], i * 4);
+      // It goes about inside of the eye, and never leaves it.
+      const a = time * 7.4 * side; let [x, y] = [v.x + gaze[0] + v.swim * 0.8 * Math.cos(a) + v.shake * 0.12 * Math.sin(time * 61), v.y + gaze[1] + v.swim * 0.7 * Math.sin(a) + v.shake * 0.1 * Math.sin(time * 47 + 1)]; const far = Math.hypot(x, y); if (far > 1) { x /= far; y /= far; } const [px, py] = [0, 1].map((k) => { const most = (eye.inner[k] - drawn.pupil[k] * 0.72) / 2; return clamp(eye.pupil[k] + [x, y][k] * drawn.roam[k], eye.box[k] - most, eye.box[k] + most); }); this.pupils.set([px, py], i * 2);
+    });
+    this.mouth.set([clamp(v.mouth * (1 - 0.05 * chat), 0.8, 1.08), clamp(v.tall * mix(1, 0.86 + 0.36 * chat, say) + (mien === 'laugh' ? 0.05 * Math.sin(time * 38) : 0), 0.7, 1.3), 0, 0]);
   }
+  /** For whoever is seen for the first time: at once as it should be. */
+  settle(mien: MienName = 'calm') { for (let i = 0; i < 40; i++) this.step(0.03, mien, 0); this.time = 0; }
 }
 /** The places of the parts, middle and half their size, as the painter wants them. What a face does not have lies where nothing is. */
 export const places = (face: Drawn): Float32Array => new Float32Array(PARTS.flatMap((name) => { const box = face[name]; return box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2, (box[2] - box[0]) / 2, (box[3] - box[1]) / 2] : [0, 900, 0.01, 0.01]; }));

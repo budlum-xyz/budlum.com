@@ -26,3 +26,5 @@ paeth = "paeth"
 # Words of the PDF and Type 1 formats.
 ND = "ND"
 Flate = "Flate"
+# The level of detail a picture is read at, in the language of shaders.
+Lod = "Lod"
