@@ -68,8 +68,8 @@ Cube cubeAt(vec2 cell) {
   Cube k; vec3 r = texelFetch(rest, ivec2(mod(cell, ${P})), 0).rgb; vec2 mid = (cell + .5) * ${C}; float far = distance(mid, guest.xy); vec2 bed = floor(mid / ${(PERIOD * CELL).toFixed(2)}); float edge = sparkle((mid / ${(PERIOD * CELL).toFixed(2)} - bed - .5) * ${(PERIOD / TIP).toFixed(5)}) * ${(TIP * CELL).toFixed(2)}; float dice = noted(ivec2(cell), 21); float there = smoothstep(0., 26., grown - distance(mid, from));
   k.kind = int(r.b * 255. + .5); if (mod(bed.x + bed.y, 2.) > .5 && k.kind != 1 && k.kind != 2) k.kind = 3 - k.kind; k.near = guest.w * (1. - smoothstep(26., 150., far + dice * 24.));
   // A garden comes out to meet whoever comes near: one cube after another flowers, further and further from it. And round whoever stands still the floor does so by itself.
-  float pour = (1. - smoothstep(2., 58., max(edge, 0.) + dice * 30.)) * guest.w * (1. - smoothstep(40., 104., far + dice * 26.)); float ring = guest.w * smoothstep(0., 20., guest.z - far - dice * 15.); float more = max(pour, ring);
-  k.flower = max(r.g, more * (dice > .62 ? 1. : .56)) * there; k.open = max(r.r, smoothstep(0., .3, more)) * there; k.lit = 0.; k.size = 1.;
+  float pour = (1. - smoothstep(2., 34., max(edge, 0.) + dice * 26.)) * guest.w * (1. - smoothstep(24., 72., far + dice * 26.)); float ring = guest.w * smoothstep(0., 20., guest.z - far - dice * 15.); float more = max(pour, ring);
+  k.flower = max(r.g, more * (dice > .78 ? 1. : dice > .42 ? .56 : 0.)) * there; k.open = max(r.r, smoothstep(0., .3, more)) * there; k.lit = 0.; k.size = 1.;
   if (distance(mid, eye.xz) < 390.) { vec4 l = texelFetch(lit, ivec2(mod(cell, ${KEPT}.)), 0); k.lit = l.r; k.size = max(.05, l.g * 1.275); if (l.b > k.flower) { k.flower = l.b; k.near = max(k.near, .8); if (l.a > 0.) k.kind = int(l.a * 255. + .5) - 1; } } return k;
 }
 void main() {

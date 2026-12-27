@@ -1,7 +1,7 @@
 /**
  * What everything on the floor shares: how the light falls, what the air does
  * with it, and how a landing goes through it. The floor itself stays flat: it
- * is the flowers that are thrown up, one ring after another.
+ * is the flowers that are lifted a little, one ring after another.
  */
 import type { Program } from './gl.ts';
 import type { RGBA } from './look.ts';
@@ -17,10 +17,7 @@ export function shine(gl: WebGL2RenderingContext, p: Program, { at, round, far, 
 
 const WAVES = 4;
 /** How fast a wave goes, as on the site, and how long somebody is up. */
-const PACE = CELL / 0.055; const LONG = 0.62;
-export const MOVES = `uniform vec4 waves[${WAVES}]; uniform float now;
-float heave(vec2 p) { float h = 0.; for (int i = 0; i < ${WAVES}; i++) { float d = distance(p, waves[i].xy); float u = (now - waves[i].z - d / ${PACE.toFixed(1)}) / ${LONG.toFixed(2)}; float far = 26. + 82. * waves[i].w; if (u > 0. && u < 1. && d < far) h += waves[i].w * 9. * (1. - d / far) * sin(3.1416 * pow(u, .72)) * (1. - .25 * u); } return h; }`;
-
+const PACE = CELL / 0.055; const LONG = 0.62; const HIGH = 2.6;
 /** Where somebody came down, and what is still on its way from there. */
 export class Stir {
   private readonly waves = new Float32Array(WAVES * 4).fill(-99); private next = 0; now = 0;
@@ -28,7 +25,6 @@ export class Stir {
   step(t: number) { this.now = t; }
   /** Everything stands as it is planted. */
   clear() { this.waves.fill(-99); }
-  tell(gl: WebGL2RenderingContext, p: Program) { gl.uniform4fv(p.at('waves'), this.waves); gl.uniform1f(p.at('now'), this.now); }
-  /** The same sums as in the shader. */
-  heave(x: number, z: number): number { let h = 0; const { waves: a } = this; for (let i = 0; i < WAVES * 4; i += 4) { if (a[i + 3] <= 0) continue; const d = Math.hypot(x - a[i], z - a[i + 1]); const u = (this.now - a[i + 2] - d / PACE) / LONG; const far = 26 + 82 * a[i + 3]; if (u > 0 && u < 1 && d < far) h += a[i + 3] * 9 * (1 - d / far) * Math.sin(Math.PI * u ** 0.72) * (1 - 0.25 * u); } return h; }
+  /** How far it lifts whoever stands at a place. */
+  heave(x: number, z: number): number { let h = 0; const { waves: a } = this; for (let i = 0; i < WAVES * 4; i += 4) { if (a[i + 3] <= 0) continue; const d = Math.hypot(x - a[i], z - a[i + 1]); const u = (this.now - a[i + 2] - d / PACE) / LONG; const far = 26 + 82 * a[i + 3]; if (u > 0 && u < 1 && d < far) h += a[i + 3] * HIGH * (1 - d / far) * Math.sin(Math.PI * u ** 0.72) * (1 - 0.25 * u); } return h; }
 }
