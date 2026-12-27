@@ -5,23 +5,25 @@
  */
 import './soon.css';
 import stonesUrl from './stones.webp?url';
+import stoneUrl from './land/stone.webp?url'; import soilUrl from './land/soil.webp?url'; import grassUrl from './land/grass.webp?url'; import smallUrl from './land/small.webp?url';
 import luboShape from './figures/lubo.gz?url'; import luboSmall from './figures/lubo-small.webp?url'; import luboBig from './figures/lubo.webp?url';
 import bordoShape from './figures/bordo.gz?url'; import bordoSmall from './figures/bordo-small.webp?url'; import bordoBig from './figures/bordo.webp?url';
 import greenShape from './figures/green.gz?url'; import greenSmall from './figures/green-small.webp?url'; import greenBig from './figures/green.webp?url';
 import whiteShape from './figures/white.gz?url'; import whiteSmall from './figures/white-small.webp?url'; import whiteBig from './figures/white.webp?url';
 import { Eyes } from './eyes.ts';
 import { Easels, Figure, type Air, type Moment } from './figure.ts';
-import { dust, Ground } from './floor.ts';
+import { CELL, dust, Ground } from './floor.ts';
 import { Flowerbed, tintsOf } from './flowers.ts';
 import { MANNERS, RUN, WALK, Walker } from './gait.ts';
 import { Hands } from './hands.ts';
+import { Island } from './island.ts';
 import { Keys } from './keys.ts';
 import { css, FIRST, floorOf, following, hex, hsl, main, over, skyOf, type Floor, type Ground as Kind, type Look, type RGBA, type Sky as Colours } from './look.ts';
 import { all, clamp, flat, joined, mix, moved, put, RAD, scaled, seen, smooth, TAU, turnY, type M44, type V3 } from './math.ts';
 import { Meadow } from './meadow.ts';
 import { light, Menu, pad, thinks } from './menu.ts';
 import { SIGNS } from './shapes.ts';
-import { clearOf, Sky } from './sky.ts';
+import { Sky } from './sky.ts';
 import { curve } from './time.ts';
 
 const WHO = [
@@ -34,8 +36,8 @@ const SLANT = [-0.38, -0.52] as const; const AIR = 900;
 const PARTS = [[205, 135], [65, 100], [15, 25]] as const;
 
 /** Everything of a look, as numbers. */
-type Tone = { floor: Floor; sky: Colours; clear: V3; tints: readonly number[]; hue: number };
-const toneOf = ({ floor, sky, hue }: Look): Tone => ({ floor: floorOf(floor, hue), sky: skyOf(sky, hue), clear: clearOf(sky), tints: tintsOf(floor, hue), hue });
+type Tone = { floor: Floor; sky: Colours; tints: readonly number[]; hue: number };
+const toneOf = ({ floor, sky, hue }: Look): Tone => ({ floor: floorOf(floor, hue), sky: skyOf(sky, hue), tints: tintsOf(floor, hue), hue });
 /** Between two of the same kind, whatever they are made of. */
 function amid<T>(a: T, b: T, t: number): T { if (typeof a === 'number') return mix(a, b as number, t) as T; if (Array.isArray(a)) return a.map((v, i) => amid(v, (b as unknown[])[i], t)) as T; return Object.fromEntries(Object.entries(a as object).map(([k, v]) => [k, amid(v, (b as Record<string, unknown>)[k], t)])) as T; }
 /** How light a colour is to the eye, and which of the three grounds it is nearest to. */
@@ -56,13 +58,13 @@ function begin(gl: WebGL2RenderingContext) {
   let look: Look = { ...FIRST }; let who = 0; let wish = 0; let before = toneOf(look); let goal = before; let tone = before; let turned = -9; let wave = false; let ring: [number, number, number] = [0, 0, 1e6]; let t = 0; let last = 0; let frame = 0; let sharp = 1; let slow = 0; let asked = 0; let bright = 0;
   const eyes = new Eyes(); let walker: Walker | null = null; let spin = -9; let next: number | null = null; let start = 0; let landed = false; let went = 0; let peek: [number, number] | null = null; const figures: (Figure | undefined)[] = []; const idle: (Walker | undefined)[] = []; let menuAt = -9;
 
-  const { pad: petals, knob } = pad(); petals.dataset.on = 'dark'; const menu = new Menu(WHO, { who: (i) => choose(i), view: (view) => { if (walker) eyes.go(view, walker); tell(); }, floor: () => change({ floor: following(look.floor) }, true), sky: () => change({ sky: following(look.sky) }, false), hue: (hue) => change({ hue }, false), open: (open) => { menuAt = t; petals.classList.toggle('is-away', open && innerWidth < 700); if (open) void Promise.all(WHO.map((_, i) => fetchOne(i))).catch(() => undefined); } });
-  const { waits, think } = thinks(); root.setAttribute('aria-busy', 'true'); root.replaceChildren(canvas, light(), waits, petals, menu.root); if (!calm.matches) think(); menu.over.forEach((one) => { one.dataset.on = 'dark'; }); (root.querySelector('.light') as SVGElement).dataset.on = 'dark'; const hands = new Hands(canvas, petals, knob); addEventListener('pointermove', (event) => { peek = [event.clientX, event.clientY]; });
+  const { pad: petals, knob } = pad(); petals.dataset.on = 'dark'; const menu = new Menu(WHO, { who: (i) => choose(i), view: (view) => { if (walker) eyes.go(view, walker); tell(); }, floor: () => change({ floor: following(look.floor) }, true), sky: () => { change({ sky: following(look.sky) }, false); if (!calm.matches) stage?.sky.wave(t, 1); }, hue: (hue) => change({ hue }, false), open: (open) => { menuAt = t; petals.classList.toggle('is-away', open && innerWidth < 700); if (open) void Promise.all(WHO.map((_, i) => fetchOne(i))).catch(() => undefined); } });
+  const { waits, think } = thinks(); root.setAttribute('aria-busy', 'true'); root.replaceChildren(canvas, light(), waits, petals, menu.root); if (!calm.matches) think(); menu.over.forEach((one) => { one.dataset.on = 'dark'; }); (root.querySelector('.light') as SVGElement).dataset.on = 'dark'; const hands = new Hands(canvas, petals, knob); addEventListener('pointermove', (event) => { if (event.pointerType === 'mouse') peek = [event.clientX, event.clientY]; });
   const tell = () => { menu.tell(next ?? who, eyes.view, look); Object.assign(root.dataset, { who: WHO[next ?? who].key, view: eyes.view, floor: look.floor, sky: look.sky, hue: `${look.hue}` }); };
 
   /* The world, as the graphics card has it. It is made again if the card forgets it. */
-  let stage: ReturnType<typeof build> | null = null; let stones: HTMLImageElement | null = null;
-  function build(stones: HTMLImageElement) { const grain = dust(gl); const ground = new Ground(gl, grain); return { easels: new Easels(gl), ground, sky: new Sky(gl, grain, stones, Math.min(innerWidth, innerHeight) * devicePixelRatio > 900 ? 1024 : 768), bed: new Flowerbed(gl, grain), keys: new Keys(gl, 0, 0) }; }
+  let stage: ReturnType<typeof build> | null = null; let stones: HTMLImageElement | null = null; let land: HTMLImageElement[] | null = null; let island: Island | null = null; let pointed = '';
+  function build(stones: HTMLImageElement) { const grain = dust(gl); const ground = new Ground(gl, grain); return { easels: new Easels(gl), ground, sky: new Sky(gl, grain, stones), bed: new Flowerbed(gl, grain), keys: new Keys(gl, 0, 0) }; }
   const narrow = Math.min(innerWidth, innerHeight) < 600; let meadow: Meadow | null = null;
   async function fetchOne(i: number): Promise<Figure | undefined> { const own = stage; if (figures[i] || !own) return figures[i]; const made = await Figure.load(own.easels, WHO[i].url); if (own !== stage) return undefined; /* The card forgot everything meanwhile. */ figures[i] ??= made; idle[i] ??= new Walker(made.head, MANNERS[WHO[i].key], 11 + i * 7); return figures[i]; }
 
@@ -112,29 +114,36 @@ function begin(gl: WebGL2RenderingContext) {
     const [s, c] = [Math.sin(eyes.yaw), Math.cos(eyes.yaw)]; const far = Math.hypot(hand.right, hand.ahead); const pace = hand.run ? RUN : WALK; const free = landed ? pace : 0; const want = { x: (s * hand.ahead - c * hand.right) * free, z: (c * hand.ahead + s * hand.right) * free, leap: landed && hand.leap, held: hand.held, ...(eyes.view === 'eyes' && far < 0.05 ? { face: eyes.yaw } : {}) };
     if (next !== null && figures[next] && !walker.air && t - spin > 1 && landed) { want.leap = true; spin = t; } walker.step(dt, want); if (next !== null && walker.air && t - spin > 0.2) swap(); const turn = t - spin < 0.62 && t - spin > 0.09 ? TAU * curve('io', (t - spin - 0.09) / 0.53) : 0;
     for (const one of walker.steps) ground.cubes.step(one.x, one.z, t, 0.62 + 0.38 * smooth(WALK, RUN, walker.speed));
-    if (walker.landed) { const hard = clamp(walker.landed); ground.cubes.wave(walker.x, walker.z, t, landed ? 3.4 + 4.6 * hard : 13); if (landed) meadow.landed(t, walker.x, walker.z, hard); else { landed = true; root.dataset.state = 'there'; keys.shown = matchMedia('(any-pointer: fine)').matches; meadow.begin(t, walker.x, walker.z, still ? t - 9 : t); } }
+    if (walker.landed) { const hard = clamp(walker.landed); ground.cubes.wave(walker.x, walker.z, t, landed ? 3.4 + 4.6 * hard : 13); if (!still) sky.wave(t, landed ? hard : 1); island?.landed(t, hard); if (landed) meadow.landed(t, walker.x, walker.z, hard); else { landed = true; root.dataset.state = 'there'; island?.begin(t, still); keys.shown = matchMedia('(any-pointer: fine)').matches; meadow.begin(t, walker.x, walker.z, still ? t - 9 : t, [walker.x - Math.sin(eyes.yaw) * 90, walker.z - Math.cos(eyes.yaw) * 90]); } }
     if (landed && walker.speed > 6) went += dt; if (went > 1.6) keys.shown = false; keys.step(dt, hands.held);
     const watch = eyes.step(dt, walker, aspect); watch.pixel = (2 * Math.tan(watch.fov / 2)) / canvas.height; const { view, eye } = watch; sight = watch;
-    if (landed) meadow.step(t, dt, { x: walker.x, z: walker.z, y: walker.y, eye: 37, room: eyes.view === 'eyes' ? 16 : 0, seen: eyes.own > 0.5 || eyes.pitch > 0.45 ? null : Math.atan2(eye[0] - walker.x, eye[2] - walker.z), far: Math.hypot(eye[0] - walker.x, eye[2] - walker.z), ahead: eyes.yaw, speed: walker.speed, way: [Math.sin(walker.yaw) * walker.speed, Math.cos(walker.yaw) * walker.speed], rest: walker.rest });
+    if (landed) meadow.step(t, dt, { x: walker.x, z: walker.z, y: walker.y, eye: 37, room: eyes.view === 'eyes' ? 16 : 0, seen: eyes.own > 0.5 || eyes.pitch > 0.45 ? null : Math.atan2(eye[0] - walker.x, eye[2] - walker.z), far: Math.hypot(eye[0] - walker.x, eye[2] - walker.z), ahead: eyes.yaw, ...(eyes.own > 0.5 ? {} : { eyeAt: [eye[0], eye[2]] as const }), speed: walker.speed, way: [Math.sin(walker.yaw) * walker.speed, Math.cos(walker.yaw) * walker.speed], rest: walker.rest });
 
     const { floor } = tone; const horizon = amid(tone.sky.steps[0], tone.sky.steps[1], smooth(tone.sky.at[0], tone.sky.at[1], 0)); const air: Air = { light: [...over([...main(tone.hue).slice(0, 3), 0.24] as RGBA, hex('#fbfcfa')).slice(0, 3), 0.97], fog: [horizon[0], horizon[1], horizon[2], 1], far: AIR }; const one = figures[who] as Figure; const now = moment(walker, turn); const own = eyes.own > 0.9 || Math.hypot(eye[0] - walker.x, eye[2] - walker.z) < 17;
     // The shadow: the figure as the light sees it, laid on the floor.
     const wide = 92; const [cx, cz] = [walker.x + SLANT[0] * (walker.y + 26), walker.z + SLANT[1] * (walker.y + 26)]; ground.castAt = [cx, cz, wide, Math.exp(-walker.y / 90)]; const cast: M44 = new Float32Array([2 / wide, 0, 0, 0, (SLANT[0] * 2) / wide, (SLANT[1] * 2) / wide, -0.004, 0, 0, 2 / wide, 0, 0, (-cx * 2) / wide, (-cz * 2) / wide, 0, 1]);
     gl.bindFramebuffer(gl.FRAMEBUFFER, ground.cast.frame); gl.viewport(0, 0, ground.cast.width, ground.cast.height); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); one.paint(cast, eye, now, air, 0, { cast: true }); ground.soften();
-    gl.viewport(0, 0, canvas.width, canvas.height); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); ground.paint(view, eye, t, floor, before.floor, ring, horizon, AIR); sky.paint(watch, t, tone.sky, tone.hue, tone.clear, still); keys.paint(view, floor, menuInk());
+    gl.viewport(0, 0, canvas.width, canvas.height); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); ground.paint(view, eye, t, floor, before.floor, ring, horizon, AIR); point(watch, t, still); sky.paint(watch, t, tone.sky, tone.hue, still); if (island) { island.step(t, eye, walker.x, walker.z, eye, still, eyes.tall); island.paint(view, t, horizon); } keys.paint(view, floor, menuInk());
     // Whoever is in sight.
     const across = Math.hypot(watch.across[0], watch.across[1], watch.across[2]); const upward = Math.hypot(watch.upward[0], watch.upward[1], watch.upward[2]); const sees = (x: number, y: number, z: number, r: number) => { const v = [x - eye[0], y - eye[1], z - eye[2]]; const d = v[0] * watch.ahead[0] + v[1] * watch.ahead[1] + v[2] * watch.ahead[2]; if (d < -r) return false; const side = (v[0] * watch.across[0] + v[1] * watch.across[1] + v[2] * watch.across[2]) / across; const up = (v[0] * watch.upward[0] + v[1] * watch.upward[1] + v[2] * watch.upward[2]) / upward; return Math.abs(side) < Math.max(0, d) * across + r * 1.5 && Math.abs(up) < Math.max(0, d) * upward + r * 1.5; };
-    bed.tint(tone.tints); bed.begin(); meadow.give(bed, t, still, floor.shade, floor.shine, sees); const pool = floor.glows[1]; spots.set([walker.x, walker.z, 58, 58, pool[0], pool[1], pool[2], pool[3] * 0.62]); ground.spot(view, spots, 1); ground.spot(view, bed.spots, bed.spotCount); walker.feet.forEach((f, i) => { const k = clamp(1 - (walker as Walker).y / 14 - f.y / 9); const at = put(now.root, f.at); spots.set([at[0], at[2], 5.4, 5.4, floor.shade[0], floor.shade[1], floor.shade[2], floor.shade[3] * 0.9 * k], i * 8); }); ground.spot(view, spots, 2);
+    bed.tint(tone.tints); bed.begin(); meadow.give(bed, t, still, floor.shade, floor.shine, sees); island?.give(bed, t, still, tone.sky.cubes.shine); const pool = floor.glows[1]; spots.set([walker.x, walker.z, 58, 58, pool[0], pool[1], pool[2], pool[3] * 0.62]); ground.spot(view, spots, 1); ground.spot(view, bed.spots, bed.spotCount); walker.feet.forEach((f, i) => { const k = clamp(1 - (walker as Walker).y / 14 - f.y / 9); const at = put(now.root, f.at); spots.set([at[0], at[2], 5.4, 5.4, floor.shade[0], floor.shade[1], floor.shade[2], floor.shade[3] * 0.9 * k], i * 8); }); ground.spot(view, spots, 2);
     bed.shine(view, eye, [watch.across[0] / across, watch.across[1] / across, watch.across[2] / across], [watch.upward[0] / upward, watch.upward[1] / upward, watch.upward[2] / upward]); one.paint(view, eye, now, air, watch.pixel, { bare: own }); bed.paint(view, eye, air);
     if (menu.open) idle.forEach((other, i) => other?.step(dt, { x: 0, z: i === (next ?? who) && !still ? WALK : 0 })); people(density);
     if (t > bright) { bright = t + 0.16; read(watch); Object.assign(root.dataset, { at: `${walker.x.toFixed(1)} ${walker.z.toFixed(1)}`, gait: walker.air ? 'air' : walker.speed < 2 ? 'stands' : walker.speed < WALK * 1.4 ? 'walks' : 'runs', flowers: `${meadow.size}`, up: `${Math.round(eyes.pitch / RAD)}` }); }
   }
+  /** The mouse opens the cube it is on, on the floor and in the sky, as it does on every page. */
+  function point(watch: { across: V3; upward: V3; ahead: V3; eye: V3 }, t: number, still: boolean) {
+    if (!peek || still || !stage) return; const [u, v] = [(peek[0] / innerWidth) * 2 - 1, 1 - (peek[1] / innerHeight) * 2]; const d = [0, 1, 2].map((i) => watch.ahead[i] + watch.across[i] * u + watch.upward[i] * v) as unknown as V3;
+    if (d[1] > 0) { stage.sky.touch(t, d); return; } const k = -watch.eye[1] / d[1]; const [c, r] = [Math.floor((watch.eye[0] + d[0] * k) / CELL), Math.floor((watch.eye[2] + d[2] * k) / CELL)]; const name = `${c} ${r}`; if (name === pointed || k * Math.hypot(d[0], d[2]) > 420) return; pointed = name; stage.ground.cubes.bloom(c, r, t, 1, 0.1);
+  }
+  /** The land comes after everything else: nobody waits for it. */
+  async function raise() { const own = stage; land ??= await Promise.all([stoneUrl, soilUrl, grassUrl, smallUrl].map(async (url) => { const one = new Image(); one.src = url; await one.decode(); return one; })); if (own !== stage || !own) return; const was = island?.grown ?? false; island = new Island(gl, land); if (landed) island.begin(t, was || calm.matches); }
   const menuInk = (): RGBA => (kindOf(tone.floor.ground) === 'dark' ? hex('#fbfcfa') : hsl(tone.hue - 1.4, 18.9, 7.25));
 
   /** Something this place is made of did not come. */
   const lost = () => { cancelAnimationFrame(frame); stage = null; say('This place could not be loaded.', 'Try again'); };
   async function open() {
-    const [image] = await Promise.all([stones ?? (async () => { const one = new Image(); one.src = stonesUrl; await one.decode(); return one; })(), document.fonts.load('56px Budlum').catch(() => [])]); stones = image; stage = build(image); figures.length = 0; const own = stage; const figure = await fetchOne(who); if (!figure || own !== stage) return; void figure.sharpen(); if (next !== null) void fetchOne(next).catch(() => { next = null; wish = who; tell(); }); if (menu.open) void Promise.all(WHO.map((_, i) => fetchOne(i))).catch(() => undefined); meadow ??= new Meadow(stage.ground.cubes, narrow ? 320 : 400, narrow ? 110 : 190); meadow.cubes = stage.ground.cubes; meadow.covers = covers;
+    const [image] = await Promise.all([stones ?? (async () => { const one = new Image(); one.src = stonesUrl; await one.decode(); return one; })(), document.fonts.load('56px Budlum').catch(() => [])]); stones = image; stage = build(image); figures.length = 0; const own = stage; const figure = await fetchOne(who); if (!figure || own !== stage) return; void figure.sharpen(); void raise().catch(() => undefined); if (next !== null) void fetchOne(next).catch(() => { next = null; wish = who; tell(); }); if (menu.open) void Promise.all(WHO.map((_, i) => fetchOne(i))).catch(() => undefined); meadow ??= new Meadow(stage.ground.cubes, narrow ? 320 : 400, narrow ? 110 : 190); meadow.cubes = stage.ground.cubes; meadow.covers = covers;
     if (!walker) { walker = new Walker(figure.head, MANNERS[WHO[who].key], 3); walker.place(0, 0, 0); if (!calm.matches) { eyes.arrive(); start = 1.05; stage.sky.drop(0.25, [0, 0.62, 0.78]); } eyes.settle(walker); } tell(); root.classList.add('is-there'); root.removeAttribute('aria-busy'); setTimeout(() => waits.remove(), 500); root.dataset.state ??= 'comes'; const meta = document.querySelector('meta[name="theme-color"]'); meta?.setAttribute('content', css(tone.floor.ground)); last = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(step);
   }
   canvas.addEventListener('webglcontextlost', (event) => { event.preventDefault(); cancelAnimationFrame(frame); stage = null; }); canvas.addEventListener('webglcontextrestored', () => { void open().catch(lost); }); document.addEventListener('visibilitychange', () => { cancelAnimationFrame(frame); last = 0; if (!document.hidden && stage) frame = requestAnimationFrame(step); });

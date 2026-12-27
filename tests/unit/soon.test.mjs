@@ -12,6 +12,7 @@ import { degreesOf, FIRST, floorOf, following, GROUNDS, hueAt, petals, skyOf, ST
 import { put, RAD } from '../../src/soon/math.ts';
 import { Meadow } from '../../src/soon/meadow.ts';
 import { HEART, LEAF, PETAL } from '../../src/soon/shapes.ts';
+import { cubeOf, SIDE } from '../../src/soon/sky.ts';
 import { Spring, Track } from '../../src/soon/time.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -118,8 +119,8 @@ test('whoever lands wakes and throws up those who stand near, and the cubes run 
   const step = new Cubes(); step.step(CELL * 3.5, CELL * 2.5, 0); step.read(0.3); assert.ok(step.now[(2 * 128 + 3) * 4] > 200);
 });
 
-test('every sky ends in space, and one ground follows the other', () => {
-  const lightness = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b; for (const sky of GROUNDS) for (let hue = 0; hue < 360; hue += STEP) assert.ok(lightness(skyOf(sky, hue).steps[3]) < 0.1, `${sky} ${hue}`);
+test('every sky is the ground of the site folded up, and one ground follows the other', () => {
+  for (const sky of GROUNDS) for (let hue = 0; hue < 360; hue += STEP) { const { steps, cubes } = skyOf(sky, hue); assert.deepEqual(cubes, floorOf(sky, hue)); assert.deepEqual(steps[3], cubes.ground, `${sky} ${hue}`); }
   assert.deepEqual(GROUNDS.map(following), ['dark', 'colored', 'light']); assert.deepEqual(FIRST, { floor: 'dark', sky: 'dark', hue: 96 }); for (let hue = 0; hue < 360; hue += STEP) assert.equal(hueAt(degreesOf(hue)), hue);
   for (const floor of GROUNDS) { assert.equal(floorOf(floor, 96).ground[3], 1); assert.equal(petals('white', floor, 96).petal.length, 4); }
 });
@@ -144,4 +145,15 @@ test('no shader steps down from a higher number to a lower one: that is not defi
 test('no page leads to the world at /soon/, no search finds it, and nothing of it is kept', () => {
   const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src', 'public', 'index.html', 'scripts'], { cwd: root, encoding: 'utf8' }).split('\n').filter((name) => /\.(tsx?|mjs|js|css|html|svg|json|txt|xml)$/.test(name) && !name.startsWith('src/soon/')); for (const name of files) assert.doesNotMatch(readFileSync(root + name, 'utf8'), /["'`(/]soon\/?["'`)?#]/, name);
   const page = readFileSync(`${root}src/soon/index.html`, 'utf8'); assert.match(page, /<meta name="robots" content="noindex, nofollow" \/>/); assert.match(page, /script-src 'self';/); assert.doesNotMatch(page, /<a\b/);
+});
+
+test('every direction of the sky belongs to one cube, and what lies side by side does so there', () => {
+  const at = (yaw, up) => cubeOf([Math.sin(yaw) * Math.cos(up), Math.sin(up), Math.cos(yaw) * Math.cos(up)]);
+  for (let yaw = 0; yaw < 360; yaw += 7) for (let up = 1; up < 90; up += 4) { const [side, column, row] = at(yaw * RAD, up * RAD); assert.ok(side >= 0 && side < 5); for (const v of [column, row]) assert.ok(v >= 0 && v < SIDE); if (side < 4) assert.ok(row >= SIDE / 2, 'over the horizon'); }
+  // Whoever turns to the right sees the columns count up, on all four sides.
+  for (const yaw of [0, 90, 180, 270]) assert.ok(at((yaw - 12) * RAD, 0.1)[1] > at((yaw + 12) * RAD, 0.1)[1], `${yaw}`);
+});
+
+test('nothing in the sky or on the floor is made of clouds: only what is drawn for the brand', () => {
+  for (const name of ['sky', 'floor']) assert.doesNotMatch(readFileSync(`${root}src/soon/${name}.ts`, 'utf8'), /cloud|ridge|mist/i, name);
 });

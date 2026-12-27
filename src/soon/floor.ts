@@ -36,28 +36,30 @@ export class Cubes {
 /** A field that changes slowly over the floor. */
 export function broad(x: number, y: number): number { const [i, j] = [Math.floor(x), Math.floor(y)]; const [u, v] = [smooth(0, 1, x - i), smooth(0, 1, y - j)]; const at = (a: number, b: number) => noted(a, b, 9); return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v; }
 
-const NOTED = `float noted(ivec2 p, int salt) { uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + uint(salt) * 1274126177u; h = (h ^ (h >> 13)) * 1103515245u; h = h ^ (h >> 16); return float(h) / 4294967296.; }
+/** The petals of a cube as a distance: between two circles, from the middle to a corner, in the measure of his paper of 192. More than nothing is inside. */
+export const PETAL_AT = `float petalAt(vec2 g) { g = abs(g) * 192.; return 80. - length(vec2(abs(g.x - g.y) * .70711 + 53.74, (g.x + g.y) * .70711 - 70.71)); }`;
+export const NOTED = `float noted(ivec2 p, int salt) { uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + uint(salt) * 1274126177u; h = (h ^ (h >> 13)) * 1103515245u; h = h ^ (h >> 16); return float(h) / 4294967296.; }
 float broad(vec2 x) { ivec2 i = ivec2(floor(x)); vec2 f = fract(x); f = f * f * (3. - 2. * f); return mix(mix(noted(i, 9), noted(i + ivec2(1, 0), 9), f.x), mix(noted(i + ivec2(0, 1), 9), noted(i + ivec2(1, 1), 9), f.x), f.y); }`;
 const VERTEX = `uniform mat4 view; uniform vec3 eye; uniform float reach; out vec3 at; void main() { vec2 p = vec2(gl_VertexID % 2, gl_VertexID / 2) * 2. - 1.; at = vec3(eye.x + p.x * reach, 0., eye.z + p.y * reach); gl_Position = view * vec4(at, 1.); }`;
 const FRAGMENT = `in vec3 at; out vec4 colour; uniform vec3 eye; uniform sampler2D cube, lit, dust, fell; uniform vec4 fellAt; uniform vec4 now[8], then_[8]; uniform vec3 turn; uniform vec3 horizon; uniform float air; uniform float still;
 ${NOTED}
 void main() {
   vec2 c = at.xz / ${CELL.toFixed(2)}; vec2 cell = floor(c); vec2 f = c - cell; vec2 dx = dFdx(c), dy = dFdy(c); float d = distance(at, eye); float close = exp(-d / 260.);
-  vec4 t = textureGrad(cube, c, dx, dy);
+  vec4 t = textureGrad(cube, c, dx, dy); float seen = exp(-d / 430.);
   // When the floor gets another colour, one cube after another turns over, from where somebody stands to the horizon.
-  float over = step(distance((cell + .5) * ${CELL.toFixed(2)}, turn.xy) + noted(ivec2(cell), 5) * 14., turn.z); vec4 ground = mix(then_[0], now[0], over), line = mix(then_[1], now[1], over), opened = mix(then_[2], now[2], over), shade = mix(then_[3], now[3], over), near_ = mix(then_[5], now[5], over), far_ = mix(then_[7], now[7], over);
-  // Light lies on it in places, as it does in the corners of a page.
-  float b = broad(c / 26.); float q = smoothstep(.5, .86, b); vec3 g = ground.rgb; float w = smoothstep(.34, .95, b); float e = smoothstep(.5, .98, broad(c / 41. + 7.)); g = mix(g, near_.rgb, near_.a * w * w * .9); g = mix(g, far_.rgb, far_.a * e * e * .8);
-  // Every cube is a stone of its own.
-  g *= 1. + (noted(ivec2(cell), 3) - .5) * .07 * close; g += (texture(dust, at.xz * .33).r - .5) * .05 * exp(-d / 90.);
-  float rest = 0.; { ivec2 i = ivec2(cell); float near = (noted(i + ivec2(1, 0), 0) + noted(i + ivec2(0, 1), 0) + noted(i, 0)) / 3.; if (near < q * .56) rest = q > .72 ? 1. : q > .42 ? .62 : .32; }
-  g = mix(g, opened.rgb, opened.a * rest * t.b * mix(.45, 1., exp(-d / 210.)));
+  float over = step(distance((cell + .5) * ${CELL.toFixed(2)}, turn.xy) + noted(ivec2(cell), 5) * 14., turn.z); vec4 ground = mix(then_[0], now[0], over), line = mix(then_[1], now[1], over), opened = mix(then_[2], now[2], over), shade = mix(then_[3], now[3], over), near_ = mix(then_[5], now[5], over);
+  // The ground is even, as on a page; where cubes are open it is a little lighter, as in the corners of one.
+  float b = broad(c / 26.); float q = smoothstep(.52, .9, b); vec3 g = mix(ground.rgb, near_.rgb, near_.a * .42 * smoothstep(.4, .95, b));
+  // Three strengths, thinning out towards the edge, and in between places where cubes are missing.
+  float rest = 0.; { ivec2 i = ivec2(cell); float near = (noted(i + ivec2(1, 0), 0) + noted(i + ivec2(0, 1), 0) + noted(i, 0)) / 3.; if (near < q * .54) rest = q > .72 ? 1. : q > .42 ? .62 : .32; }
+  float bare = step(.70, broad(floor(c / 3.) * .23 + 40.)) * step(q, .01) * step(16., length(cell));
+  g = mix(g, opened.rgb, min(1., opened.a * mix(2.5, 1.35, close)) * rest * t.b * seen);
   vec4 l = texelFetch(lit, ivec2(mod(cell, ${KEPT}.)), 0); if (l.r > .004) { float s = max(.05, l.g * 1.275); vec2 u = (f - .5) / s + .5; float in_ = step(0., u.x) * step(0., u.y) * step(u.x, 1.) * step(u.y, 1.); float p = textureGrad(cube, u, dx / s, dy / s).b * in_; g = mix(g, opened.rgb, min(1., opened.a * 1.7) * (l.r - rest * l.r * .5) * p); }
-  // The lines, and a little light on their one side: they are cut into the stone.
-  g = mix(g, line.rgb, min(1., line.a * mix(1.25, 1.9, close)) * max(t.r, t.g)); g += (t.a - .5) * mix(.10, .05, ground.r) * close;
+  // The lines, as fine and as faint as on the site.
+  g = mix(g, line.rgb, min(1., line.a * mix(1.2, 3.4, close)) * max(t.r, t.g) * seen * (1. - bare));
   vec2 s = (at.xz - fellAt.xy) / fellAt.z + .5; if (s.x > 0. && s.y > 0. && s.x < 1. && s.y < 1.) { float k = texture(fell, s).r; g = mix(g, shade.rgb, shade.a * fellAt.w * k); }
-  // Far away it goes over into the light at the horizon. A stone that is looked along gives some of it back.
-  vec3 n = normalize(eye - at); g = mix(g, horizon, .5 * pow(1. - n.y, 7.) * (1. - ground.r * .5)); g = mix(g, horizon, 1. - exp(-pow(d / air, 1.7))); g += (texture(dust, gl_FragCoord.xy / 128.).r - .5) / 255. * 1.6; colour = vec4(g, 1.);
+  // Far away it goes over into the light at the horizon, where the cubes of the sky begin.
+  g = mix(g, horizon, 1. - exp(-pow(d / air, 1.7))); g += (texture(dust, gl_FragCoord.xy / 128.).r - .5) / 255. * 1.6; colour = vec4(g, 1.);
 }`;
 /** Shadows and pools of light that lie on the floor: one soft round each. */
 const SPOT_V = `layout(location=0) in vec4 aAt; layout(location=1) in vec4 aColour; uniform mat4 view; out vec2 p; out vec4 c; void main() { p = vec2(gl_VertexID % 2, gl_VertexID / 2) * 2. - 1.; c = aColour; gl_Position = view * vec4(aAt.x + p.x * aAt.z, .03, aAt.y + p.y * aAt.w, 1.); gl_Position.z -= .0002 * gl_Position.w; }`;

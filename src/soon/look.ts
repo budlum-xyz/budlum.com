@@ -41,12 +41,16 @@ export function floorOf(floor: Ground, h: number): Floor {
   if (floor === 'dark') return { ground: hex(BLACK), line: hsl(h - 3.9, 25.4, 86.9, 0.102), open: hsl(h, 18.6, 61, 0.322), shade: [0, 0, 0, 0.62], shine: hex(WHITE, 0.502), glows: [hsl(h, 18.6, 61, 0.22), hsl(h, 18.6, 61, 0.278), hsl(h, 18.6, 61, 0.2), hsl(h, 18.6, 61, 0.322)] };
   return { ground: main(h), line: hsl(h - 11, 23.9, 13.9, 0.169), open: hex(WHITE, 0.361), shade: hsl(h - 11, 23.9, 13.9, 0.42), shine: [1, 1, 1, 0.24], glows: [hsl(h + 2.3, 32.6, 82, 0.62), hsl(h - 7.3, 16.8, 42, 0.4), hsl(h + 2.3, 32.6, 82, 0.439), hsl(h - 7.4, 16.7, 40, 0.42)] };
 }
-/** The sky from the horizon up to straight above: every one of the three ends in space, where the sparkles are. */
-export type Sky = { /** At the horizon, a little over it, half way, and above. */ steps: readonly [RGBA, RGBA, RGBA, RGBA]; /** How high the first three reach, in parts of the way up. */ at: readonly [number, number, number]; /** The light that lies in it. */ mist: RGBA; stone: RGBA };
+/**
+ * The sky is the same ground, folded up behind the floor: the cubes of the garden
+ * from the horizon to straight above, in one of the three grounds the site has.
+ */
+export type Sky = { /** At the horizon, a little over it, half way, and above. */ steps: readonly [RGBA, RGBA, RGBA, RGBA]; /** How high the first three reach, in parts of the way up. */ at: readonly [number, number, number]; /** Its cubes, as those of the floor. */ cubes: Floor; /** A sign that is pressed, from its light side to its dark one, and its edge at rest. */ press: readonly [RGBA, RGBA, RGBA, RGBA]; /** The darkest and the lightest of a stone. */ stone: readonly [RGBA, RGBA]; /** How light the small sparkles are. */ pale: number };
 export function skyOf(sky: Ground, h: number): Sky {
-  if (sky === 'light') return { steps: [hex(WHITE), over(hsl(h, 18.6, 61, 0.4), hex(WHITE)), hsl(h - 4, 17, 34), hsl(h - 8, 24, 7.5)], at: [0.02, 0.2, 0.55], mist: hsl(h + 2.3, 30, 74, 0.5), stone: [1, 1, 1, 1] };
-  if (sky === 'colored') return { steps: [hsl(h + 2.3, 32.6, 82), main(h), hsl(h - 4, 17, 27), hsl(h - 8, 24, 7)], at: [0.0, 0.16, 0.52], mist: hsl(h + 2.3, 32.6, 78, 0.5), stone: hsl(h + 2.2, 31.1, 88) };
-  return { steps: [over(hsl(h, 18.6, 61, 0.36), hex(BLACK)), over(hsl(h, 18.6, 61, 0.12), hex(BLACK)), hex(BLACK), hex('#030402')], at: [-0.03, 0.13, 0.42], mist: hsl(h, 22, 62, 0.42), stone: [1, 1, 1, 1] };
+  const cubes = floorOf(sky, h); const top = cubes.ground; const at = [0, 0.17, 0.5] as const; const press = (a: RGBA, b: RGBA, c: RGBA, d: RGBA) => [a, b, c, d] as const;
+  if (sky === 'light') return { steps: [over(hsl(h, 18.6, 61, 0.4), top), over(hsl(h, 18.6, 61, 0.15), top), top, top], at, cubes, press: press(hsl(h - 3.4, 23.6, 89.2), hsl(h - 1.1, 19.8, 67.3), hsl(h - 1.4, 14.9, 46.1), hsl(h - 1.4, 18.9, 7.25)), stone: [hsl(h, 3, 50), hex(WHITE)], pale: 58 };
+  if (sky === 'colored') return { steps: [over(hsl(h + 2.3, 32.6, 82, 0.62), top), over(hsl(h + 2.3, 32.6, 82, 0.25), top), top, top], at, cubes, press: press(hex(WHITE), hsl(h + 1.1, 24, 90), hsl(h + 1.1, 21.7, 74), hsl(h - 12.6, 31.7, 5)), stone: [hsl(h - 7.3, 12, 42), hsl(h + 2.2, 31.1, 88)], pale: 92 };
+  return { steps: [over(hsl(h, 18.6, 61, 0.24), top), over(hsl(h, 18.6, 61, 0.08), top), top, top], at, cubes, press: press(hsl(h - 1.4, 24.7, 83.3), main(h), hsl(h - 1.7, 16, 36.9), hex(WHITE)), stone: [hex('#000000'), hex('#ffffff')], pale: 84 };
 }
 /** The ring as it is painted: the green stands above on the right, and the others follow it clockwise. Where each colour is on it, in degrees from above. */
 const ON_RING: readonly (readonly [hue: number, degrees: number])[] = [[96, 45], [168, 110], [204, 165], [272, 235], [350, 305], [405, 360], [456, 405]];
