@@ -129,6 +129,8 @@ test('under the star stands the name of the brand, upright and built of cubes, a
     const [name, bud, heart] = new Town(narrow).first; assert.deepEqual([name.name, bud.name, heart.name], ['budlum', 'bud', 'heart']); assert.equal(name.x, 0); assert.ok(name.z > 1500 && MOON[2] > 0.9); assert.ok(name.rows * name.size > 3 * 52, 'as high as a house'); assert.ok(name.along[0] === -1, 'its left as one reads it is where x is more');
     const solid = (c) => Array.from({ length: name.rows }, (_, r) => name.grid[r * name.cols + c]).filter(Boolean).length; const columns = Array.from({ length: name.cols }, (_, c) => solid(c)); assert.equal(columns[0], name.rows, 'the stem of the b'); assert.equal(columns.at(-1), name.rows, 'and that of the m'); assert.equal(columns.join(' ').split(/(?:\b0 ){3,}/).length, 6, 'six letters');
     const far = new Town(narrow).round(0, name.z + 2000, 4000).filter((one) => one !== name && one.z > name.z && one.z < name.z + 5000 && Math.abs(one.x) < one.z * 0.4); assert.equal(far.length, 0, 'behind it there is only the sky');
+    // His wall reaches further than his face on every side, and the face stands as high as it always did.
+    assert.deepEqual([bud.cols, bud.rows], [30, 17]); assert.match(readFileSync(`${root}src/soon/towers.ts`, 'utf8'), /high: 17, left: 9, top: 6/);
     // Both of the others can be seen from there as soon as one turns round, one to each side.
     assert.ok(bud.x > 600 && heart.x < -600); const wide = Math.atan((name.cols * name.size) / 2 / name.z) * 2; assert.ok(wide < (narrow ? 0.48 : 0.84) && wide > 0.3, `${wide}`);
   }

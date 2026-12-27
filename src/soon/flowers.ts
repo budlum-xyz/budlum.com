@@ -47,7 +47,7 @@ const HALO_V = `layout(location=0) in vec4 aAt; layout(location=1) in vec4 aColo
 /** The light behind a head, in the four steps the garden has it. */
 const HALO_F = `in vec2 p; in vec4 c; out vec4 colour; void main() { float r = (length(p) - .3) / .7; if (r > 1.) discard; float a = r < 0. ? .8 : r < .4 ? mix(.8, .44, r / .4) : r < .72 ? mix(.44, .13, (r - .4) / .32) : mix(.13, 0., (r - .72) / .28); colour = vec4(c.rgb, c.a * a); }`;
 
-const ROOM = 420;
+const ROOM = 512;
 /** One kind of part, as often as there are flowers. */
 class Many {
   readonly data: Float32Array; private readonly list: WebGLBuffer; readonly form: WebGLVertexArrayObject; count = 0; private readonly gl: GL; private readonly size: number;
