@@ -49,7 +49,7 @@ dependencies = [
 
 [[package]]
 name = "bud-codec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hmac",
  "ruzstd",
@@ -58,10 +58,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "bud-qrv"
+name = "bud-mix"
 version = "0.1.0"
 dependencies = [
  "bud-codec",
+]
+
+[[package]]
+name = "bud-qrv"
+version = "0.3.0"
+dependencies = [
+ "bud-codec",
+ "bud-mix",
  "miniz_oxide",
  "preflate-rs",
  "sha2",
@@ -91,9 +99,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.15.0"
+version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
+checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
 dependencies = [
  "find-msvc-tools",
  "jobserver",

@@ -19,6 +19,9 @@ uploads/
 garden/ffi/target/
 garden/qrv/target/
 garden/qrv1/target/
+garden/qrv2/target/
+garden/codec/target/
+garden/mix/target/
 garden/bindgen/target/
 # protocol/ with garden/patches/ on top, made by garden/protocol.sh
 garden/.protocol/

@@ -2,8 +2,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use bud_qrv::machine::SCENE_BYTES;
-use bud_qrv::text;
+use bud_qrv2::machine::SCENE_BYTES;
+use bud_qrv2::text;
 
 struct Random(u32);
 

@@ -32,6 +32,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let object = Object::make_wide(&content, &known, care)?;
         let write = clock.elapsed().as_secs_f64();
         let bytes = object.to_bytes();
+        if let Ok(dir) = std::env::var("OUT") {
+            let name = path.rsplit('/').next().unwrap_or(&path);
+            std::fs::write(format!("{dir}/{name}.bud"), &bytes)?;
+        }
         let clock = Instant::now();
         let back = Object::from_bytes(&bytes)?.open_wide(&known, threads)?;
         let read = clock.elapsed().as_secs_f64();

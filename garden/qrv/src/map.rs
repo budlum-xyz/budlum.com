@@ -11,7 +11,7 @@
 //! Nothing is made up on the way back. Every byte of [`Map::join`] is copied
 //! from a reference, from the content itself or from the bytes that were new.
 
-use crate::machine::SCENE_BYTES as SCENE;
+use crate::machine::{Turn, SCENE_BYTES as SCENE};
 use crate::video::{put_varint as put, take_varint};
 use std::collections::HashMap;
 
@@ -23,18 +23,30 @@ const SMALL: usize = 4;
 const PARTS: usize = 4;
 /// The shortest stretch with an address of its own.
 const SHORTEST: u64 = 48;
-/// The shortest one the writer gives an address where a machine can read:
-/// a shorter one costs the machine less than its address.
+/// The shortest one the writer gives an address where a machine can read: a
+/// shorter one costs the machine less than its address. The deep reader, who
+/// reads texts, has the least use for one.
 const READABLE: usize = 512;
+const IN_TEXT: usize = 1_024;
+/// And one in a reference, of which the machine reads less.
+const LEANING: usize = 512;
 /// The most copies and windows of one map.
 const MOST_COPIES: usize = 1 << 16;
 const MOST_NEAR: usize = 1 << 12;
 /// The windows a writer looks for are together at most twice the new bytes
-/// and this much more: the machine does not read long to write little.
+/// and this much more, and a reader accepts no more: the machine does not
+/// read long to write little.
 const SPARE: u64 = 8_192;
-/// The most a reader accepts beyond twice the new bytes: a common scene.
-pub const COMMON: u64 = 256 << 10;
-
+/// What a machine reads of a reference around a gap: so much before it, so
+/// much behind it, and what stood in it where that is no more than this.
+const BEFORE: usize = 512;
+const BEHIND: usize = 64;
+const OLD: usize = 4_096;
+/// The last bytes before the gap it reads once more, right before the new
+/// ones.
+const AGAIN: usize = 128;
+/// And so much for all gaps of one content.
+const MOST_TURNS: usize = 1 << 20;
 /// All of something, in the parts [`Shelves::stands`] counts.
 pub const ALL: u32 = 1_024;
 
@@ -167,8 +179,18 @@ pub struct Near {
     pub source: u32,
     /// Where the window starts.
     pub at: u64,
-    /// How long it is.
+    /// How long it is; nought for the whole reference, from its start.
     pub len: u64,
+}
+
+impl Near {
+    fn of<'a>(&self, references: &[&'a [u8]]) -> Option<&'a [u8]> {
+        if self.len > 0 {
+            return piece(references, self.source, self.at, self.len);
+        }
+        let k = self.source.checked_sub(1).filter(|_| self.at == 0)?;
+        references.get(k as usize).copied()
+    }
 }
 
 /// Where the bytes of a content stand.
@@ -181,24 +203,46 @@ pub struct Map {
 }
 
 /// Names a place by its distance from the end of the last row of the same
-/// source: edits leave the rest of a content where it was.
-struct Rows(Vec<u64>);
+/// source: edits leave the rest of a content where it was. The source is
+/// named only where it is another one than in the row before.
+struct Rows {
+    ends: Vec<u64>,
+    last: u32,
+}
 
 impl Rows {
+    fn new(references: usize) -> Self {
+        Self {
+            ends: vec![0; references + 1],
+            last: u32::from(references > 0),
+        }
+    }
+
     fn write(&mut self, out: &mut Vec<u8>, source: u32, at: u64, len: u64) {
-        put(out, u64::from(source));
-        let end = &mut self.0[source as usize];
+        let end = &mut self.ends[source as usize];
         let away = at.wrapping_sub(*end) as i64;
-        put(out, ((away << 1) ^ (away >> 63)) as u64);
+        let far = ((away << 1) ^ (away >> 63)) as u64;
+        put(out, far << 1 | u64::from(source != self.last));
+        if source != self.last {
+            put(out, u64::from(source));
+        }
         *end = at + len;
+        self.last = source;
     }
 
     fn read(&mut self, b: &mut &[u8]) -> Option<(u32, u64)> {
-        let source = u32::try_from(take_varint(b)?).ok()?;
-        let end = *self.0.get(source as usize)?;
-        let z = take_varint(b)?;
+        let v = take_varint(b)?;
+        if v & 1 == 1 {
+            let source = u32::try_from(take_varint(b)?).ok()?;
+            if source == self.last {
+                return None;
+            }
+            self.last = source;
+        }
+        let end = *self.ends.get(self.last as usize)?;
+        let z = v >> 1;
         let at = end.checked_add_signed((z >> 1) as i64 ^ -((z & 1) as i64))?;
-        Some((source, at))
+        Some((self.last, at))
     }
 }
 
@@ -207,23 +251,6 @@ impl Map {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.copies.is_empty() && self.near.is_empty()
-    }
-
-    /// Have the machine read all `len` bytes of `source` before anything else.
-    pub fn read_first(&mut self, source: u32, len: u64) {
-        self.near.retain(|n| n.source != source);
-        let most = if (1..=COMMON).contains(&len) {
-            COMMON - len
-        } else {
-            return;
-        };
-        let mut others = 0;
-        self.near.retain(|n| {
-            others += n.len;
-            others <= most
-        });
-        self.near.truncate(MOST_NEAR - 1);
-        self.near.insert(0, Near { source, at: 0, len });
     }
 
     /// Bytes of the content that stand somewhere else.
@@ -237,28 +264,32 @@ impl Map {
     #[must_use]
     pub fn to_bytes(&self, references: usize) -> Vec<u8> {
         let mut out = Vec::new();
-        let mut rows = Rows(vec![0; references + 1]);
+        let mut rows = Rows::new(references);
         put(&mut out, self.copies.len() as u64);
         for c in &self.copies {
             put(&mut out, c.fresh);
             rows.write(&mut out, c.source, c.at, c.len);
             put(&mut out, c.len - SHORTEST);
         }
+        // A whole reference is named and no more.
         put(&mut out, self.near.len() as u64);
         for n in &self.near {
-            rows.write(&mut out, n.source, n.at, n.len);
             put(&mut out, n.len);
+            if n.len > 0 {
+                rows.write(&mut out, n.source, n.at, n.len);
+            } else {
+                put(&mut out, u64::from(n.source));
+            }
         }
         out
     }
 
     /// Read a map for `shown` bytes of content, `None` for one that breaks a
-    /// rule: a copy may not reach past the bytes that are already whole, and
-    /// the windows keep their budget.
+    /// rule: a copy may not reach past the bytes that are already whole.
     #[must_use]
     pub fn from_bytes(rest: &mut &[u8], references: usize, shown: u64) -> Option<Self> {
         let mut map = Self::default();
-        let mut rows = Rows(vec![0; references + 1]);
+        let mut rows = Rows::new(references);
         let mut whole = 0u64;
         let n = take_varint(rest).filter(|&n| n <= MOST_COPIES as u64)?;
         for _ in 0..n {
@@ -271,7 +302,7 @@ impl Map {
                 return None;
             }
             whole = whole.checked_add(len).filter(|&w| w <= shown)?;
-            rows.0[source as usize] = end;
+            rows.ends[source as usize] = end;
             map.copies.push(Copy {
                 fresh,
                 source,
@@ -279,29 +310,106 @@ impl Map {
                 len,
             });
         }
-        let mut left = (shown - map.copied()).checked_mul(2)?.checked_add(COMMON)?;
         let n = take_varint(rest).filter(|&n| n <= MOST_NEAR as u64)?;
         for _ in 0..n {
-            let (source, at) = rows.read(rest)?;
             let len = take_varint(rest)?;
-            left = left.checked_sub(len)?;
-            if source == 0 || len == 0 {
+            let (source, at) = if len > 0 {
+                let (source, at) = rows.read(rest)?;
+                *rows.ends.get_mut(source as usize)? = at.checked_add(len)?;
+                (source, at)
+            } else {
+                (u32::try_from(take_varint(rest)?).ok()?, 0)
+            };
+            if source == 0 || source as usize > references {
                 return None;
             }
-            rows.0[source as usize] = at.checked_add(len)?;
             map.near.push(Near { source, at, len });
         }
         Some(map)
     }
 
-    /// The windows one after another: what the machine reads first.
+    /// The windows one after another: what the machine reads before `new` new
+    /// bytes. `None` where they are more than their budget.
     #[must_use]
-    pub fn prime(&self, references: &[&[u8]]) -> Option<Vec<u8>> {
+    pub fn prime(&self, references: &[&[u8]], new: u64) -> Option<Vec<u8>> {
+        let mut left = new.checked_mul(2)?.checked_add(SPARE)?;
         let mut out = Vec::new();
         for n in &self.near {
-            out.extend_from_slice(piece(references, n.source, n.at, n.len)?);
+            let window = n.of(references)?;
+            left = left.checked_sub(window.len() as u64)?;
+            out.extend_from_slice(window);
         }
         Some(out)
+    }
+
+    /// What a machine reads before the first of the new bytes between two
+    /// copies: in the reference, what stood in their place, with a little of
+    /// what goes before it and after it; then, once more, what goes before.
+    /// So it looks at every gap from both of its sides. Every turn names its
+    /// place among the new bytes.
+    #[must_use]
+    pub fn turns(&self, references: &[&[u8]], new: u64) -> Option<(Vec<u8>, Vec<Turn>)> {
+        let (mut out, mut turns) = (Vec::new(), Vec::new());
+        let mut left = usize::try_from(new)
+            .ok()?
+            .saturating_mul(16)
+            .min(MOST_TURNS)
+            + SPARE as usize;
+        let mut at = 0u64;
+        let none = Copy {
+            fresh: new - self.copies.iter().map(|c| c.fresh).sum::<u64>().min(new),
+            source: 0,
+            at: 0,
+            len: 0,
+        };
+        let mut before = none;
+        for c in self.copies.iter().chain([&none]) {
+            let (a, b) = (before, *c);
+            before = b;
+            if b.fresh == 0 {
+                continue;
+            }
+            let from = usize::try_from(at).ok()?;
+            at += b.fresh;
+            // Where the copy before ends and the one behind starts.
+            let of = |c: Copy| references.get(c.source.checked_sub(1)? as usize).copied();
+            let end = of(a).map(|r| (r, usize::try_from(a.at + a.len).unwrap_or(usize::MAX)));
+            let start = of(b).map(|r| (r, usize::try_from(b.at).unwrap_or(usize::MAX)));
+            let cut = |r: &'_ [u8], from: usize, to: usize| (from.min(r.len()), to.min(r.len()));
+            let known = out.len();
+            let mut add = |r: &[u8], from: usize, to: usize| {
+                let (from, to) = cut(r, from, to);
+                if from < to {
+                    out.extend_from_slice(&r[from..to]);
+                }
+            };
+            match (end, start) {
+                (Some((r, e)), Some((_, s))) if a.source == b.source && s >= e && s - e <= OLD => {
+                    add(r, e.saturating_sub(BEFORE), s.saturating_add(BEHIND));
+                }
+                (end, start) => {
+                    if let Some((r, s)) = start {
+                        add(r, s.saturating_sub(BEFORE), s.saturating_add(BEHIND));
+                    }
+                    if let Some((r, e)) = end {
+                        add(r, e.saturating_sub(BEFORE), e.saturating_add(BEFORE));
+                    }
+                }
+            }
+            if let Some((r, e)) = end {
+                add(r, e.saturating_sub(AGAIN), e);
+            }
+            let len = out.len() - known;
+            if len > left {
+                out.truncate(known);
+                break;
+            }
+            left -= len;
+            if len > 0 {
+                turns.push(Turn { at: from, len });
+            }
+        }
+        Some((out, turns))
     }
 
     /// The content again, `shown` bytes, from its new bytes and the
@@ -569,6 +677,11 @@ impl<'a> Shelves<'a> {
         if u32::try_from(content.len()).is_err() || (self.contents.is_empty() && !own) {
             return map;
         }
+        let readable = if crate::plane::is_text_in(content) {
+            IN_TEXT
+        } else {
+            READABLE
+        };
         let mut mine = Layout::new(if own { content.len() } else { 0 });
         // The finer of the two nets decides where to look.
         let step = if self.contents.is_empty() {
@@ -599,8 +712,12 @@ impl<'a> Shelves<'a> {
                 if ahead < WINDOW {
                     continue;
                 }
-                let behind = back(&content[whole..p], &source[..at]);
-                // A copy of the content itself ends before it starts.
+                // A copy of the content itself ends before it starts, so it
+                // is no longer than the way back to it. Looking further back
+                // would only move its end to before this window, the search
+                // with it, and read a long row of one word again and again.
+                let first = if m.source == 0 { whole.max(at) } else { whole };
+                let behind = back(&content[first..p], &source[..at]);
                 let (from, len) = (at - behind, behind + ahead);
                 let len = if m.source == 0 {
                     len.min(p - behind - from)
@@ -616,7 +733,8 @@ impl<'a> Shelves<'a> {
             }
             let least = match even.get(p / SCENE) {
                 Some(true) => SHORTEST as usize,
-                _ => READABLE,
+                _ if best.1 > 0 => LEANING,
+                _ => readable,
             };
             if best.3 >= least {
                 map.copies.push(Copy {
@@ -754,8 +872,42 @@ impl<'a> Shelves<'a> {
             .map(|(source, a, b)| Near {
                 source,
                 at: a as u64,
-                len: (b - a) as u64,
+                len: if b - a == size(source) {
+                    0
+                } else {
+                    (b - a) as u64
+                },
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A period too short for an address where a machine can read, and then
+    /// a scene where any address pays: the search never goes back.
+    #[test]
+    fn a_short_period_before_an_even_scene_is_laid_out() {
+        let mut x = 7u32;
+        let word: Vec<u8> = (0..60)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                x.to_le_bytes()[1]
+            })
+            .collect();
+        for scenes in [2, 200] {
+            let content = word.repeat(scenes * SCENE / word.len());
+            let mut even = vec![false; scenes];
+            even[scenes - 1] = true;
+            let map = Shelves::new(Vec::new()).cut(&content, true, &even);
+            let fresh = map.fresh(&content);
+            assert!(fresh.len() < content.len());
+            let back = map.join(&fresh, &[], content.len() as u64);
+            assert_eq!(back, Some(content));
+        }
     }
 }

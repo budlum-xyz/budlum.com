@@ -1,14 +1,10 @@
 //! Content to QR video to content, for every kind of content and every way
 //! the video can be hurt.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use bud_qrv::machine::{self, Blind, Geometry, Haste, Number, Scene, Setup, Watch, SCENE_BYTES};
 use bud_qrv::qr::{difference, Layouts, Symbol};
 use bud_qrv::unpack::{self, Closing};
-use bud_qrv::video::{
-    draw, job, stacks, video_root, Care, Object, Plan, Play, Search, VideoError, Writing,
-};
+use bud_qrv::video::{draw, job, stacks, Care, Object, Plan, Play, Search, VideoError, Writing};
 use bud_qrv::{branch, gif, plane};
 
 struct Random(u32);
@@ -322,6 +318,37 @@ fn branches_turn_there_and_back_for_every_input() {
     }
 }
 
+/// A second of two instruments in both ears, as a recorder writes it: 44 100
+/// samples a second, 16 bits, two channels, and a tag behind the sound.
+fn recording() -> Vec<u8> {
+    let sound = tone(44_100 * 4);
+    let mut out = b"RIFF".to_vec();
+    out.extend((36 + sound.len() as u32 + 18).to_le_bytes());
+    out.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0\x44\xAC\0\0\x10\xB1\x02\0\x04\0\x10\0data");
+    out.extend((sound.len() as u32).to_le_bytes());
+    out.extend(sound);
+    out.extend(b"LIST\x0A\0\0\0INFOmusic ");
+    out
+}
+
+#[test]
+fn a_music_recording_comes_back_sample_for_sample() {
+    let wave = recording();
+    let film = Object::make(&wave, &[], &mut Blind).unwrap().to_bytes();
+    assert!(film.len() < wave.len() / 2, "{} bytes", film.len());
+    let mut read = Object::from_bytes(&film).unwrap();
+    let back = read.open(&[], &mut Blind).unwrap();
+    let samples = |file: &[u8]| -> Vec<i16> {
+        file[44..44 + 44_100 * 4]
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect()
+    };
+    assert_eq!(samples(&back), samples(&wave));
+    // And with the file around them: the header and the recorder's own tag.
+    assert!(back == wave);
+}
+
 #[test]
 fn the_plane_is_found() {
     assert_eq!(plane::find(&Random(3).bytes(40_000)), None);
@@ -342,7 +369,8 @@ fn the_plane_is_found() {
             channels: 2,
             swap: true,
             signed: true,
-            offset: 44
+            offset: 44,
+            phase: 0,
         })
     );
     let mut picture = b"P6\n# x\n40 30\n255\n".to_vec();
@@ -358,7 +386,8 @@ fn the_plane_is_found() {
             channels: 3,
             swap: false,
             signed: false,
-            offset: 17
+            offset: 17,
+            phase: 0,
         })
     );
 }
@@ -424,6 +453,7 @@ fn what_is_sure_for_millions_of_bytes_comes_back() {
         swap: false,
         signed: false,
         offset: 8,
+        phase: 0,
     });
     let index = Geometry::Index { row: 480, back: 0 };
     for geometry in [number, index, Geometry::Text, Geometry::Code] {
@@ -432,6 +462,7 @@ fn what_is_sure_for_millions_of_bytes_comes_back() {
                 geometry,
                 haste,
                 near: &[],
+                turns: &[],
             };
             let w = machine::write(&flat, &[flat.len()], setup, &mut Blind).unwrap();
             let parts = [(flat.len(), w.bytes.len())];
@@ -538,53 +569,6 @@ fn a_page_hands_the_lanes_to_other_workers() {
 }
 
 #[test]
-fn a_short_text_leans_on_a_common_scene() {
-    let words = [
-        "the scene ",
-        "a reference ",
-        "every byte ",
-        "stands in ",
-        "the network ",
-        "and comes back ",
-    ];
-    let text = |mut n: usize, len: usize| {
-        let mut out = Vec::new();
-        while out.len() < len {
-            n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-            out.extend_from_slice(words[(n >> 16) % words.len()].as_bytes());
-        }
-        out
-    };
-    let (common, note) = (text(1, 60_000), text(7, 600));
-    let alone = Object::make(&note, &[], &mut Blind).unwrap().to_bytes();
-    let object = Object::make_short(&note, &[], &[&common], Care::default()).unwrap();
-    let bytes = object.to_bytes();
-    assert!(
-        bytes.len() * 10 < alone.len() * 9,
-        "{} of {}",
-        bytes.len(),
-        alone.len()
-    );
-    assert_eq!(object.references, [video_root(&common)]);
-    let back = Object::from_bytes(&bytes)
-        .unwrap()
-        .open(&[&common], &mut Blind)
-        .unwrap();
-    assert!(back == note);
-    // Without the scene it does not open, and beside a scene that does not
-    // help the content stays by itself.
-    assert!(Object::from_bytes(&bytes)
-        .unwrap()
-        .open(&[], &mut Blind)
-        .is_err());
-    let noise: Vec<u8> = (0..60_000u32)
-        .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
-        .collect();
-    let kept = Object::make_short(&note, &[], &[&noise], Care::default()).unwrap();
-    assert!(kept.to_bytes().len() <= alone.len());
-}
-
-#[test]
 fn a_font_of_a_document_opens() {
     // A document that holds a Type 1 font in a deflate stream, twice under
     // two first glyphs: the second leans on the first.
@@ -652,8 +636,8 @@ fn a_font_of_a_document_opens() {
 
 #[test]
 fn a_worker_gets_the_original_with_the_copy() -> Result<(), VideoError> {
-    let original = include_bytes!("data/original.jpg").as_slice();
-    let copy = include_bytes!("data/copy.jpg").as_slice();
+    let original = include_bytes!("../../codec/src/jpeg/data/original.jpg").as_slice();
+    let copy = include_bytes!("../../codec/src/jpeg/data/copy.jpg").as_slice();
     let known = [original];
     let care = Care {
         checked: false,

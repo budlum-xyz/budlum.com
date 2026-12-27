@@ -1,8 +1,6 @@
 //! Objects nobody wrote: whatever the bytes, reading ends in an answer.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
-use bud_qrv::machine::{self, Blind, Geometry, Haste, Number, Setup};
+use bud_qrv::machine::{self, Blind, Geometry, Haste, MachineError, Number, Setup};
 use bud_qrv::video::{Lane, Object, Writing};
 use bud_qrv::{gif, qr};
 
@@ -29,7 +27,7 @@ fn rounds() -> usize {
 }
 
 fn geometry(r: &mut Random) -> Geometry {
-    match r.below(6) {
+    match r.below(7) {
         0 => Geometry::Table {
             sep: r.next() as u8,
         },
@@ -47,11 +45,15 @@ fn geometry(r: &mut Random) -> Geometry {
                 swap: r.next().is_multiple_of(2),
                 signed: r.next().is_multiple_of(2),
                 offset: r.next() % [1, 60, 9_000][r.below(3)],
+                phase: 0,
             })
         }
         4 => Geometry::Index {
             row: 1 + r.next() % [8, 700, 65_535][r.below(3)],
             back: r.next() % [1, 9_000, 1 << 28][r.below(3)],
+        },
+        5 => Geometry::Ink {
+            width: 1 + r.below(3_000) as u32,
         },
         _ => Geometry::Code,
     }
@@ -84,7 +86,7 @@ fn bytes(r: &mut Random, n: usize) -> Vec<u8> {
 }
 
 fn haste(r: &mut Random) -> Haste {
-    [Haste::None, Haste::Some, Haste::More][r.below(3)]
+    [Haste::None, Haste::Some, Haste::More, Haste::Deep][r.below(4)]
 }
 
 #[test]
@@ -104,12 +106,22 @@ fn every_plane_carries_every_content() {
             geometry,
             haste: haste(&mut r),
             near,
+            turns: &[],
         };
         // Whole scenes, then the rest.
         let first = r.below(content.len() / 2_911 + 1) * 2_911;
         let mut parts = vec![first, content.len() - first];
         parts.retain(|p| *p > 0);
-        let w = machine::write(&content, &parts, setup, &mut Blind).unwrap();
+        let w = machine::write(&content, &parts, setup, &mut Blind);
+        // The deep reader reads texts and tables alone; numbers have one of
+        // their own.
+        let text = matches!(geometry, Geometry::Text | Geometry::Table { .. });
+        let number = matches!(geometry, Geometry::Number(_));
+        if setup.haste == Haste::Deep && !text && !number {
+            assert_eq!(w, Err(MachineError::Deep));
+            continue;
+        }
+        let w = w.unwrap();
         let sizes: Vec<_> = parts.iter().copied().zip(w.parts.iter().copied()).collect();
         let (back, ends) = machine::read(&w.bytes, &sizes, setup, &mut Blind).unwrap();
         assert!(back == content, "{geometry:?}");

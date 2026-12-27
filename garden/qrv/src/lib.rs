@@ -7,12 +7,17 @@
 //! reading its symbols, bit for bit.
 //!
 //! * [`qr`]: the symbols, drawn and read exactly;
+//! * [`colour`]: up to twenty-four symbols in one coloured scene;
 //! * [`map`]: what already stands somewhere is an address;
-//! * [`machine`]: the difference machine, for the rest;
+//! * [`machine`]: the difference machine, for the rest; films, photographs
+//!   and pixels have eyes of their own in `bud-mix`;
 //! * [`straight`]: scenes no machine shortens pass without it;
 //! * [`video`]: content video, difference video, stored object;
 //! * [`unpack`]: opening what is already packed;
+//! * [`zlib`]: deflate streams packed again the way they were;
+//! * [`letters`]: bytes written as letters;
 //! * [`lzw`]: the pixels of a GIF picture;
+//! * [`fax`]: scanned pages of a PDF or a TIFF;
 //! * [`font`]: the glyphs of a Type 1 font;
 //! * [`branch`]: branch addresses of machine code;
 //! * [`text`]: the object as the text under an NFT;
@@ -20,17 +25,23 @@
 //! * [`plane`]: finding the plane a content's bytes lie on.
 
 pub mod branch;
+pub mod colour;
+pub mod fax;
 pub mod font;
+pub mod found;
 pub mod gif;
+pub mod letters;
 pub mod lzw;
 pub mod machine;
 pub mod map;
 pub mod plane;
 pub mod qr;
+pub mod sheet;
 pub mod straight;
 pub mod text;
 pub mod unpack;
 pub mod video;
+pub mod zlib;
 
 /// Do `work` for each of `count` places, on up to `threads` processors.
 pub(crate) fn wide<T: Send>(

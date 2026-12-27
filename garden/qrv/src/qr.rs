@@ -511,12 +511,37 @@ impl Layout {
         out
     }
 
+    /// The symbol whose codewords are all zero.
+    pub(crate) fn base(&self) -> &[u8] {
+        &self.base
+    }
+
+    /// The cells of every codeword's bits, in order.
+    pub(crate) fn cells(&self) -> &[[u32; 8]] {
+        &self.cells
+    }
+
     /// Draw `payload`.
     ///
     /// # Errors
     ///
     /// [`QrError::TooLong`].
     pub fn draw(&self, payload: &[u8]) -> Result<Symbol, QrError> {
+        let stream = self.stream(payload)?;
+        let mut modules = self.base.clone();
+        for (cells, &byte) in self.cells.iter().zip(&stream) {
+            for (q, &at) in cells.iter().enumerate() {
+                modules[at as usize] ^= (byte >> (7 - q)) & 1;
+            }
+        }
+        Ok(Symbol {
+            side: self.side,
+            modules,
+        })
+    }
+
+    /// The codewords of the symbol of `payload`, in the order they stand.
+    pub(crate) fn stream(&self, payload: &[u8]) -> Result<Vec<u8>, QrError> {
         if payload.len() > self.capacity() {
             return Err(QrError::TooLong(payload.len()));
         }
@@ -559,16 +584,7 @@ impl Layout {
         for i in 0..self.checks {
             stream.extend(check.iter().map(|c| (c[i / 8] >> (8 * (i % 8))) as u8));
         }
-        let mut modules = self.base.clone();
-        for (cells, &byte) in self.cells.iter().zip(&stream) {
-            for (q, &at) in cells.iter().enumerate() {
-                modules[at as usize] ^= (byte >> (7 - q)) & 1;
-            }
-        }
-        Ok(Symbol {
-            side: self.side,
-            modules,
-        })
+        Ok(stream)
     }
 
     /// Read the payload of a symbol of this version, repairing it. Returns
@@ -596,6 +612,12 @@ impl Layout {
             }
             stream.push(byte);
         }
+        self.payload(stream)
+    }
+
+    /// The payload of the codewords as they stand in a symbol, repaired, and
+    /// how many of them were.
+    pub(crate) fn payload(&self, stream: Vec<u8>) -> Result<(Vec<u8>, usize), QrError> {
         let blocks = self.blocks();
         let n = self.checks;
         let longest = blocks.iter().map(|b| b.1).max().unwrap_or(0);

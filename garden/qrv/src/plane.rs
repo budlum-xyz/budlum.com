@@ -5,6 +5,7 @@
 //! that costs least. A wrong choice costs bytes and nothing else.
 
 use crate::machine::{write, Blind, Geometry, Haste, Number, Setup};
+use crate::video::DEEP;
 
 /// What the machine is told about a content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +22,7 @@ impl Plane {
     pub fn beside(self) -> Self {
         let n = match self.geometry {
             Geometry::Number(n) => n,
-            Geometry::Index { .. } => {
+            Geometry::Index { .. } | Geometry::Ink { .. } => {
                 let geometry = Geometry::Record { step: 1, band: 0 };
                 return Self { geometry };
             }
@@ -74,6 +75,7 @@ fn wave(b: &[u8]) -> Option<Geometry> {
                     swap: width > 1,
                     signed: width > 1,
                     offset: (at + 8) as u32,
+                    phase: 0,
                 }),
             );
         }
@@ -92,6 +94,7 @@ fn pixels(b: &[u8]) -> Option<Geometry> {
             swap: false,
             signed: false,
             offset,
+            phase: 0,
         });
         g.check().is_ok().then_some(g)
     };
@@ -162,6 +165,17 @@ fn is_text(sample: &[u8]) -> bool {
     odd * 200 <= sample.len()
 }
 
+/// 64 KiB a third of the way in, where the head of a file is behind.
+fn sample_of(content: &[u8]) -> &[u8] {
+    let from = (content.len() / 3).min(content.len().saturating_sub(65_536));
+    &content[from..content.len().min(from + 65_536)]
+}
+
+/// Whether a content is mostly text.
+pub(crate) fn is_text_in(content: &[u8]) -> bool {
+    is_text(sample_of(content))
+}
+
 /// Record lengths at which the sample repeats itself best.
 fn steps(sample: &[u8]) -> Vec<u32> {
     let mut scored: Vec<(u32, u32)> = (1..=512usize)
@@ -203,8 +217,7 @@ pub fn candidates(content: &[u8]) -> Vec<Plane> {
             geometry: Geometry::Code,
         }];
     }
-    let from = (content.len() / 3).min(content.len().saturating_sub(65_536));
-    let sample = &content[from..content.len().min(from + 65_536)];
+    let sample = sample_of(content);
     if is_text(sample) {
         let mut out = vec![TEXT];
         let lines: Vec<&[u8]> = sample.split(|&b| b == b'\n').take(400).collect();
@@ -246,18 +259,32 @@ pub fn find(content: &[u8]) -> Option<(Plane, usize)> {
         .clamp(4_096, 16_384)
         .min(content.len().div_ceil(2));
     let last = content.len() - taken;
-    let cost = |p: &Plane, from: usize| {
+    let cost_with = |p: &Plane, from: usize, haste: Haste| {
         let sample = content.get(from..from + taken).unwrap_or_default();
         let setup = Setup {
             geometry: p.geometry.from(from as u64),
-            haste: Haste::None,
+            haste,
             near: &[],
+            turns: &[],
         };
         write(sample, &[sample.len()], setup, &mut Blind).map_or(taken, |w| w.bytes.len())
     };
+    let cost = |p: &Plane, from: usize| cost_with(p, from, Haste::None);
     let all = candidates(content);
-    let costs = all.iter().map(|p| cost(p, last / 2));
-    let (best, middle) = all.iter().zip(costs).min_by_key(|&(_, c)| c)?;
+    let costs: Vec<usize> = all.iter().map(|p| cost(p, last / 2)).collect();
+    let (mut best, mut middle) = all.iter().zip(costs.iter().copied()).min_by_key(|c| c.1)?;
+    // The deep reader does not need records to be told: where it may read,
+    // it is asked too.
+    if matches!(best.geometry, Geometry::Record { .. }) && content.len() <= DEEP {
+        let read = |p: &&Plane| matches!(p.geometry, Geometry::Text | Geometry::Table { .. });
+        let text = all.iter().zip(&costs).filter(|c| read(&c.0));
+        if let Some((text, _)) = text.min_by_key(|c| c.1) {
+            let deep = cost_with(text, last / 2, Haste::Deep);
+            if deep < middle {
+                (best, middle) = (text, deep);
+            }
+        }
+    }
     let gain = |cost: usize, of: usize| 100 * of.saturating_sub(cost) / of.max(1);
     if gain(middle, taken) >= 3 * NOTABLE {
         return Some((*best, gain(middle, taken)));

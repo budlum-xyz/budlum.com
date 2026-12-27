@@ -1,22 +1,23 @@
 //! Packed files: the video shows what is inside, and the file comes back
 //! byte for byte.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
+use bud_qrv::fax;
+use bud_qrv::letters::{self, Way};
 use bud_qrv::machine::{Blind, Geometry, SCENE_BYTES};
 use bud_qrv::unpack::{self, Wish};
-use bud_qrv::video::{video_root, Object, VideoError, Writing};
+use bud_qrv::video::{name, video_root, Care, Object, VideoError, Writing};
 
 const ZIP: &[u8] = include_bytes!("data/archive.zip");
 const GZIP: &[u8] = include_bytes!("data/note.gz");
+const SCAN: &[u8] = include_bytes!("data/scan.tif");
 const PDF: &[u8] = include_bytes!("data/document.pdf");
 const COLOUR: &[u8] = include_bytes!("data/colour.png");
 const INDEXED: &[u8] = include_bytes!("data/indexed.png");
 const PHOTO: &[u8] = include_bytes!("data/photo.jpg");
 const LARGER: &[u8] = include_bytes!("data/larger.jpg");
-const ORIGINAL: &[u8] = include_bytes!("data/original.jpg");
+const ORIGINAL: &[u8] = include_bytes!("../../codec/src/jpeg/data/original.jpg");
 /// The original turned, smaller, and written by another program.
-const COPY: &[u8] = include_bytes!("data/copy.jpg");
+const COPY: &[u8] = include_bytes!("../../codec/src/jpeg/data/copy.jpg");
 
 const ALL: Wish<'_> = Wish {
     photos: 1 << 24,
@@ -48,6 +49,55 @@ fn every_packed_file_comes_back_and_is_smaller() {
             content.len()
         );
     }
+}
+
+/// The page of [`SCAN`] in a document.
+fn faxed(stream: &[u8]) -> Vec<u8> {
+    let mut out = format!(
+        "%PDF-1.4\n5 0 obj\n<</Type/XObject/Subtype/Image/Width 1240/Height 1754\
+         /BitsPerComponent 1/ColorSpace/DeviceGray/Filter/CCITTFaxDecode\
+         /DecodeParms<</K -1/Columns 1240/Rows 1754>>/Length {}>>\nstream\r\n",
+        stream.len()
+    )
+    .into_bytes();
+    out.extend_from_slice(stream);
+    out.extend_from_slice(b"\r\nendstream\nendobj\n");
+    out
+}
+
+#[test]
+fn every_fax_page_in_the_corpus_gives_its_own_bytes_back() {
+    let mut files = vec![("scan.tif".to_owned(), SCAN.to_vec())];
+    let page = fax::places(SCAN)[0];
+    files.push(("page.pdf".into(), faxed(&SCAN[page.0..page.0 + page.1])));
+    if let Some(dir) = std::env::var_os("BUD_QRV_CORPUS") {
+        for file in std::fs::read_dir(dir).unwrap() {
+            let path = file.unwrap().path();
+            if path.is_file() {
+                let name = path.display().to_string();
+                files.push((name, std::fs::read(path).unwrap()));
+            }
+        }
+    }
+    for (name, content) in files {
+        for (from, used, width) in fax::places(&content) {
+            let held = &content[from..from + used];
+            let shown = fax::open(held, width).unwrap_or_else(|| panic!("{name} at {from}"));
+            assert!(fax::close(&shown, used as u64).unwrap() == held, "{name}");
+        }
+    }
+    // The whole way: a page is a plane of the one machine, and a document
+    // with the page of a known one is an address.
+    let object = there_and_back(SCAN).unwrap();
+    let bytes = object.to_bytes().len();
+    assert!(
+        object.opened && bytes * 100 < SCAN.len() * 75,
+        "{bytes} of {}",
+        SCAN.len()
+    );
+    let document = faxed(&SCAN[page.0..page.0 + page.1]);
+    let leaning = Object::make(&document, &[SCAN], &mut Blind).unwrap();
+    assert!(leaning.to_bytes().len() * 10 < document.len());
 }
 
 #[test]
@@ -116,6 +166,47 @@ fn a_package_in_a_package_opens_too() {
         let o = there_and_back(&content).unwrap();
         assert!(o.opened && o.to_bytes().len() * 100 < content.len() * 90);
     }
+}
+
+#[test]
+fn a_film_in_a_package_opens_too() {
+    let film = include_bytes!("../../mix/tests/data/cabac.mp4");
+    let alone = there_and_back(film).unwrap().to_bytes().len();
+    // Stored, deflated, and in a package that was stored.
+    let deflated = zipped(b"media/film.mp4", film);
+    for content in [package(&[film]), deflated, package(&[&package(&[film])])] {
+        let o = there_and_back(&content).unwrap();
+        let bytes = o.to_bytes().len();
+        assert!(o.opened && bytes < film.len(), "{bytes}");
+        assert!(bytes < alone + 200, "{bytes} and {alone}");
+    }
+}
+
+#[test]
+fn a_film_opens_in_a_recorder_s_box_too() {
+    // The same film as Matroska holds it: its record without a name, a few
+    // bytes before every unit.
+    let film = include_bytes!("../../mix/tests/data/cavlc.mp4");
+    let find = |what: &[u8]| film.windows(4).position(|w| w == what).unwrap() + 4;
+    let long = |at: usize| u32::from_be_bytes(film[at..at + 4].try_into().unwrap()) as usize;
+    let record = &film[find(b"avcC")..][..60];
+    let mut other = [b"\x1A\x45\xDF\xA3\x01\0\0\0\0\0\0\x23", record].concat();
+    let mut at = find(b"mdat");
+    let end = at - 8 + long(at - 8);
+    while at < end {
+        let to = at + 4 + long(at);
+        other.extend([&[0xA3, 0x41, 0x81, 0, at as u8, 0x80], &film[at..to]].concat());
+        at = to;
+    }
+    let opened = there_and_back(&other).unwrap();
+    assert!(opened.opened);
+    // Closed, it is longer.
+    let care = Care {
+        closed: true,
+        ..Care::default()
+    };
+    let closed = Object::make_wide(&other, &[], care).unwrap();
+    assert!(opened.to_bytes().len() + 150 < closed.to_bytes().len());
 }
 
 #[test]
@@ -195,27 +286,107 @@ fn a_hostile_video_never_closes_into_something_else() {
     }
 }
 
+/// `held` holds the copy of a photograph: beside the original it takes less
+/// than half of what it takes alone, and it opens with the original only.
+fn leans_on_the_original(held: &[u8]) -> Result<(), VideoError> {
+    let alone = there_and_back(COPY)?.to_bytes().len();
+    let made = Object::make(held, &[PHOTO, COLOUR, ORIGINAL], &mut Blind)?;
+    let bytes = made.to_bytes();
+    assert!(bytes.len() * 2 < alone, "{} of {alone}", bytes.len());
+    // Only the original is named, and nothing opens without it.
+    assert_eq!(made.references, [name(&video_root(ORIGINAL))]);
+    let mut read = Object::from_bytes(&bytes)?;
+    assert!(read.open(&[COLOUR, ORIGINAL], &mut Blind)? == held);
+    assert!(Object::from_bytes(&bytes)?
+        .open(&[COLOUR], &mut Blind)
+        .is_err());
+    Ok(())
+}
+
 #[test]
 fn a_copy_of_a_photo_leans_on_its_original() -> Result<(), VideoError> {
-    let (original, copy) = (ORIGINAL, COPY);
-    let alone = there_and_back(copy)?.to_bytes().len();
-    let known = [PHOTO, COLOUR, original];
-    // By itself, in a package, and in a package of a package.
-    let inner = zipped(b"copy.jpg", copy);
-    for held in [copy.to_vec(), inner.clone(), zipped(b"copies.zip", &inner)] {
-        let made = Object::make(&held, &known, &mut Blind)?;
-        let bytes = made.to_bytes();
-        assert!(bytes.len() * 2 < alone, "{} of {alone}", bytes.len());
-        // Only the original is named, and nothing opens without it.
-        assert_eq!(made.references, [video_root(original)]);
-        let mut read = Object::from_bytes(&bytes)?;
-        assert!(read.open(&[COLOUR, original], &mut Blind)? == held);
-        assert!(Object::from_bytes(&bytes)?
-            .open(&[COLOUR], &mut Blind)
-            .is_err());
-    }
-    // Beside a stranger it is written by itself.
-    let made = Object::make(copy, &[LARGER], &mut Blind)?;
+    leans_on_the_original(COPY)
+}
+
+#[test]
+fn a_copy_in_a_package_of_a_package_finds_its_original() -> Result<(), VideoError> {
+    let inner = zipped(b"copy.jpg", COPY);
+    leans_on_the_original(&inner)?;
+    leans_on_the_original(&zipped(b"copies.zip", &inner))
+}
+
+#[test]
+fn a_stranger_is_written_by_itself() -> Result<(), VideoError> {
+    let alone = there_and_back(COPY)?.to_bytes().len();
+    let made = Object::make(COPY, &[LARGER], &mut Blind)?;
     assert!(made.references.is_empty() && made.to_bytes().len() == alone);
     Ok(())
+}
+
+/// `bytes` as letters in one line.
+fn lettered(bytes: &[u8]) -> Vec<u8> {
+    let way = Way {
+        filled: true,
+        ..Way::default()
+    };
+    letters::write(bytes, way)
+}
+
+#[test]
+fn what_travels_as_letters_opens_too() {
+    // A drawing with a photograph in it, inside the data of a token, all of
+    // it an address: letters in letters in letters.
+    let photo = lettered(LARGER);
+    let drawing = [
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"data:image/jpeg;base64,",
+        &photo[..],
+        b"\"/></svg>",
+    ]
+    .concat();
+    let token = [
+        b"{\"name\":\"One\",\"image\":\"data:image/svg+xml;base64,",
+        &lettered(&drawing)[..],
+        b"\"}",
+    ]
+    .concat();
+    let address = [b"data:application/json;base64,", &lettered(&token)[..]].concat();
+    for content in [&drawing, &token, &address] {
+        let o = there_and_back(content).unwrap();
+        let bytes = o.to_bytes().len();
+        // The photograph itself is no longer twice or thrice in letters.
+        assert!(o.opened && bytes < LARGER.len() + 200, "{bytes}");
+    }
+    // Lines as in a letter by post, and a picture in them.
+    let way = Way {
+        filled: true,
+        line: 76,
+        wide: true,
+        ..Way::default()
+    };
+    let post = [b"\r\n\r\n", &letters::write(COLOUR, way)[..], b"\r\n--\r\n"].concat();
+    let o = there_and_back(&post).unwrap();
+    assert!(o.opened && o.to_bytes().len() < COLOUR.len());
+}
+
+#[test]
+fn places_without_end_are_refused() {
+    let mut video = b"\0the end".to_vec();
+    for _ in 0..200_000 {
+        // One place without a gap, letters in one line; what it held.
+        let mut out = vec![1, 0];
+        for mut v in [(video.len() as u64 + 1) << 3, 1 << 27] {
+            while v > 127 {
+                out.push(v as u8 | 128);
+                v >>= 7;
+            }
+            out.push(v as u8);
+        }
+        out.push(2);
+        out.extend_from_slice(&video);
+        video = out;
+        if video.len() > 1 << 20 {
+            break;
+        }
+    }
+    assert_eq!(unpack::close(&video, &[], 1), None);
 }

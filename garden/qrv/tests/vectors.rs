@@ -3,8 +3,6 @@
 //! `print` writes the table again, and the inputs into `QV_DIR`:
 //! `cargo test --release print -- --ignored --nocapture`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use bud_qrv::machine::Blind;
 use bud_qrv::video::{Object, VideoError};
 use sha2::{Digest, Sha256};
@@ -134,6 +132,33 @@ fn two_lanes() -> Vec<u8> {
     out
 }
 
+/// The data of a token, short as they are.
+fn token() -> Vec<u8> {
+    "{\"name\":\"Bo\u{11f}azda Sabah #7\",\"description\":\"\u{130}stanbul Bo\u{11f}az\u{131}'nda g\u{fc}n do\u{11f}arken.\",\
+     \"image\":\"ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWWPbdG/7.jpg\",\"attributes\":\
+     [{\"trait_type\":\"Mevsim\",\"value\":\"K\u{131}\u{15f}\"},{\"trait_type\":\"Y\u{131}l\",\"value\":\"2026\"}]}"
+        .into()
+}
+
+/// A picture and a photograph as letters in a page.
+fn letters() -> Vec<u8> {
+    use bud_qrv::letters::{write, Way};
+    let way = Way {
+        filled: true,
+        ..Way::default()
+    };
+    let png = write(include_bytes!("data/colour.png"), way);
+    let jpeg = write(include_bytes!("data/larger.jpg"), way);
+    [
+        b"<html><body><img src=\"data:image/png;base64,",
+        &png[..],
+        b"\"><p>and</p><img src=\"data:image/jpeg;base64,",
+        &jpeg[..],
+        b"\"></body></html>",
+    ]
+    .concat()
+}
+
 type Vector = (&'static str, Vec<u8>, Option<Vec<u8>>);
 
 fn inputs() -> Vec<Vector> {
@@ -184,6 +209,23 @@ fn inputs() -> Vec<Vector> {
             Some(noise(90_000)),
         ),
         ("QV20 two lanes", two_lanes(), None),
+        (
+            "QV21 film",
+            include_bytes!("../../mix/tests/data/cabac.mp4").to_vec(),
+            None,
+        ),
+        (
+            "QV22 plain film",
+            include_bytes!("../../mix/tests/data/cavlc.mp4").to_vec(),
+            None,
+        ),
+        ("QV23 token", token(), None),
+        ("QV24 letters", letters(), None),
+        (
+            "QV25 telephone film",
+            include_bytes!("../../mix/tests/data/waves.mp4").to_vec(),
+            None,
+        ),
     ]
 }
 
@@ -216,122 +258,152 @@ const GOLDEN: &[(&str, usize, usize, &str)] = &[
     (
         "QV1 empty",
         0,
-        14,
-        "4f979591b81b69715388bc855d074876af595728b4db4debab123ef690cffe05",
+        10,
+        "1ba1f09cd7e39e116bdaca6d980b403bc831852f48d9ac3b5b3edf610fe621f3",
     ),
     (
         "QV2 one byte",
         1,
-        15,
-        "864d62c1f21fafd1c05d0af58ade283675cd35b83d1762674dc1a4246b3b6224",
+        11,
+        "d7297c1f5bd4a0fe56b9f031e986dff317b78b277f35823209c96becb84ab9dc",
     ),
     (
         "QV3 repeated",
         25000,
-        56,
-        "e2f6762c0106f1fdea6603b2ce75fed0ef97b09a1f02c08656779db65c7611e9",
+        35,
+        "fe22fdfa9aedf96ba1f591fd382a26349cd197a8816f84232b275c91573c5730",
     ),
     (
         "QV4 noise",
         20000,
-        20016,
-        "60f9fe36b400e4bd4c8daaefe971d01f6bbc554f24f720f1df58665bf8899edb",
+        20012,
+        "b84c2468000ae54e62daf77bdd2fb6b6d9f7f2324ee6488f78d4ffba63f7ae40",
     ),
     (
         "QV5 table",
         28306,
-        3605,
-        "411786a0725c72db3bf3d7f8f4f5dfc1d78c8ba785a0da6c0f3005bfa68c6e38",
+        3421,
+        "a1f71805ee33d8fddbd8c0dae03a86a79a071238f5b0a720b4b9672bd54646d2",
     ),
     (
         "QV6 records",
         48000,
-        5390,
-        "9651a18808a6d836c577e946d4210d643d6fc776d68ececdb51eee650d7a71e2",
+        5386,
+        "4cfd1f8bfe605e568698ea3d3d65cf9cf37fa56a15e1779cb20f398e855f5451",
     ),
     (
         "QV7 sound",
         32044,
-        12381,
-        "f574b7d069b1ae87bf17a642db6018647e34bb95e02336294003e057729ae16f",
+        12377,
+        "148bf104d9c3b1c2d4ea67e71f1858f97006fbab10a749f75ef222de029d6024",
     ),
     (
         "QV8 picture",
         12301,
-        6061,
-        "ecb76e47f650bd9826960f2316436eb4c259ad854ab568de008f24bd6055bb66",
+        3870,
+        "2dfe18a5c7d40a2b03b8d37a3a1ce85a908c97e0c5f96ba6a837945f0eb75036",
     ),
     (
         "QV9 code",
         20004,
-        5190,
-        "c33773b7e31c47267523d925fe352bddc38cbaf72d0a6ad99127b5ee5e2b9c7a",
+        5186,
+        "d8524eb10802198c954d3850b228207bed926c3d67669e45cedd40aa29b2448d",
     ),
     (
         "QV10 text",
         40007,
-        3160,
-        "bc361dc3b1aff99eea4a2baac960e16f18b44e84f1b76b7e847d024263b6a1b8",
+        3085,
+        "0d5a4efae5e7932bdf2c7ad1f9e2d62d8f402f44e6166511783c0af9c212809c",
     ),
     (
         "QV11 later text",
         40015,
-        78,
-        "ed62a38f13a56df67c791551c3697aa345c56eca888f4f0d4a98e8b29851b4cd",
+        47,
+        "dbd3daaff708c6474931611601ae72db93295c077bd49265b911f97ba70c6b91",
     ),
     (
         "QV12 later records",
         47988,
-        63,
-        "7f3584778ad6ccbc8c58e89fda3afcf0cc4cf8eee347499eff3187537f3d96b6",
+        32,
+        "524f790cd06aa9ed5a8c4c4fd472ab5e02889a8937e8b9473c0a158b9fb21cb0",
     ),
     (
         "QV13 zip",
         2656,
-        1407,
-        "49d5c65671a8aae4fd048bd6ec1ad4035e9687b5f2cd01a3409dfe5640208052",
+        1223,
+        "01b2f341f67f176cbdd88121f465558214098e051e8a71e82a77f10282a97c36",
     ),
     (
         "QV14 pdf",
         2647,
-        1437,
-        "c629fb20d3009c06784a1a0abfbbd86be97575090cba9246a62ab88431e9a0d0",
+        1229,
+        "2b78171fae0574b38d5e70e226705164da4f40d1c1055e9219910b1bbae6743b",
     ),
     (
         "QV15 png",
         7175,
-        6558,
-        "54455c4b32d26013abf0399f55acaef9bd59dc5b35487810cabe31459a1a072e",
+        4619,
+        "4e693651b820d78aab87433044902e3416644633fe6bd4923b2a7767d1a86df7",
     ),
     (
         "QV16 jpeg",
         1170,
-        670,
-        "65708288d4246ee65f364498ed7718e6642aad72fd44ee1a224db98d4d89de4c",
+        666,
+        "0f6223254fac8ca22e5a0caad8fe7b86a414d52f13d7b5218ef0b422817ac647",
     ),
     (
         "QV17 photograph",
         8893,
-        7370,
-        "352b63dc6664641312bff47dcbfe934451f7c34931a97e8a5435cb71f4f96280",
+        6528,
+        "b2a5f4f78d7c824aae0cf102f551ba4b596b7de848f49a48822748679a5a5e00",
     ),
     (
         "QV18 second report",
         3370,
-        263,
-        "d04d48e076aa2c3e3ead390a50a6dd3a96289095832e43dd6292f943406ae38f",
+        216,
+        "80da317885c5bfdaa90ec7b2e35e324d3b8617746e5e1d631284e2590150bcf6",
     ),
     (
         "QV19 trimmed film",
         46000,
-        59,
-        "f13425ee59ae6edd24964124b2e2de1584ffce598438b4a520e9b1ebd638b120",
+        29,
+        "9b9e68a9d4ceb0acf04079d1e6b20eb4be35d2b04c4108008ee7abeed78f7bd3",
     ),
     (
         "QV20 two lanes",
         3087828,
-        513256,
-        "c45d35dcd21a42d8cada7796cbd5114a2703d7b348405cb53d963935d7b111d4",
+        510905,
+        "96175a63968b2de2e0cb10eac308fd5a50a4582ecfbdf728d85dd539ed54e9d0",
+    ),
+    (
+        "QV21 film",
+        2998,
+        1876,
+        "bbe78a2057b1c87d53254c8f763c151b279d28739684685007a8c10997fc6ea5",
+    ),
+    (
+        "QV22 plain film",
+        2705,
+        1681,
+        "048f954bb6f34fe79e769e7aa55455d5260cf5497fe54ab10df75ee5f2b81e2a",
+    ),
+    (
+        "QV23 token",
+        245,
+        54,
+        "2618d2e0c0a5b64c54fd2a5ffaabccb138a9fc71622253ba8b3caf1dab3f6ee0",
+    ),
+    (
+        "QV24 letters",
+        21533,
+        11207,
+        "551a6aa5c0c8a0531b479bb8b7a1df1dd1aa58952e581cdc163b09a5932fc7ff",
+    ),
+    (
+        "QV25 telephone film",
+        7578,
+        6328,
+        "a0b1b33908397751dcd069b5e7c76e2219222a57931fb6114d450cfd970a335c",
     ),
 ];
 

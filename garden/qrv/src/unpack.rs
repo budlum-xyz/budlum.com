@@ -10,14 +10,19 @@
 //! nothing of the others ([`Spot::open`]), so every processor takes its own.
 //! A place that does not pack again to the same bytes stays closed.
 
+use crate::fax;
 use crate::font;
+use crate::letters::{self, Way};
 use crate::machine::{Geometry, Number};
 use crate::map::ALL;
 use crate::plane::Plane;
 use crate::straight;
 use crate::video::{put_varint, take_varint};
+use crate::zlib;
 pub use bud_codec::jpeg::copy::Look;
 use bud_codec::jpeg::copy::{self, Picture};
+use bud_mix::film::{self, Filming, Showing};
+use bud_mix::photo::{self, Developing, Taking};
 use preflate_rs::{recreate_whole_deflate_stream, PreflateConfig, PreflateStreamProcessor};
 
 /// What a packed place holds.
@@ -25,7 +30,7 @@ use preflate_rs::{recreate_whole_deflate_stream, PreflateConfig, PreflateStreamP
 pub enum Kind {
     /// Bytes.
     Bytes,
-    /// A JPEG photograph, shown in codec 5.
+    /// A JPEG photograph, shown as the photograph model writes it.
     Photo,
     /// A PNG picture, shown as its pixels.
     Picture,
@@ -36,15 +41,25 @@ pub enum Kind {
     /// A Type 1 font, shown without its ciphers. Its place reads as a
     /// photograph's; its first byte tells them apart.
     Font,
+    /// A scanned page in Group 4 codes, shown as its pixels. Its place reads as
+    /// a photograph's, too.
+    Fax,
+    /// A film, its slices written by the film model. Its place reads as a
+    /// photograph's, too.
+    Film,
+    /// Letters that stand for bytes ([`letters`]), shown as those, opened as
+    /// if they stood alone. Deflate never packs a place of them by itself.
+    Letters,
 }
 
 impl Kind {
-    /// What a place holds and whether deflate packs it, in three bits. A
-    /// package always lies in a deflate stream, and a frame never does.
+    /// What a place holds and whether deflate packs it, in three bits. Bytes
+    /// and a package always lie in a deflate stream, letters and a frame
+    /// never do.
     pub(crate) const fn mark(self, packed: bool) -> u64 {
         let kind = match self {
-            Self::Bytes => 0,
-            Self::Photo | Self::Font => 1,
+            Self::Bytes | Self::Letters => 0,
+            Self::Photo | Self::Font | Self::Fax | Self::Film => 1,
             Self::Picture => 2,
             Self::Package | Self::Frame => 3,
         };
@@ -53,7 +68,8 @@ impl Kind {
 
     pub(crate) const fn read(mark: u64) -> (Self, bool) {
         let kind = match mark & 7 {
-            0 | 1 => Self::Bytes,
+            0 => Self::Letters,
+            1 => Self::Bytes,
             2 | 3 => Self::Photo,
             4 | 5 => Self::Picture,
             6 => Self::Frame,
@@ -150,10 +166,13 @@ impl Stands {
 }
 
 /// Says where bytes stand in B.U.D. already.
-pub type Where<'a> = &'a dyn Fn(&[u8]) -> Stands;
+///
+/// Convenience: where a package stood, as the readers inside the crate tell
+/// it.
+pub(crate) type Where<'a> = &'a dyn Fn(&[u8]) -> Stands;
 
 /// Says what content a photograph is a copy of.
-pub type Whose<'a> = &'a dyn Fn(&[u8]) -> Option<Original>;
+type Whose<'a> = &'a dyn Fn(&[u8]) -> Option<Original>;
 
 /// What a writer wants opened.
 #[derive(Clone, Copy)]
@@ -201,11 +220,38 @@ const STRANGER: u32 = 320;
 /// file; else it is written by itself.
 const WORTH: usize = 70;
 
+/// Whether the content starts like a film: MP4 and QuickTime (and so HEIC),
+/// Matroska, FLV, bare H.264 and H.265, or an AVI that holds them.
+#[must_use]
+pub fn filmed(b: &[u8]) -> bool {
+    let at = |i: usize, m: &[u8]| b.get(i..).is_some_and(|b| b.starts_with(m));
+    let code = usize::from(at(0, &[0; 3]));
+    [&b"ftyp"[..], b"moov", b"mdat", b"wide"]
+        .iter()
+        .any(|m| at(4, m))
+        || at(0, b"\x1A\x45\xDF\xA3")
+        || at(0, b"FLV\x01")
+        || (at(code, &[0, 0, 1])
+            && match b.get(code + 3..code + 5) {
+                // Parameter sets, and what may stand before them.
+                Some([0x40 | 0x42 | 0x44 | 0x46 | 0x4E, 1]) => true,
+                Some([b, _]) => matches!(b & 0x9F, 6..=9),
+                _ => false,
+            })
+        || (at(0, b"RIFF")
+            && at(8, b"AVI ")
+            && b[..b.len().min(4_096)].windows(4).any(|w| {
+                [b"H264", b"X264", b"AVC1", b"HEVC", b"H265", b"X265"]
+                    .iter()
+                    .any(|n| w.eq_ignore_ascii_case(*n))
+            }))
+}
+
 /// Whether the content starts like a format that hides nothing a machine
-/// could read: films, sound recordings, tighter archives.
+/// could read: sound recordings, tighter archives.
 fn sealed(b: &[u8]) -> bool {
     let head = b.get(..12).unwrap_or(b);
-    head.get(4..8) == Some(b"ftyp")
+    filmed(b)
         || (head.starts_with(b"RIFF") && head.ends_with(b"WEBP"))
         || [
             b"OggS".as_slice(),
@@ -265,6 +311,18 @@ fn announced(b: &[u8], i: usize) -> Option<usize> {
         }
         _ => None,
     }
+}
+
+/// The film that lies in a package as it is, behind the header at `i`: where
+/// it starts, and its length.
+fn stored_film(b: &[u8], i: usize) -> Option<(usize, usize)> {
+    if !b.get(i..)?.starts_with(b"PK\x03\x04") || u16_at(b, i + 8)? != 0 {
+        return None;
+    }
+    let from = i + 30 + u16_at(b, i + 26)? + u16_at(b, i + 28)?;
+    let len = u16_at(b, i + 18)? | u16_at(b, i + 20)? << 16;
+    let film = b.get(from..from.checked_add(len)?)?;
+    filmed(film).then_some((from, len))
 }
 
 /// Where the photograph that starts at `at` ends.
@@ -420,6 +478,8 @@ fn kind_of(b: &[u8], deep: u8) -> Kind {
         Kind::Photo
     } else if b.starts_with(PNG) {
         Kind::Picture
+    } else if filmed(b) {
+        Kind::Film
     } else if deep < DEEPEST
         && [&b"PK\x03\x04"[..], b"%PDF", b"GIF8"]
             .iter()
@@ -448,6 +508,26 @@ struct Place0 {
 /// lean on the parts of the old.
 #[must_use]
 pub fn spots(content: &[u8], wish: Wish<'_>) -> Found {
+    if filmed(content) && content.len() <= MOST_PLAIN {
+        // A film is one place, unless it stands there already.
+        let there = wish.stands.map_or_else(Stands::default, |s| s(content));
+        if there.whole * 2 > ALL {
+            return Found::default();
+        }
+        let spot = Spot {
+            from: 0,
+            used: content.len(),
+            packed: false,
+            kind: Kind::Film,
+            inner: Vec::new(),
+            plane: None,
+            original: None,
+        };
+        return Found {
+            spots: vec![spot],
+            inside: false,
+        };
+    }
     if sealed(content) {
         return Found::default();
     }
@@ -483,7 +563,7 @@ fn settle(found: Vec<Place0>, inside: bool, photos: &mut usize) -> Vec<Spot> {
         // What stands there already is found by its own bytes; the pixels of
         // a picture stand in opened contents.
         let there = match (inside, spot.kind) {
-            (true, Kind::Picture | Kind::Frame | Kind::Font) => false,
+            (true, Kind::Picture | Kind::Frame | Kind::Font | Kind::Fax) => false,
             _ => p.stands.of(inside) * 2 > ALL,
         };
         let kind = match spot.kind {
@@ -493,7 +573,11 @@ fn settle(found: Vec<Place0>, inside: bool, photos: &mut usize) -> Vec<Spot> {
                 Some(Kind::Photo)
             }
             Kind::Photo => None,
-            Kind::Picture | Kind::Frame | Kind::Font => Some(spot.kind),
+            Kind::Picture | Kind::Frame | Kind::Font | Kind::Fax | Kind::Film => Some(spot.kind),
+            Kind::Letters => {
+                spot.inner = settle(p.inner, inside, photos);
+                Some(Kind::Letters)
+            }
             Kind::Package => {
                 spot.inner = settle(p.inner, inside, photos);
                 if spot.inner.is_empty() {
@@ -522,9 +606,37 @@ struct Finder<'a> {
 impl Finder<'_> {
     fn find(&mut self, content: &[u8], deep: u8) -> Vec<Place0> {
         let mut found = Vec::new();
+        let written = if deep < DEEPEST {
+            letters::places(content, |b| {
+                filmed(b)
+                    || sealed(b)
+                    || kind_of(b, 0) != Kind::Bytes
+                    || b.starts_with(&[0x1F, 0x8B, 8])
+            })
+        } else {
+            Vec::new()
+        };
+        let mut written = written.into_iter().peekable();
+        let mut pages = fax::places(content).into_iter().peekable();
         let mut i = 0;
         while i + 32 < content.len() && found.len() < MOST_SPOTS {
-            let Some(step) = content[i..].iter().position(|b| STARTS[usize::from(*b)]) else {
+            let step = content[i..].iter().position(|b| STARTS[usize::from(*b)]);
+            // Letters come first where they start first, and hide what looks
+            // like a head among them.
+            while written.next_if(|w| w.0 < i).is_some() {}
+            let near = written.next_if(|w| step.is_none_or(|s| w.0 <= i + s));
+            if let Some((from, used, bytes)) = near {
+                found.extend(self.letters((from, used), &content[from..from + used], bytes, deep));
+                i = from + used;
+                continue;
+            }
+            while pages.next_if(|p| p.0 < i).is_some() {}
+            if let Some(page) = pages.next_if(|p| step.is_none_or(|s| p.0 <= i + s)) {
+                found.extend(self.page(content, page));
+                i = page.0 + page.1;
+                continue;
+            }
+            let Some(step) = step else {
                 break;
             };
             i += step;
@@ -551,6 +663,13 @@ impl Finder<'_> {
                     continue;
                 }
             }
+            if let Some((from, used)) = stored_film(content, i).filter(|f| f.1 <= self.room) {
+                self.room -= used;
+                let held = &content[from..from + used];
+                found.extend(self.place((from, used, false), held, Kind::Film, deep));
+                i = from + used;
+                continue;
+            }
             let stream = announced(content, i).and_then(|from| {
                 let (plain, used) = glance(content.get(from..)?)?;
                 Some((from, plain, used))
@@ -567,6 +686,76 @@ impl Finder<'_> {
             i += 1;
         }
         found
+    }
+
+    /// Letters, `held`, that stand for `bytes`.
+    fn letters(
+        &mut self,
+        at: (usize, usize),
+        held: &[u8],
+        bytes: Vec<u8>,
+        deep: u8,
+    ) -> Option<Place0> {
+        self.room = self.room.checked_sub(bytes.len())?;
+        let spot = |from, used, kind| Spot {
+            from,
+            used,
+            packed: false,
+            kind,
+            inner: Vec::new(),
+            plane: None,
+            original: None,
+        };
+        let inner = if filmed(&bytes) {
+            vec![Place0 {
+                spot: spot(0, bytes.len(), Kind::Film),
+                held: bytes.len(),
+                stands: self.stands.map_or_else(Stands::default, |s| s(&bytes)),
+                dense: false,
+                inner: Vec::new(),
+            }]
+        } else if sealed(&bytes) {
+            Vec::new()
+        } else {
+            self.find(&bytes, deep + 1)
+        };
+        Some(Place0 {
+            spot: spot(at.0, at.1, Kind::Letters),
+            held: bytes.len(),
+            stands: self.stands.map_or_else(Stands::default, |s| s(held)),
+            dense: false,
+            inner,
+        })
+    }
+
+    /// The scanned page at `at.0`, of `at.1` bytes, with rows of `at.2`
+    /// pixels.
+    fn page(&mut self, content: &[u8], at: (usize, usize, u32)) -> Option<Place0> {
+        let (from, used, width) = at;
+        let held = content.get(from..from + used)?;
+        // Only its rows say how much it opens to.
+        let page = fax::read(held, width)?.0;
+        self.room = self.room.checked_sub(page.bits.len())?;
+        let stands = self.stands.map_or_else(Stands::default, |there| Stands {
+            whole: there(held).whole,
+            inside: there(&page.bits).inside,
+        });
+        let geometry = Geometry::Ink { width };
+        Some(Place0 {
+            spot: Spot {
+                from,
+                used,
+                packed: false,
+                kind: Kind::Fax,
+                inner: Vec::new(),
+                plane: Some(Plane { geometry }),
+                original: None,
+            },
+            held: used,
+            stands,
+            dense: false,
+            inner: Vec::new(),
+        })
     }
 
     /// The pictures of a GIF that are worth opening.
@@ -659,8 +848,15 @@ impl Finder<'_> {
 
 // --- opening and closing ------------------------------------------------
 
-/// Open the deflate stream `packed`: its bytes and the corrections.
+/// Open the deflate stream `packed` starts with: its bytes, the notes that
+/// pack them again, and its length. Where zlib wrote it, the notes are how
+/// zlib was asked; else they are the corrections of a closer look.
 fn inflate(packed: &[u8]) -> Option<(Vec<u8>, Vec<u8>, usize)> {
+    if let Some(told) = zlib::unpack(packed, MOST_PLAIN) {
+        if let Some(way) = zlib::find(&told, packed) {
+            return Some((told.plain, way.notes(), told.used));
+        }
+    }
     let mut opener = PreflateStreamProcessor::new(&PreflateConfig {
         max_chain_length: 4096,
         plain_text_limit: MOST_PLAIN,
@@ -674,8 +870,12 @@ fn inflate(packed: &[u8]) -> Option<(Vec<u8>, Vec<u8>, usize)> {
     Some((plain, r.corrections, r.compressed_size))
 }
 
-fn deflate(plain: &[u8], corrections: &[u8]) -> Option<Vec<u8>> {
-    recreate_whole_deflate_stream(plain, corrections).ok()
+/// The deflate stream of `plain` that `notes` stand for.
+fn deflate(plain: &[u8], notes: &[u8]) -> Option<Vec<u8>> {
+    match zlib::Way::of(notes) {
+        Some(way) => zlib::pack(plain, way, None),
+        None => recreate_whole_deflate_stream(plain, notes).ok(),
+    }
 }
 
 impl Spot {
@@ -689,6 +889,17 @@ impl Spot {
     /// does not come back or opening it gains nothing.
     #[must_use]
     pub fn open(&self, held: &[u8], originals: &Originals<'_>) -> Option<Shown> {
+        self.open_wide(held, originals, 1)
+    }
+
+    /// The same on up to `threads` processors.
+    #[must_use]
+    pub fn open_wide(
+        &self,
+        held: &[u8],
+        originals: &Originals<'_>,
+        threads: usize,
+    ) -> Option<Shown> {
         let comes_back = |s: &Shown| {
             let place = Place {
                 packed: self.packed,
@@ -697,13 +908,19 @@ impl Spot {
                 fix: &s.corrections,
                 held: s.held,
                 originals,
+                deep: 0,
             };
-            place.close().as_deref() == Some(held)
+            place.close_wide(threads).as_deref() == Some(held)
         };
         // Of a package that does not, only the places that do are opened.
-        let once = self.look(held, false, originals).filter(&comes_back);
+        let once = self
+            .look(held, false, originals, threads)
+            .filter(&comes_back);
         match self.kind {
-            Kind::Package => once.or_else(|| self.look(held, true, originals).filter(&comes_back)),
+            Kind::Package | Kind::Letters => once.or_else(|| {
+                self.look(held, true, originals, threads)
+                    .filter(&comes_back)
+            }),
             _ => once,
         }
     }
@@ -712,7 +929,19 @@ impl Spot {
     /// go of the content: there the bytes are compared, once.
     #[must_use]
     pub fn show(&self, held: &[u8], originals: &Originals<'_>) -> Option<Shown> {
-        self.look(held, false, originals)
+        self.look(held, false, originals, 1)
+    }
+
+    /// The same on up to `threads` processors: the pieces of a film, the
+    /// bands of a photograph.
+    #[must_use]
+    pub fn show_wide(
+        &self,
+        held: &[u8],
+        originals: &Originals<'_>,
+        threads: usize,
+    ) -> Option<Shown> {
+        self.look(held, false, originals, threads)
     }
 
     /// The originals it leans on: their names, and their places among the
@@ -731,7 +960,26 @@ impl Spot {
         (coded.len() * 100 < held.len() * WORTH).then_some(coded)
     }
 
-    fn look(&self, held: &[u8], sure: bool, originals: &Originals<'_>) -> Option<Shown> {
+    /// The opened content of what it holds, its own places open.
+    fn inside(&self, inner: &[u8], sure: bool, originals: &Originals<'_>) -> Option<Opened> {
+        let one = |s: &Spot| {
+            let held = s.held(inner)?;
+            if sure {
+                s.open(held, originals)
+            } else {
+                s.show(held, originals)
+            }
+        };
+        assemble(inner, &self.inner, self.inner.iter().map(one).collect())
+    }
+
+    fn look(
+        &self,
+        held: &[u8],
+        sure: bool,
+        originals: &Originals<'_>,
+        threads: usize,
+    ) -> Option<Shown> {
         let (plain, mut corrections);
         let inner = if self.packed {
             let used;
@@ -751,7 +999,18 @@ impl Spot {
                 plane,
             }]
         };
+        // A worker is told of a page by its plane alone.
+        let ink = self.plane.and_then(|p| match p.geometry {
+            Geometry::Ink { width } => Some(width),
+            _ => None,
+        });
         let (bytes, sections) = match self.kind {
+            Kind::Photo | Kind::Fax if ink.is_some() => {
+                let page = fax::open(inner, ink?)?;
+                let len = page.len();
+                (page, whole(self.plane, len))
+            }
+            Kind::Fax => return None,
             Kind::Bytes => (inner.to_vec(), whole(None, inner.len())),
             Kind::Photo | Kind::Font if font::is(inner) => {
                 let font = font::open(inner)?;
@@ -760,9 +1019,15 @@ impl Spot {
             }
             Kind::Photo | Kind::Font => {
                 let coded = self.copied(inner, originals).or_else(|| {
-                    let coded = bud_codec::jpeg::encode_once(inner).ok();
+                    let coded = photo::encode(inner, threads);
                     coded.filter(|c| c.len() * 100 < inner.len() * 97)
                 })?;
+                let len = coded.len();
+                (coded, whole(None, len))
+            }
+            Kind::Film => {
+                let coded = film::encode(inner, threads);
+                let coded = coded.filter(|c| c.len() * 100 < inner.len() * 99)?;
                 let len = coded.len();
                 (coded, whole(None, len))
             }
@@ -778,17 +1043,28 @@ impl Spot {
                 (pixels, whole(self.plane, len))
             }
             Kind::Package => {
-                let one = |s: &Spot| {
-                    let held = s.held(inner)?;
-                    if sure {
-                        s.open(held, originals)
-                    } else {
-                        s.show(held, originals)
-                    }
-                };
-                let all = self.inner.iter().map(one).collect();
-                let o = assemble(inner, &self.inner, all)?;
+                let o = self.inside(inner, sure, originals)?;
                 (o.video, o.sections)
+            }
+            Kind::Letters => {
+                let (plain, way) = letters::read(inner)?;
+                let mut bytes = Vec::new();
+                way.put(&mut bytes);
+                if let Some(o) = self.inside(&plain, sure, originals) {
+                    let head = bytes.len();
+                    bytes.extend_from_slice(&o.video);
+                    let on = |p: Section| Section {
+                        from: p.from + head,
+                        ..p
+                    };
+                    (bytes, o.sections.into_iter().map(on).collect())
+                } else {
+                    // No opened content starts with nought.
+                    bytes.push(0);
+                    bytes.extend_from_slice(&plain);
+                    let len = bytes.len();
+                    (bytes, whole(None, len))
+                }
             }
         };
         Some(Shown {
@@ -797,6 +1073,106 @@ impl Spot {
             held: inner.len() as u64,
             sections,
         })
+    }
+}
+
+/// A film or a photograph in pieces: every piece is a job of its own, for
+/// whoever is free ([`Pieces::job`], [`piece`]).
+pub enum Pieces {
+    /// A film to be written.
+    Filming(Filming),
+    /// A film to be read.
+    Showing(Showing),
+    /// A photograph to be written.
+    Taking(Taking),
+    /// A photograph to be read.
+    Developing(Developing),
+}
+
+impl Pieces {
+    /// How many there are.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        match self {
+            Self::Filming(f) => f.count(),
+            Self::Showing(f) => f.count(),
+            Self::Taking(p) => p.count(),
+            Self::Developing(p) => p.count(),
+        }
+    }
+
+    /// All that piece `k` takes; `bytes` are the place's.
+    #[must_use]
+    pub fn job(&self, bytes: &[u8], k: usize) -> Vec<u8> {
+        let (kind, job) = match self {
+            Self::Filming(f) => (0, f.job(bytes, k)),
+            Self::Showing(f) => (1, f.job(bytes, k)),
+            Self::Taking(p) => (2, p.job(k)),
+            Self::Developing(p) => (3, p.job(k)),
+        };
+        [&[kind], job.as_slice()].concat()
+    }
+
+    /// The place of the finished pieces. `None` when they are none.
+    fn finish(self, bytes: &[u8], pieces: &[Vec<u8>]) -> Option<Vec<u8>> {
+        match self {
+            Self::Filming(f) => f.finish(pieces),
+            Self::Showing(f) => f.finish(bytes, pieces),
+            Self::Taking(p) => p.finish(pieces),
+            Self::Developing(p) => p.finish(pieces),
+        }
+    }
+
+    /// What the video shows of `held`, from its written pieces. `None` when
+    /// that gains nothing.
+    #[must_use]
+    pub fn shown(self, held: &[u8], pieces: &[Vec<u8>]) -> Option<Shown> {
+        let bytes = self.finish(held, pieces)?;
+        let len = bytes.len();
+        (len * 100 < held.len() * 99).then_some(Shown {
+            bytes,
+            corrections: Vec::new(),
+            held: held.len() as u64,
+            sections: vec![Section {
+                from: 0,
+                len,
+                plane: None,
+            }],
+        })
+    }
+
+    /// The place's bytes again, from its read pieces.
+    #[must_use]
+    pub fn held(self, shown: &[u8], pieces: &[Vec<u8>]) -> Option<Vec<u8>> {
+        self.finish(shown, pieces)
+    }
+}
+
+/// Do the work of one piece.
+#[must_use]
+pub fn piece(job: &[u8]) -> Option<Vec<u8>> {
+    let (kind, job) = job.split_first()?;
+    match kind {
+        0 => film::write_piece(job),
+        1 => film::read_piece(job),
+        2 => photo::write_band(job),
+        3 => photo::read_band(job),
+        _ => None,
+    }
+}
+
+impl Spot {
+    /// The place in pieces, where it is a film or a photograph by itself.
+    #[must_use]
+    pub fn pieces(&self, held: &[u8]) -> Option<Pieces> {
+        if self.packed || self.plane.is_some() || self.original.is_some() || font::is(held) {
+            return None;
+        }
+        match self.kind {
+            Kind::Film => Filming::new(held).map(Pieces::Filming),
+            Kind::Photo => Taking::new(held).map(Pieces::Taking),
+            _ => None,
+        }
     }
 }
 
@@ -868,8 +1244,9 @@ pub fn open(
     threads: usize,
 ) -> Option<Opened> {
     let spots = spots(content, wish).spots;
+    let each = if spots.len() == 1 { threads } else { 1 };
     let shown = crate::wide(spots.len(), threads, |k| {
-        spots[k].open(spots[k].held(content)?, originals)
+        spots[k].open_wide(spots[k].held(content)?, originals, each)
     });
     assemble(content, &spots, shown)
 }
@@ -889,8 +1266,22 @@ pub fn shelf(content: &[u8]) -> Vec<u8> {
 
 fn lay_out(content: &[u8], deep: u8, out: &mut Vec<u8>) {
     let (mut i, mut end) = (0, 0);
+    let mut pages = fax::places(content).into_iter().peekable();
     while i + 32 < content.len() {
-        let Some(step) = content[i..].iter().position(|b| STARTS[usize::from(*b)]) else {
+        let step = content[i..].iter().position(|b| STARTS[usize::from(*b)]);
+        while pages.next_if(|p| p.0 < i).is_some() {}
+        if let Some((from, used, width)) = pages.next_if(|p| step.is_none_or(|s| p.0 <= i + s)) {
+            i = from + used;
+            if let Some((page, _)) = fax::read(&content[from..i], width) {
+                if out.len() + page.bits.len() <= MOST_PLAIN {
+                    out.extend_from_slice(&content[end..from]);
+                    out.extend_from_slice(&page.bits);
+                    end = i;
+                }
+            }
+            continue;
+        }
+        let Some(step) = step else {
             break;
         };
         i += step;
@@ -986,21 +1377,44 @@ pub struct Place<'a> {
     pub held: u64,
     /// What photographs in it may be copies of.
     pub originals: &'a Originals<'a>,
+    /// How many places it lies in.
+    pub deep: u8,
 }
 
 impl Place<'_> {
     /// Pack it. `None` when the video does not hold it.
     #[must_use]
     pub fn close(&self) -> Option<Vec<u8>> {
+        self.close_wide(1)
+    }
+
+    /// The same on up to `threads` processors.
+    #[must_use]
+    fn close_wide(&self, threads: usize) -> Option<Vec<u8>> {
         let shown = self.shown;
         let inner = match self.kind {
             Kind::Bytes => std::borrow::Cow::Borrowed(shown),
             Kind::Photo | Kind::Font if shown.first() == Some(&font::FIRST) => {
                 font::close(shown)?.into()
             }
-            Kind::Photo | Kind::Font => self.photo()?.into(),
+            Kind::Photo | Kind::Fax if fax::is(shown) => fax::close(shown, self.held)?.into(),
+            Kind::Fax => return None,
+            Kind::Photo | Kind::Font | Kind::Film => self.photo(threads)?.into(),
             Kind::Picture => close_pixels(shown)?.into(),
-            Kind::Package => close(shown, self.originals, 1)?.into(),
+            Kind::Package => self.inside(shown, threads)?.into(),
+            Kind::Letters => {
+                let mut rest = shown;
+                let way = Way::take(&mut rest)?;
+                let bytes = match rest.split_first()? {
+                    (0, plain) => std::borrow::Cow::Borrowed(plain),
+                    _ => self.inside(rest, threads)?.into(),
+                };
+                // Letters are a third more, and what breaks their lines.
+                if bytes.len() as u64 > self.held {
+                    return None;
+                }
+                letters::write(&bytes, way).into()
+            }
             Kind::Frame => return crate::lzw::close(shown, self.fix),
         };
         if inner.len() as u64 != self.held {
@@ -1013,13 +1427,40 @@ impl Place<'_> {
         }
     }
 
-    fn photo(&self) -> Option<Vec<u8>> {
+    /// The opened content `video` inside it, its places packed.
+    fn inside(&self, video: &[u8], threads: usize) -> Option<Vec<u8>> {
+        close_all(&Closing::at(video, self.originals, self.deep + 1)?, threads)
+    }
+
+    fn photo(&self, threads: usize) -> Option<Vec<u8>> {
+        let held = usize::try_from(self.held).ok()?;
+        if film::is(self.shown) {
+            return film::decode(self.shown, held, threads);
+        }
+        if photo::is(self.shown) {
+            return photo::decode(self.shown, held, threads);
+        }
         match copy::original(self.shown) {
             Some(name) => {
                 let of = picture(self.originals.iter().find(|w| w.0 == name)?.1)?;
                 copy::decode(self.shown, &of, self.held).ok()
             }
-            None => bud_codec::jpeg::decode(self.shown, self.held).ok(),
+            None => None,
+        }
+    }
+
+    /// The place in pieces, where it is a film or a photograph by itself.
+    #[must_use]
+    pub fn pieces(&self) -> Option<Pieces> {
+        let held = usize::try_from(self.held).ok()?;
+        if self.packed {
+            None
+        } else if film::is(self.shown) {
+            Showing::new(self.shown, held).map(Pieces::Showing)
+        } else if photo::is(self.shown) {
+            Developing::new(self.shown, held).map(Pieces::Developing)
+        } else {
+            None
         }
     }
 
@@ -1027,8 +1468,12 @@ impl Place<'_> {
     pub fn names(&self, out: &mut Vec<u32>) {
         match self.kind {
             Kind::Photo => out.extend(copy::original(self.shown).filter(|n| !out.contains(n))),
-            Kind::Package => {
-                let inner = Closing::new(self.shown, self.originals);
+            Kind::Package | Kind::Letters => {
+                let mut rest = self.shown;
+                if self.kind == Kind::Letters && Way::take(&mut rest).is_none() {
+                    return;
+                }
+                let inner = Closing::at(rest, self.originals, self.deep + 1);
                 let places = inner.iter().flat_map(|c| &c.places);
                 places.for_each(|p| p.1.names(out));
             }
@@ -1050,6 +1495,15 @@ impl<'a> Closing<'a> {
     /// Read the places of an opened content. `None` when the video holds none.
     #[must_use]
     pub fn new(video: &'a [u8], originals: &'a Originals<'a>) -> Option<Self> {
+        Self::at(video, originals, 0)
+    }
+
+    /// The same in a place `deep` places deep: no writer goes deeper than
+    /// [`DEEPEST`], and nobody makes a reader do it.
+    fn at(video: &'a [u8], originals: &'a Originals<'a>, deep: u8) -> Option<Self> {
+        if deep > DEEPEST {
+            return None;
+        }
         let mut rest = video;
         let count = take_varint(&mut rest).filter(|n| (1..=MOST_SPOTS as u64).contains(n))?;
         // Gap, shown length and kind, corrections, held.
@@ -1081,6 +1535,7 @@ impl<'a> Closing<'a> {
                 fix,
                 held,
                 originals,
+                deep,
             };
             places.push((gap, place));
         }
@@ -1116,8 +1571,15 @@ impl<'a> Closing<'a> {
 /// the video does not hold one.
 #[must_use]
 pub fn close(video: &[u8], originals: &Originals<'_>, threads: usize) -> Option<Vec<u8>> {
-    let closing = Closing::new(video, originals)?;
-    let packed = crate::wide(closing.count(), threads, |k| closing.places[k].1.close());
+    close_all(&Closing::new(video, originals)?, threads)
+}
+
+fn close_all(closing: &Closing<'_>, threads: usize) -> Option<Vec<u8>> {
+    // One place alone has every processor.
+    let each = if closing.count() == 1 { threads } else { 1 };
+    let packed = crate::wide(closing.count(), threads, |k| {
+        closing.places[k].1.close_wide(each)
+    });
     closing.finish(&packed)
 }
 
@@ -1142,6 +1604,23 @@ pub fn picture(content: &[u8]) -> Option<Picture> {
     let rows = video.get(video.len().checked_sub(row * height)?..)?;
     let eight = depth == 8 && kind != 3;
     eight.then(|| Picture::flat(row / channels, height, channels, rows))?
+}
+
+/// The pixels of a PNG of eight bits a channel, not of a palette: pixels in a
+/// row, rows, bytes a pixel, and the rows one after another.
+#[must_use]
+pub fn picture_rows(png: &[u8]) -> Option<(usize, usize, usize, Vec<u8>)> {
+    if !png.starts_with(PNG) {
+        return None;
+    }
+    let (row, height, step, depth, kind) = shape(png)?;
+    if depth != 8 || kind == 3 {
+        return None;
+    }
+    let (mut video, _) = pixels(png)?;
+    let from = video.len().checked_sub(row * height)?;
+    video.drain(..from);
+    Some((row / step, height, step, video))
 }
 
 /// What a content that is a picture looks like from far away.
@@ -1342,6 +1821,7 @@ fn pixels(content: &[u8]) -> Option<(Vec<u8>, Option<Plane>)> {
         swap: false,
         signed: false,
         offset,
+        phase: 0,
     });
     let geometry = if kind == 3 && depth == 8 {
         Geometry::Index { row, back: 0 }
