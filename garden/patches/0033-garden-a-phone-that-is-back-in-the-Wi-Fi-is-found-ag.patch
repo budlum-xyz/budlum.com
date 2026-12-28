@@ -1,0 +1,653 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 21:27:37 +0000
+Subject: [PATCH] garden: a phone that is back in the Wi-Fi is found again at
+ once
+
+Two phones next to each other missed one another for up to minutes, whenever
+one had been out of the Wi-Fi for longer than local discovery remembers it.
+
+A node tells the others all addresses it listens at, the one its own phone has
+for itself among them. Every phone opens the same doors, so that address leads
+to a node of the phone that dials it: it answers before any other can, it is
+not who was asked for, and the dial ends there with all the addresses that were
+right. Such an address is not kept in a garden. Nor is where a phone said last
+that it listens, which may have been the node of another of its gardens, and an
+address that turned out to lead into another garden is taken out of the routing
+table when the connection is over.
+
+A phone has one name and a node for each of its gardens. The first door that
+led elsewhere was taken for the last one there is when local discovery had none
+of them, and the member was looked for again a minute later. That is so only
+when no other address of it is known. Otherwise it is looked for again in a
+moment, a few times.
+
+Two that knock at each other's wrong doors give up the right connection with
+the wrong ones, and did so a hundred times a second until one of them was
+lucky. After the first time they wait for half a second.
+
+Each node looks for its members by itself, and at rest with the minute. A node
+says now whom it stands with, once for each connection and when a wrong door
+cannot end that one any more. The other nodes of this phone that miss the same
+one look at once, and leave out the doors of the garden it was met in. Both
+phones do so in the same moment, so the one whose name comes first looks first.
+---
+ src/garden/pulse.rs |  56 ++++++-
+ src/network/node.rs | 348 +++++++++++++++++++++++++++++++++++++++++---
+ 2 files changed, 380 insertions(+), 24 deletions(-)
+
+diff --git a/src/garden/pulse.rs b/src/garden/pulse.rs
+index 637ce5d..29c9adf 100644
+--- a/src/garden/pulse.rs
++++ b/src/garden/pulse.rs
+@@ -16,13 +16,15 @@
+ //! with the other phones': a radio that is on for one of them is on for all.
+ //!
+ //! Every node has a pulse of its own. The program around the nodes can wait
+-//! for the next thing that happens in any of them ([`wait`]).
++//! for the next thing that happens in any of them ([`wait`]), and one node
++//! hears from another whom it has [`met`].
+ 
+ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+ use std::sync::{Arc, Condvar, LazyLock, Mutex, PoisonError};
+ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+ 
+-use tokio::sync::watch;
++use libp2p::PeerId;
++use tokio::sync::{broadcast, watch};
+ 
+ /// How long the beats go on at their own pace after something happened. What
+ /// follows from it (a block, its votes, a member who has to be asked twice)
+@@ -41,6 +43,56 @@ static ALL: LazyLock<watch::Sender<Option<Instant>>> = LazyLock::new(|| watch::S
+ /// one did.
+ static HAPPENED: AtomicU64 = AtomicU64::new(0);
+ static WAITING: (Mutex<Option<Instant>>, Condvar) = (Mutex::new(None), Condvar::new());
++/// Whom one of the nodes of this process has met, for the others.
++static MET: LazyLock<broadcast::Sender<Met>> = LazyLock::new(|| broadcast::Sender::new(64));
++
++/// A phone that is on, and a way to it.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Met {
++    /// The garden it was met in. The node of that one hears of it as well.
++    pub garden: u64,
++    pub peer: PeerId,
++    /// The ports its node listens at that was met: none of them leads into
++    /// another garden.
++    pub doors: Vec<u16>,
++}
++
++/// The node of `garden` stands in it with `peer`, whose node there
++/// listens at `doors`. The nodes that miss it in theirs look for it now, and at
++/// its other doors.
++pub fn met(garden: u64, peer: PeerId, doors: &[u16]) {
++    let doors = doors.to_vec();
++    let _ = MET.send(Met {
++        garden,
++        peer,
++        doors,
++    });
++}
++
++/// Whom the nodes of this process meet from now on.
++#[derive(Debug)]
++pub struct Meetings(broadcast::Receiver<Met>);
++
++impl Default for Meetings {
++    fn default() -> Self {
++        Self(MET.subscribe())
++    }
++}
++
++impl Meetings {
++    /// The next one. It may be given up and asked again: none is lost, unless
++    /// there are more of them than anybody can look for at a time.
++    pub async fn next(&mut self) -> Met {
++        loop {
++            match self.0.recv().await {
++                Ok(met) => return met,
++                Err(broadcast::error::RecvError::Lagged(_)) => {}
++                // The other end is never let go of.
++                Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
++            }
++        }
++    }
++}
+ 
+ /// Somebody looks at a garden now, or nobody does any more. While somebody
+ /// does, the beats keep their own pace.
+diff --git a/src/network/node.rs b/src/network/node.rs
+index 9294935..8286526 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -1525,8 +1525,9 @@ struct Way {
+     /// Its other end is on this computer: the program around the node passes
+     /// the peer on (`bud_adminDialPeer`).
+     passed_on: bool,
+-    /// This node dialed it: the other end did not choose this door.
+-    dialed: bool,
++    /// Where this node dialed it, if it did: the other end did not choose this
++    /// door.
++    dialed: Option<Multiaddr>,
+     /// The port of the other phone this node dialed. A connection that came in
+     /// does not say which door it came out of.
+     door: Option<u16>,
+@@ -1534,6 +1535,9 @@ struct Way {
+     /// node for each of its gardens, and `None` is one that has not said yet
+     /// which of them it is.
+     here: Option<bool>,
++    /// The doors of the node it leads to, as that one told them, until the
++    /// other nodes of this phone have heard of it.
++    news: Option<Vec<u16>>,
+ }
+ 
+ impl Way {
+@@ -1585,6 +1589,16 @@ fn door(address: &Multiaddr) -> Option<u16> {
+     })
+ }
+ 
++/// Whether two addresses are the same but for the name of who is there.
++fn same_place(one: &Multiaddr, other: &Multiaddr) -> bool {
++    use libp2p::multiaddr::Protocol;
++    let bare = |at: &Multiaddr| match at.iter().last() {
++        Some(Protocol::P2p(_)) => at.iter().take(at.iter().count() - 1).collect(),
++        _ => at.clone(),
++    };
++    bare(one) == bare(other)
++}
++
+ /// When a member of a Garden that is not connected is looked for next.
+ struct Look {
+     next: std::time::Instant,
+@@ -1596,6 +1610,8 @@ struct Look {
+     near: bool,
+     /// How many of its connections ended as they began.
+     brief: u8,
++    /// When all of them were given up the last time, to meet anew.
++    anew: Option<std::time::Instant>,
+ }
+ 
+ impl Look {
+@@ -1610,6 +1626,8 @@ impl Look {
+     /// The pause after a connection that ended as it began, a few times: the
+     /// two meet anew when one of them was next door first.
+     const AGAIN: Duration = Duration::from_millis(500);
++    /// How long the second of two waits for the first: see `met_next_door`.
++    const AFTER_YOU: Duration = Duration::from_millis(1500);
+     const AGAIN_AT_MOST: u8 = 10;
+ 
+     const fn at(next: std::time::Instant) -> Self {
+@@ -1618,6 +1636,7 @@ impl Look {
+             pause: Self::FIRST,
+             near: true,
+             brief: 0,
++            anew: None,
+         }
+     }
+ }
+@@ -2457,16 +2476,37 @@ impl Node {
+                 pause: (look.pause * 2).min(last),
+                 near: !look.near,
+                 brief: look.brief,
++                anew: look.anew,
+             };
+         }
+-        let soon = self.member_looks.values().filter(|look| look.brief > 0);
+-        self.look_soon = soon.map(|look| look.next).filter(|at| *at > now).min();
++        let next = self.member_looks.values().map(|look| look.next);
++        self.look_soon = next.filter(|at| *at > now).min();
++    }
++
++    /// Tell the other nodes of this phone whom this one stands with, once each
++    /// time. Not before it has stood for a while: they knock at the doors of
++    /// that phone then, and a wrong one ends no other connection any more.
++    fn tell_whom_it_met(&mut self) {
++        let Some(garden) = self.garden else {
++            return;
++        };
++        // The other end counts for itself, and began a moment later.
++        let stands = Way::BRIEF + Way::TELLING;
++        for (peer, ways) in &mut self.ways {
++            let stand = ways
++                .iter_mut()
++                .filter(|way| way.here == Some(true) && way.met.elapsed() > stands);
++            for doors in stand.filter_map(|way| way.news.take()) {
++                crate::garden::pulse::met(garden, *peer, &doors);
++            }
++        }
+     }
+ 
+     /// What does not wait for the next tick in a Garden: a connection that led
+     /// into another one and is still there, and a member whose connection ended
+     /// as it began.
+     async fn look_after_ways(&mut self) {
++        self.tell_whom_it_met();
+         let ways = self.ways.values().flatten();
+         let elsewhere = ways.filter(|way| way.here == Some(false));
+         let over: Vec<ConnectionId> = elsewhere
+@@ -2542,6 +2582,68 @@ impl Node {
+         self.look_soon = Some(now);
+     }
+ 
++    /// Where the routing table has `peer`.
++    fn routes(&mut self, peer: PeerId) -> Vec<Multiaddr> {
++        let mut routes = Vec::new();
++        if let Some(bucket) = self.swarm.behaviour_mut().kad.kbucket(peer) {
++            for entry in bucket.iter().filter(|e| *e.node.key.preimage() == peer) {
++                routes.extend(entry.node.value.iter().cloned());
++            }
++        }
++        routes
++    }
++
++    /// Take the addresses of `peer` out of the routing table that lead into
++    /// another garden. They may have led into this one the last time it was on.
++    fn forget(&mut self, peer: PeerId, elsewhere: impl Fn(&Multiaddr) -> bool) {
++        for at in self.routes(peer).iter().filter(|at| elsewhere(at)) {
++            self.swarm.behaviour_mut().kad.remove_address(&peer, at);
++        }
++    }
++
++    /// Look for a member again in a moment, a few times until it is here.
++    fn look_again(&mut self, peer: PeerId) {
++        let now = std::time::Instant::now();
++        let look = self.member_looks.entry(peer).or_insert(Look::at(now));
++        if look.brief < Look::AGAIN_AT_MOST {
++            look.brief += 1;
++            look.next = look.next.min(now + Look::AGAIN);
++            let soon = self.look_soon.map_or(look.next, |at| at.min(look.next));
++            self.look_soon = Some(soon);
++        }
++    }
++
++    /// Another node of this phone stands with `peer` in its own garden. When
++    /// this one misses the same phone it does not wait until its next look,
++    /// which is up to a minute away after some that came to nothing.
++    ///
++    /// The doors of that garden are not this one's. The nodes of both phones
++    /// hear of it in the same moment, and two that knock at each other's doors
++    /// at once are in each other's way: one of them goes first, and the other
++    /// one looks when that came to nothing.
++    async fn met_next_door(&mut self, peer: PeerId, doors: &[u16]) {
++        let now = std::time::Instant::now();
++        for near in self.nearby.get_mut(&peer).into_iter().flatten() {
++            if door(&near.at).is_some_and(|port| doors.contains(&port)) {
++                near.elsewhere = Some(now + crate::garden::ELSEWHERE);
++            }
++        }
++        if self.swarm.is_connected(&peer) {
++            return;
++        }
++        let Some(look) = self.member_looks.get_mut(&peer) else {
++            return;
++        };
++        let first = self.peer_id < peer;
++        *look = Look::at(if first { now } else { now + Look::AFTER_YOU });
++        let soon = self.look_soon.map_or(look.next, |at| at.min(look.next));
++        self.look_soon = Some(soon);
++        self.chain.pulse().stir();
++        if first {
++            self.look_for_members().await;
++        }
++    }
++
+     /// The other end of a connection said which garden it is in: this one
+     /// (`here`) or another. `doors` are the ports its node listens at, as far
+     /// as it told them.
+@@ -2563,7 +2665,11 @@ impl Node {
+             return;
+         };
+         let said_before = way.here.replace(here) == Some(here);
+-        let (dialed, through) = (way.dialed, way.door);
++        let (dialed, through) = (way.dialed.clone(), way.door);
++        // It says its doors again now and then, and that is no news later on.
++        if here && !doors.is_empty() && way.since.elapsed() < Way::BRIEF {
++            way.news = Some(doors.to_vec());
++        }
+         for near in self.nearby.get_mut(&peer).into_iter().flatten() {
+             let told = |port| through == Some(port) || doors.contains(&port);
+             if door(&near.at).is_some_and(told) {
+@@ -2584,20 +2690,33 @@ impl Node {
+             return;
+         }
+         let alone = ways.len() == 1;
+-        if !ways.iter().any(|way| way.here == Some(true)) {
++        let here_as_well = ways.iter().any(|way| way.here == Some(true));
++        let theirs = |at: &Multiaddr| door(at).is_some_and(|port| doors.contains(&port));
++        self.forget(peer, theirs);
++        // The one it dialed is in the table for as long as somebody answers
++        // there: see `begin_anew`.
++        let other = |at: &Multiaddr| dialed.as_ref().is_none_or(|wrong| !same_place(at, wrong));
++        let knows_others = self.routes(peer).iter().any(other);
++        let gossipsub = &mut self.swarm.behaviour_mut().gossipsub;
++        if !here_as_well {
+             // It would be dialed again and again, at any of its doors.
+             gossipsub.remove_explicit_peer(&peer);
+             self.peer_manager_lock().set_handshaked(&peer, false);
+         }
+-        if alone && may_lead_here(self.nearby.get(&peer), now).is_empty() {
++        let left = may_lead_here(self.nearby.get(&peer), now);
++        if !alone || !left.is_empty() {
++            self.look_at_once(peer);
++        } else if self.nearby.contains_key(&peer) || !knows_others {
+             let look = self.member_looks.entry(peer).or_insert(Look::at(now));
+             look.next = look.next.max(now + Duration::from_mins(1));
+         } else {
+-            self.look_at_once(peer);
++            // It was away for longer than local discovery keeps its doors. That
++            // this one leads elsewhere says nothing about the others.
++            self.look_again(peer);
+         }
+         // What came in is closed by whoever dialed it, once told: see
+         // `look_after_ways`.
+-        if dialed {
++        if dialed.is_some() {
+             self.swarm.close_connection(connection);
+         }
+     }
+@@ -2609,18 +2728,23 @@ impl Node {
+     /// says as the first connection begins, and over whichever of them is ready
+     /// for it. When one that began then led into another garden, or never said
+     /// where, the peer may not have heard it, and would never hear it again.
++    ///
++    /// Two that knock at each other's wrong doors give up the right connection
++    /// with the wrong ones each time. Once they do so at once, and after that
++    /// with a pause: they would go on as fast as the network carries it.
+     fn begin_anew(&mut self, peer: PeerId, over: &Way) -> bool {
++        if let (Some(false), Some(wrong)) = (over.here, &over.dialed) {
++            // Only now: the routing table takes an address for good as long as
++            // somebody answers there.
++            let port = |at: &Multiaddr| over.door.is_some() && door(at) == over.door;
++            self.forget(peer, |at| same_place(at, wrong) || port(at));
++        }
+         let Some(others) = self.ways.get_mut(&peer) else {
+             // Nothing stands any more, and the next one to that phone may lead
+             // into another of its gardens.
+             self.peer_manager_lock().set_handshaked(&peer, false);
+             if over.here != Some(false) && over.since.elapsed() < Way::BRIEF {
+-                let now = std::time::Instant::now();
+-                let look = self.member_looks.entry(peer).or_insert(Look::at(now));
+-                if look.brief < Look::AGAIN_AT_MOST {
+-                    look.brief += 1;
+-                    look.next = look.next.min(now + Look::AGAIN);
+-                }
++                self.look_again(peer);
+             }
+             return false;
+         };
+@@ -2632,6 +2756,14 @@ impl Node {
+             way.here = None;
+         }
+         self.look_at_once(peer);
++        if let Some(look) = self.member_looks.get_mut(&peer) {
++            let now = std::time::Instant::now();
++            let before = look.anew.replace(now);
++            if before.is_some_and(|at| at.elapsed() < Look::AGAIN * 2) {
++                look.next = now + Look::AGAIN;
++                self.look_soon = Some(look.next);
++            }
++        }
+         true
+     }
+ 
+@@ -5047,8 +5179,12 @@ impl Node {
+         if self.garden.is_some() {
+             let introduction = crate::garden::introduction(chain_id);
+             // Whatever changes about a node it says by itself.
++            // Where a phone said last that it listens is no way to it here: it
++            // may have been the node of another garden that said so. What the
++            // one of this garden says goes to the routing table.
+             let introduction = identify::Config::new(introduction, self.public_key.clone())
+-                .with_interval(Duration::from_hours(24));
++                .with_interval(Duration::from_hours(24))
++                .with_cache_size(0);
+             let behaviour = self.swarm.behaviour_mut();
+             behaviour.identify = identify::Behaviour::new(introduction);
+             // A member who is here says so now and then, and one who is away is
+@@ -5103,6 +5239,7 @@ impl Node {
+         // In a Garden all of them rest while nothing happens, and come together:
+         // see `garden::pulse`.
+         let pulse = self.garden.is_some().then(|| self.chain.pulse().clone());
++        let mut meetings = crate::garden::pulse::Meetings::default();
+         let beats = |period: Duration| Beat::new(tokio::time::interval(period), pulse.clone());
+         let mut gc_interval = beats(Duration::from_mins(1));
+         let mut sentry_reconnect_interval = beats(Duration::from_secs(5));
+@@ -5227,6 +5364,11 @@ impl Node {
+                 _ = sync_reconcile_interval.tick() => {
+                     self.handle_sync_reconcile_tick().await;
+                 }
++                met = meetings.next(), if self.garden.is_some() => {
++                    if self.garden != Some(met.garden) {
++                        self.met_next_door(met.peer, &met.doors).await;
++                    }
++                }
+                 _ = finality_health_interval.tick() => {
+                     // Every node checks its own view, validator or not,
+                     // so the health tick runs on a beat of its own.
+@@ -6078,9 +6220,10 @@ impl Node {
+                                 since: now,
+                                 met: ways.first().map_or(now, |way| way.met),
+                                 passed_on: is_loopback(far),
+-                                dialed: endpoint.is_dialer(),
++                                dialed: endpoint.is_dialer().then(|| far.clone()),
+                                 door: endpoint.is_dialer().then(|| door(far)).flatten(),
+                                 here: None,
++                                news: None,
+                             });
+                             // A party that comes back is tried at once, not
+                             // after its backoff.
+@@ -7903,7 +8046,7 @@ impl Node {
+                                 }
+                             }
+                         }
+-                        SwarmEvent::Behaviour(BudlumBehaviourEvent::Identify(identify::Event::Received { connection_id, info, .. })) => {
++                        SwarmEvent::Behaviour(BudlumBehaviourEvent::Identify(identify::Event::Received { connection_id, mut info, .. })) => {
+                             let identified = info.public_key.to_peer_id();
+                             info!("Received identity from {identified:?}");
+                             let theirs = crate::garden::introduced(&info.protocol_version);
+@@ -7916,6 +8059,11 @@ impl Node {
+                                     info!("Peer {identified} is in another garden at the end of this connection");
+                                     continue;
+                                 }
++                                // The other phone has itself at this address.
++                                // From here it is this phone, which answers
++                                // before any other and is not who was asked
++                                // for: the whole dial ends there.
++                                info.listen_addrs.retain(|addr| !is_loopback(addr));
+                             }
+                             let serves_hop = info
+                                 .protocols
+@@ -10480,9 +10628,13 @@ mod nearest_way_tests {
+             since,
+             met: since,
+             passed_on,
+-            dialed: door.is_some(),
++            dialed: door.map(|port| {
++                let at = format!("/ip4/10.47.0.12/tcp/{port}");
++                at.parse().unwrap()
++            }),
+             door,
+             here,
++            news: None,
+         }
+     }
+ 
+@@ -10580,6 +10732,34 @@ mod nearest_way_tests {
+         let pause = node.member_looks[&phone].next - Instant::now();
+         assert!(pause > Duration::from_secs(50));
+ 
++        // It was away, and local discovery has no doors of it any more. One
++        // that leads elsewhere is no reason to wait when there is another, and
++        // a phone that has no node for this garden is not asked for ever.
++        let near = node.nearby.remove(&phone).unwrap();
++        node.member_looks.clear();
++        let other = at(47638, "tcp/PORT");
++        node.swarm.behaviour_mut().kad.add_address(&phone, other);
++        for time in 1..=Look::AGAIN_AT_MOST + 1 {
++            node.member_looks
++                .entry(phone)
++                .or_insert(Look::at(Instant::now()))
++                .next = Instant::now() + Look::LAST;
++            node.look_soon = None;
++            node.ways.insert(phone, vec![way(5, false, None, None)]);
++            node.introduced(phone, id(5), false, &[47634]);
++            let soon = node.member_looks[&phone].next - Instant::now() <= Look::AGAIN;
++            assert_eq!(soon, time <= Look::AGAIN_AT_MOST, "{time}");
++            assert_eq!(node.look_soon.is_some(), soon);
++        }
++        // It dialed the only one there is.
++        node.member_looks.clear();
++        node.ways
++            .insert(phone, vec![way(6, false, Some(47638), None)]);
++        node.introduced(phone, id(6), false, &[]);
++        let pause = node.member_looks[&phone].next - Instant::now();
++        assert!(pause > Duration::from_secs(50));
++        node.nearby.insert(phone, near);
++
+         // It comes in, and the door it has now is the right one.
+         node.ways.insert(phone, vec![way(4, false, None, None)]);
+         node.introduced(phone, id(4), true, &[47630]);
+@@ -10590,6 +10770,127 @@ mod nearest_way_tests {
+         assert_eq!(left(&node), both(47630));
+     }
+ 
++    /// The doors of another garden are no way into this one, also when they
++    /// were before that phone started again.
++    #[tokio::test]
++    async fn garden_door_that_leads_elsewhere_is_forgotten() {
++        let mut node = node();
++        let phone = PeerId::random();
++        let at =
++            |port: u16| -> Multiaddr { format!("/ip4/10.47.0.12/tcp/{port}").parse().unwrap() };
++        let known = |node: &mut Node| -> Vec<Option<u16>> {
++            let bucket = node.swarm.behaviour_mut().kad.kbucket(phone);
++            let bucket = bucket.expect("not this phone itself");
++            let entries = bucket.iter().map(|entry| entry.node.value.clone());
++            let addresses = entries.flat_map(|known| known.into_vec());
++            addresses.map(|at| door(&at)).collect()
++        };
++        for port in [47630, 47634, 47638] {
++            node.swarm.behaviour_mut().kad.add_address(&phone, at(port));
++        }
++        let id = ConnectionId::new_unchecked;
++        // One this phone dialed, and one that says which doors are its own.
++        // The first is in the table for as long as somebody answers there.
++        node.ways
++            .insert(phone, vec![way(1, false, Some(47630), None)]);
++        node.introduced(phone, id(1), false, &[]);
++        let over = node.ways.remove(&phone).unwrap().remove(0);
++        node.begin_anew(phone, &over);
++        assert_eq!(known(&mut node), [Some(47634), Some(47638)]);
++        node.ways.insert(phone, vec![way(2, false, None, None)]);
++        node.introduced(phone, id(2), false, &[47638]);
++        assert_eq!(known(&mut node), [Some(47634)]);
++        node.ways
++            .insert(phone, vec![way(3, false, Some(47634), None)]);
++        node.introduced(phone, id(3), true, &[47634]);
++        let over = node.ways.remove(&phone).unwrap().remove(0);
++        node.begin_anew(phone, &over);
++        assert_eq!(known(&mut node), [Some(47634)]);
++    }
++
++    /// A phone that is back is met in one garden first. The node of another one
++    /// that both are in looks at once then, however long its pause has become,
++    /// and not at the doors that led into the first.
++    #[tokio::test]
++    async fn garden_phone_met_next_door_is_looked_for_at_once() {
++        use crate::garden::pulse::{Meetings, Met};
++        let mut meetings = Meetings::default();
++        // One of the two goes first, whichever it is.
++        for goes_first in [true, false] {
++            let (mut one, mut other) = (node(), node());
++            // A name of the kind phones have: one made up at random is shorter,
++            // and comes before all of them.
++            let name = || {
++                libp2p::identity::Keypair::generate_ed25519()
++                    .public()
++                    .to_peer_id()
++            };
++            let phone = std::iter::repeat_with(name)
++                .find(|phone| (other.peer_id < *phone) == goes_first)
++                .unwrap();
++            // Whoever led elsewhere was not met, nor one that has not said yet
++            // which of its nodes it is, or has only just come.
++            let id = ConnectionId::new_unchecked;
++            one.garden = Some(7);
++            one.ways.insert(phone, vec![way(1, false, None, None)]);
++            one.introduced(phone, id(1), false, &[47634]);
++            one.ways.insert(phone, vec![way(2, false, None, None)]);
++            one.introduced(phone, id(2), true, &[]);
++            one.introduced(phone, id(2), true, &[47630]);
++            one.tell_whom_it_met();
++            assert!(one.ways[&phone][0].news.is_some());
++            for way in one.ways.get_mut(&phone).unwrap() {
++                way.since -= Way::BRIEF * 2;
++                way.met = way.since;
++            }
++            // It says so again now and then, and that is no news.
++            for _ in 0..2 {
++                one.tell_whom_it_met();
++                one.introduced(phone, id(2), true, &[47630]);
++            }
++            let mut told = Vec::new();
++            let wait = Duration::from_millis(200);
++            while let Ok(met) = tokio::time::timeout(wait, meetings.next()).await {
++                // The other tests of this process meet phones of their own.
++                if met.peer == phone {
++                    told.push(met);
++                }
++            }
++            let met = Met {
++                garden: 7,
++                peer: phone,
++                doors: vec![47630],
++            };
++            assert_eq!(told, std::slice::from_ref(&met));
++
++            other.bootstrap_peers = vec![format!("/ip4/127.0.0.1/tcp/9/p2p/{phone}")];
++            let near = [47630, 47634].map(|port| Near {
++                at: format!("/ip4/10.47.0.12/tcp/{port}").parse().unwrap(),
++                elsewhere: None,
++            });
++            other.nearby.insert(phone, near.into());
++            let long = Look {
++                next: Instant::now() + Look::AT_REST,
++                pause: Look::AT_REST,
++                near: false,
++                brief: 0,
++                anew: None,
++            };
++            other.member_looks.insert(phone, long);
++            other.met_next_door(phone, &met.doors).await;
++            let left = may_lead_here(other.nearby.get(&phone), Instant::now());
++            assert_eq!(left.len(), 1);
++            assert_eq!(door(&left[0]), Some(47634));
++            let look = &other.member_looks[&phone];
++            assert!(look.next <= Instant::now() + Look::FIRST);
++            // The first has looked, the second is about to.
++            assert_eq!(look.near, !goes_first);
++            // Somebody of another garden alone is nobody to look for.
++            other.met_next_door(PeerId::random(), &[]).await;
++            assert_eq!(other.member_looks.len(), 1);
++        }
++    }
++
+     /// What is said once to a peer is said as the first connection begins. The
+     /// others are not kept when it may have been said next door, and the two
+     /// meet anew.
+@@ -10614,10 +10915,13 @@ mod nearest_way_tests {
+         let mut late = way(1, false, None, Some(false));
+         late.since += Duration::from_secs(5);
+         assert_eq!(over(other(), late), (false, None));
+-        // It led elsewhere, or never said where.
+-        for first in [Some(false), None] {
++        // It led elsewhere, or never said where. The second time right after
++        // the first is not at once.
++        for (first, soon) in [(Some(false), true), (None, false)] {
+             let (anew, look) = over(other(), way(1, false, None, first));
+-            assert!(anew && look.unwrap().0 <= Instant::now(), "{first:?}");
++            let next = look.unwrap().0;
++            assert!(anew && next <= Instant::now() + Look::AGAIN, "{first:?}");
++            assert_eq!(next <= Instant::now(), soon, "{first:?}");
+         }
+         // The last one ended as it began: again in a moment, and not for ever.
+         for time in 1..=Look::AGAIN_AT_MOST + 2 {
