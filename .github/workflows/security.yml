@@ -175,8 +175,28 @@ jobs:
         run: cargo install cargo-audit --locked --version 0.22.2
       - name: Advisories against garden/ffi/Cargo.lock
         run: cargo audit --file garden/ffi/Cargo.lock
+      # keyring names two ways to the keeper of secrets on Linux. The app is
+      # built with the one over libdbus, but the lockfile holds the other too,
+      # with the last zbus 4 there will be. What is in no build cannot be cut
+      # off from D-Bus: here it is proved each time that it is in none, and
+      # that every zbus which is in one has been corrected.
+      - name: No build for any system has the zbus of RUSTSEC-2026-0724
+        run: |
+          set -euo pipefail
+          cargo tree --manifest-path garden/desktop/Cargo.toml --locked --target all \
+            --edges normal,build,dev --prefix none --format '{p}' > /tmp/built.txt
+          sed -nE 's/^zbus v([0-9]+)\.([0-9]+)\.([0-9]+).*/\1 \2 \3/p' /tmp/built.txt | sort -u > /tmp/zbus.txt
+          # The list is the right one, and it is read.
+          grep -q '^keyring v' /tmp/built.txt
+          test -s /tmp/zbus.txt
+          while read -r major minor patch; do
+            echo "built with zbus $major.$minor.$patch"
+            { [ "$major" -eq 5 ] && { [ "$minor" -gt 19 ] || { [ "$minor" -eq 19 ] && [ "$patch" -ge 1 ]; }; }; } ||
+              { [ "$major" -eq 6 ] && [ "$minor" -ge 9 ]; } || [ "$major" -gt 6 ] ||
+              { echo "::error::zbus $major.$minor.$patch can be cut off from D-Bus"; exit 1; }
+          done < /tmp/zbus.txt
       - name: Advisories against garden/desktop/Cargo.lock
-        run: cargo audit --file garden/desktop/Cargo.lock
+        run: cargo audit --file garden/desktop/Cargo.lock --ignore RUSTSEC-2026-0724
 
   garden-gradle:
     name: Garden app (Gradle wrapper and dependency checksums)
