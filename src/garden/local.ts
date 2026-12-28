@@ -35,6 +35,27 @@ const CODE = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}
 /** A chat of a few by its session, or a garden by its number, where everybody in it was told. */
 const SESSION = /^(?:0x)?[0-9a-f]{1,64}$/;
 
+/**
+ * What budlum.xyz asks for the wallet with. It opens the app the way an invite
+ * does, and the app carries these letters here beside the pairing secret. They
+ * are budlum.xyz's own, made for this one time.
+ */
+const ASKS = /^budlum-xyz-([A-Za-z0-9_-]{22})$/;
+export const LAND = 'https://budlum.xyz/';
+/** The letters budlum.xyz asked with, when that is why the page was opened. */
+export const askedBy = (invite: string | null): string | null => (invite ? ASKS.exec(invite)?.[1] ?? null : null);
+/**
+ * The address that brings the wallet to budlum.xyz: whose it is and how much
+ * is in it, in units, or `-` while the phone is not on the testnet. It stands
+ * in the fragment, which no server receives, and budlum.xyz takes it only with
+ * the letters it has given out itself. No key, no word and no secret is in it.
+ */
+export function landOf(asked: string, wallet: { address: string; balance: number | null }): string | null {
+  const address = /^(?:0x)?([0-9a-f]{64})$/i.exec(wallet.address)?.[1].toLowerCase(); if (!address) return null;
+  const units = Number.isSafeInteger(wallet.balance) && Number(wallet.balance) >= 0 ? String(wallet.balance) : '-';
+  return `${LAND}#garden/${asked}/${address}/${units}`;
+}
+
 let secret: string | null = null;
 
 /** The intent that opens the app's pairing activity, and nothing else. */

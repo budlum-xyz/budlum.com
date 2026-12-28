@@ -9,25 +9,38 @@ import { putOn, readLook, writeLook, type Look } from '../look/look';
 import { useSite } from '../lib/site';
 import { Inside } from './Inside';
 import { LANGUAGES, type Language } from './l10n';
-import { call, takeFragment } from './local';
+import { askedBy, call, landOf, takeFragment, type Opened } from './local';
 import { Outside } from './Outside';
 import { begin, enter, refreshStatus, useSession } from './session';
 import { WordsProvider } from './words';
 
+/** How often the app is asked for the wallet before the page stays what it is. */
+const TRIES = 4;
 const isLanguage = (word: unknown): word is Language => LANGUAGES.includes(word as Language);
 
 export function GardenApp() {
   const { phase, status } = useSession(); const { language: spoken, speak } = useSite();
   const [opened, setOpened] = useState<{ invite: string | null; chat: string | null }>({ invite: null, chat: null });
   const inside = phase === 'inside' && status !== null; const kept = status?.settings; const [theme, language_] = [kept?.theme, kept?.language];
+  // budlum.xyz asked for the wallet: it goes there, and nothing of the garden is shown on the way.
+  const [asks, setAsks] = useState<string | null>(null); const goesOn = inside && asks !== null;
+  useEffect(() => {
+    if (!goesOn || !asks) return; let here = true; let timer = 0;
+    const ask = (left: number) => {
+      const fails = () => { if (!here) return; if (left > 1) timer = window.setTimeout(() => ask(left - 1), 700); else setAsks(null); };
+      call<{ address: string; balance: number | null }>('wallet').then((wallet) => { if (!here) return; const to = landOf(asks, wallet); if (to) window.location.replace(to); else fails(); }, fails);
+    };
+    ask(TRIES); return () => { here = false; window.clearTimeout(timer); };
+  }, [goesOn, asks]);
   // What was chosen just now counts before the app has said it back.
   const [chosen, setChosen] = useState<Language | null>(null); const language = chosen ?? (inside && isLanguage(language_) ? language_ : spoken);
   useEffect(() => { const look = readLook(theme); if (inside && look) putOn(look); }, [inside, theme]);
   useEffect(() => {
-    const found = takeFragment(window.location, window.history); if (found.invite || found.chat) setOpened(found);
+    const take = (found: Opened) => { const asked = askedBy(found.invite); if (found.paired) setAsks(asked); return asked ? { ...found, invite: null } : found; };
+    const found = take(takeFragment(window.location, window.history)); if (found.invite || found.chat) setOpened(found);
     void begin();
     // The app or an invite may open the page again in the tab it is in.
-    const again = () => { const next = takeFragment(window.location, window.history); if (next.paired || next.invite) { setOpened(next); if (next.paired) void enter(); } };
+    const again = () => { const next = take(takeFragment(window.location, window.history)); if (next.paired || next.invite) { setOpened(next); if (next.paired) void enter(); } };
     window.addEventListener('hashchange', again); return () => window.removeEventListener('hashchange', again);
   }, []);
   useEffect(() => { document.documentElement.lang = language; }, [language]);
@@ -35,8 +48,8 @@ export function GardenApp() {
     putOn: (next: Partial<Look>) => { const look = putOn(next); void call('settings.set', { theme: writeLook(look) }).catch(() => undefined); },
     language, setLanguage: (next: Language) => { setChosen(next); speak(next); void call('settings.set', { language: next }).then(refreshStatus).catch(() => undefined); },
   }), [language, speak]);
-  return <WordsProvider language={language}><div className={`garden${inside ? ' is-inside' : ''}`}>
-    {inside ? <Inside {...looks} invite={opened.invite} chat={opened.chat} onInvite={() => setOpened({ invite: null, chat: null })} />
+  return <WordsProvider language={language}><div className={`garden${inside && !goesOn ? ' is-inside' : ''}`}>
+    {inside && !goesOn ? <Inside {...looks} invite={opened.invite} chat={opened.chat} onInvite={() => setOpened({ invite: null, chat: null })} />
       : <Outside invite={opened.invite} />}
   </div></WordsProvider>;
 }

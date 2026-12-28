@@ -10,8 +10,8 @@
  *                          the page's in tests/garden, the app's in
  *                          garden/ffi and garden/android, the protocol's in
  *                          the protocol tree under protocol/.
- *   garden_no_service      Garden code names no host but the site and the
- *                          loopback address. XML namespaces are not hosts.
+ *   garden_no_service      Garden code names no host but the site, Budlum's
+ *                          land (budlum.xyz) and the loopback address. XML namespaces are not hosts.
  *   garden_headings        Garden headings carry no punctuation.
  *   garden_web_storage     The Garden page keeps its theme and language, and
  *                          the key of this browser in browser.ts, which
@@ -117,8 +117,8 @@ const APP = ['closed', 'opening', 'open', 'confirm', 'notification'];
 const DESKTOP = ['closed', 'opening', 'open', 'open-mac', 'confirm', 'windows', 'macos', 'linux', 'download'];
 /** Every way a page can keep something in a browser. The site uses none of them. */
 const STORAGE = ['localStorage', 'sessionStorage', 'indexedDB', 'document.cookie', 'cookieStore', 'caches.', 'serviceWorker', 'navigator.storage', 'showSaveFilePicker', 'webkitRequestFileSystem'];
-/** Hosts Garden code may name: the site and the loopback address. */
-const HOSTS = new Set(['budlum.com', '127.0.0.1', 'localhost']);
+/** Hosts Garden code may name: the site, Budlum's land, which the page is left for with the wallet it asked for, and the loopback address. */
+const HOSTS = new Set(['budlum.com', 'budlum.xyz', '127.0.0.1', 'localhost']);
 /** Namespace names of XML vocabularies: identifiers, never fetched. */
 const NAMESPACES = ['http://schemas.android.com/apk/res/android', 'http://schemas.android.com/tools', 'http://apache.org/xml/features/', 'http://www.w3.org/'];
 const WORKFLOWS = '.github/workflows/';
