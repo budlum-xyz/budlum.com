@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { approvalIntent, call, forget, hello, loopbackPermissionState, pairingIntent, symbolsOf, takeFragment } from '../../src/garden/local.ts';
+import { approvalIntent, askedBy, call, forget, hello, landOf, loopbackPermissionState, pairingIntent, symbolsOf, takeFragment } from '../../src/garden/local.ts';
 import { linkOf } from '../../src/garden/link.ts';
 
 const releaseSource = await readFile(new URL('../../src/garden/release.ts', import.meta.url), 'utf8');
@@ -96,4 +96,16 @@ test('garden_invite_link_is_short', () => {
 test('garden_page_leads_to_what_the_phone_asks', () => {
   // It names the app by its package, carries nothing, and has no other page to fall back on.
   assert.equal(approvalIntent(), 'intent://yes#Intent;scheme=budlum-garden;package=com.budlum.garden;end');
+});
+
+test('garden_wallet_goes_to_the_land_and_carries_nothing_else', () => {
+  const asked = 'A'.repeat(22); const address = 'ab'.repeat(32);
+  assert.equal(askedBy(`budlum-xyz-${asked}`), asked);
+  for (const none of [null, '', '7KQF-3MZX-9TPA', 'I'.repeat(300), `budlum-xyz-${asked}A`, `budlum-xyz-${asked.slice(1)}`, `x-budlum-xyz-${asked}`]) assert.equal(askedBy(none), null, String(none));
+  // The app lets it through as it lets an invite through.
+  assert.match(`budlum-xyz-${asked}`, /^[A-Za-z0-9_-]{16,16384}$/);
+  assert.equal(landOf(asked, { address: `0x${address}`, balance: 1_250_000 }), `https://budlum.xyz/#garden/${asked}/${address}/1250000`);
+  assert.equal(landOf(asked, { address, balance: 0 }), `https://budlum.xyz/#garden/${asked}/${address}/0`);
+  for (const balance of [null, -1, 1.5, NaN]) assert.equal(landOf(asked, { address, balance }), `https://budlum.xyz/#garden/${asked}/${address}/-`);
+  assert.equal(landOf(asked, { address: 'papatya.bud', balance: 1 }), null);
 });

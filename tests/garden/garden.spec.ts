@@ -810,3 +810,11 @@ test('garden_screens_match_figma', async ({ page, isMobile }) => {
     }
   }
 });
+
+test('garden_hands_its_wallet_to_the_land_that_asked', async ({ page }) => {
+  const asked = 'Lk3_-'.repeat(4) + 'xy'; await page.route('https://budlum.xyz/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>land</title>' }));
+  await page.goto(`garden/#paired=${SECRET}&invite=budlum-xyz-${asked}`); const ask = page.getByRole('button', { name: 'Continue', exact: true });
+  await expect.poll(async () => { if (await ask.isVisible().catch(() => false)) await ask.click().catch(() => undefined); return page.url(); }).toMatch(new RegExp(`^https://budlum\\.xyz/#garden/${asked}/[0-9a-f]{64}/\\d+$`));
+  // Neither the secret nor anything else of the garden goes along.
+  expect(page.url()).not.toContain(SECRET);
+});
