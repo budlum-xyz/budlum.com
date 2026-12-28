@@ -38,7 +38,13 @@ export const ACTS = {
   gaze: { long: 1e6, stays: true, mien: () => 'wonder', hold: (t) => { const k = smooth(0, 0.8, t); return { nod: -16 * k, low: 0.45 * k, outB: 7 * k, outS: 12 * k, roll: 2 * k * wave(t, 0.21), front: k * (3 + wave(t, 0.3)), back: k * (4 + wave(t, 0.3, 1)) }; } },
   find: { long: 1.9, mien: () => 'joy', hop: [[0.14, 58]], signs: [[0.26, 'key']], hold: (t) => { const k = over(t, 1.75, 0.22, 0.4); return { up: 9 * k, outS: 128 * k, roll: -6 * k, nod: -6 * k, outB: 26 * k, front: 9 * k, back: 11 * k }; } },
   write: { long: 2.6, mien: () => 'think', gaze: [0.45, -0.5], signs: [[0.35, 'pencil']], hold: (t) => { const k = over(t, 2.45, 0.35, 0.35); return { nod: 7 * k, turn: 9 * k, up: 2 * k, outS: k * (46 + 5 * wave(t, 1.9)), bendS: k * (-22 + 11 * wave(t, 3.1)), roll: 2 * k }; } },
+  give: { long: 1.15, mien: (t) => (t < 0.34 ? 'will' : 'joy'), hold: (t) => { const back = smooth(0.02, 0.2, t) * smooth(0.42, 0.3, t); const on = smooth(0.3, 0.42, t) * smooth(1.1, 0.7, t); return { low: -1 * back + 0.5 * on, turn: -12 * back + 9 * on, nod: 4 * back - 4 * on, up: 6 * on, outS: 26 * back + 82 * on, swingS: -34 * back + 52 * on, bendS: -30 * back + 6 * on, outB: 10 * back + 22 * on, front: 6 * on, back: 8 * on }; } },
+  catch: { long: 1.35, mien: (t) => (t < 0.5 ? 'wonder' : 'joy'), gaze: [0.1, 0.35], signs: [[0.52, 'sparkle']], hold: (t) => { const k = smooth(0.02, 0.3, t) * smooth(1.3, 0.95, t); const got = smooth(0.46, 0.54, t) * smooth(0.95, 0.62, t); return { nod: 17 * k + 5 * got, low: -1 * k - 0.7 * got, outS: 52 * k, swingS: 46 * k - 10 * got, bendS: -8 * k - 26 * got, outB: 34 * k, swingB: 40 * k - 8 * got, bendB: 16 * got, front: 4 * k + 9 * got, back: 5 * k + 9 * got }; } },
 } satisfies Record<string, Act>;
+/** Their names in their order: in the shared garden one says a number. */
+export const DEEDS = Object.keys(ACTS) as ActName[];
+/** When a coin leaves the hand of the one who gives, and how long before it comes the other leans towards it. */
+export const LETS_GO = 0.38; export const LEANS = 0.5;
 export type ActName = keyof typeof ACTS;
 
 /** Where somebody is and what goes on round them. Every look and every act has something here that it is for. */

@@ -20,7 +20,7 @@ import { called, Face, flowerOf, useContent, useGarden, useKnown, useMe, useMemb
 import { use, useEvents } from './session';
 import { Bubble, Composer, DayLine } from './Speak';
 import { Press, Tab, useHere } from './Tab';
-import { pair } from './tabs';
+import { instead, pair } from './tabs';
 import { canTalk } from './talk';
 import type { Conversation, Message, Person } from './types';
 import { clockOf, dayOf, sameDay, useReason, useWords } from './words';
@@ -44,10 +44,12 @@ function Carried({ message, session, onOpen }: { message: Message; session: stri
   return null;
 }
 
-type Props = { garden: string; /** The session of two; a group has one for whoever is there now. */ session: string | null; group: boolean; /** What stands over it. */ over?: ReactNode; title: ReactNode; sub?: ReactNode; name: string; face?: ReactNode; signs: ReactNode; onTitle?: () => void; onSaid?: (message: Message) => void; draft: string };
-function Conversing({ garden, session, group, over, title, sub, name, face, signs, onTitle, onSaid, draft }: Props) {
+/** A chat in which nobody has said anything. */
+const BEGINS: Conversation = { with: [], messages: [] };
+type Props = { garden: string; /** The session of two; a group has one for whoever is there now. */ session: string | null; group: boolean; /** What stands over it. */ over?: ReactNode; title: ReactNode; sub?: ReactNode; name: string; face?: ReactNode; signs: ReactNode; onTitle?: () => void; onSaid?: (message: Message) => void; draft: string; /** Nothing was said yet: with whom it begins, and what happens once it has. */ begins?: { with: string; on: (session: string) => void } };
+function Conversing({ garden, session, group, over, title, sub, name, face, signs, onTitle, onSaid, draft, begins }: Props) {
   const { t, language } = useWords(); const reason = useReason(); const here = useHere(); const known = useKnown(); const members = useMembers(garden); const me = useMe(); const playing = usePlaying(garden); const scroller = useRef<HTMLDivElement>(null); const [flying, setFlying] = useState<Flying[]>([]); const [touched, setTouched] = useState<string | null>(null); const [codes, setCodes] = useState<string | null>(null); const [answers, setAnswers] = useState<Message | null>(null);
-  const { data, error, loading, again } = use<Conversation>(group ? 'talk' : 'chat.messages', group ? { garden } : { garden, session }, (event) => (event.type === 'chat' || event.type === 'talk') && (group ? !event.garden || event.garden === garden : event.session === session)); const messages = data?.messages ?? []; const people = new Map((data?.with ?? []).map((one) => [one.address, one])); const who = (address: string): Person => members.get(address) ?? people.get(address) ?? known.get(address) ?? { address, name: null, about: '', avatar: null };
+  const { data: had, error, loading, again } = use<Conversation>(begins ? null : group ? 'talk' : 'chat.messages', group ? { garden } : { garden, session }, (event) => (event.type === 'chat' || event.type === 'talk') && (group ? !event.garden || event.garden === garden : event.session === session)); const data = begins ? BEGINS : had; const messages = data?.messages ?? []; const people = new Map((data?.with ?? []).map((one) => [one.address, one])); const who = (address: string): Person => members.get(address) ?? people.get(address) ?? known.get(address) ?? { address, name: null, about: '', avatar: null };
   // What was there when one came is not new.
   const old = useRef<Set<string> | null>(null); if (data && !old.current) old.current = new Set(data.messages.map((message) => message.id));
   const at = (message: Message) => message.session;
@@ -56,9 +58,9 @@ function Conversing({ garden, session, group, over, title, sub, name, face, sign
   const shown = messages.filter((message) => !hidden.has(message.id)); const change = useCallback((key: number, more: Partial<Flying>) => setFlying((all) => all.flatMap((one) => { if (one.key !== key) return [one]; const next = { ...one, ...more }; if (next.sent && next.joined) { if (next.url) URL.revokeObjectURL(next.url); return []; } return [next]; })), []);
   const send = async (one: Flying) => {
     try {
-      const answered = one.to ? { to: one.to } : {}; const where = group ? { garden, group: true } : { garden, session };
+      const answered = one.to ? { to: one.to } : {}; const opened = begins ? (await call<{ session: string }>('chat.open', { garden, with: [begins.with] })).session : session; const where = group ? { garden, group: true } : { garden, session: opened };
       if (one.file) { const seed = await plant(one.file); await call('chat.attach', { ...where, upload: seed.upload, kind: one.kind, type: seed.type, name: one.kind === 'voice' ? '' : one.text, ...answered }); } else await call('chat.send', { ...where, text: one.text, ...answered });
-      await again(); change(one.key, { sent: true });
+      if (begins && opened) { begins.on(opened); return; } await again(); change(one.key, { sent: true });
     } catch (wrong) { change(one.key, { failed: wrong instanceof LocalError ? wrong.code : 'error', joined: true }); }
   };
   const fly = (kind: Message['kind'], text: string, file: File | Blob | null) => {
@@ -97,10 +99,18 @@ export function Whose({ who, size, garden }: { who: Person; size: number; garden
 const FragmentOf = ({ day, children }: { day: string | null; children: ReactNode }) => <>{day && <DayLine>{day}</DayLine>}{children}</>;
 
 /** Two who speak with each other. */
-export function OneChat({ garden, session }: { garden: string; session: string }) {
+export function OneChat({ garden, session }: { garden: string; session: string }) { return session.startsWith('@') ? <NoChat garden={garden} address={session.slice(1)} /> : <TwoChat garden={garden} session={session} />; }
+/** The chat with somebody one has not written to: it is there with the first word, and nobody hears of it before. */
+function NoChat({ garden, address }: { garden: string; address: string }) {
+  const { t } = useWords(); const here = useHere(); const members = useMembers(garden); const known = members.get(address); const name = known ? called(known) : t('tab.chat'); const { data } = use<{ chats: { session: string; with: { address: string }[] }[] }>('chats', { garden }, (event) => event.type === 'chats'); const had = data?.chats.find((one) => one.with.length === 1 && one.with[0].address === address)?.session; useEffect(() => { if (had) instead(here.tab, 'chat', pair(garden, had)); }, [had]);
+  return <Conversing garden={garden} session={null} group={false} draft={`@${address}`} begins={{ with: address, on: (session) => instead(here.tab, 'chat', pair(garden, session)) }} name={name} title={name} sub={known?.here === false ? t('member.away') : undefined} face={known && <Whose who={known} size={30} garden={garden} />} onTitle={() => here.open('person', pair(garden, address))} signs={<Calling garden={garden} address={address} />} />;
+}
+/** Call somebody, and show them one's face as well. */
+function Calling({ garden, address }: { garden: string; address: string }) { const { t } = useWords(); const here = useHere(); if (!canTalk()) return null; const to = (video: boolean) => void startCall({ garden, with: [address], video, group: false }).then(() => here.open('call')); return <><Press sign="phone" label={t('call.sound')} onClick={() => to(false)} /><Press sign="camera" label={t('call.picture')} onClick={() => to(true)} /></>; }
+function TwoChat({ garden, session }: { garden: string; session: string }) {
   const { t } = useWords(); const here = useHere(); const { data } = use<Conversation>('chat.messages', { garden, session }); const members = useMembers(garden); const other = data?.with[0]; const known = other ? members.get(other.address) ?? other : null; const name = known ? called(known) : t('tab.chat');
   return <Conversing garden={garden} session={session} group={false} draft={session} name={name} title={name} sub={known && members.get(known.address)?.here === false ? t('member.away') : undefined} face={known && <Whose who={known} size={30} garden={garden} />} onTitle={known ? () => here.open('person', pair(garden, known.address)) : undefined}
-    signs={known && canTalk() ? <><Press sign="phone" label={t('call.sound')} onClick={() => void startCall({ garden, with: [known.address], video: false, group: false }).then(() => here.open('call'))} /><Press sign="camera" label={t('call.picture')} onClick={() => void startCall({ garden, with: [known.address], video: true, group: false }).then(() => here.open('call'))} /></> : null} />;
+    signs={known ? <Calling garden={garden} address={known.address} /> : null} />;
 }
 
 /** Everybody of a group turns to whoever speaks. */
@@ -116,7 +126,7 @@ export function Group({ garden }: { garden: string }) {
   // A call has eight ends at most, and one of them is here.
   const there = [...members.values()].filter((one) => !one.you && one.here).map((one) => one.address).slice(0, 7);
   const over = <div className="land" style={{ height: Math.round(wide * (HEAD + 860 / 1080)) }}><Meadow people={opens ? people.map((one) => ({ ...one, here: one.id === line?.people?.[0]?.address && one.here })) : people} grows={grows} small={Math.min(22, 7 + (line?.posts ?? 4))} label={line ? t('garden.people', { garden: name, count: all.length }) : undefined} onPick={(id) => here.open('person', pair(garden, id))} act={voice ? (find, at) => speaks(voice.who)(find, at, ids) : undefined} cue={voice?.n} />{opens && line && <Waits>{line.state === 'joining' ? t('enter.joining') : t('enter.looking')}</Waits>}</div>;
-  return <Conversing garden={garden} session={null} group draft={garden} name={name} title={name} onTitle={() => here.open('about', garden)} over={over} onSaid={(message) => setVoice((one) => ({ who: message.sender, n: (one?.n ?? 0) + 1 }))}
+  return <Conversing garden={garden} session={null} group draft={garden} name={name} title={name} onTitle={() => here.open('about', garden)} over={here.floats ? undefined : over} onSaid={(message) => setVoice((one) => ({ who: message.sender, n: (one?.n ?? 0) + 1 }))}
     signs={<>{canTalk() && members.size > 1 && <Press sign="phone" label={t('call.sound')} disabled={!there.length} onClick={() => void startCall({ garden, with: there, video: false, group: true }).then(() => here.open('call'))} />}<Press sign="gear" label={t('garden.more', { garden: name })} onClick={() => here.open('about', garden)} /></>} />;
 }
 /** The land of a group comes up once, when it is seen for the first time. */

@@ -64,6 +64,7 @@ export class Walker {
   /** Hair hangs after what carries it: to the side, up, and forwards. */ readonly hair = [new Spring(0, 85, 6.5), new Spring(0, 95, 7.5), new Spring(0, 75, 6)] as const;
   /** How much the eyes are shut. */ blink = 0; private blinks = 2; private glance = { at: 1.5, yaw: 0, nod: 0 }; private readonly gaze = [new Spring(0, 60, 14), new Spring(0, 60, 14)] as const; /** The eyes go first, and the head after them. */ private readonly eyes = [new Spring(0, 900, 54), new Spring(0, 900, 54)] as const; /** Whoever stands for long stands on one leg, and then on the other. */ private readonly weight = new Spring(0, 24, 8.4); private shifts = 2.6;
   /** Taller and thinner, or the other way: what is soft does it at every jump. */ readonly stretch = new Spring(0, 210, 13); /** How far the covers are wings now. */ readonly wing = new Spring(0, 90, 11); private clapped = 9; /** How often they have clapped since they left the floor, and from how high they fell. */ claps = 0; private from = 0; fell = 0;
+  /** How often they began to do something, or broke it off, counted round. */ deeds = 0;
   readonly face: Face; /** How they look at things while nothing else is the matter. */ feel: MienName | null = null; /** How long they have been running. */ ran = 0; private act: { name: ActName; from: number; sign: number; hop: number } | null = null; private readonly holds = Object.fromEntries(HOLDS.map((key) => [key, new Spring(0, key === 'front' || key === 'back' ? 240 : 130, key === 'front' || key === 'back' ? 15 : 14)])) as Record<keyof Hold, Spring>; /** The signs that come up now. */ readonly says: SignKind[] = []; private squeeze = 0; /** Where the eyes would like to look. */ looks: [number, number] = [0, 0];
   readonly bones = new Float32Array(BONES * 12); readonly feet: readonly [Foot, Foot]; readonly steps: Step[] = []; /** How hard it came down in this moment, or nothing. */ landed = 0; left = false;
   /** The book, as it stands on the legs. */ body: M34 = still(); private time = 0; private old = { vx: 0, vz: 0 }; private readonly next; readonly build: Build; readonly manner: Manner; private readonly legs: Record<Side, { hip: V3; knee: V3; ankle: V3; ball: V3; heel: V3; a: number; b: number; way1: V3; way2: V3; home: V3; wide: number }>; /** From the floor to where the legs begin. */ readonly high: number;
@@ -88,8 +89,8 @@ export class Walker {
   get acts(): ActName | null { return this.act?.name ?? null; }
   /** Into something that does not give way: `x` and `z` say where it throws them back to, and `hard` how fast they were. */
   bump(x: number, z: number, hard: number) { this.speed = 0; this.press.v += 9 * hard; this.stretch.v -= 1.6 * hard; this.front.v += 1.6 * hard; this.back.v += 2.4 * hard; this.nod.v -= 2.4 * hard; this.hair[2].v += 40 * hard; this.x += x * 1.5; this.z += z * 1.5; this.do('bump'); }
-  do(name: ActName) { this.act = { name, from: this.time, sign: 0, hop: 0 }; }
-  stop() { this.act = null; }
+  do(name: ActName) { this.deeds = (this.deeds + 1) & 255; this.act = { name, from: this.time, sign: 0, hop: 0 }; }
+  stop() { if (this.act) this.deeds = (this.deeds + 1) & 255; this.act = null; }
   /** Out of the air, as when somebody comes. */
   drop(height: number) { this.y = height; this.from = height; this.rise = 0; this.air = true; this.aloft = 0.3; this.ready = 0; for (const f of this.feet) f.down = false; }
   /** From its own measure to the floor. */

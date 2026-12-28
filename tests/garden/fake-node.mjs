@@ -16,6 +16,7 @@
  */
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
+import { write as stateOf } from '../../src/soon/state.ts';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { qr } from '../../src/garden/qr.ts';
@@ -129,7 +130,7 @@ export function answer(g, method, params, tell = () => {}) {
   const speak = (one, session, more) => { const place = placeOf(one, session); const other = one.talk === place ? null : place.with[0]; place.messages.push({ id: `${g.rosa.address.slice(2)}-${place.messages.length + 100}`, sender: g.rosa.address, mine: true, at: NOW + place.messages.length * 1000, kind: 'text', text: '', type: '', bytes: 0, object: null, away: false, to: null, waiting: other ? !other.here : false, ...more }); told(one, session); return {}; };
   switch (method) {
     case 'status': { const now = phone().find((one) => one.chain === g.current); return {
-      version: g.version ?? '1.2.1', address: g.rosa.address, testnet: testnet(), settings: { ...g.settings }, wide: { around: 42, relays: 2, reachable: false }, current: now?.chain ?? null,
+      version: g.version ?? '1.2.2', address: g.rosa.address, testnet: testnet(), settings: { ...g.settings }, wide: { around: 42, relays: 2, reachable: false }, current: now?.chain ?? null,
       gardens: phone().map((one) => { const on = runs(g, one); const spoken = one.talk.messages.at(-1); return { chain_id: one.chain, name: one.name, serve: one.serve, runs: on, state: on ? one.state : null, members: one.people.length, here: on ? here(one) : null, people: one.people.slice(0, 24).map((who) => ({ address: who.address, here: on && who.here })), news: one.chats.filter((chat) => chat.unread && !chat.muted_until).length, said: spoken ? { ...last(one.talk.messages), from: spoken.mine ? null : bare(one.people.find((who) => who.address === spoken.sender) ?? g.theo) } : null, unread: one.unread, muted_until: one.muted_until, posts: one.posts.length }; }),
       garden: now ? { state: now.state, height: 34, here: here(now) - 1, members: now.people.length, join_refused: null, me: bare(g.rosa) } : null, paused: g.paused ?? null, trouble: null,
     }; }
@@ -197,6 +198,7 @@ export function answer(g, method, params, tell = () => {}) {
     case 'testnet.set': g.settings.testnet = params.serve; tell({ type: 'testnet' }); return { serve: params.serve };
     case 'testnet.exit': g.settings.testnet = false; tell({ type: 'testnet' }); return { serve: false };
     // A call with a mirror: what this phone sends is what it hears and sees.
+    case 'land.who': return { people: [...(g.playing ?? [])] };
     case 'call.start': g.call = { session: `0x${hex(`call ${g.number += 1}`)}`, from: params.with[0], frames: params.with.map((from) => ({ from, word: 'here' })) }; return { session: g.call.session };
     case 'call.say': g.call ??= { session: params.session, from: g.milo.address, frames: [] }; return {};
     case 'call.push': { const scene = symbol(sealed(params.media, 2)).toString('base64url'); g.call?.frames.push({ from: g.call.from, media: params.media, scene }); return { scene }; }
@@ -227,7 +229,7 @@ async function serve() {
     if (path === '/session') { send(200, { chain: g.chain, second: g.second, chat: g.chat, all: g.all, milo: g.milo.address, rosa: g.rosa.address, theo: g.theo.address, ines: g.ines.address, lena: g.lena.address }); return; }
     if (path === '/control') {
       const next = JSON.parse(body.toString() || '{}');
-      if (next.reset) { g = next.turkish ? inTurkish(garden()) : garden(); mode = 'ready'; asked = []; for (const page of pages) page.close(); }
+      if (next.reset) { g = next.turkish ? inTurkish(garden()) : garden(); mode = 'ready'; asked = []; walkers = []; looks = false; for (const page of pages) page.close(); }
       if (next.mode) mode = next.mode;
       if (next.closed) { for (const one of g.gardens) one.open = false; g.current = null; }
       if (next.version) g.version = next.version;
@@ -242,13 +244,15 @@ async function serve() {
       if (next.paused !== undefined) { g.paused = next.paused; tell({ type: 'status' }); }
       if (next.ring) { g.ringing = { type: 'ring', session: `0x${hex('a call of milo')}`, from: g.milo.address, with: [g.milo.address, g.rosa.address], video: next.ring === 'video', at: NOW }; if (next.ring !== 'before') tell({ ...g.ringing, garden: g.chain }); }
       if (next.picture) { const one = g.gardens[0]; const [, { talk }] = [0, one]; talk.messages.push({ id: `${g.ines.address.slice(2)}-90`, sender: g.ines.address, mine: false, at: NOW, kind: 'image', text: 'bed.webp', type: 'image/webp', bytes: bed.length, object: null, away: false, to: null, waiting: false }); g.objects.set(`${talk.session}/${g.ines.address.slice(2)}-90`, ['image/webp', bed]); tell({ type: 'talk', session: talk.session, garden: one.chain }); }
+      if (next.play !== undefined) plays(next.play);
+      if (next.gives) { const one = walkers.find(({ who }) => who === next.gives.from); if (one) one.gifts = [...(one.gifts ?? []), { n: (one.gifts?.length ?? 0) + 1, to: g.rosa.address, coins: next.gives.coins }]; }
       if (next.event) tell(next.event);
       send(200, {}); return;
     }
     if (mode === 'gone') { request.socket.destroy(); return; }
     if (!allowed(origin) || request.headers.host !== `127.0.0.1:${PORT}`) { response.writeHead(403).end(); return; }
     if (request.method === 'OPTIONS') { send(204); return; }
-    if (path === '/v1/hello') { send(200, { app: 'budlum-garden', version: g.version ?? '1.2.1' }); return; }
+    if (path === '/v1/hello') { send(200, { app: 'budlum-garden', version: g.version ?? '1.2.2' }); return; }
     // A film's element shows its pass and no secret.
     const [bare, pass] = request.url.split('?pass='); if (pass) { const found = g.objects.get(decodeURIComponent(bare.replace(/^\/v1\/(?:object|chat)\//, ''))); if (pass !== hex(`pass ${bare}`)) send(401, {}); else if (found) send(200, found[1], found[0]); else send(404, {}); return; }
     if (request.headers.authorization !== `Bearer ${SECRET}`) { send(401, {}); return; }
@@ -264,8 +268,22 @@ async function serve() {
     if (mode === 'empty' && method !== 'status') { const none = { feed: { posts: [], more: false, unread: 0, pending: [] }, chats: { chats: [] }, lists: { lists: [], growing: [] }, words: { words: [] }, talk: { session: null, with: [], messages: [], muted_until: 0 } }; if (none[method]) { send(200, { result: none[method] }); return; } }
     try { send(200, { result: answer(g, method, params, tell) }); } catch (error) { send(422, { error: { code: error.code ?? 'error', message: error.message } }); }
   });
-  const sockets = new WebSocketServer({ server, path: '/v1/events', verifyClient: ({ origin }) => allowed(origin) && mode !== 'gone' });
-  sockets.on('connection', (socket) => { socket.once('message', (data) => { if (JSON.parse(String(data)).secret !== SECRET) { socket.close(4001); return; } pages.add(socket); }); socket.on('close', () => pages.delete(socket)); });
+  /** The way for what is worth something only now: whoever is called says back what they hear, and some of the group walk about in the game. */
+  const lively = new Set(); let walkers = []; let looks = false; const bytes = (hex_) => Buffer.from(hex_.replace(/^0x/, ''), 'hex'); const now = (kind, chain, ...parts) => { for (const page of lively) page.send(Buffer.concat([Buffer.from([kind]), chain, ...parts])); };
+  const steps = setInterval(() => { const chain = bytes(g.chain); const t = performance.now() / 1000; for (const one of walkers) { const [x, z, yaw, speed] = one.at(t); now(1, chain, bytes(g[one.who].address), Buffer.from(stateOf({ who: one.as, air: false, held: false, x, y: 0, z, yaw, speed, leaps: 0, deeds: one.deeds ?? 0, act: null, gifts: one.gifts ?? [] }))); } }, 100); steps.unref();
+  function plays(which) {
+    const all = { theo: { who: 'theo', as: 1, at: () => [40, 12, -1.2, 0] }, ines: { who: 'ines', as: 2, at: (t) => { const a = t * 0.4; return [Math.sin(a) * 92, Math.cos(a) * 92, a + Math.PI / 2, 36.8]; } }, milo: { who: 'milo', as: 3, at: () => [-420, 380, 2, 0] } };
+    const before = walkers; walkers = which.map((who) => all[who]); for (const one of before) if (!walkers.some(({ who }) => who === one.who)) now(2, bytes(g.chain), bytes(g[one.who].address)); g.playing = new Set([...walkers.map(({ who }) => g[who].address), ...([...(g.playing ?? [])].includes(g.rosa.address) ? [g.rosa.address] : [])]); tell({ type: 'land', garden: g.chain });
+  }
+  const live = (socket) => {
+    socket.once('message', (data) => { if (JSON.parse(String(data)).secret !== SECRET) { socket.close(4001); return; } lively.add(socket); }); socket.on('close', () => { lively.delete(socket); g.playing?.delete(g.rosa.address); });
+    socket.on('message', (data, binary) => {
+      if (!binary) return; const [kind, chain, body] = [data[0], data.subarray(1, 9), data.subarray(9)]; if (kind === 1) { g.playing ??= new Set(); if (!g.playing.has(g.rosa.address)) { g.playing.add(g.rosa.address); tell({ type: 'land', garden: g.chain }); } } if (kind === 2) g.playing?.delete(g.rosa.address); if (kind === 4) looks = body[32] === 1;
+      if (kind !== 3 || !g.call) return; const [session, media] = [body.subarray(0, 32), body.subarray(32)]; const scene = looks ? symbol(sealed(media.toString('base64url'), 2)) : Buffer.alloc(0); const long = Buffer.alloc(4); long.writeUInt32BE(media.length); now(3, chain, session, bytes(g.call.from), long, media, scene); if (looks) now(5, chain, session, scene);
+    });
+  };
+  const ways = new Map([['/v1/events', (socket) => { socket.once('message', (data) => { if (JSON.parse(String(data)).secret !== SECRET) { socket.close(4001); return; } pages.add(socket); }); socket.on('close', () => pages.delete(socket)); }], ['/v1/live', live]]); const sockets = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (request, socket, head) => { const on = ways.get(request.url); if (!on || !allowed(request.headers.origin ?? '') || mode === 'gone') { socket.destroy(); return; } sockets.handleUpgrade(request, socket, head, on); });
   server.listen(PORT, '127.0.0.1', () => console.log('listening'));
 }
 

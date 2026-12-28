@@ -9,12 +9,15 @@ export class Hands {
   /** The keys that are down, by what they do, and each by itself. */ readonly held = new Set<string>(); private readonly downs = new Set<string>(); /** Where the petals are pushed to: to the right and ahead, up to one. */ stick: [number, number] = [0, 0];
   /** Since it was asked last: how far one looked round, and how much nearer one came. */ side = 0; up = 0; near = 1; private leaps = false; private holds = false; /** Something was done at all. */ used = false; walked = false; private readonly fingers = new Map<number, Touch>(); private thumb = -1; private home: [number, number] = [0, 0]; private apart = 0;
   private readonly place: HTMLElement; private readonly pad: HTMLElement; private readonly knob: HTMLElement;
-  constructor(place: HTMLElement, pad: HTMLElement, knob: HTMLElement) {
-    this.place = place; this.pad = pad; this.knob = knob; const free = (event: KeyboardEvent) => !event.ctrlKey && !event.metaKey && !event.altKey;
-    addEventListener('keydown', (event) => { const what = CODES[event.code]; if (!what || !free(event)) return; const at = event.target instanceof Element ? event.target.closest('button, [role="slider"]') : null; if (at && (what === 'leap' || at.getAttribute('role') === 'slider')) return; event.preventDefault(); this.used = true; if (what === 'leap' && !event.repeat) this.leaps = true; this.downs.add(event.code); this.held.add(what); });
-    addEventListener('keyup', (event) => { this.downs.delete(event.code); this.count(); }); addEventListener('blur', () => this.drop()); document.addEventListener('visibilitychange', () => { if (document.hidden) this.drop(); });
+  /** Where something was touched and nothing moved, since it was asked last. */ private taps: [number, number][] = []; private rest_ = false;
+  /** Somebody has something else in their hands: the keys are not for the world now. */
+  rests(on: boolean) { this.rest_ = on; if (on) this.drop(); }
+  constructor(place: HTMLElement, pad: HTMLElement, knob: HTMLElement, signal?: AbortSignal) {
+    this.place = place; this.pad = pad; this.knob = knob; const free = (event: KeyboardEvent) => !event.ctrlKey && !event.metaKey && !event.altKey && !this.rest_; const till = { signal };
+    addEventListener('keydown', (event) => { const what = CODES[event.code]; if (!what || !free(event)) return; const [target] = event.composedPath(); /* Where somebody writes the keys are letters. */ if (target instanceof Element && target.closest('input, textarea, select, [contenteditable], dialog')) return; const at = target instanceof Element ? target.closest('button, a[href], [role="slider"]') : null; if (at && (what === 'leap' || at.getAttribute('role') === 'slider')) return; event.preventDefault(); this.used = true; if (what === 'leap' && !event.repeat) this.leaps = true; this.downs.add(event.code); this.held.add(what); }, till);
+    addEventListener('keyup', (event) => { this.downs.delete(event.code); this.count(); }, till); addEventListener('blur', () => this.drop(), till); document.addEventListener('visibilitychange', () => { if (document.hidden) this.drop(); }, till);
     place.addEventListener('pointerdown', (event) => this.down(event)); pad.addEventListener('pointerdown', (event) => { event.stopPropagation(); this.push(event, true); });
-    addEventListener('pointermove', (event) => this.move(event)); for (const over of ['pointerup', 'pointercancel'] as const) addEventListener(over, (event) => this.over(event, over === 'pointerup'));
+    addEventListener('pointermove', (event) => this.move(event), till); for (const over of ['pointerup', 'pointercancel'] as const) addEventListener(over, (event) => this.over(event, over === 'pointerup'), till);
     place.addEventListener('wheel', (event) => { this.near *= Math.exp(clamp(event.deltaY, -120, 120) * 0.0016); }, { passive: true }); place.addEventListener('contextmenu', (event) => event.preventDefault());
   }
   /** Two keys may do the same: it goes on until both are up. */
@@ -34,10 +37,10 @@ export class Hands {
     if (event.pointerId === this.thumb) { this.steer(event); return; } const one = this.fingers.get(event.pointerId); if (!one) return; const [dx, dy] = [event.clientX - one.x, event.clientY - one.y]; one.x = event.clientX; one.y = event.clientY; one.moved += Math.hypot(dx, dy);
     if (this.fingers.size > 1) { const now = this.wide(); if (this.apart > 20 && now > 20) this.near *= this.apart / now; this.apart = now; return; } if (one.moved < STILL * 0.5) return; const k = (one.kind === 'mouse' ? 2.7 : 4.1) / Math.max(420, Math.min(innerWidth, innerHeight * 1.4)); this.side += dx * k; this.up += dy * k;
   }
-  private over(event: PointerEvent, done: boolean) { if (event.pointerId === this.thumb) { this.thumb = -1; this.stick = [0, 0]; this.rest(); return; } const one = this.fingers.get(event.pointerId); if (!one) return; this.fingers.delete(event.pointerId); this.apart = this.wide(); this.holds = false; if (done && one.moved < STILL && performance.now() - one.from < 260) this.leaps = true; }
+  private over(event: PointerEvent, done: boolean) { if (event.pointerId === this.thumb) { this.thumb = -1; this.stick = [0, 0]; this.rest(); return; } const one = this.fingers.get(event.pointerId); if (!one) return; this.fingers.delete(event.pointerId); this.apart = this.wide(); this.holds = false; if (done && one.moved < STILL && performance.now() - one.from < 260) { this.taps.push([event.clientX, event.clientY]); /* A finger leaps with it; a mouse has the keys for that. */ if (one.kind !== 'mouse') this.leaps = true; } }
   /** What is wanted now: to the right and ahead, up to one; whether to run; and what was pressed since. */
-  read(): { right: number; ahead: number; run: boolean; leap: boolean; held: boolean; side: number; up: number; near: number } {
+  read(): { right: number; ahead: number; run: boolean; leap: boolean; held: boolean; side: number; up: number; near: number; taps: [number, number][] } {
     const { held } = this; let right = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0); let ahead = (held.has('up') ? 1 : 0) - (held.has('down') ? 1 : 0); const far = Math.hypot(right, ahead); if (far > 1) { right /= far; ahead /= far; } if (far) this.walked = true; let run = held.has('run');
-    const push = Math.hypot(...this.stick); if (push > 0) { [right, ahead] = this.stick; run = push > 0.86; } const out = { right, ahead, run, leap: this.leaps, held: held.has('leap') || this.holds, side: this.side, up: this.up, near: this.near }; this.leaps = false; this.side = 0; this.up = 0; this.near = 1; return out;
+    const push = Math.hypot(...this.stick); if (push > 0) { [right, ahead] = this.stick; run = push > 0.86; } const out = { right, ahead, run, leap: this.leaps, held: held.has('leap') || this.holds, side: this.side, up: this.up, near: this.near, taps: this.taps }; this.taps = []; this.leaps = false; this.side = 0; this.up = 0; this.near = 1; return out;
   }
 }

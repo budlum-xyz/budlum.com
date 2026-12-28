@@ -20,7 +20,7 @@ void main() { vec2 q = vec2(gl_VertexID % 2, gl_VertexID / 2); on = mix(aCut.xy,
 /** `how`: which sheet it is on, and whether it only shines. */
 const F = `in vec2 on; in vec4 tint; flat in vec2 how; out vec4 colour; uniform sampler2D signs, sky; uniform float shines; void main() { if (how.x < .5) { colour = texture(signs, on) * tint.a; return; } vec2 s = texture(sky, on).rg; float a = s.g * tint.a; colour = how.y > .5 ? vec4(tint.rgb * a, a * (1. - shines)) : vec4(tint.rgb * mix(.42, 1.1, s.r / max(s.g, .01)) * a, a); }`;
 
-type Pop = { kind: SignKind; from: number; long: number; side: number; seed: number };
+type Pop = { /** Beside whose head: this user's own is nothing. */ of: string; kind: SignKind; from: number; long: number; side: number; seed: number };
 type Spark = { x: number; y: number; z: number; vx: number; vy: number; vz: number; from: number; long: number; size: number; which: number };
 const ROOM = 220; const SIZE = 16;
 export class Signs {
@@ -28,9 +28,9 @@ export class Signs {
   constructor(gl: GL, signs: WebGLTexture, sky: WebGLTexture) { this.gl = gl; this.signs = signs; this.sky = sky; this.paintIt = program(gl, V, F); this.list = numbers(gl, ROOM * SIZE * 4, true); this.mesh = form(gl, [[this.list, [0, 1, 2, 3].map((at) => ({ at, size: 4, step: SIZE * 4, from: at * 16, each: true }))]]); }
   get size() { return this.pops.length; }
   /** One comes up now. */
-  pop(kind: SignKind, t: number) { this.turn = -this.turn; this.pops.push({ kind, from: t, long: kind === 'stars' ? 2.2 : kind === 'sparkle' ? 1.05 : kind === 'shut' ? 2.3 : 1.7, side: kind === 'sparkle' ? -1 : kind === 'heart' ? this.turn : 1, seed: this.next() * 100 }); if (this.pops.length > 6) this.pops.shift(); }
+  pop(kind: SignKind, t: number, of = '') { this.turn = -this.turn; this.pops.push({ of, kind, from: t, long: kind === 'stars' ? 2.2 : kind === 'sparkle' ? 1.05 : kind === 'shut' ? 2.3 : 1.7, side: kind === 'sparkle' ? -1 : kind === 'heart' ? this.turn : 1, seed: this.next() * 100 }); if (this.pops.length > 14) this.pops.shift(); }
   /** Whoever they belonged to does something else. */
-  hush(t: number) { for (const one of this.pops) one.long = Math.min(one.long, t - one.from + 0.18); }
+  hush(t: number, of = '') { for (const one of this.pops) if (one.of === of) one.long = Math.min(one.long, t - one.from + 0.18); }
   /** Sparkles fly from a place: how many, how fast, and in which of the colours. */
   burst(t: number, x: number, y: number, z: number, many: number, fast: number, up = 0.6, size = 1) { for (let i = 0; i < many; i++) { const a = (i / many) * Math.PI * 2 + this.next() * 0.9; const v = fast * (0.55 + this.next() * 0.6); this.sparks.push({ x, y, z, vx: Math.sin(a) * v, vy: fast * up * (0.5 + this.next()), vz: Math.cos(a) * v, from: t, long: 0.55 + this.next() * 0.5, size: size * (0.7 + this.next() * 0.9), which: Math.floor(this.next() * 10) }); } while (this.sparks.length > 90) this.sparks.shift(); }
   private add(x: number, y: number, z: number, size: number, box: readonly number[], tint: readonly number[], turn: number, sheet: 0 | 1, light: 0 | 1) { if (this.count >= ROOM || size < 0.02) return; this.data.set([x, y, z, size, box[0], box[1], box[2], box[3], tint[0], tint[1], tint[2], tint[3], turn, sheet, light, 0], this.count * SIZE); this.count += 1; }
@@ -44,9 +44,9 @@ export class Signs {
     this.flush(view, right, up, shines, true);
   }
   /** The signs beside a head. `head` is the middle over it, `wide` how far beside it there is room, and `row` which of the grounds they are seen on. */
-  paint(view: M44Like, right: V3, up: V3, t: number, head: V3, wide: number, row: 0 | 1 | 2, big: number) {
-    this.pops = this.pops.filter((one) => t - one.from < one.long); if (!this.pops.length) return; const at = (r: number, u: number): V3 => [head[0] + right[0] * r + up[0] * u, head[1] + right[1] * r + up[1] * u, head[2] + right[2] * r + up[2] * u];
-    for (const { kind, from, long, side, seed } of this.pops) {
+  paint(view: M44Like, right: V3, up: V3, t: number, head: V3, wide: number, row: 0 | 1 | 2, big: number, of = '') {
+    this.pops = this.pops.filter((one) => t - one.from < one.long); const own = this.pops.filter((one) => one.of === of); if (!own.length) return; const at = (r: number, u: number): V3 => [head[0] + right[0] * r + up[0] * u, head[1] + right[1] * r + up[1] * u, head[2] + right[2] * r + up[2] * u];
+    for (const { kind, from, long, side, seed } of own) {
       const u = t - from; const size = curve('bb', clamp(u / 0.34)) * (1 - curve('i', clamp((u - long + 0.2) / 0.2)));
       if (kind === 'stars') { for (let i = 0; i < 6; i++) { const a = t * 4.4 + (i / 6) * Math.PI * 2; const near = Math.cos(a); const p = at(Math.sin(a) * (wide + 1), 2.4 + near * -2.2 + Math.sin(t * 7 + i) * 0.4); this.add(...p, (1.35 + 0.45 * near) * size * big, SPARK, this.small[(i * 3) % 10] ?? [1, 1, 1, 1], Math.sin(t * 3 + i) * 0.3, 1, 0); } continue; }
       if (kind === 'sparkle') { [[0, 0, 2.1], [3.5, 2.3, 1.4], [1.1, 4.6, 1.0]].forEach(([r, h, s], i) => { const late = curve('bb', clamp((u - i * 0.07) / 0.3)) * (1 - curve('i', clamp((u - long + 0.24 - i * 0.03) / 0.2))); const p = at(side * (wide * 0.92 + r * big) , -2 + h * big + u * 1.6); this.add(...p, s * late * big, SPARK, this.small[[8, 0, 5][i]] ?? [1, 1, 1, 1], Math.sin(t * 5 + i + seed) * 0.16, 1, 0); }); continue; }

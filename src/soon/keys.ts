@@ -12,7 +12,7 @@ const TOUCH: readonly Lie[] = [['leap', 'TAP', 2, -8, 4, 2]];
 const LONG = 1.7; const BOX = 192;
 export class Keys {
   private there = 0; /** Whether they should be there. */ shown = false; private readonly lie: readonly Lie[]; readonly list: Word[]; private readonly was = new Set<string>();
-  constructor(touch: boolean) { this.lie = touch ? TOUCH : KEYS; this.list = this.lie.map(([, , left, ahead, wide, long], i) => ({ x: (left - wide) * CELL, z: ahead * CELL, wide: wide * CELL, long: long * CELL, which: i, there: 0, pressed: 0 })); }
+  constructor(touch: boolean, tap = 'TAP') { this.lie = touch ? TOUCH.map(([code, , ...where]) => [code, tap, ...where] as const) : KEYS; this.list = this.lie.map(([, , left, ahead, wide, long], i) => ({ x: (left - wide) * CELL, z: ahead * CELL, wide: wide * CELL, long: long * CELL, which: i, there: 0, pressed: 0 })); }
   /** `open` is told which cubes are under a key that has just been pressed. */
   step(dt: number, held: ReadonlySet<string>, free: boolean, open: (c: number, r: number) => void) {
     const up = this.shown && free; this.there += ((up ? 1 : 0) - this.there) * ease(up ? 3 : 6, dt);

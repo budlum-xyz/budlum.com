@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two phones that are not on one Wi-Fi, and nobody's server between them.
 
-    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|code|apart|leave|three|outage|crowd|large|together]
+    sudo python3 garden/tests/far.py <garden-dev> <garden-public> [direct|relay|code|apart|leave|three|outage|crowd|large|together|live]
     sudo python3 garden/tests/far.py <garden-dev> <meeting.json> world
 
 A small internet of its own stands in network namespaces: a few peers of the
@@ -39,6 +39,9 @@ but relays; then a friend comes who both reach, and it goes through that phone.
 With `together` two phones take the same invite at the same moment, and know of
 each other as soon as whoever has met both tells them.
 
+With `live` three homes play the game of their garden and call each other, and
+what is measured is how late one is seen by the others.
+
 With `world` nothing is made up but the homes: their routers go out through this
 computer into the open network itself, and the phones ask those the app is
 delivered with first. The testnet out there is real too, so they stay out of it.
@@ -48,13 +51,15 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 import phones
-from phones import PHONES, Phone, sh, until
+from phones import PHONES, Now, Phone, sh, until
 
 PEERS = 5
 
@@ -405,6 +410,100 @@ def together(program, meeting, home):
     print(f"  {time.time() - began:5.1f} s  from the invites, {time.time() - joined:.1f} s from the last of them", flush=True)
 
 
+def live(program, meeting, home):
+    """Three in three homes walk about in the game of their garden, and call each
+    other with a picture: what one does now, the others see now."""
+    # The first two reach each other by themselves, and the third over a relay.
+    for n in (1, 2, 3):
+        home_of(n, n == 3)
+        # A real way is some hundredths of a second long, and loses something.
+        sh("ip", "netns", "exec", f"gr{n}", "tc", "qdisc", "add", "dev", "wan", "root", "netem", "delay", "20ms", "3ms", "loss", "0.5%", check=False)
+    rosa = founded(program, meeting, home)
+    invites = [rosa.ask("garden.invite")["invite"] for _ in range(2)]
+    milo, ines = (Phone(n, name, program, home, "--meeting", meeting) for n, name in ((2, "Milo"), (3, "Ines")))
+    PHONES.extend((milo, ines))
+    for phone, invite in zip((milo, ines), invites):
+        phone.ask("garden.join", invite=invite)
+        until(f"{phone.name} joins", phone.open, 240)
+        phone.ask("profile.set", name=phone.name)
+    until("everyone has a way to everyone", lambda: all(way(p, q.name) for p in PHONES for q in PHONES if p is not q), 120)
+    print("         " + ", ".join(f"{p.name} to {q.name} {way(p, q.name)}" for p in PHONES for q in PHONES if p.n < q.n), flush=True)
+    garden = rosa.ask("status")["gardens"][0]["chain_id"]
+    key = {p.name: bytes.fromhex(p.ask("status")["address"][2:]) for p in PHONES}
+    pages = {p.name: Now(p, garden) for p in PHONES}
+    walks = True
+
+    def walk(name):
+        while walks:
+            pages[name].say(Now.LAND, struct.pack(">d", time.time()))
+            time.sleep(0.1)
+    for name in ("Rosa", "Milo", "Ines"):
+        threading.Thread(target=walk, args=(name,), daemon=True).start()
+    everybody = lambda: all(len({body[:32] for _, body in pages[p.name].of(Now.LAND)}) == 2 for p in PHONES)
+    until("each sees the two others walk", everybody, 60)
+    time.sleep(6)
+    for p in PHONES:
+        for q in PHONES:
+            if p is q:
+                continue
+            seen = [at - struct.unpack(">d", body[32:])[0] for at, body in pages[p.name].of(Now.LAND) if body[:32] == key[q.name]][-40:]
+            seen.sort()
+            print(f"         {p.name} sees {q.name} {seen[len(seen) // 2] * 1000:.0f} ms ago, at most {seen[-1] * 1000:.0f} ms ({len(seen)} times)", flush=True)
+            assert len(seen) == 40 and seen[20] < 0.4, seen
+    assert sorted(rosa.ask("land.who")["people"]) == sorted(p.ask("status")["address"] for p in PHONES)
+    # One closes the page: the others see them go.
+    walks = False
+    time.sleep(0.3)
+    pages["Milo"].close()
+    until("Milo is seen to go", lambda: all(any(body[:32] == key["Milo"] for _, body in pages[n].of(Now.LEFT)) for n in ("Rosa", "Ines")), 5)
+    pages["Milo"] = Now(milo, garden)
+
+    # A word is read as soon as it is said, and not when a phone looks next.
+    chat = rosa.ask("chat.open", **{"with": [p.ask("status")["address"] for p in (milo, ines)]})["session"]
+    rosa.ask("chat.send", session=chat, text="Hello")
+    until("both read hello", lambda: all(p.chat_ending_in("Hello") for p in (milo, ines)), 30)
+    for n in range(4):
+        time.sleep(3)
+        text = f"And this is {n}"
+        ines.ask("chat.send", session=chat, text=text)
+        until(f"{text} is read", lambda: all(p.chat_ending_in(text) for p in (rosa, milo)), 5)
+
+    # A call: pictures of four kilobytes, twenty of them a second, and a large
+    # one every now and then.
+    call = rosa.ask("call.start", **{"with": [p.ask("status")["address"] for p in (milo, ines)], "video": True})["session"]
+    until("both phones ring", lambda: all(any(n["kind"] == "call" for n in p.notices) for p in (milo, ines)), 40)
+    for phone in (milo, ines):
+        phone.ask("call.say", session=call, word="here")
+    raw = bytes.fromhex(call.removeprefix("0x"))
+    for page in pages.values():
+        page.say(Now.LOOKS, raw + b"\0")
+    time.sleep(2)
+    began = time.time()
+    n = 0
+    while time.time() - began < 12:
+        for name in ("Rosa", "Milo", "Ines"):
+            pages[name].say(Now.CALL, raw + struct.pack(">d", time.time()) + os.urandom(40_000 if n % 60 == 0 else 5_000))
+        n += 1
+        time.sleep(max(0, began + n / 20 - time.time()))
+    time.sleep(2)
+    for p in PHONES:
+        for q in PHONES:
+            if p is q:
+                continue
+            late = sorted(at - struct.unpack(">d", body[68:76])[0] for at, body in pages[p.name].of(Now.CALL) if body[32:64] == key[q.name])
+            print(f"         {p.name} sees {len(late)} of {n} pictures of {q.name}, {late[len(late) // 2] * 1000:.0f} ms late, 95 of 100 within {late[len(late) * 95 // 100] * 1000:.0f} ms", flush=True)
+            assert len(late) > n * 0.9 and late[len(late) // 2] < 0.5, late
+    # Whoever looks at the codes sees them, their own too.
+    assert not pages["Rosa"].of(Now.SYMBOL)
+    pages["Rosa"].say(Now.LOOKS, raw + b"\1")
+    time.sleep(0.3)
+    pages["Rosa"].say(Now.CALL, raw + os.urandom(3_000))
+    pages["Milo"].say(Now.CALL, raw + os.urandom(3_000))
+    until("the codes are drawn for whoever looks", lambda: pages["Rosa"].of(Now.SYMBOL) and len(pages["Rosa"].of(Now.CALL)[-1][1]) > 3_100, 5)
+    rosa.ask("call.end", session=call)
+    assert all(p.app.poll() is None for p in PHONES)
+
+
 def outage(program, meeting, home):
     """The internet goes and comes back, and the phones find out by themselves."""
     for n in (1, 2):
@@ -576,10 +675,10 @@ def main():
             world(program, public, home)
             return
         meeting = internet(public, home, kind == "crowd")
-        alone = {"apart": apart, "code": code, "leave": leave, "three": three, "outage": outage, "crowd": crowd, "large": large, "together": together}
+        alone = {"apart": apart, "code": code, "leave": leave, "three": three, "outage": outage, "crowd": crowd, "large": large, "together": together, "live": live}
         if kind in alone:
             alone[kind](program, meeting, home)
-            print(f"{'three' if kind in ('three', 'large', 'together') else 'two'} homes, {kind}: done")
+            print(f"{'three' if kind in ('three', 'large', 'together', 'live') else 'two'} homes, {kind}: done")
             return
         for n in (1, 2):
             home_of(n, kind == "relay")

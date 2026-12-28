@@ -11,8 +11,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use budlum_core::core::hash::hash_fields_bytes;
@@ -26,6 +26,7 @@ use tokio::sync::broadcast;
 
 use crate::blocks::Blocks;
 use crate::film::Hand;
+use crate::lane::{Hears, Lanes, Member};
 use crate::methods::{refuse, Refusal};
 use crate::rpc::Rpc;
 use crate::soil::{number, Soil, Unread};
@@ -562,6 +563,69 @@ pub struct Place {
     pub dir: PathBuf,
     /// Where uploads arrive.
     pub uploads: PathBuf,
+    /// Where what is worth something only now goes to the pages.
+    pub pages: Pages,
+}
+
+/// What goes to the pages as bytes, each saying first what it is.
+pub type Pages = broadcast::Sender<Arc<Vec<u8>>>;
+
+/// What a page says on the way for what is worth something only now, and what
+/// comes back there: where somebody is in the game, that they left it, a piece
+/// of a call, whether somebody looks at a call's symbols, the symbol of one's
+/// own piece, and that a whole picture is needed. The garden follows, in the
+/// eight bytes of its chain id.
+pub const NOW_LAND: u8 = 1;
+/// See [`NOW_LAND`].
+pub const NOW_LEFT: u8 = 2;
+/// See [`NOW_LAND`].
+pub const NOW_CALL: u8 = 3;
+/// See [`NOW_LAND`].
+pub const NOW_LOOKS: u8 = 4;
+/// See [`NOW_LAND`].
+pub const NOW_SYMBOL: u8 = 5;
+/// See [`NOW_LAND`].
+pub const NOW_WHOLE: u8 = 6;
+/// So often a phone that was knocked at looks again soon after: what lies in
+/// the chat may be a moment behind the knock.
+const KNOCKED: u8 = 5;
+
+/// What the lanes of the others say, for the garden they belong to.
+struct Ear(Weak<Life>);
+
+impl Hears for Ear {
+    fn land(&self, from: &Member, state: &[u8]) {
+        if let Some(life) = self.0.upgrade() {
+            life.to_pages(NOW_LAND, &[from, state]);
+        }
+    }
+
+    fn lands(&self, gone: Option<&Member>) {
+        if let Some(life) = self.0.upgrade() {
+            if let Some(gone) = gone {
+                life.to_pages(NOW_LEFT, &[gone]);
+            }
+            life.tell(&json!({ "type": "land" }));
+        }
+    }
+
+    fn call(&self, from: &Member, session: &Member, piece: &[u8]) {
+        if let Some(life) = self.0.upgrade() {
+            life.heard_now(from, session, piece);
+        }
+    }
+
+    fn behind(&self, session: &Member) {
+        if let Some(life) = self.0.upgrade() {
+            life.to_pages(NOW_WHOLE, &[session]);
+        }
+    }
+
+    fn knock(&self) {
+        if let Some(life) = self.0.upgrade() {
+            life.knocked.store(KNOCKED, Ordering::SeqCst);
+        }
+    }
 }
 
 /// A garden this phone lives in.
@@ -586,6 +650,13 @@ pub struct Life {
     asked: Mutex<bool>,
     /// The symbols of the calls going on, by call and by who shows them.
     lives: Mutex<BTreeMap<(String, String), crate::film::Live>>,
+    /// The ways to the phones that are here, for what is worth something only
+    /// now; where it goes from there; and whether one of them has knocked.
+    lanes: Arc<Lanes>,
+    pages: Pages,
+    knocked: AtomicU8,
+    /// The calls whose symbols a page looks at.
+    looks: Mutex<BTreeSet<String>>,
     /// The last blocks, each as it was read once.
     blocks: Blocks,
 }
@@ -607,12 +678,18 @@ impl Life {
             garden,
             dir,
             uploads,
+            pages,
         } = place;
         for name in ["pending", "uploads"] {
             let _ = std::fs::create_dir_all(dir.join(name));
         }
         soil.keep.serve();
-        let life = Arc::new(Self {
+        let keep = soil.keep.clone();
+        let life = Arc::new_cyclic(|life| Self {
+            lanes: Lanes::begin(keep, Box::new(Ear(life.clone()))),
+            pages,
+            knocked: AtomicU8::new(0),
+            looks: Mutex::default(),
             soil,
             garden,
             uploads,
@@ -656,6 +733,7 @@ impl Life {
     pub fn end(&self) {
         self.stop.store(true, Ordering::SeqCst);
         self.soil.keep.end();
+        self.lanes.end();
         self.work.notify_all();
     }
 
@@ -756,6 +834,12 @@ impl Life {
         let end = Instant::now() + long;
         while !self.ended() && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(100).min(long));
+            // Somebody has said something: that is looked for at once.
+            let knocks = self.knocked.load(Ordering::SeqCst);
+            if knocks > 0 {
+                self.knocked.store(knocks - 1, Ordering::SeqCst);
+                return;
+            }
         }
     }
 
@@ -2997,6 +3081,7 @@ impl Life {
             .call_sync("bud_partySend", json!([session, hex::encode(video), false]))
             .map_err(|e| refuse("node", e))?;
         self.look_at(session);
+        self.knock(session);
         Ok(())
     }
 
@@ -3029,6 +3114,7 @@ impl Life {
                 .map(|_| ())
                 .map_err(|e| refuse("node", e));
             self.look_at(&session);
+            self.knock(&session);
             told = told.or(sent);
         }
         told
@@ -3170,6 +3256,7 @@ impl Life {
                 .to_string()
                 .as_bytes(),
         )?;
+        self.knock(&session);
         Ok(session)
     }
 
@@ -3280,6 +3367,8 @@ impl Life {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|(of, _), _| of != session);
+        let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+        looks.remove(session);
     }
 
     /// End a call: say so and forget it.
@@ -3288,6 +3377,161 @@ impl Life {
         // The word goes out with the push; this phone's copy goes after it.
         std::thread::sleep(Duration::from_millis(400));
         self.forget_call(session);
+    }
+
+    // What is worth something only now.
+
+    /// The other parties of a chat or a call.
+    fn others_in(&self, session: &str) -> Vec<Member> {
+        let st = self.lock();
+        let parties = st.chats.get(session).map(|c| c.parties.as_slice());
+        let others = parties.unwrap_or_default().iter();
+        others
+            .filter(|p| **p != self.me)
+            .filter_map(|p| crate::soil::parse32(p))
+            .collect()
+    }
+
+    /// Tell the others that something lies in a chat. Those who are away find
+    /// it when they come back.
+    fn knock(&self, session: &str) {
+        let others = self.others_in(session);
+        let here: Vec<Member> = self.near();
+        let there: Vec<Member> = others.into_iter().filter(|m| here.contains(m)).collect();
+        self.lanes.knock(&there);
+    }
+
+    /// The members whose phones this one is connected to now.
+    fn near(&self) -> Vec<Member> {
+        let st = self.lock();
+        let others = st.here.iter().filter(|m| **m != self.me);
+        others.filter_map(|m| crate::soil::parse32(m)).collect()
+    }
+
+    /// Say something to every page that listens, with this garden's number.
+    fn to_pages(&self, kind: u8, parts: &[&[u8]]) {
+        let chain = u64::from_str_radix(self.garden.trim_start_matches("0x"), 16);
+        let mut out = vec![kind];
+        out.extend(chain.unwrap_or_default().to_be_bytes());
+        for part in parts {
+            out.extend_from_slice(part);
+        }
+        let _ = self.pages.send(Arc::new(out));
+    }
+
+    /// The call these bytes name, as it is written here.
+    fn call_named(&self, session: &Member) -> Option<String> {
+        let name = hex::encode(session);
+        let st = self.lock();
+        let known = |id: &String| st.chats.get(id).is_some_and(|c| c.call);
+        [name.clone(), format!("0x{name}")].into_iter().find(known)
+    }
+
+    /// Whether a page looks at the symbols of this call.
+    fn looked(&self, session: &str) -> bool {
+        let looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+        looks.contains(session)
+    }
+
+    /// What a page says on the way for what is worth something only now:
+    /// `kind` is one of [`NOW_LAND`] and those after it. It may wait for the
+    /// node when a call has to go the way it went before.
+    pub fn now_said(&self, kind: u8, body: &[u8]) {
+        match kind {
+            NOW_LAND => self.lanes.say(&self.near(), body),
+            NOW_LEFT => self.lanes.leave(),
+            NOW_CALL | NOW_LOOKS => {
+                let Some((raw, said)) = body.split_first_chunk::<32>() else {
+                    return;
+                };
+                let Some(session) = self.call_named(raw) else {
+                    return;
+                };
+                if kind == NOW_CALL {
+                    self.show_now(raw, &session, said);
+                } else {
+                    let looks = said.first().is_some_and(|flag| *flag == 1);
+                    self.lanes.want(&self.others_in(&session));
+                    let mut all = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+                    if looks {
+                        all.insert(session);
+                    } else {
+                        all.remove(&session);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A page is gone: its user is no longer in the game.
+    pub fn now_over(&self) {
+        self.lanes.leave();
+    }
+
+    /// Say a piece of a call: to each phone on its own way when all of them
+    /// have one, and in the call's session where one has none.
+    fn show_now(&self, raw: &Member, session: &str, media: &[u8]) {
+        let others = self.others_in(session);
+        self.lanes.want(&others);
+        self.touch(session);
+        if media.is_empty() {
+            return;
+        }
+        let looked = self.looked(session);
+        let symbol = if self.lanes.open(&others) {
+            let mut lives = self.lives.lock().unwrap_or_else(PoisonError::into_inner);
+            let own = lives.entry((session.to_string(), self.me.clone()));
+            let live = own.or_default();
+            let Ok(pieces) = live.say(media) else {
+                return;
+            };
+            let last = pieces.last().filter(|_| looked);
+            let symbol = last.and_then(|piece| live.draw(piece).ok());
+            drop(lives);
+            self.lanes.send(&others, raw, &pieces);
+            symbol.map(|s| crate::film::packed(&s))
+        } else {
+            let shown = self.show(session, media).ok();
+            shown.filter(|_| looked)
+        };
+        if let Some(symbol) = symbol {
+            self.to_pages(NOW_SYMBOL, &[raw, &symbol]);
+        }
+    }
+
+    /// A piece of a call came on its own way.
+    fn heard_now(&self, from: &Member, raw: &Member, piece: &[u8]) {
+        let Some(session) = self.call_named(raw) else {
+            return;
+        };
+        // Only a party of the call has something to say in it.
+        if !self.others_in(&session).contains(from) {
+            return;
+        }
+        let looked = self.looked(&session);
+        let from_ = format!("0x{}", hex::encode(from));
+        let (media, symbol) = {
+            let mut lives = self.lives.lock().unwrap_or_else(PoisonError::into_inner);
+            let live = lives.entry((session, from_)).or_default();
+            let Ok(Some(media)) = live.hear(piece) else {
+                return;
+            };
+            let symbol = looked.then(|| live.draw(piece).ok()).flatten();
+            (media, symbol.map(|s| crate::film::packed(&s)))
+        };
+        let long = (media.len() as u32).to_be_bytes();
+        let symbol = symbol.unwrap_or_default();
+        self.to_pages(NOW_CALL, &[raw, from, &long, &media, &symbol]);
+    }
+
+    /// Who is in the game of this garden now, this user among them.
+    #[must_use]
+    pub fn in_the_game(&self) -> Vec<String> {
+        let (own, others) = self.lanes.who();
+        let me = own.then(|| self.me.clone()).into_iter();
+        me.chain(others.iter().map(|m| format!("0x{}", hex::encode(m))))
+            .collect()
     }
 
     // The node, for whoever wants to see it.

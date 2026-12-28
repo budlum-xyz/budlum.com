@@ -18,7 +18,7 @@ const isKind = (word: string | undefined): word is Kind => word !== undefined &&
 /** What the pointer is over a thing: whatever is nearer to it counts. What is held keeps it as it was, wherever the hand goes. */
 export function kindOver(target: EventTarget | null): Kind {
   const { holds } = document.documentElement.dataset; if (isKind(holds)) return holds;
-  if (!(target instanceof Element)) return 'point'; const found = target.closest<HTMLElement>(`${PRESS}, ${TEXT}, [data-cursor]`); if (!found) return 'point'; if (isKind(found.dataset.cursor)) return found.dataset.cursor;
+  if (!(target instanceof Element)) return 'point'; const found = target.closest<HTMLElement>(`${PRESS}, ${TEXT}, [data-cursor]`); if (!found) { const place = target.getRootNode(); return place instanceof ShadowRoot ? kindOver(place.host) : 'point'; } if (isKind(found.dataset.cursor)) return found.dataset.cursor;
   return found.matches(TEXT) ? 'text' : found.matches(':disabled, [aria-disabled="true"]') ? 'point' : 'press';
 }
 /** The system's own pointer wears the drawing, in the colours that are on now. Returns what takes it off again. */
@@ -37,9 +37,9 @@ export function point(one: HTMLElement): () => void {
   const top = () => { above = [...document.querySelectorAll('dialog[open]')].at(-1) ?? null; if (!over) return; if (one.matches(':popover-open')) one.hidePopover(); one.showPopover(); };
   const show = () => { if (shown) return; shown = true; one.hidden = false; top(); root.classList.add('has-pointer'); };
   const hide = () => { if (!shown) return; shown = false; root.classList.remove('has-pointer'); window.clearTimeout(held); one.classList.remove('is-down', 'is-held'); if (over && one.matches(':popover-open')) one.hidePopover(); one.hidden = true; };
-  const wear = (target: EventTarget | null) => { const kind = kindOver(target); if (one.dataset.kind !== kind) one.dataset.kind = kind; };
-  const move = (event: PointerEvent) => { if (event.pointerType === 'touch') { hide(); return; } if (document.fullscreenElement) { hide(); return; } one.style.translate = `${event.clientX}px ${event.clientY}px`; show(); wear(event.target); };
-  const enter = (event: PointerEvent) => { if (shown && event.pointerType !== 'touch') wear(event.target); };
+  /* What lies in a shadow of the page is seen as well. */ const wear = (event: PointerEvent) => { const kind = kindOver(event.composedPath()[0] ?? event.target); if (one.dataset.kind !== kind) one.dataset.kind = kind; };
+  const move = (event: PointerEvent) => { if (event.pointerType === 'touch') { hide(); return; } if (document.fullscreenElement) { hide(); return; } one.style.translate = `${event.clientX}px ${event.clientY}px`; show(); wear(event); };
+  const enter = (event: PointerEvent) => { if (shown && event.pointerType !== 'touch') wear(event); };
   const down = (event: PointerEvent) => { if (event.pointerType === 'touch') { hide(); return; } move(event); window.clearTimeout(wait); since = performance.now(); if (one.classList.contains('is-down')) { one.classList.remove('is-down'); void one.offsetWidth; } one.classList.add('is-down'); window.clearTimeout(held); held = window.setTimeout(() => one.classList.add('is-held'), HOLDS); };
   const up = () => { window.clearTimeout(held); one.classList.remove('is-held'); window.clearTimeout(wait); wait = window.setTimeout(() => one.classList.remove('is-down'), Math.max(0, GIVES - (performance.now() - since))); };
   const out = (event: PointerEvent) => { if (!event.relatedTarget) hide(); };

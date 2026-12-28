@@ -219,6 +219,19 @@ pub trait Handler: Send + Sync + 'static {
     fn content(&self, path: &str) -> ContentFuture<'_>;
     /// A new file of the open garden for an upload: its name and its path.
     fn upload(&self) -> Option<(String, PathBuf)>;
+
+    /// What a page says on the way for what is worth something only now: the
+    /// first byte says what it is. It may wait, so it is asked where that
+    /// holds up nobody.
+    fn now(&self, _said: &[u8]) {}
+
+    /// What comes back to the pages on that way.
+    fn nows(&self) -> Option<broadcast::Receiver<Arc<Vec<u8>>>> {
+        None
+    }
+
+    /// The page on that way is gone.
+    fn now_over(&self) {}
 }
 
 /// A running listener; dropping the handle's stop sender ends it.
@@ -382,10 +395,11 @@ async fn serve(
         .header("upgrade")
         .is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
     {
-        if head.path != "/v1/events" {
-            return respond(stream, 403, "", &origin, "").await;
-        }
-        return websocket(stream, port, session, events, deadline).await;
+        return match head.path.as_str() {
+            "/v1/events" => websocket(stream, port, session, events, deadline).await,
+            "/v1/live" => lively(stream, port, session, handler, deadline).await,
+            _ => respond(stream, 403, "", &origin, "").await,
+        };
     }
     // Only the head was looked at so far. It is taken off the socket now, and
     // it alone: what follows it waits until the door has let it through.
@@ -753,13 +767,21 @@ fn answer_head(status: u16, kind: &str, origin: &str, length: usize) -> String {
     head
 }
 
-async fn websocket(
+/// A page that was let in: its socket, the pairing it came with, and word of
+/// the next one.
+type Entered = (
+    tokio_tungstenite::WebSocketStream<TcpStream>,
+    u64,
+    watch::Receiver<u64>,
+);
+
+/// Let a page in on a socket. `None` when it was not.
+async fn enter(
     stream: TcpStream,
     port: u16,
-    session: Arc<Mutex<Session>>,
-    events: broadcast::Sender<String>,
+    session: &Arc<Mutex<Session>>,
     deadline: tokio::time::Instant,
-) -> std::io::Result<()> {
+) -> Option<Entered> {
     // The handshake checks the origin and the host again, on the request the
     // WebSocket library itself parsed.
     let check = |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
@@ -779,20 +801,20 @@ async fn websocket(
         }
     };
     if tokio::time::Instant::now() >= deadline {
-        return Ok(());
+        return None;
     }
     let Ok(Ok(mut socket)) =
         tokio::time::timeout_at(deadline, tokio_tungstenite::accept_hdr_async(stream, check)).await
     else {
-        return Ok(());
+        return None;
     };
     if tokio::time::Instant::now() >= deadline {
-        return Ok(());
+        return None;
     }
     // The first frame carries the secret; nothing is sent before it passes.
     let first = tokio::time::timeout_at(deadline, socket.next()).await;
     if tokio::time::Instant::now() >= deadline {
-        return Ok(());
+        return None;
     }
     let secret = match first {
         Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str::<serde_json::Value>(&text)
@@ -800,13 +822,89 @@ async fn websocket(
             .and_then(|v| v.get("secret").and_then(|s| s.as_str()).map(str::to_string)),
         _ => None,
     };
-    let (generation, mut session_changes) = {
+    let (generation, changes) = {
         let mut paired = session.lock().await;
         if paired.check(secret.as_deref(), Instant::now()) != Verdict::Ok {
             let _ = socket.close(None).await;
-            return Ok(());
+            return None;
         }
         (paired.generation, paired.changes.subscribe())
+    };
+    Some((socket, generation, changes))
+}
+
+/// The way for what is worth something only now: bytes both ways, for the page
+/// that is paired.
+async fn lively(
+    stream: TcpStream,
+    port: u16,
+    session: Arc<Mutex<Session>>,
+    handler: Arc<dyn Handler>,
+    deadline: tokio::time::Instant,
+) -> std::io::Result<()> {
+    // Small and often: nothing of it waits to be sent with something else.
+    stream.set_nodelay(true)?;
+    let Some(mut feed) = handler.nows() else {
+        return Ok(());
+    };
+    let Some((socket, generation, mut changes)) = enter(stream, port, &session, deadline).await
+    else {
+        return Ok(());
+    };
+    let (mut out, mut said) = socket.split();
+    // What is said is taken one after the other, and what comes back does not
+    // wait for it.
+    let ear = handler.clone();
+    let mut listens = tokio::spawn(async move {
+        while let Some(Ok(message)) = said.next().await {
+            match message {
+                Message::Binary(bytes) if bytes.len() <= MAX_BODY => {
+                    let ear = ear.clone();
+                    if tokio::task::spawn_blocking(move || ear.now(&bytes)).await.is_err() {
+                        break;
+                    }
+                }
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+    });
+    loop {
+        tokio::select! {
+            _ = &mut listens => break,
+            changed = changes.changed() => {
+                if changed.is_err() || *changes.borrow_and_update() != generation {
+                    break;
+                }
+            },
+            next = feed.recv() => match next {
+                Ok(bytes) => {
+                    if out.send(Message::binary(bytes.as_slice().to_vec())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => break,
+            },
+        }
+    }
+    listens.abort();
+    let _ = out.close().await;
+    handler.now_over();
+    Ok(())
+}
+
+async fn websocket(
+    stream: TcpStream,
+    port: u16,
+    session: Arc<Mutex<Session>>,
+    events: broadcast::Sender<String>,
+    deadline: tokio::time::Instant,
+) -> std::io::Result<()> {
+    let Some((mut socket, generation, mut session_changes)) =
+        enter(stream, port, &session, deadline).await
+    else {
+        return Ok(());
     };
     let mut feed = events.subscribe();
     loop {
