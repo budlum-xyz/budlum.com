@@ -23,7 +23,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -219,6 +219,19 @@ pub trait Handler: Send + Sync + 'static {
     fn content(&self, path: &str) -> ContentFuture<'_>;
     /// A new file of the open garden for an upload: its name and its path.
     fn upload(&self) -> Option<(String, PathBuf)>;
+
+    /// What a page says on the way for what is worth something only now: the
+    /// first byte says what it is, and `page` which of them it was. It may
+    /// wait, so it is asked where that holds up nobody.
+    fn now(&self, _page: u64, _said: &[u8]) {}
+
+    /// What comes back to the pages on that way.
+    fn nows(&self) -> Option<broadcast::Receiver<Arc<Vec<u8>>>> {
+        None
+    }
+
+    /// `page` is gone from that way, and says nothing more.
+    fn now_over(&self, _page: u64) {}
 }
 
 /// A running listener; dropping the handle's stop sender ends it.
@@ -382,10 +395,11 @@ async fn serve(
         .header("upgrade")
         .is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
     {
-        if head.path != "/v1/events" {
-            return respond(stream, 403, "", &origin, "").await;
-        }
-        return websocket(stream, port, session, events, deadline).await;
+        return match head.path.as_str() {
+            "/v1/events" => websocket(stream, port, session, events, deadline).await,
+            "/v1/live" => lively(stream, port, session, handler, deadline).await,
+            _ => respond(stream, 403, "", &origin, "").await,
+        };
     }
     // Only the head was looked at so far. It is taken off the socket now, and
     // it alone: what follows it waits until the door has let it through.
@@ -753,13 +767,21 @@ fn answer_head(status: u16, kind: &str, origin: &str, length: usize) -> String {
     head
 }
 
-async fn websocket(
+/// A page that was let in: its socket, the pairing it came with, and word of
+/// the next one.
+type Entered = (
+    tokio_tungstenite::WebSocketStream<TcpStream>,
+    u64,
+    watch::Receiver<u64>,
+);
+
+/// Let a page in on a socket. `None` when it was not.
+async fn enter(
     stream: TcpStream,
     port: u16,
-    session: Arc<Mutex<Session>>,
-    events: broadcast::Sender<String>,
+    session: &Arc<Mutex<Session>>,
     deadline: tokio::time::Instant,
-) -> std::io::Result<()> {
+) -> Option<Entered> {
     // The handshake checks the origin and the host again, on the request the
     // WebSocket library itself parsed.
     let check = |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
@@ -779,20 +801,20 @@ async fn websocket(
         }
     };
     if tokio::time::Instant::now() >= deadline {
-        return Ok(());
+        return None;
     }
     let Ok(Ok(mut socket)) =
         tokio::time::timeout_at(deadline, tokio_tungstenite::accept_hdr_async(stream, check)).await
     else {
-        return Ok(());
+        return None;
     };
     if tokio::time::Instant::now() >= deadline {
-        return Ok(());
+        return None;
     }
     // The first frame carries the secret; nothing is sent before it passes.
     let first = tokio::time::timeout_at(deadline, socket.next()).await;
     if tokio::time::Instant::now() >= deadline {
-        return Ok(());
+        return None;
     }
     let secret = match first {
         Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str::<serde_json::Value>(&text)
@@ -800,13 +822,114 @@ async fn websocket(
             .and_then(|v| v.get("secret").and_then(|s| s.as_str()).map(str::to_string)),
         _ => None,
     };
-    let (generation, mut session_changes) = {
+    let (generation, changes) = {
         let mut paired = session.lock().await;
         if paired.check(secret.as_deref(), Instant::now()) != Verdict::Ok {
             let _ = socket.close(None).await;
-            return Ok(());
+            return None;
         }
         (paired.generation, paired.changes.subscribe())
+    };
+    Some((socket, generation, changes))
+}
+
+/// The page was too slow, and something of everybody is missing: said of no
+/// garden, which is eight noughts.
+const MISSED: [u8; 9] = [7, 0, 0, 0, 0, 0, 0, 0, 0];
+/// Each page that comes on this way has a number of its own.
+static PAGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+/// How long a page may take for what is sent, and for a word of farewell.
+const TAKES: Duration = Duration::from_secs(20);
+const CLOSES: Duration = Duration::from_secs(1);
+
+/// The way for what is worth something only now: bytes both ways, for the page
+/// that is paired.
+async fn lively(
+    stream: TcpStream,
+    port: u16,
+    session: Arc<Mutex<Session>>,
+    handler: Arc<dyn Handler>,
+    deadline: tokio::time::Instant,
+) -> std::io::Result<()> {
+    // Small and often: nothing of it waits to be sent with something else.
+    stream.set_nodelay(true)?;
+    let Some(mut feed) = handler.nows() else {
+        return Ok(());
+    };
+    let Some((socket, generation, mut changes)) = enter(stream, port, &session, deadline).await
+    else {
+        return Ok(());
+    };
+    let (mut out, mut said) = socket.split();
+    let page = PAGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // What is said is taken one after the other, and what comes back does not
+    // wait for it. Once the page is out, nothing it said is taken any more.
+    let open = Arc::new(std::sync::Mutex::new(true));
+    let (ear, door) = (handler.clone(), open.clone());
+    let mut listens = tokio::spawn(async move {
+        while let Some(Ok(message)) = said.next().await {
+            match message {
+                Message::Binary(bytes) if bytes.len() <= MAX_BODY => {
+                    let (ear, door) = (ear.clone(), door.clone());
+                    let takes = move || {
+                        let open = door.lock().unwrap_or_else(PoisonError::into_inner);
+                        if *open {
+                            ear.now(page, &bytes);
+                        }
+                    };
+                    if tokio::task::spawn_blocking(takes).await.is_err() {
+                        break;
+                    }
+                }
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+    });
+    let another = async {
+        while changes.changed().await.is_ok() && *changes.borrow_and_update() == generation {}
+    };
+    let speaks = async {
+        loop {
+            let said = match feed.recv().await {
+                Ok(bytes) => bytes.as_slice().to_vec(),
+                Err(broadcast::error::RecvError::Lagged(_)) => MISSED.to_vec(),
+                Err(_) => break,
+            };
+            // A page that takes nothing any more is none.
+            let sent = tokio::time::timeout(TAKES, out.send(Message::binary(said)));
+            if !matches!(sent.await, Ok(Ok(()))) {
+                break;
+            }
+        }
+    };
+    // Whichever ends first ends all of it, a page that does not listen too.
+    tokio::select! {
+        _ = &mut listens => {},
+        () = another => {},
+        () = speaks => {},
+    }
+    listens.abort();
+    let over = move || {
+        *open.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        handler.now_over(page);
+    };
+    let _ = tokio::task::spawn_blocking(over).await;
+    let _ = tokio::time::timeout(CLOSES, out.close()).await;
+    Ok(())
+}
+
+async fn websocket(
+    stream: TcpStream,
+    port: u16,
+    session: Arc<Mutex<Session>>,
+    events: broadcast::Sender<String>,
+    deadline: tokio::time::Instant,
+) -> std::io::Result<()> {
+    let Some((mut socket, generation, mut session_changes)) =
+        enter(stream, port, &session, deadline).await
+    else {
+        return Ok(());
     };
     let mut feed = events.subscribe();
     loop {
@@ -1035,6 +1158,115 @@ mod tests {
         )
         .await;
         assert!(hello.starts_with("HTTP/1.1 200"), "{hello}");
+    }
+
+    /// Says back what it hears, and counts who has gone.
+    struct Now(
+        broadcast::Sender<Arc<Vec<u8>>>,
+        std::sync::atomic::AtomicUsize,
+    );
+    impl Handler for Now {
+        fn version(&self) -> String {
+            "1.2.2".into()
+        }
+        fn call(&self, _: &str, _: serde_json::Value) -> CallFuture<'_> {
+            Box::pin(async { Ok(serde_json::json!({})) })
+        }
+        fn content(&self, _: &str) -> ContentFuture<'_> {
+            Box::pin(async { Err("gone".to_string()) })
+        }
+        fn upload(&self) -> Option<(String, PathBuf)> {
+            None
+        }
+        fn now(&self, _: u64, said: &[u8]) {
+            let _ = self.0.send(Arc::new(said.to_vec()));
+        }
+        fn nows(&self) -> Option<broadcast::Receiver<Arc<Vec<u8>>>> {
+            Some(self.0.subscribe())
+        }
+        fn now_over(&self, _: u64) {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn garden_the_way_for_now_is_for_the_paired_page_alone() {
+        let port = 47_719;
+        let session = Arc::new(Mutex::new(Session::default()));
+        let secret = session.lock().await.pair().unwrap();
+        let handler = Arc::new(Now(broadcast::channel(16).0, 0.into()));
+        let limits = (REQUEST_TIMEOUT, 8);
+        let _listener = start_with_limits(
+            port,
+            session.clone(),
+            handler.clone(),
+            quiet(),
+            limits.0,
+            limits.1,
+        )
+        .await
+        .unwrap();
+        let knock = |origin: &'static str, secret: String| async move {
+            let mut request = format!("ws://127.0.0.1:{port}/v1/live")
+                .into_client_request()
+                .unwrap();
+            let headers = request.headers_mut();
+            headers.insert("origin", origin.parse().unwrap());
+            let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let (mut socket, _) = tokio_tungstenite::client_async(request, stream)
+                .await
+                .ok()?;
+            let first = serde_json::json!({ "secret": secret }).to_string();
+            socket.send(Message::Text(first.into())).await.ok()?;
+            let said = Message::binary(vec![1, 2, 3]);
+            socket.send(said).await.ok()?;
+            Some(socket)
+        };
+        // Another site does not come in, and this one not without its secret.
+        assert!(knock("https://evil.example", secret.clone())
+            .await
+            .is_none());
+        let mut stranger = knock(SITE_ORIGIN, "a guess".into()).await.unwrap();
+        let heard = stranger.next().await;
+        assert!(!matches!(heard, Some(Ok(Message::Binary(_)))), "{heard:?}");
+        // The page that is paired says something, and hears what comes.
+        let mut page = knock(SITE_ORIGIN, secret.clone()).await.unwrap();
+        let Some(Ok(Message::Binary(back))) = page.next().await else {
+            panic!("nothing came back")
+        };
+        assert_eq!(back.as_ref(), [1, 2, 3]);
+        // When another page is paired this one is out, and is not in the game.
+        session.lock().await.pair().unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(1), page.next())
+            .await
+            .unwrap();
+        assert!(
+            !matches!(closed, Some(Ok(Message::Binary(_)))),
+            "{closed:?}"
+        );
+        let gone = || handler.1.load(std::sync::atomic::Ordering::SeqCst);
+        let until = |n: usize| async move {
+            for _ in 0..100 {
+                if gone() == n {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("{} pages have gone, and not {n}", gone());
+        };
+        until(1).await;
+        // A page that takes nothing any more holds nothing up: the next one
+        // that is paired ends it all the same.
+        let secret = session.lock().await.pair().unwrap();
+        let deaf = knock(SITE_ORIGIN, secret).await.unwrap();
+        for _ in 0..40 {
+            let _ = handler.0.send(Arc::new(vec![0; 1 << 20]));
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(gone(), 1);
+        session.lock().await.pair().unwrap();
+        until(2).await;
+        drop(deaf);
     }
 
     #[tokio::test]

@@ -14,6 +14,7 @@ pub mod device;
 pub mod film;
 pub mod host;
 pub mod keep;
+pub mod lane;
 pub mod life;
 pub mod link;
 pub mod listener;
@@ -109,6 +110,8 @@ struct Inner {
     gardens: BTreeMap<u64, Kept>,
     /// What changed, told to the page.
     events: broadcast::Sender<String>,
+    /// What is worth something only now, for the pages.
+    pages: life::Pages,
     duty: testnet::Duty,
     step: TestnetStep,
     /// The testnet as the APK describes it. While it names nobody to ask,
@@ -162,6 +165,9 @@ struct Shared {
     asks: std::sync::mpsc::Sender<Option<Deed>>,
     /// The same channel the garden tells the page of what changed.
     events: broadcast::Sender<String>,
+    /// And the one for what is worth something only now.
+    pages: life::Pages,
+    player: life::Player,
     me: std::sync::Weak<Shared>,
 }
 
@@ -783,6 +789,7 @@ impl Inner {
                 garden: format!("0x{chain_id:016x}"),
                 dir,
                 uploads: self.data_dir.join(UPLOADS),
+                pages: self.pages.clone(),
             },
             self.events.clone(),
             bell(self.host.clone(), self.data_dir.clone()),
@@ -1232,6 +1239,31 @@ impl Handler for Shared {
         })
     }
 
+    fn now(&self, page: u64, said: &[u8]) {
+        let Some(([kind, chain @ ..], body)) = said.split_first_chunk::<9>() else {
+            return;
+        };
+        let garden = format!("0x{}", hex::encode(chain));
+        let lives = self.lives();
+        if let Some(life) = lives.iter().find(|life| life.garden() == garden) {
+            let says = || life.now_said(*kind, body);
+            self.player.says(page, &garden, *kind, says);
+        }
+    }
+
+    fn nows(&self) -> Option<broadcast::Receiver<Arc<Vec<u8>>>> {
+        Some(self.pages.subscribe())
+    }
+
+    fn now_over(&self, page: u64) {
+        let lives = self.lives();
+        self.player.over(page, |garden| {
+            for life in lives.iter().filter(|life| life.garden() == garden) {
+                life.now_over();
+            }
+        });
+    }
+
     fn upload(&self) -> Option<(String, PathBuf)> {
         if self.lives().is_empty() {
             return None;
@@ -1485,6 +1517,7 @@ fn empty_inner() -> Inner {
         testnet: None,
         gardens: BTreeMap::new(),
         events: broadcast::channel(256).0,
+        pages: broadcast::channel(1024).0,
         duty: testnet::Duty::default(),
         step: TestnetStep::NotOpen,
         network: NetworkDefinition::default(),
@@ -1570,6 +1603,7 @@ impl GardenApp {
         inner.host = Some(host.clone());
         let ring = inner.ring.clone();
         let events = inner.events.clone();
+        let pages = inner.pages.clone();
         // On one thread, so that the end of a question never comes after the
         // next one and takes that from the screen. It goes with the app.
         let (asks, asked) = std::sync::mpsc::channel::<Option<Deed>>();
@@ -1594,6 +1628,8 @@ impl GardenApp {
             yes: std::sync::Mutex::default(),
             asks,
             events,
+            pages,
+            player: life::Player::default(),
             me: me.clone(),
         });
         let tended = Arc::downgrade(&shared);

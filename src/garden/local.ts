@@ -11,6 +11,7 @@
 export const LOCAL_PORT = 47613;
 export const LOCAL_ORIGIN = `http://127.0.0.1:${LOCAL_PORT}`;
 export const LOCAL_EVENTS = `ws://127.0.0.1:${LOCAL_PORT}/v1/events`;
+export const LOCAL_LIVE = `ws://127.0.0.1:${LOCAL_PORT}/v1/live`;
 export const APP_PACKAGE = 'com.budlum.garden';
 export type LoopbackPermission = PermissionState | 'unsupported';
 
@@ -128,6 +129,11 @@ export const RENEWED = '1.2.1';
 let renewed = false;
 export function setRenewed(on: boolean) { renewed = on; }
 export const isRenewed = () => renewed;
+/** Since then what happens right now goes from device to device on a way of its own: where everybody is in the game, and the pictures and sounds of a call. */
+export const LIVELY = '1.2.2';
+let lively = false;
+export function setLively(on: boolean) { lively = on; }
+export const isLively = () => lively;
 
 type Answer<T> = { result?: T; error?: { code?: string; message?: string } } | null;
 
@@ -257,6 +263,16 @@ export function events(onEvent: (event: Event) => void, onEnd: () => void): () =
   });
   socket.addEventListener('close', () => { if (!over) onEnd(); });
   return () => { over = true; socket.close(); };
+}
+
+/**
+ * The way for what is worth something only now. It carries bytes and no words,
+ * and what is late is not waited for. The secret goes first here as well.
+ */
+export function lively_(onBytes: (bytes: Uint8Array<ArrayBuffer>) => void, onOpen: () => void, onEnd: () => void): { send: (bytes: Uint8Array<ArrayBuffer>) => boolean; waits: () => number; close: () => void } {
+  if (!secret || typeof WebSocket === 'undefined') return { send: () => false, waits: () => 0, close: () => undefined }; const mine = secret; const socket = new WebSocket(LOCAL_LIVE); socket.binaryType = 'arraybuffer'; let over = false; let there = false;
+  socket.addEventListener('open', () => { socket.send(JSON.stringify({ secret: mine })); there = true; onOpen(); }); socket.addEventListener('message', (message) => { if (message.data instanceof ArrayBuffer) onBytes(new Uint8Array(message.data)); }); socket.addEventListener('close', () => { there = false; if (!over) onEnd(); });
+  return { send: (bytes) => { if (!there || socket.readyState !== WebSocket.OPEN) return false; socket.send(bytes); return true; }, waits: () => socket.bufferedAmount, close: () => { over = true; socket.close(); } };
 }
 
 /** Whether an error means the app did not answer at all. */

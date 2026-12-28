@@ -13,6 +13,8 @@ import json
 import os
 import queue
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -221,6 +223,58 @@ class Phone:
 
     def names(self):
         return sorted(str(member["name"]) for member in self.ask("members")["members"])
+
+
+class Now:
+    """The page's way for what is worth something only now: a socket of its own,
+    spoken by hand so that the tests need nothing but Python."""
+
+    LAND, LEFT, CALL, LOOKS, SYMBOL, WHOLE = range(1, 7)
+
+    def __init__(self, phone, garden):
+        self.garden = bytes.fromhex(garden[2:].rjust(16, "0"))
+        self.heard = []
+        self.lock = threading.Lock()
+        self.socket = phone._there(lambda: socket.create_connection(("127.0.0.1", 47613)))
+        self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.socket.sendall((f"GET /v1/live HTTP/1.1\r\nHost: 127.0.0.1:47613\r\nOrigin: {ORIGIN}\r\nUpgrade: websocket\r\n"
+                             "Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
+                             + base64.b64encode(os.urandom(16)).decode() + "\r\n\r\n").encode())
+        self.came = self.socket.makefile("rb")
+        assert b" 101 " in self.came.readline()
+        while self.came.readline().strip():
+            pass
+        self._send(1, json.dumps({"secret": phone.secret}).encode())
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _send(self, kind, body):
+        long = len(body)
+        head = bytes([0x80 | kind]) + (bytes([0x80 | long]) if long < 126 else b"\xfe" + struct.pack(">H", long)
+                                       if long < 65536 else b"\xff" + struct.pack(">Q", long))
+        with self.lock:
+            # A mask of zeros is a mask, and leaves the bytes as they are.
+            self.socket.sendall(head + b"\0\0\0\0" + body)
+
+    def say(self, kind, body=b""):
+        self._send(2, bytes([kind]) + self.garden + body)
+
+    def _read(self):
+        while True:
+            head = self.came.read(2)
+            if len(head) < 2:
+                return
+            long = head[1] & 127
+            if long > 125:
+                long = int.from_bytes(self.came.read(2 if long == 126 else 8), "big")
+            body = self.came.read(long)
+            if head[0] & 15 == 2 and body[1:9] == self.garden:
+                self.heard.append((time.time(), body[0], body[9:]))
+
+    def of(self, kind):
+        return [(at, body) for at, k, body in list(self.heard) if k == kind]
+
+    def close(self):
+        self.socket.shutdown(socket.SHUT_RDWR)
 
 
 PHONES = []

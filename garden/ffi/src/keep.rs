@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use bud_qrv::map::{traces, Traces};
@@ -38,6 +38,7 @@ use tokio::runtime::Runtime;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
+use crate::lane::Lanes;
 use crate::soil::{parse32, Unread};
 
 const TAG_NAME: &[u8] = b"BDLM_GARDEN_KEPT_V1";
@@ -62,7 +63,7 @@ const LANES_RELAY: usize = 2;
 const TRIES: u32 = 6;
 /// Streams of all the others this phone answers at a time, and pieces it
 /// films at a time.
-const GUESTS: usize = 48;
+const GUESTS: usize = 112;
 const FILMS: usize = 2;
 /// The videos kept for whoever asks for the same piece next.
 const RECENT: usize = 6;
@@ -73,6 +74,9 @@ const NEAR: usize = 3;
 const WHO: u8 = 1;
 const LIST: u8 = 2;
 const GIVE: u8 = 3;
+/// What is worth something only now comes on this stream from here on
+/// ([`crate::lane`]).
+const NOW: u8 = 4;
 /// The answers: it is not here, here it is, and not beside those contents.
 const NOT_HERE: u8 = 0;
 const HERE: u8 = 1;
@@ -85,7 +89,7 @@ const VIDEO: u8 = 1;
 const KNOWS: [u8; 2] = [1, 3];
 
 /// The threads the streams of every garden run on.
-fn runtime() -> Option<&'static Runtime> {
+pub(crate) fn runtime() -> Option<&'static Runtime> {
     static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
@@ -186,9 +190,16 @@ struct Filmed {
 }
 
 /// A stream to another phone, or from one.
-trait Both: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(crate) trait Both: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Both for S {}
-type Way = Box<dyn Both>;
+pub(crate) type Way = Box<dyn Both>;
+/// The member whose key names this peer: such a name holds the key itself.
+fn member_of(peer: &libp2p::PeerId) -> Option<[u8; 32]> {
+    let raw = peer.to_bytes();
+    let key = raw.strip_prefix(&[0x00, 0x24, 0x08, 0x01, 0x12, 0x20])?;
+    key.try_into().ok()
+}
+
 /// How a way to a member is opened.
 type Opens = Box<dyn Fn([u8; 32]) -> BoxFuture<'static, Result<Way, String>> + Send + Sync>;
 
@@ -216,6 +227,8 @@ pub struct Keep {
     recent: Mutex<VecDeque<Filmed>>,
     /// The traces of what was laid beside others before.
     traced: Mutex<HashMap<String, Arc<Vec<u64>>>>,
+    /// Who listens to what is worth something only now.
+    now: Mutex<Weak<Lanes>>,
     films: Semaphore,
     guests: Arc<Semaphore>,
     ended: AtomicBool,
@@ -261,6 +274,7 @@ impl Keep {
             open: Mutex::default(),
             recent: Mutex::default(),
             traced: Mutex::default(),
+            now: Mutex::default(),
             films: Semaphore::new(FILMS),
             guests: Arc::new(Semaphore::new(GUESTS)),
             ended: AtomicBool::new(false),
@@ -427,6 +441,32 @@ impl Keep {
         }
     }
 
+    // What is worth something only now.
+
+    /// `lanes` hears what the others say from now on.
+    pub(crate) fn listen(&self, lanes: Weak<Lanes>) {
+        *lock(&self.now) = lanes;
+    }
+
+    /// Open a lane to `member`.
+    ///
+    /// # Errors
+    ///
+    /// When the phone is away; `Unsupported` when it knows no such thing.
+    pub(crate) async fn lane(&self, member: &[u8; 32]) -> io::Result<Way> {
+        let mut stream = (self.opens)(*member).await.map_err(io::Error::other)?;
+        ask(&mut stream, NOW, &[0; 32], 0, 0, false, &[]).await?;
+        let mut said = [0u8; 1];
+        match stream.read_exact(&mut said).await {
+            Ok(()) if said[0] == HERE => Ok(stream),
+            Ok(()) => Err(io::ErrorKind::Other.into()),
+            Err(why) if why.kind() == io::ErrorKind::UnexpectedEof => {
+                Err(io::ErrorKind::Unsupported.into())
+            }
+            Err(why) => Err(why),
+        }
+    }
+
     // Handing on.
 
     /// Answer the others from now on, until [`end`](Self::end).
@@ -454,10 +494,10 @@ impl Keep {
                     match next {
                         Err(_) => {}
                         Ok(None) => break,
-                        Ok(Some((_, stream))) => {
+                        Ok(Some((peer, stream))) => {
                             if let Ok(room) = here.guests.clone().try_acquire_owned() {
                                 tokio::spawn(async move {
-                                    let _ = here.answer(stream).await;
+                                    let _ = here.answer(stream, member_of(&peer)).await;
                                     drop(room);
                                 });
                             }
@@ -473,7 +513,8 @@ impl Keep {
         self.ended.store(true, Ordering::SeqCst);
     }
 
-    async fn answer<S>(self: &Arc<Self>, mut stream: S) -> io::Result<()>
+    /// Answer what is asked on a stream that `from` opened.
+    async fn answer<S>(self: &Arc<Self>, mut stream: S, from: Option<[u8; 32]>) -> io::Result<()>
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
@@ -496,6 +537,17 @@ impl Keep {
                     say(&mut stream, &found).await?;
                 }
                 GIVE => self.give(&mut stream, asked, beside).await?,
+                NOW => {
+                    let (lanes, Some(from)) = (lock(&self.now).upgrade(), from) else {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    };
+                    // Nobody listens yet: it is asked for again in a moment.
+                    let Some(lanes) = lanes else {
+                        return say(&mut stream, &[NOT_HERE]).await;
+                    };
+                    say(&mut stream, &[HERE]).await?;
+                    return lanes.hear(&mut stream, from).await;
+                }
                 _ => return Err(io::ErrorKind::InvalidData.into()),
             }
         }
@@ -1176,7 +1228,7 @@ async fn heard<T>(read: impl std::future::Future<Output = io::Result<T>>) -> io:
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use tokio_util::compat::TokioAsyncReadCompatExt;
 
@@ -1197,7 +1249,7 @@ mod tests {
 
     /// A garden without a node between its phones: a way opened to one of
     /// them comes out at what it keeps. Every way is cut after `cut` bytes.
-    struct Garden {
+    pub(crate) struct Garden {
         phones: Phones,
         ways: Arc<AtomicUsize>,
         passed: Arc<AtomicU64>,
@@ -1206,7 +1258,7 @@ mod tests {
     }
 
     impl Garden {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self {
                 phones: Phones::default(),
                 ways: Arc::default(),
@@ -1216,7 +1268,13 @@ mod tests {
             }
         }
 
-        fn phone(&self, n: u8) -> Arc<Keep> {
+        /// Every way ends after so many bytes from the phone that was asked,
+        /// or to it.
+        pub(crate) fn cut_after(&self, bytes: u64) {
+            self.cut.store(bytes, Ordering::SeqCst);
+        }
+
+        pub(crate) fn phone(&self, n: u8) -> Arc<Keep> {
             let (phones, ways) = (self.phones.clone(), self.ways.clone());
             let (passed, cut) = (self.passed.clone(), self.cut.clone());
             let opens: Opens = Box::new(move |member| {
@@ -1227,13 +1285,21 @@ mod tests {
                     let phone = lock(&phones).get(&member).cloned().ok_or("away")?;
                     let (near, here) = tokio::io::duplex(256 * 1024);
                     let (there, far) = tokio::io::duplex(256 * 1024);
-                    tokio::spawn(async move { phone.answer(far.compat()).await });
+                    tokio::spawn(async move { phone.answer(far.compat(), Some([n; 32])).await });
                     tokio::spawn(async move {
                         use tokio::io::{AsyncReadExt, AsyncWriteExt};
                         let (mut asks, mut to) = tokio::io::split(here);
                         let (mut from, mut on) = tokio::io::split(there);
                         let up = tokio::spawn(async move {
-                            let _ = tokio::io::copy(&mut asks, &mut on).await;
+                            let (mut gone, mut some) = (0u64, vec![0; 16 * 1024]);
+                            while let Ok(n) = asks.read(&mut some).await {
+                                gone += n as u64;
+                                if n == 0 || gone > most || on.write_all(&some[..n]).await.is_err()
+                                {
+                                    break;
+                                }
+                            }
+                            let _ = on.shutdown().await;
                         });
                         let (mut gone, mut some) = (0u64, vec![0; 16 * 1024]);
                         while let Ok(n) = from.read(&mut some).await {

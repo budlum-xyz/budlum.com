@@ -1,20 +1,22 @@
 /**
- * What was shared: everything of every group one is in, stirred into one. A
- * row of the ground stays between two of them. Who shared something and its
+ * What was shared: everything of every group one is in, stirred into one, and
+ * before it the mixes one makes of it oneself. A row of the ground stays
+ * between two posts. Who shared something and its
  * sparkle, which fills in four, stand on the two corners above of what it is;
  * between them are its words, and three dots for everything else.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { calm } from '../own/paint';
 import { useGoing } from '../own/going.ts';
 import { Dots, Duo, Quarters, Sign } from '../own/Sign.tsx';
 import { Field, FileLine, Line, Nothing, Row, Shown, Twice, Waits } from './bits';
 import { Codes } from './Codes';
 import { drop, ready, setDraft, share, take, useDraft } from './draft';
 import { call, isRenewed, LocalError, objectPath } from './local';
+import { after, givenOf, mean, type Given } from './marks';
 import { pictured } from './Picture';
 import { called, Face, GroupFace, useContent, useGarden, useMembers, useRunning } from './People';
 import { use, useEach, useEvents, useSession } from './session';
+import { HeldFace, Shelf, takeUp, useHeldPost } from './Shelf';
 import { Bubble, Composer } from './Speak';
 import { Cut, Press, Tab, useHere } from './Tab';
 import { close, pair, useTabs } from './tabs';
@@ -24,35 +26,16 @@ import { average, brief, dateOf, moment, useReason, useWords, wholeDate } from '
 export type Placed = { garden: string; post: One };
 const LONG = 420;
 
-/**
- * What is given is a part of four: one of four, two of four, three of four,
- * and four of four, which is one whole point. The next touch gives a nought,
- * which is something given as well, and the one after it takes all of it
- * back: then nothing was given, as before the first touch. Beside it stand
- * the points of everybody together; while one gives, what one gives.
- */
-type Given = 0 | 1 | 2 | 3 | 4 | null;
-export const after = (now: Given): Given => (now === null ? 1 : now === 0 ? null : now === 4 ? 0 : ((now + 1) as Given));
-const givenOf = ({ mine, given }: One['marks']): Given => (mine > 0 ? (Math.min(4, mine) as Given) : given ? 0 : null);
-/** An app from before knows no nought: there it is nothing at all. */
-const TURN = 'cubic-bezier(.32, .72, 0, 1)';
 export function Spark({ garden, post }: { garden: string; post: One }) {
-  const { t, language } = useWords(); const mine = givenOf(post.marks); const [step, setStep] = useState<Given>(mine); const [beat, setBeat] = useState(0); const [says, setSays] = useState(false); const sent = useRef<Given>(mine); const timer = useRef(0); const quiet = useRef(0); const now = useRef(step); now.current = step; const drawn = useRef<HTMLSpanElement>(null); const last = useRef(step);
+  const { t, language } = useWords(); const mine = givenOf(post.marks); const [step, setStep] = useState<Given>(mine); const [says, setSays] = useState(false); const sent = useRef<Given>(mine); const timer = useRef(0); const quiet = useRef(0); const now = useRef(step); now.current = step;
   useEffect(() => { if (!timer.current) { setStep(mine); sent.current = mine; } }, [mine]); useEffect(() => () => window.clearTimeout(quiet.current), []);
-  // It gives way under each touch. Emptied it lies down as a cross, which is the nought; taken back it stands up again.
-  useEffect(() => {
-    const before = last.current; last.current = step; const one = drawn.current; if (!beat || !one || calm()) return; const back = 'cubic-bezier(.3, 1.9, .5, 1)';
-    const runs = [one.animate([{ transform: 'none', easing: 'cubic-bezier(.65, 0, .35, 1)' }, { transform: 'scale(.86)', offset: 0.18, easing: back }, { transform: 'none' }], 440)]; const inner = one.firstElementChild;
-    if (inner && step === 0) runs.push(inner.animate([{ rotate: '0deg', easing: TURN }, { rotate: '-45deg' }], 360)); if (inner && step === null && before === 0) runs.push(inner.animate([{ rotate: '-45deg', easing: TURN }, { rotate: '0deg' }], 360));
-    if (step === 4 && inner) runs.push(inner.animate([{ rotate: '0deg', easing: 'cubic-bezier(.3, 1.5, .5, 1)' }, { rotate: '90deg' }], 560));
-    return () => { for (const run of runs) run.cancel(); };
-  }, [beat]);
   const go = (next: Given) => {
-    setStep(next); now.current = next; setBeat((n) => n + 1); setSays(true); window.clearTimeout(quiet.current); quiet.current = window.setTimeout(() => setSays(false), 1700); window.clearTimeout(timer.current);
+    setStep(next); now.current = next; setSays(true); window.clearTimeout(quiet.current); quiet.current = window.setTimeout(() => setSays(false), 1700); window.clearTimeout(timer.current);
+    // An app from before knows no nought: there it is nothing at all.
     timer.current = window.setTimeout(() => { timer.current = 0; if (now.current === sent.current) return; const before = sent.current; const gives = now.current; sent.current = gives; void call('mark', { garden, post: post.id, step: gives ?? 0, ...(isRenewed() ? { given: gives !== null } : {}) }).catch(() => { sent.current = before; setStep(before); }); }, 620);
   };
-  const { sum, count } = post.marks; const gave = count - Number(mine !== null) + Number(step !== null); const points = gave > 0 ? average((sum - post.marks.mine + (step ?? 0)) / 4, language) : ''; const own = step === null ? '' : `${step}/4`; const shown = says ? own : points;
-  return <button type="button" className={`mark is-spark${says ? ' is-giving' : ''}`} aria-label={`${step === null ? t('spark.none') : t('spark.give', { step })}${points && `, ${t('spark.points', { points })}`}`} title={t('spark.title')} onClick={() => go(after(now.current))}><span key={`${says} ${shown}`} className={beat ? 'rolls' : undefined}>{shown}</span><span ref={drawn} className={`spark${step === 0 ? ' is-nought' : ''}`}><Quarters step={step ?? 0} size={30} /></span></button>;
+  const whole = mean(post.marks, mine, step); const points = whole === null ? '' : average(whole, language); const own = step === null ? '' : step === 0 ? '0' : `${step}/4`; const shown = says ? own : points;
+  return <button type="button" className={`mark is-spark${says ? ' is-giving' : ''}`} aria-label={`${step === null ? t('spark.none') : t('spark.give', { step })}${points && `, ${t('spark.points', { points })}`}`} title={t('spark.title')} onClick={() => go(after(now.current))}><span>{shown}</span><span className={`spark${step === 0 ? ' is-nought' : ''}`}><Quarters step={step ?? 0} size={30} /></span></button>;
 }
 /** Who shared something, in which group, and on which day, or how far it is. */
 function By({ garden, author, at, note }: { garden: string; author: One['author']; at: number; note?: ReactNode }) {
@@ -69,7 +52,8 @@ export function Post({ garden, post, whole = false }: Placed & { whole?: boolean
   useEffect(() => { if (!asked) return; const away = (event: PointerEvent) => { if (!signs.current?.contains(event.target as Node)) setAsked(false); }; const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); setAsked(false); } }; document.addEventListener('pointerdown', away); document.addEventListener('keydown', key, true); return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key, true); }; }, [asked]);
   const seen = post.media.filter((one) => /^(image|video)\//.test(one.type)); const rest = post.media.filter((one) => !seen.includes(one)); const back = () => { setWrong(null); void call('post.remove', { garden, id: post.id }).then(() => { if (says) close({ kind: 'words', rest: at }); }).catch((failed) => setWrong(failed instanceof LocalError ? failed.code : 'error')); };
   const words = <><Written title={post.title} text={post.text} whole={whole} />{rest.map((one) => <Shown key={one.object} media={one} />)}</>;
-  return <article className={`post${open ? ' is-open' : ''}${seen.length && !codes ? ' has-picture' : ''}`} data-post={post.id}>
+  const up = useHeldPost();
+  return <article className={`post${open ? ' is-open' : ''}${seen.length && !codes ? ' has-picture' : ''}${up?.post.id === post.id && up.garden === garden ? ' is-held' : ''}`} data-post={post.id} onPointerDown={(event) => takeUp(event, { garden, post })}>
     <div className="post-top"><By garden={garden} author={post.author} at={post.at} /><div ref={signs} className="post-signs">
       {going && <Doings post={post} goes={going === 'goes'} codes={codes} onCodes={() => setCodes(!codes)} onList={() => here.open('pick', at)} onDone={() => more(false)} onBack={back} />}
       <button type="button" className="press is-more" aria-label={t('post.more')} title={t('post.more')} aria-expanded={open} onClick={() => more(!open)}><Dots on={open} /></button>
@@ -110,8 +94,9 @@ export function Mix() {
   const { t } = useWords(); const here = useHere(); const reason = useReason(); const running = useRunning(); const { posts, pending, unread, more, error, loading, again } = useStream('feed', running); const [asked, setAsked] = useState(false); const files = useRef<HTMLInputElement>(null); const { status } = useSession();
   // What the sparkle brought out stays while something is written beside it, and its cross takes both away.
   const writes = useTabs().some((tab) => tab.kind === 'write'); const adds = asked || writes; const setAdds = (on: boolean) => { setAsked(on); if (!on && writes) close({ kind: 'write', rest: '' }); };
-  const signs = adds ? <><Press sign="page" label={t('write.file')} onClick={() => files.current?.click()} /><Press sign="pencil" label={t('write.post')} onClick={() => { setAsked(false); here.open('write'); }} /><Press sign="cross" label={t('close')} onClick={() => setAdds(false)} /></> : <><Press sign="pin" label={t('tab.lists')} onClick={() => here.open('lists')} /><Press sign="sparkle" label={t('write.new')} onClick={() => setAdds(true)} /></>;
-  return <Tab name={t('tab.mix')} signs={signs} className={adds ? 'is-adding' : ''}><input ref={files} type="file" multiple hidden onChange={(event) => { if (event.target.files?.length) { take(event.target.files); setAsked(false); here.open('write'); } event.target.value = ''; }} />
+  const signs = adds ? <><Press sign="page" label={t('write.file')} onClick={() => files.current?.click()} /><Press sign="pencil" label={t('write.post')} onClick={() => { setAsked(false); here.open('write'); }} /><Press sign="cross" label={t('close')} onClick={() => setAdds(false)} /></> : <Press sign="sparkle" label={t('write.new')} onClick={() => setAdds(true)} />; const { lists } = useLists(running);
+  return <Tab name={t('tab.mix')} signs={signs} className={adds ? 'is-adding' : ''}><input ref={files} type="file" multiple hidden onChange={(event) => { if (event.target.files?.length) { take(event.target.files); setAsked(false); here.open('write'); } event.target.value = ''; }} /><HeldFace />
+    {running.length > 0 && <Shelf lists={lists} posts={posts} cover={(one) => <Cover {...one} size={56} />} onOpen={(one) => here.open('list', pair(one.garden, one.list.id))} make={(done, garden) => <NewList garden={garden} onDone={done} />} />}{posts.length + pending.length > 0 && <Cut />}
     <div className="stream">{pending.map(({ garden, one }, i) => <div key={one.pending}>{i > 0 && <Cut />}<Growing garden={garden} one={one} /></div>)}{pending.length > 0 && posts.length > 0 && <Cut />}
       {!posts.length && !pending.length ? (loading || (!running.length && (status?.gardens.length ?? 0) > 0) ? <Waits /> : error ? <Nothing again={t('again')} onAgain={() => again()}>{reason(error)}</Nothing> : <div className="nothing"><Sign name="sparkle" size={33} /><p>{t('feed.empty')}</p><button type="button" className="button" onClick={() => here.open('write')}>{t('member.write')}</button></div>) : <Stream posts={posts} more={more ? () => void more() : null} />}
       {unread > 0 && <p className="quiet is-middle">{t('feed.unread', { count: unread })}</p>}</div></Tab>;
@@ -142,10 +127,10 @@ export function Write() {
 
 type Listed = { garden: string; list: List };
 /** The cover of a list: the first picture in it, or its letter. */
-function Cover({ list, garden }: Listed) { const { url } = useContent(list.cover ? objectPath(list.cover.object) : null); return url ? <span className="face is-cover" style={{ width: 36, height: 36 } as CSSProperties} aria-hidden="true"><img src={url} alt="" /></span> : <GroupFace garden={{ chain_id: `${garden} ${list.name}`, name: list.name }} className="is-cover" />; }
+function Cover({ list, garden, size = 36 }: Listed & { size?: number }) { const { url } = useContent(list.cover ? objectPath(list.cover.object) : null); return url ? <span className="face is-cover" style={{ width: size, height: size } as CSSProperties} aria-hidden="true"><img src={url} alt="" draggable={false} /></span> : <GroupFace garden={{ chain_id: `${garden} ${list.name}`, name: list.name }} size={size} className="is-cover" />; }
 function useLists(gardens: readonly string[]) { const { data, error, loading, again } = useEach<{ lists: List[]; growing: { pending: string; name: string; failed: string | null }[] }>('lists', gardens, {}, (event) => event.type === 'lists' || event.type === 'posts'); return { lists: [...data].flatMap(([garden, answer]) => answer.lists.map((list) => ({ garden, list }))), growing: [...data].flatMap(([garden, answer]) => (answer.growing ?? []).map((one) => ({ garden, ...one }))), error, loading, again }; }
 /** A new list: its name, and the group it belongs to where there are several. */
-function NewList({ garden, onDone }: { garden: string | null; onDone: () => void }) { const { t } = useWords(); const running = useRunning(); const [name, setName] = useState(''); const [where, setWhere] = useState(garden ?? running[0] ?? null); const make = () => { if (name.trim() && where) void call('list.create', { garden: where, name: name.trim() }).then(onDone).catch(() => undefined); }; return <div className="new-list">{!garden && running.length > 1 && <Groups chosen={where} onChoose={setWhere} label={t('write.where')} />}<Field label={t('lists.new')} placeholder={t('lists.new')} value={name} onChange={setName} max={48} focus onEnter={make} end={<button type="button" className="press" aria-label={t('lists.make')} disabled={!name.trim()} onClick={make}><Duo name="send" on={name.trim() !== ''} size={20} /></button>} /></div>; }
+function NewList({ garden, onDone }: { garden: string | null; onDone: (name?: string) => void }) { const { t } = useWords(); const running = useRunning(); const [name, setName] = useState(''); const [picked, setPicked] = useState<string | null>(null); const where = garden ?? picked ?? running[0] ?? null; const make = () => { if (name.trim() && where) void call('list.create', { garden: where, name: name.trim() }).then(() => onDone(name.trim())).catch(() => undefined); }; return <div className="new-list">{!garden && running.length > 1 && <Groups chosen={where} onChoose={setPicked} label={t('write.where')} />}<Field label={t('lists.new')} placeholder={t('lists.new')} value={name} onChange={setName} max={48} focus onEnter={make} end={<button type="button" className="press" aria-label={t('lists.make')} disabled={!name.trim()} onClick={make}><Duo name="send" on={name.trim() !== ''} size={20} /></button>} /></div>; }
 export function Lists() {
   const { t } = useWords(); const here = useHere(); const { status } = useSession(); const running = useRunning(); const { lists, growing, loading } = useLists(running); const [makes, setMakes] = useState(false); const several = (status?.gardens.length ?? 0) > 1; const nameOf = (garden: string) => status?.gardens.find((line) => line.chain_id === garden)?.name ?? '';
   return <Tab name={t('tab.lists')} signs={<Press sign={<span className={`turning${makes ? ' is-on' : ''}`}><Sign name="plus" /><Sign name="cross" /></span>} label={t('lists.new')} onClick={() => setMakes(!makes)} />}>{makes && <NewList garden={null} onDone={() => setMakes(false)} />}

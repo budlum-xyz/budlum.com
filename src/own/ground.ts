@@ -51,11 +51,13 @@ export function steps(holes: readonly Hole[], columns: number, rows: number): Ho
 type Cell = { gone: boolean; at: number };
 /** A cube that the pointer opened, or a press nearby. One that is kept stays open until it is let go. */
 type Lit = { from: number; hold: number; to: number; part: number; kept: boolean };
+/** So many things go on in one cube at a time: what comes on top of them takes the place of the one that is over first. */
+const LAYERS = 6;
 const ROW = 0.016;
 
 /** The cubes of one page and what happens to them. */
 export class Cubes {
-  private cells: Cell[] = []; private lit = new Map<number, Lit>(); private base = new Map<number, 0 | 1 | 2>(); private first = true;
+  private cells: Cell[] = []; /** What goes on in each cube. Each runs to its own end: a second press does not break off the first, and one here none over there. */ private lit = new Map<number, Lit[]>(); private base = new Map<number, 0 | 1 | 2>(); private first = true;
   columns = 0; rows = 0; /** Which cubes have to be painted again. */ readonly dirty = new Set<number>(); private last = 0; private under = -1; private before: readonly Hole[] = []; /** The cube somebody stands on: it is open as long as they do. */ private stood: { i: number; from: number } | null = null; /** Cubes that stay open where nothing may move. */ private rested = new Map<number, number>();
   /** How many rows the ground was moved: what is open in it went along. */ roll = 0; private seed: number; constructor(seed: number) { this.seed = seed; }
   size(columns: number, rows: number, seed = this.seed) {
@@ -84,24 +86,30 @@ export class Cubes {
   /** The pointer opens the cube it is on, and touches those it comes near to. */
   touch(x: number, y: number, t: number) {
     const c = Math.floor(x); const r = Math.floor(y); const i = c < 0 || r < 0 || c >= this.columns || r >= this.rows ? -1 : r * this.columns + c;
-    if (i !== this.under) { this.leave(t); this.under = i; if (i >= 0) { const had = this.lit.get(i); if (had && t < had.from + 0.36 + had.hold) had.kept = true; else this.lit.set(i, { from: t, hold: 0.1, to: Infinity, part: 1, kept: true }); } }
+    if (i !== this.under) { this.leave(t); this.under = i; if (i >= 0) this.lay(i, { from: t, hold: 0.1, to: Infinity, part: 1, kept: true }); }
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if ((x - c - 0.5) * dx + (y - r - 0.5) * dy > 0.22) this.bloom(c + dx, r + dy, t + 0.05, 0.45, 0);
   }
+  private lay(i: number, one: Lit) { const all = this.lit.get(i); if (!all) { this.lit.set(i, [one]); return; } all.push(one); if (all.length > LAYERS) all.splice(all.reduce((first, other, k) => (other.to < all[first].to ? k : first), 0), 1); }
   /** It is somewhere else now. */
-  leave(t: number) { const lit = this.lit.get(this.under); this.under = -1; if (!lit?.kept) return; lit.kept = false; lit.hold = Math.max(0.1, t - lit.from - 0.36 + 0.1); lit.to = lit.from + 1.1 + lit.hold; }
+  leave(t: number) { const lit = this.lit.get(this.under)?.find((one) => one.kept); this.under = -1; if (!lit) return; lit.kept = false; lit.hold = Math.max(0.1, t - lit.from - 0.36 + 0.1); lit.to = lit.from + 1.1 + lit.hold; }
   /** A press goes through the cubes like a drop through water. */
   wave(x: number, y: number, t: number, far = 7.3, most = 1) { const c = Math.floor(x); const r = Math.floor(y); for (let j = Math.ceil(-far); j <= far; j++) for (let i = Math.ceil(-far); i <= far; i++) { const d = Math.hypot(i, j); if (d < far) this.bloom(c + i, r + j, t + d * 0.055, most * (1 - d / (far * 1.15)), 0, true); } }
   /** Held: ring after ring opens round the place, and closes again as the next one goes out. */
   ring(x: number, y: number, t: number, far: number, part = 0.7) { const c = Math.floor(x); const r = Math.floor(y); const most = Math.ceil(far) + 1; for (let j = -most; j <= most; j++) for (let i = -most; i <= most; i++) if (Math.abs(Math.hypot(i, j) - far) < 0.6) this.bloom(c + i, r + j, t, part, 0, true); }
   /** One cube opens by itself: something passes over it, or somebody stands on it. */
   bloom(c: number, r: number, t: number, part = 1, hold = 0.3, over = false) {
-    if (c < 0 || r < 0 || c >= this.columns || r >= this.rows) return; const i = r * this.columns + c; const had = this.lit.get(i);
-    if (had?.kept || (had && !over && t < had.to)) return; this.lit.set(i, { from: t, hold, to: t + 1.1 + hold, part, kept: false });
+    if (c < 0 || r < 0 || c >= this.columns || r >= this.rows) return; const i = r * this.columns + c;
+    if (this.lit.get(i)?.some((one) => one.kept || (!over && t < one.to))) return; this.lay(i, { from: t, hold, to: t + 1.1 + hold, part, kept: false });
   }
   /** How open a cube is, and how large its petals are, on top of what it was: nothing for most of them. */
   light(i: number, t: number): { alpha: number; size: number } | null {
-    const lit = this.lit.get(i); if (!lit || t < lit.from) return null; const u = t - lit.from; const way = (from: number, long: number, a: number, b: number, e: Curve) => a + (b - a) * curve(e, clamp((u - from) / long));
-    const stays = lit.kept ? Infinity : lit.hold; const alpha = u < 0.36 + stays ? way(0, 0.12, 0, lit.part, 'o') : way(0.36 + stays, 0.7, lit.part, 0, 's'); const size = u < 0.5 + stays ? way(0, 0.36, 0.2, 1, 'b') : way(0.5 + stays, 0.56, 1, 0.3, 'io'); return alpha > 0.004 ? { alpha, size } : null;
+    const all = this.lit.get(i); if (!all) return null; let dark = 1; let sum = 0; let sizes = 0;
+    for (const lit of all) {
+      if (t < lit.from) continue; const u = t - lit.from; const way = (from: number, long: number, a: number, b: number, e: Curve) => a + (b - a) * curve(e, clamp((u - from) / long)); const stays = lit.kept ? Infinity : lit.hold;
+      const alpha = u < 0.36 + stays ? way(0, 0.12, 0, lit.part, 'o') : way(0.36 + stays, 0.7, lit.part, 0, 's'); const size = u < 0.5 + stays ? way(0, 0.36, 0.2, 1, 'b') : way(0.5 + stays, 0.56, 1, 0.3, 'io'); dark *= 1 - Math.min(1, alpha); sum += alpha; sizes += alpha * size;
+    }
+    // Where several meet it is as light as all of them, and as large as they are on the whole.
+    return 1 - dark > 0.004 ? { alpha: 1 - dark, size: sizes / sum } : null;
   }
   /** How far one was open from the beginning, wherever the ground has moved since. */
   level(i: number, roll = this.roll) { const { columns, rows } = this; return this.base.get((((Math.floor(i / columns) + roll) % rows + rows) % rows) * columns + (i % columns)); }
@@ -111,11 +119,16 @@ export class Cubes {
   /** These are open from now on, each as strongly as it says. */
   rest(list: readonly (readonly [column: number, row: number, part: number])[]) { for (const i of this.rested.keys()) this.dirty.add(i); this.rested = new Map(list.map(([c, r, part]) => [r * this.columns + c, part])); for (const i of this.rested.keys()) this.dirty.add(i); }
   /** Somebody stands on this cube from now on, or on none. */
-  stand(c: number, r: number, t: number) { const had = this.stood; const i = c < 0 || r < 0 || c >= this.columns || r >= this.rows ? -1 : r * this.columns + c; if (had?.i === i) return; if (had) { this.lit.set(had.i, { from: t - 0.4, hold: 0, to: t + 0.7, part: 1, kept: false }); this.dirty.add(had.i); } this.stood = i < 0 ? null : { i, from: t + 0.34 }; if (i >= 0) this.lit.set(i, { from: t, hold: 0, to: t + 1.1, part: 1, kept: false }); }
+  stand(c: number, r: number, t: number) { const had = this.stood; const i = c < 0 || r < 0 || c >= this.columns || r >= this.rows ? -1 : r * this.columns + c; if (had?.i === i) return; if (had) { this.lay(had.i, { from: t - 0.4, hold: 0, to: t + 0.7, part: 1, kept: false }); this.dirty.add(had.i); } this.stood = i < 0 ? null : { i, from: t + 0.34 }; if (i >= 0) this.lay(i, { from: t, hold: 0, to: t + 1.1, part: 1, kept: false }); }
   /** What changed since the last picture is put on the list. Whether there will be more of it. */
   step(t: number, before: number): boolean {
     let more = false; if (t < this.last + 0.1 || before < this.last) { for (let i = 0; i < this.cells.length; i++) { const { at } = this.cells[i]; if (at >= 0 && at > before && at <= t) { this.mark(i); } } more = t < this.last; }
-    for (const [i, lit] of this.lit) { if (lit.kept && before > lit.from + 0.4) continue; if (t >= lit.from) this.dirty.add(i); if (t > lit.to) this.lit.delete(i); more = true; } return more;
+    for (const [i, all] of this.lit) {
+      // The one the pointer keeps open has nothing more to be painted once it is open.
+      if (all.length === 1 && all[0].kept && before > all[0].from + 0.4) continue; if (all.some((one) => t >= one.from)) this.dirty.add(i); more = true;
+      if (all.some((one) => t > one.to)) { const left = all.filter((one) => t <= one.to); if (left.length) this.lit.set(i, left); else this.lit.delete(i); }
+    }
+    return more;
   }
   /** A line belongs to the cubes on both sides of it. */
   private mark(i: number) { this.dirty.add(i); const x = i % this.columns; if (x > 0) this.dirty.add(i - 1); if (i >= this.columns) this.dirty.add(i - this.columns); if (x < this.columns - 1) this.dirty.add(i + 1); this.dirty.add(i + this.columns); }

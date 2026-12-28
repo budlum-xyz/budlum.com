@@ -911,6 +911,7 @@ pub fn garden_call(
             life.hang_up(&session()?);
             Ok((json!({}), none))
         }
+        "land.who" => Ok((json!({ "people": life.in_the_game() }), none)),
         "garden.invite" => invite(key, view),
         "data" => Ok((
             json!({ "quota_bytes": view.quota_bytes, "used_bytes": dir_bytes(&view.data_dir) }),
