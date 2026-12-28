@@ -4,17 +4,19 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { ACTS, DEEDS, HOLDS, LEANS, LETS_GO, Mood } from '../../src/soon/acts.ts';
+import { ACTS, DEEDS, HOLDS, LEANS, LETS_GO, KNOCKS, Mood } from '../../src/soon/acts.ts';
 import { aim, bent, petalsOf, Rig, SHUT } from '../../src/soon/blossom.ts';
 import { body as coinOf, reach, WIDE } from '../../src/soon/coin.ts';
+import { Care, NEAR } from '../../src/soon/care.ts';
 import { Cubes } from '../../src/soon/cubes.ts';
 import { Face, FACES, MIENS, PARTS } from '../../src/soon/face.ts';
 import { marked, plan, read } from '../../src/soon/figure.ts';
-import { BONE, BONES, DASH, HEAVEN, MANNERS, RUN, STRAIGHT, Streak, WALK, Walker } from '../../src/soon/gait.ts';
+import { DASH, HEAVEN, MANNERS, RUN, STRAIGHT, Streak, WALK, Walker } from '../../src/soon/gait.ts';
 import { Keys } from '../../src/soon/keys.ts';
+import { Arm, ARM, BENDS, BONE, BONES, LEG, Leg } from '../../src/soon/limb.ts';
 import { Stir } from '../../src/soon/light.ts';
 import { degreesOf, FIRST, floorOf, following, GROUNDS, hueAt, inkOf, kindsOf, lookOf, petals, RING, skyOf, STEP } from '../../src/soon/look.ts';
-import { chance, put, RAD } from '../../src/soon/math.ts';
+import { chance, put, RAD, still } from '../../src/soon/math.ts';
 import { Meadow, tintsOfBed } from '../../src/soon/meadow.ts';
 import { away, BED, bedOf, CELL, middle, PERIOD, PLACES, placed, REST, SPAN, sparkle, TIP, turned } from '../../src/soon/plan.ts';
 import { HEART, LEAF, PETAL } from '../../src/soon/shapes.ts';
@@ -48,10 +50,39 @@ test('a foot that stands on the floor stays where it is, however fast somebody g
   }
 });
 
-test('knees are soft: they bend a little, and a little more in a run', () => {
-  const angle = (a, b) => Math.acos(Math.min(1, a.reduce((sum, v, i) => sum + v * b[i], 0) / Math.hypot(...a) / Math.hypot(...b))); const way = (a, b) => b.map((v, i) => v - a[i]);
-  for (const name of NAMES) for (const [speed, most] of [[WALK, 27], [RUN, 44], [DASH, 44]]) {
-    const walker = walkerOf(name); const { joints } = walker.build; go(walker, 4, { x: 0, z: speed }, () => { for (const side of ['L', 'R']) { const [upper, lower] = [bone(walker, `hip${side}`), bone(walker, `knee${side}`)]; const now = angle(way(put(upper, joints[`hip${side}`]), put(upper, joints[`knee${side}`])), way(put(lower, joints[`knee${side}`]), put(lower, joints[`ankle${side}`]))); const drawn = angle(way(joints[`hip${side}`], joints[`knee${side}`]), way(joints[`knee${side}`], joints[`ankle${side}`])); assert.ok((now - drawn) / RAD < most, `${name}: ${((now - drawn) / RAD).toFixed(1)} at ${speed}`); } });
+/** The bones of each limb, from what it hangs on to its end, and how far one of them is turned against another, in degrees. */
+const limbs = (walker) => { const at = (i) => walker.bones.subarray(i * 12, i * 12 + 12); const some = (first, n) => Array.from({ length: n }, (_, i) => at(first + i)); return { legL: [at(BONE.body), ...some(BONE.legL, LEG - 1), at(BONE.footL)], legR: [at(BONE.body), ...some(BONE.legR, LEG - 1), at(BONE.footR)], armB: [at(BONE.body), ...some(BONE.armB, ARM)], armS: [at(BONE.rootS), ...some(BONE.armS, ARM)] }; };
+const apart = (a, b) => { const axis = (m, k) => { const v = [m[k], m[k + 4], m[k + 8]]; const l = Math.hypot(...v); return v.map((x) => x / l); }; let sum = 0; for (let k = 0; k < 3; k++) { const other = axis(b, k); sum += axis(a, k).reduce((all, x, i) => all + x * other[i], 0); } return Math.acos(Math.max(-1, Math.min(1, (sum - 1) / 2))) / RAD; };
+/** Looks at somebody in everything they do: on their way, turning, in the air, and in every act. */
+const everything = (name, see) => {
+  const ways = { stands: { x: 0, z: 0 }, walks: { x: 0, z: WALK }, runs: { x: 0, z: RUN }, dashes: { x: 0, z: DASH }, turns: (t) => ({ x: Math.sin(t * 2.2) * RUN, z: Math.cos(t * 2.2) * RUN }), stops: (t) => ({ x: 0, z: t % 1.5 < 0.9 ? RUN : 0 }), jumps: (t) => ({ x: 0, z: t % 4 < 2 ? RUN : 0, leap: t % 1.3 < 0.02, held: true }), flies: (t) => ({ x: 0, z: WALK, leap: t < 3 && (t * 2.4) % 1 < 0.04, held: true }) };
+  for (const [way, want] of Object.entries(ways)) { const walker = walkerOf(name); go(walker, 5, want, (t) => see(walker, way, t)); } for (const act of Object.keys(ACTS)) { const walker = walkerOf(name); go(walker, 0.5, { x: 0, z: 0 }); if (act === 'pet') { const { side, ahead, top } = walker.grasp(15); walker.touch = [side, Math.min(top, 15), ahead]; } walker.do(act); go(walker, Math.min(ACTS[act].long, 11), { x: 0, z: 0 }, (t) => see(walker, act, t)); }
+};
+
+test('as long as nobody moves everything is where it is drawn, to the last point, and every point of a limb hangs on two bones that are neighbours', () => {
+  for (const name of NAMES) {
+    const { head, bone: tied } = shapeOf(name); const bones = new Float32Array(BONES * 12); for (let i = 0; i < BONES; i++) bones.set(still(), i * 12); const none = Object.fromEntries(BENDS.map((key) => [key, 0])); new Arm(head.lines.armB, -1).put(bones, still(), none); new Arm(head.lines.armS, 1).put(bones, still(), none); new Leg(head.lines.legL, 'L').put(bones, still(), still(), -0.14); new Leg(head.lines.legR, 'R').put(bones, still(), still(), 0.14);
+    for (let i = 0; i < BONES; i++) still().forEach((v, k) => assert.ok(Math.abs(bones[i * 12 + k] - v) < 1e-3, `${name}: bone ${i}`)); const soft = new Set(); for (let i = 0; i < head.v; i++) { if (tied[i * 4 + 3] !== 0) continue; const [one, two] = [tied[i * 4], tied[i * 4 + 1]]; assert.ok(two < BONES); assert.ok(two === one + 1 || one === BONE.body || one === BONE.rootS || one === two, `${name}: ${one} and ${two}`); soft.add(two); } assert.ok(soft.size > 30, `${name}: ${soft.size} bones carry something`);
+  }
+});
+
+test('whatever they do the book is stiff, and what is silicone bends along its whole length: nowhere all at once, a leg least of all where it leaves the book, and all of it stays as long as it is', () => {
+  for (const name of NAMES) {
+    const way = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+    everything(name, (walker, does, t) => {
+      const body = bone(walker, 'body'); const says = `${name} ${does} ${t.toFixed(2)}`; for (let r = 0; r < 3; r++) for (let k = 0; k <= r; k++) assert.ok(Math.abs(body[r] * body[k] + body[r + 4] * body[k + 4] + body[r + 8] * body[k + 8] - (r === k ? 1 : 0)) < 1e-5, `${says}: a book is as wide and as high as it is`);
+      for (const [limb, chain] of Object.entries(limbs(walker))) {
+        const leg = limb.startsWith('leg'); const line = walker.build.lines[limb]; for (let i = 1; i < chain.length; i++) { const turns = apart(chain[i - 1], chain[i]); assert.ok(turns < (leg && does !== 'stops' && i <= 3 ? 62 : 86), `${says}: ${limb} ${i} by ${turns.toFixed(0)}`); if (leg && i <= 3 && ['walks', 'runs', 'dashes', 'turns'].includes(does)) assert.ok(turns < 42, `${says}: ${limb} ${i} by ${turns.toFixed(0)}`); }
+        const at = line.at.map((p, i) => put(chain[Math.min(i, chain.length - 1)], p)); let whole = 0; for (let i = 1; i < at.length; i++) whole += way(at[i], at[i - 1]); const give = whole / line.long; assert.ok(leg ? give > 0.84 && give < 1.22 : give > 0.9 && give < 1.12, `${says}: ${limb} is ${give.toFixed(2)} of what it is`);
+      }
+    });
+  }
+});
+
+test('an arm waves with its middle: where it leaves the book it stays, and each part of it goes further than the one before', () => {
+  for (const name of NAMES) {
+    const walker = walkerOf(name); go(walker, 0.5, { x: 0, z: 0 }); walker.do('hello'); const seen = []; go(walker, 1.5, { x: 0, z: 0 }, (t) => { if (t > 0.6) seen.push(limbs(walker).armS.map((one) => one.slice())); }); const goes = Array.from({ length: ARM }, (_, k) => { let most = 0; for (const a of seen) for (const b of seen) most = Math.max(most, apart(a[k + 1], b[k + 1])); return most; });
+    assert.ok(goes[0] < 6 && goes[1] < 15, `${name}: its shoulder, ${goes[0].toFixed(0)} and ${goes[1].toFixed(0)}`); assert.ok(goes[ARM - 1] > 90, `${name}: its hand, ${goes[ARM - 1].toFixed(0)}`); for (let k = 1; k < ARM; k++) assert.ok(goes[k] > goes[k - 1] - 1 && goes[k] - goes[k - 1] < 36, `${name}: ${goes.map((v) => v.toFixed(0)).join(' ')}`);
   }
 });
 
@@ -65,7 +96,7 @@ test('the layer in the middle stays straight, and of a bare book the pages behin
 
 test('hair holds the pages: whoever has some opens a little in front and never behind, and Lubo opens little as well, whatever they do', () => {
   for (const name of NAMES) {
-    const most = { front: 0, back: 0 }; const see = (walker) => { const [front, back] = walker.opens; assert.ok(front >= 0 && back >= 0); most.front = Math.max(most.front, front / RAD); most.back = Math.max(most.back, back / RAD); assert.ok(Math.abs(walker.bow) < 0.23); };
+    const most = { front: 0, back: 0 }; const see = (walker) => { const [front, back] = walker.opens; assert.ok(front >= 0 && back >= 0); most.front = Math.max(most.front, front / RAD); most.back = Math.max(most.back, back / RAD); const { pages } = walker; [front, back].forEach((cover, k) => { const [inner, outer] = pages.subarray(k * 4, k * 4 + 2); assert.ok(inner >= 0 && inner <= outer + 1e-6 && outer <= cover + 1e-6, `${name}: a page lies under its cover`); }); };
     const jumps = walkerOf(name); go(jumps, 12, (t) => ({ x: 0, z: t % 4 < 2 ? DASH : 0, leap: (t * 1.7) % 1 < 0.03, held: t % 3 > 2 }), () => see(jumps)); for (const act of Object.keys(ACTS)) { const walker = walkerOf(name); walker.do(act); go(walker, 4, { x: 0, z: 0 }, () => see(walker)); } const hit = walkerOf(name); hit.bump(0, 1, 1.2); go(hit, 2, { x: 0, z: 0 }, () => see(hit));
     const jump = walkerOf(name); let wide = 0; go(jump, 2, (t) => ({ x: 0, z: 0, leap: t > 0.3 && t < 0.32 }), () => { wide = Math.max(wide, ...jump.opens); }); assert.ok(wide / RAD < 6, `${name}: in a jump ${(wide / RAD).toFixed(1)}`);
     if (name === 'lubo') assert.ok(most.front <= 8 && most.back <= 17 && most.back > 9, `${most.front} ${most.back}`); else { assert.ok(most.front <= 3.4 && most.front > 1.5, `${name}: ${most.front}`); assert.equal(most.back, 0, name); }
@@ -138,11 +169,11 @@ test('under the star stands the name of the brand, upright and built of cubes, a
   }
 });
 
-test('nobody walks through a wall: they are held before it, can stand under it, and no flower grows in it', () => {
+test('nobody walks through a wall: they fall over before it, can stand under it, and no flower grows in it', () => {
   const town = new Town(false); const [name] = town.first; const at = (col, off) => [name.x + name.along[0] * (col * name.size - name.wide), name.z + off]; const front = -name.deep / 2; const [x, z] = at(1.5, front - 3); const hit = town.hit(x, z, 0, 10); assert.ok(hit); assert.equal(hit.wall, name); assert.ok(hit.from[1] < -0.99 && Math.abs(hit.z - (name.z + front - 10)) < 1e-6); assert.equal(town.hit(hit.x, hit.z - 0.01, 0, 10), null);
   assert.equal(town.hit(...at(33, 0), 0, 10), null, 'between two letters there is a way'); assert.equal(town.hit(x, z, name.rows * name.size + 1, 10), null, 'and over them'); assert.equal(town.hit(0, 0, 0, 10), null); assert.ok(town.taken(...at(1.5, 0)) && !town.taken(0, 0));
   assert.equal(town.free([0, 40, 0], [0, 60, -150]), 1); assert.ok(town.free([x, 40, name.z - 60], [x, 40, name.z + 60]) < 0.5, 'and the eye does not stand behind one'); const close = town.free([x, 40, name.z + front - 10], [x, 40, name.z + front + 146]); assert.ok(close * 156 < 10, `nor in one: ${close}`);
-  const walker = walkerOf('green'); walker.place(x, name.z - 160, 0); let thrown = 0; go(walker, 3, { x: 0, z: RUN }, () => { const wall = town.hit(walker.x, walker.z, walker.y, 10); if (!wall) return; const fast = walker.speed; walker.x = wall.x; walker.z = wall.z; if (fast > WALK) { thrown += 1; walker.bump(wall.from[0], wall.from[1], fast / RUN); } assert.ok(walker.z <= name.z + front - 9.99); }); assert.ok(thrown > 0 && walker.acts === 'bump');
+  const walker = walkerOf('green'); walker.place(x, name.z - 160, 0); let thrown = 0; go(walker, 3, { x: 0, z: RUN }, () => { const wall = town.hit(walker.x, walker.z, walker.y, 10); if (!wall) return; const fast = walker.speed; walker.x = wall.x; walker.z = wall.z; if (fast > WALK) { thrown += 1; walker.bump(wall.from[0], wall.from[1], fast / RUN); } assert.ok(walker.z <= name.z + front - 9.99); }); assert.equal(thrown, 1); assert.equal(walker.acts, 'fall');
 });
 
 test('whatever comes down goes through the floor like a wave, and out again', () => {
@@ -214,16 +245,70 @@ test('a book flies: it claps its covers and rises, never higher than it may, and
   }
 });
 
-test('every act begins and ends in the way they stand, bends no elbow further than it can, and shows only signs that are drawn', () => {
+test('every act begins and ends in the way they stand, and shows only signs that are drawn', () => {
   const drawn = ['flower', 'shut', 'more', 'key', 'book', 'clock', 'bell', 'eye', 'word', 'pencil', 'heart', 'sparkle', 'stars'];
-  for (const [name, act] of Object.entries(ACTS)) { const long = Math.min(act.long, 6); for (const t of act.stays ? [0] : [0, long]) for (const key of HOLDS) assert.ok(Math.abs(act.hold(t)[key] ?? 0) < 0.6, `${name}: ${key} at ${t}`); for (let t = 0; t < long; t += 0.02) { const hold = act.hold(t); assert.ok(act.mien(t) in MIENS, name); assert.ok(Math.abs(hold.bendS ?? 0) <= 41 && Math.abs(hold.bendB ?? 0) <= 41, name); assert.ok((hold.front ?? 0) < 41 && (hold.back ?? 0) < 41, name); } for (const [at, sign] of act.signs ?? []) { assert.ok(drawn.includes(sign)); assert.ok(at < long); } }
-  for (const name of NAMES) for (const act of Object.keys(ACTS)) { const walker = walkerOf(name); go(walker, 0.5, { x: 0, z: 0 }); walker.do(act); const said = []; go(walker, 6, { x: 0, z: 0 }, () => { said.push(...walker.says); for (const v of walker.bones) assert.ok(Number.isFinite(v)); }); assert.equal(said.length > 0, !!ACTS[act].signs, `${act} shows its sign`); assert.equal(walker.acts, ACTS[act].stays ? act : null); go(walker, 0.4, { x: 0, z: WALK }); assert.equal(walker.acts === 'surprise' ? null : walker.acts, null, `${act}: whoever walks on does nothing else`); }
+  for (const [name, act] of Object.entries(ACTS)) {
+    const long = Math.min(act.long, 11); for (const t of act.stays ? [0] : [0, long]) { for (const key of HOLDS) assert.ok(Math.abs(act.hold(t)[key] ?? 0) < 0.6, `${name}: ${key} at ${t}`); const thrown = act.thrown?.(t, 31); if (thrown) { assert.ok(Math.abs(thrown.tip) < 0.1 && Math.abs(thrown.y - 31) < 0.1 && Math.abs(thrown.z) < 0.1, `${name}: it stands at ${t}`); for (const foot of thrown.feet) for (const v of foot) assert.ok(Math.abs(v) < 0.1, `${name}: on its feet at ${t}`); } }
+    for (let t = 0; t < long; t += 0.02) { const hold = act.hold(t); assert.ok(act.mien(t) in MIENS, name); assert.ok((hold.front ?? 0) < 60 && (hold.back ?? 0) < 60, name); } for (const [at, sign] of act.signs ?? []) { assert.ok(drawn.includes(sign)); assert.ok(at < long); }
+  }
+  for (const name of NAMES) for (const act of Object.keys(ACTS)) { const walker = walkerOf(name); go(walker, 0.5, { x: 0, z: 0 }); walker.do(act); const said = []; go(walker, Math.min(ACTS[act].long, 11) + 0.2, { x: 0, z: 0 }, () => { said.push(...walker.says); for (const v of walker.bones) assert.ok(Number.isFinite(v)); }); assert.equal(said.length > 0, !!ACTS[act].signs, `${act} shows its sign`); assert.equal(walker.acts, ACTS[act].stays ? act : null); go(walker, 0.4, { x: 0, z: WALK }); assert.equal(walker.acts, null, `${act}: whoever walks on does nothing else`); }
+});
+
+/** How low the book comes: the lowest of its corners over the floor. */
+const lowest = (walker) => { const { book } = walker.build; let low = Infinity; for (const x of book.x) for (const y of book.y) for (const z of [book.back, book.front]) low = Math.min(low, put(bone(walker, 'body'), [x, y, z])[1] + walker.y); return low; };
+
+test('whoever runs into a wall falls over and stands up again: never into the floor, never twice in a row, and sooner when somebody wants to go on', () => {
+  for (const name of NAMES) {
+    const hits = (hard, want = { x: 0, z: 0 }, room = 1) => { const walker = walkerOf(name); go(walker, 1, { x: 0, z: RUN * hard }); walker.bump(0, -1, hard, room); const out = { walker, act: walker.acts, long: 0, low: Infinity, lies: 0, thuds: 0 }; while (walker.acts && out.long < 12) { walker.step(1 / 60, want); out.long += 1 / 60; out.low = Math.min(out.low, lowest(walker)); out.lies = Math.max(out.lies, walker.lies[2]); out.thuds += walker.thud ? 1 : 0; } return out; };
+    const falls = hits(1); assert.equal(falls.act, 'fall'); assert.ok(falls.lies > 0.85, `${name} lies on the floor: ${falls.lies.toFixed(2)}`); assert.ok(falls.low > -0.02 && falls.low < 1.5, `${name}: ${falls.low.toFixed(2)}`); assert.equal(falls.thuds, ACTS.fall.thuds.length); assert.ok(Math.abs(falls.long - ACTS.fall.long) < 0.1);
+    const { walker } = falls; go(walker, 0.6, { x: 0, z: 0 }); assert.ok(!walker.down && walker.lies[2] === 0 && walker.feet.every((f) => f.down && f.y === 0)); assert.ok(Math.abs(put(bone(walker, 'body'), [0, walker.high, 0])[1] - walker.high) < 1, `${name} stands as high as before`);
+    walker.bump(0, -1, 1); assert.equal(walker.acts, 'bump', 'nobody falls twice in a row'); go(walker, 8, { x: 0, z: 0 }); walker.bump(0, -1, 1); assert.equal(walker.acts, 'fall');
+    const trips = hits(0.4); assert.equal(trips.act, 'trip'); assert.ok(trips.low > 1 && trips.lies > 0.4 && trips.lies < 0.8, `${name} sits: ${trips.low.toFixed(1)} ${trips.lies.toFixed(2)}`); assert.equal(hits(1, undefined, 0.5).act, 'trip', 'where there is no room to lie down one sits down'); assert.equal(hits(1, undefined, 0).act, 'bump');
+    const quick = hits(1, { x: 0, z: -WALK }); assert.ok(quick.long < falls.long * 0.62 && quick.long > 1.2, `${name}: up after ${quick.long.toFixed(2)}`); go(quick.walker, 0.8, { x: 0, z: -WALK }); assert.ok(quick.walker.speed > 20, 'and it goes on');
+    const flies = walkerOf(name); go(flies, 1.2, (t) => ({ x: 0, z: RUN, leap: t > 0.9 && t < 0.92, held: true })); assert.ok(flies.air); flies.bump(0, -1, 1); assert.equal(flies.acts, 'bump'); let then = null; go(flies, 2, { x: 0, z: 0 }, () => { if (flies.landed) then = flies.acts; }); assert.equal(then, 'trip', 'whoever was off the floor slides down the wall and sits');
+  }
+});
+
+test('whoever sits on the floor stays there until something else is the matter, and is up at once when somebody wants to go on', () => {
+  for (const name of NAMES) {
+    const walker = walkerOf(name); go(walker, 0.5, { x: 0, z: 0 }); walker.do('sit'); let low = Infinity; go(walker, 5, { x: 0, z: 0 }, () => { low = Math.min(low, lowest(walker)); assert.equal(walker.thud, 0, 'they let themselves down softly'); }); assert.ok(walker.down && walker.lies[2] > 0.4 && low > 1, `${name}: ${walker.lies[2].toFixed(2)} ${low.toFixed(1)}`);
+    let long = 0; while (walker.acts && long < 9) { walker.step(1 / 60, { x: 0, z: WALK }); long += 1 / 60; } assert.ok(long < 1, `${name}: up after ${long.toFixed(2)}`); go(walker, 0.8, { x: 0, z: WALK }); assert.ok(walker.speed > 30); const other = walkerOf(name); other.do('sit'); go(other, 4, { x: 0, z: 0 }); other.stop(); go(other, 1.3, { x: 0, z: 0 }); assert.equal(other.acts, null, 'nor do they keep whoever comes after them waiting');
+    const third = walkerOf(name); third.bump(0, -1, 1, 0); go(third, 0.3, { x: 0, z: 0 }); third.stop(); third.place(0, 0, 2); third.do('sit'); go(third, 1, { x: 0, z: 0 }); assert.ok(Math.abs(third.yaw - 2) < 0.02, 'nor do they look for a wall they once ran into');
+  }
+});
+
+/** Somebody in a garden, with whoever stands there. */
+const cares = (name, x = 0, z = 0) => { const meadow = garden(); const walker = walkerOf(name); walker.place(x, z, Math.PI); const care = new Care(); const at = { t: live(meadow, 1, 9, () => guest({ x, z, seen: Math.PI, eyeAt: [x, z - 150] })) }; const none = [0, 0, 0, 0]; const bed = { add() {} }; const knocked = []; const step = (want) => { at.t += 1 / 60; const own = care.step(at.t, walker, meadow, (...one) => knocked.push(one)); walker.step(1 / 60, own ?? want ?? { x: 0, z: 0 }); meadow.step(at.t, 1 / 60, guest({ x: walker.x, z: walker.z, seen: Math.PI, eyeAt: [walker.x, walker.z - 150] })); meadow.give(bed, at.t, false, none, none, () => false); return own; }; return { meadow, walker, care, at, step, knocked }; };
+/** Where the hand at the open side is, in the world. */
+const handOf = (walker) => { const { at } = walker.build.lines.armS; const x = 0.86 * ARM; const k = Math.floor(x); const p = at[k].map((v, i) => v + (at[k + 1][i] - v) * (x - k)); const [a, b] = [k, k + 1].map((i) => put(limbs(walker).armS[i], p)); return world(walker, a.map((v, i) => v + (b[i] - v) * (x - k))); };
+
+test('whoever stands still goes to a flower, crouches and strokes it: a hand lies on its head, it stays for it, and all of that is over when somebody wants to go on', () => {
+  for (const name of NAMES) {
+    const { meadow, walker, care, at, step } = cares(name); assert.ok(care.begin(at.t, walker, meadow, Math.PI, () => false), `${name} finds one`); const one = meadow['held']; assert.ok(one); let began = null; const far = []; let deep = 0; let low = Infinity; let hearts = 0; const heads = [];
+    for (let i = 0; i < 60 * 14 && care.busy; i++) { const own = step(); if (own) assert.ok(own.own && Math.hypot(own.x, own.z) < 17); assert.equal(meadow['held'], care.busy ? one : null); if (walker.acts !== 'pet') continue; began ??= at.t; const t = at.t - began; hearts += walker.says.filter((sign) => sign === 'heart').length; low = Math.min(low, lowest(walker)); if (t < 1.4 || t > 4.2) continue; deep = Math.max(deep, walker.crouches); heads.push(meadow.head.at); far.push(Math.hypot(...handOf(walker).map((v, k) => v - walker.touch[k]))); const ball = 108 * Math.hypot(...meadow.head.up); const off = Math.hypot(...walker.touch.map((v, k) => v - meadow.head.at[k])); assert.ok(off > ball * 0.98 && off < ball + 2, `${name}: on its head, ${off.toFixed(1)} of ${ball.toFixed(1)}`); }
+    assert.ok(began !== null && !care.busy, `${name} strokes it`); assert.ok(deep > 0.95 && low > 8, `${name} crouches: ${deep.toFixed(2)} ${low.toFixed(1)}`); assert.ok(Math.max(...far) < 3.4 && far.reduce((a, b) => a + b, 0) / far.length < 1.5, `${name}: its hand is ${Math.max(...far).toFixed(1)} from where it should be`); assert.ok(heads.length > 100 && hearts === 2); assert.equal(walker.touch, null); assert.equal(meadow['held'], null); assert.ok(meadow['minds'].includes(one), 'and it is still there');
+    // Again, and somebody presses a key in the middle of it.
+    walker.stop(); at.t = live(meadow, at.t, 4, () => guest({ x: walker.x, z: walker.z, seen: Math.PI, eyeAt: [walker.x, walker.z - 150] })); if (!care.begin(at.t, walker, meadow, Math.PI, () => false)) continue; for (let i = 0; i < 60 * 9 && walker.acts !== 'pet'; i++) step(); for (let i = 0; i < 90; i++) step(); assert.equal(walker.acts, 'pet'); care.end(at.t, walker, meadow); assert.ok(!care.busy && walker.acts === null && walker.touch === null && meadow['held'] === null); assert.equal(step({ x: 0, z: WALK }), null); for (let i = 0; i < 40; i++) step({ x: 0, z: WALK }); assert.ok(walker.speed > 30 && walker.crouches < 0.25, `${name}: ${walker.crouches.toFixed(2)}`);
+  }
+});
+
+test('a flower that somebody would like to stroke comes to them, one hop after another, and not through them', () => {
+  const meadow = garden(); let t = live(meadow, 1, 9, () => guest({ seen: Math.PI })); const one = roamers(meadow).find(({ rig }) => rig.until < t); assert.ok(one); const [x, z] = [CELL * 2.5, CELL * 1.5]; for (const two of roamers(meadow)) if (two !== one && Math.hypot(two.rig.x.end - x, two.rig.z.end - z) < CELL) two.rig.x.end += 40; meadow.hold(one, t); let there = false; let near = Infinity;
+  t = live(meadow, t, 7, () => guest({ seen: Math.PI }), (now) => { there = meadow.comes(now, x, z, [0, 0]); near = Math.min(near, Math.hypot(one.rig.x.at(now), one.rig.z.at(now))); }); assert.ok(there, 'it is there'); assert.ok(Math.hypot(one.rig.x.end - x, one.rig.z.end - z) < 0.5); assert.ok(near > 5, `${near.toFixed(1)}`); live(meadow, t, 3, () => guest({ seen: Math.PI }), () => assert.ok(Math.hypot(one.rig.x.end - x, one.rig.z.end - z) < 0.5, 'and stays')); meadow.hold(null, t + 3); assert.equal(meadow['held'], null);
+});
+
+test('whoever stands before a wall leans against it with their back and knocks at it, and never stands in it', () => {
+  const town = new Town(false); const [wall] = town.first; const at = (col, off) => [wall.x + wall.along[0] * (col * wall.size - wall.wide), wall.z + off]; const front = -wall.deep / 2; const [x, z] = at(1.5, front - 24); assert.ok(town.hit(x, z, 0, NEAR));
+  for (const name of NAMES) {
+    const { walker, care, at: now, step, knocked } = cares(name, x, z); assert.equal(care.leans(now.t, walker, town, 0), false, 'not when whoever watches them stands behind the wall'); assert.ok(care.leans(now.t, walker, town, Math.PI), name); let leant = 0; let deep = Infinity; for (let i = 0; i < 60 * 15 && care.busy; i++) { step(); if (walker.acts === 'lean') leant += 1 / 60; const { book } = walker.build; for (const bx of book.x) for (const y of book.y) deep = Math.min(deep, wall.z + front - world(walker, put(bone(walker, 'body'), [bx, y, -walker.manner.behind]))[2]); }
+    assert.ok(Math.abs(leant - ACTS.lean.long) < 0.1, `${name}: ${leant.toFixed(1)}`); assert.equal(knocked.length, KNOCKS.length); assert.ok(knocked.every(([one, u, y]) => one === wall && Math.abs(u) <= wall.wide && y > 20 && y < 40)); assert.ok(deep > -0.6 && deep < 1.2, `${name}: it touches the wall, ${deep.toFixed(2)}`);
+  }
 });
 
 test('what they feel like has to do with where they are, and every look has a place where it is worn', () => {
-  const calm = { close: 0, along: 0, falls: false, night: 0, sky: false, wall: null, glad: false, ran: 0, alone: false }; const feels = (scene, seconds = 60) => { const mood = new Mood(chance(4)); const out = []; for (let rest = 0; rest < seconds; rest += 1 / 30) { const one = mood.step({ ...calm, t: rest, rest, ...scene }); if (one) out.push(one); } return out; };
+  const calm = { close: 0, along: 0, flower: false, lean: false, floor: false, falls: false, night: 0, sky: false, wall: null, glad: false, ran: 0, alone: false }; const feels = (scene, seconds = 60) => { const mood = new Mood(chance(4)); const out = []; for (let rest = 0; rest < seconds; rest += 1 / 30) { const one = mood.step({ ...calm, t: rest, rest, ...scene }); if (one) out.push(one); } return out; };
   assert.ok(['love', 'dance'].includes(feels({ wall: 'heart' })[0])); assert.equal(feels({ wall: 'bud', glad: true })[0], 'laugh'); assert.ok(['wonder', 'read', 'write'].includes(feels({ wall: 'budlum' })[0])); assert.equal(feels({ ran: 5 })[0], 'pant'); assert.equal(feels({ sky: true })[0], 'gaze'); assert.equal(feels({ night: 1 })[0], 'awe'); assert.equal(feels({ falls: true })[0], 'wonder'); assert.ok(['hello', 'love'].includes(feels({ along: 5 })[0]));
-  assert.ok(feels({ close: 9 }, 120).filter((one) => ['pet', 'love', 'laugh', 'dance', 'hello', 'wink'].includes(one)).length > 4); assert.ok(feels({}, 150).includes('sleep')); assert.deepEqual(feels({ alone: true }), []); const mood = new Mood(chance(2)); assert.deepEqual([mood.look(calm, 1), mood.look({ ...calm, night: 1 }, 0), mood.look({ ...calm, wall: 'bud' }, 0), mood.look({ ...calm, close: 6 }, 0), mood.look(calm, 0)], ['love', 'wonder', 'joy', 'joy', null]);
+  assert.ok(feels({ close: 9 }, 120).filter((one) => ['pet', 'love', 'laugh', 'dance', 'hello', 'wink'].includes(one)).length > 4); assert.ok(feels({}, 150).includes('sleep')); assert.deepEqual(feels({ alone: true }), []); assert.equal(feels({ flower: true })[0], 'pet', 'a flower comes before everything else'); assert.ok(!feels({ close: 9 }, 120).includes('pet'), 'and nobody strokes one that is not there'); assert.equal(feels({ lean: true })[0], 'lean'); assert.ok(!feels({ floor: true }, 12).includes('sit') && feels({ floor: true }, 40).includes('sit'), 'whoever has stood for long sits down'); assert.ok(!feels({}, 150).some((one) => ['sit', 'lean', 'pet', 'fall', 'trip', 'bump'].includes(one))); const mood = new Mood(chance(2)); assert.deepEqual([mood.look(calm, 1), mood.look({ ...calm, night: 1 }, 0), mood.look({ ...calm, wall: 'bud' }, 0), mood.look({ ...calm, close: 6 }, 0), mood.look(calm, 0)], ['love', 'wonder', 'joy', 'joy', null]);
   const worn = new Set([...readFileSync(`${root}src/soon/gait.ts`, 'utf8').matchAll(/'(shut|fright|joy|glad|will|calm)'/g)].map((one) => one[1])); for (const act of Object.values(ACTS)) for (let t = 0; t < Math.min(act.long, 6); t += 0.02) worn.add(act.mien(t)); assert.deepEqual(Object.keys(MIENS).filter((one) => !worn.has(one)), []);
 });
 

@@ -52,7 +52,9 @@ class Other {
     let [x, z] = [s * fast + ex * 2.2, c * fast + ez * 2.2]; const wish = Math.hypot(x, z); if (fast < 2) { if (off < 3.5) [x, z] = [0, 0]; else { const k = Math.min(WALK * 1.3, off * 3) / off; [x, z] = [ex * k, ez * k]; } } else if (wish > DASH) { x *= DASH / wish; z *= DASH / wish; }
     if (this.faces && t > this.faces.until) this.faces = null; const to = this.faces?.to(); const face = to ? Math.atan2(to[0] - w.x, to[1] - w.z) : state.yaw; const leap = this.leaping > 0 && (!w.air || w.aloft > 0.22); if (leap) this.leaping -= 1;
     w.step(dt, { x, z, leap, held: state.held, ...(Math.hypot(x, z) < 1 ? { face } : {}) }); const carried = ease(fast > 2 ? 1.1 : 0.7, dt); w.x += ex * carried; w.z += ez * carried; if (w.air && state.air) w.y = Math.max(0.1, w.y + (state.y - w.y) * ease(3, dt));
-    if (this.deeds !== state.deeds) { this.deeds = state.deeds; const name = state.act === null ? null : DEEDS[state.act]; if (name) w.do(name); else w.stop(); }
+    // Whoever lies on the floor gets up before anything else, as they have done there.
+    if (w.down && (this.deeds !== state.deeds || (fast > 2 && state.act === null))) w.stop();
+    else if (this.deeds !== state.deeds) { this.deeds = state.deeds; const name = state.act === null ? null : DEEDS[state.act]; if (name) w.do(name); else w.stop(); }
     // A step to where they are breaks off what they do here, and they do it still.
     else if (!w.acts && fast < 2 && Math.hypot(x, z) < 1 && !w.air) { const name = state.act === null ? null : DEEDS[state.act]; const act: Act | null = name && ACTS[name]; if (name && act?.stays) w.do(name); }
   }
