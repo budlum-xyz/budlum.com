@@ -616,6 +616,13 @@ test('garden_lists_stand_first_and_a_post_is_carried_into_one_by_the_face_of_who
   const other = post(page, 'The stones for the path'); await other.getByRole('button', { name: /dots|More|do with/i }).click(); await expect(other.getByRole('button', { name: 'Add to a list' })).toBeVisible();
 });
 
+test('garden_a_post_let_go_over_the_plus_goes_into_the_new_list_and_not_into_one_of_the_same_name', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'with a mouse'); await pair(page); await key(page, 'Blender').click(); const mix = tab(page, 'mix'); const shelf = mix.getByRole('list', { name: 'Your lists' }); const labels = () => shelf.locator('[data-into]:not(.is-new)').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label'))); await expect(shelf).toBeVisible(); const before = await labels(); const name = before[0]?.replace(/, \d+ posts?$/, '') ?? '';
+  await carry(page, await middle(post(page, 'The first tomatoes').locator('.by .face')), await middle(shelf.locator('.is-new'))); await page.mouse.up(); const field = mix.locator('.new-list input'); await expect(field).toBeFocused(); await field.fill(name); await field.press('Enter'); await expect(field).toHaveCount(0);
+  // The one that was there has as many as before, and the new one has this post.
+  await expect.poll(async () => (await labels()).sort()).toEqual([...before, `${name}, 1 post`].sort());
+});
+
 test('garden_a_tab_is_carried_under_another_and_the_page_goes_on_below', async ({ page, isMobile }) => {
   test.skip(isMobile, 'a phone has room for one'); await pair(page); const { chain } = await phone(); await open(page, `chats/group=${chain}`); const group = tab(page, 'group'); const chats = tab(page, 'chats'); await expect(group).toHaveAttribute('data-slot', 'r'); await expect(chats).toHaveAttribute('data-slot', 'l');
   const box = await middle(group); await carry(page, await middle(chats.locator('.bar-fold')), { x: box.x, y: Math.min(box.bottom - 12, 940) }); await expect(page.locator('.carried')).toBeVisible(); await page.mouse.up(); await expect.poll(() => page.evaluate(() => location.hash)).toBe(`#/d.group=${chain}/+d.chats`); await page.waitForTimeout(500);
@@ -632,6 +639,8 @@ test('garden_an_edge_is_drawn_a_cube_at_a_time', async ({ page, isMobile }) => {
   await carry(page, { x: wide.left, y: wide.y }, { x: 40, y: wide.y }, 20); await page.mouse.up(); await expect(tab(page, 'chats')).toHaveCount(0); const all = await middle(group); expect(all.width).toBeGreaterThan(1100); await carry(page, { x: all.left, y: all.y }, { x: before.left, y: all.y }, 20); await page.mouse.up(); await expect(tab(page, 'chats')).toBeVisible();
   // And its lower edge up and down.
   const now = await middle(group); const low = group.locator('.grip.is-low'); await expect(low).toHaveAttribute('data-cursor', 'tall'); await carry(page, { x: now.x, y: now.bottom }, { x: now.x, y: now.bottom - row * 6 }, 20); await page.mouse.up(); await page.waitForTimeout(500); expect(Math.round((now.bottom - (await middle(group)).bottom) / row)).toBe(6);
+  // The keys do the same from its arrow: the edge on the right, and the lower one.
+  const short = await middle(group); const fold = group.locator('.bar-fold'); await fold.focus(); await page.keyboard.press('Control+Shift+ArrowLeft'); await page.keyboard.press('Control+Shift+ArrowDown'); await expect.poll(async () => Math.round((short.width - (await middle(group)).width) / cell)).toBe(1); await expect.poll(async () => Math.round(((await middle(group)).bottom - short.bottom) / row)).toBe(1);
 });
 
 /** Until something that comes in from the side stands where it stays. */
@@ -661,6 +670,12 @@ test('garden_a_group_has_its_game_and_whoever_goes_in_is_seen', async ({ page, i
   await book.click(); await talk.getByRole('button', { name: 'The picture of Theo' }).or(talk.locator('.whose[aria-label="Theo"]')).first().click(); const person = page.locator('.play-pane.is-left .tab.is-person'); await person.getByRole('button', { name: 'Block', exact: true }).click(); await person.getByRole('button', { name: 'Press again' }).click(); await expect(world(page).locator('.name', { hasText: 'Theo' })).toHaveCount(0); await person.getByRole('button', { name: 'Unblock' }).click(); await expect(world(page).locator('.name', { hasText: 'Theo' })).toBeAttached();
   // Whoever leaves is gone, and the page is as it was.
   await control({ play: ['milo'] }); await expect(world(page).locator('.name', { hasText: 'Theo' })).toHaveCount(0); await page.getByRole('button', { name: 'Leave the game' }).click(); await expect(tab(page, 'group')).toBeVisible(); await expect(page.locator('.play')).toHaveCount(0); expect(theo).toMatch(/^0x/);
+});
+
+test('garden_the_game_of_a_group_one_is_not_in_leads_to_the_page', async ({ page }) => {
+  await pair(page); await open(page, 'wallet/land=0x4741000000000001/d.chats'); await expect(tab(page, 'wallet')).toBeVisible(); await expect.poll(() => page.evaluate(() => location.hash)).toMatch(/^#\/(s\.)?wallet$/); await expect(page.locator('.play')).toHaveCount(0);
+  // The buttons move what is seen.
+  await key(page, 'Blender').click(); await expect(tab(page, 'mix')).toBeVisible();
 });
 
 test('garden_whoever_stands_beside_somebody_writes_to_them_and_gives_them_coins', async ({ page, isMobile }) => {

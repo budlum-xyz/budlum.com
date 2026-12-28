@@ -90,6 +90,7 @@ const ACCEPTANCE = {
     'garden_faucet_limit_becomes_a_wait', 'garden_testnet_exit_releases_and_unbonds', 'garden_status_never_claims_unproven_state',
     'garden_and_testnet_run_together', 'garden_search_runs_on_the_device', 'garden_leaving_wipes_the_device', 'garden_block_is_local',
     'garden_names_no_fixed_server', 'garden_node_refuses_unpaired_origin', 'garden_everybody_in_the_game_hears_where_the_others_are', 'garden_a_call_goes_in_its_order_and_never_late',
+    'garden_a_way_is_full_while_its_answers_are_late', 'garden_only_a_party_of_a_call_is_heard_in_it', 'garden_the_way_for_now_is_for_the_paired_page_alone',
   ],
   android: [
     'garden_apk_has_one_control', 'garden_apk_manifest_rules', 'garden_service_returns_after_reboot', 'garden_testnet_duty_stays_in_budget',

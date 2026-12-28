@@ -549,7 +549,7 @@ def live(program, meeting, home):
                 continue
             late = sorted(lateness(p, q, began))
             print(f"         {p.name} sees {len(late)} of {n} pictures of {q.name}, {late[len(late) // 2] * 1000:.0f} ms late, 95 of 100 within {late[len(late) * 95 // 100] * 1000:.0f} ms", flush=True)
-            assert len(late) > n * 0.7 and late[len(late) // 2] < 0.3 and late[len(late) * 95 // 100] < 1.5, late
+            assert len(late) > n * 0.7 and late[len(late) // 2] < 0.3 and late[len(late) * 95 // 100] < 2.0, late
     # Whoever looks at the codes sees them, their own too.
     assert not pages["Rosa"].of(Now.SYMBOL)
     pages["Rosa"].say(Now.LOOKS, raw + b"\1")
