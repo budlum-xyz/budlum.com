@@ -75,6 +75,19 @@ function leafMesh(): [Float32Array, Uint16Array] {
   return [new Float32Array(out), new Uint16Array(net(columns, across.length - 1))];
 }
 
+/** How a flower stands in the world: its own three directions, to its side, up and ahead, leaning as it leans; and its head on the end of the stem, turned to its side and up. */
+function standing(o: Pose) {
+  const { s } = o; const [cp, sp, ct, st, cy, sy] = [Math.cos(o.side * RAD), Math.sin(o.side * RAD), Math.cos(o.fore * RAD), Math.sin(o.fore * RAD), Math.cos(o.yaw), Math.sin(o.yaw)]; const W = o.wide; const H = o.high;
+  const ax = [cp, -sp * ct, -sp * st]; const ay = [sp, cp * ct, cp * st]; const az = [0, -st, ct]; const X = [(ax[0] * cy + ax[2] * sy) * W, ax[1] * W, (-ax[0] * sy + ax[2] * cy) * W]; const Y = [(ay[0] * cy + ay[2] * sy) * H, ay[1] * H, (-ay[0] * sy + ay[2] * cy) * H]; const Z = [(az[0] * cy + az[2] * sy) * W, az[1] * W, (-az[0] * sy + az[2] * cy) * W];
+  const at = (x: number, y: number, z: number): V3 => [o.x + X[0] * x + Y[0] * y + Z[0] * z, o.base + o.lift + X[1] * x + Y[1] * y + Z[1] * z, o.z + X[2] * x + Y[2] * y + Z[2] * z];
+  const [cu, su, cr, sr] = [Math.cos(o.rx * RAD), Math.sin(o.rx * RAD), Math.cos(o.ry * RAD), Math.sin(o.ry * RAD)]; const hx = [cr, -sr * su, -sr * cu]; const hy = [0, cu, -su]; const hz = [sr, cr * su, cr * cu]; const tall = o.stem * s * o.up; const k = s * o.head;
+  const mx = (o.bend * o.up + 30 * sr) * s; const my = tall + (6 + 16 * Math.sin((o.rx - 12) * RAD)) * s * o.head; const mz = 13 * cu * cr * s; const m = at(mx, my, mz); const turned = (h: number[], i: number) => (X[i] * h[0] + Y[i] * h[1] + Z[i] * h[2]) * k;
+  return { X, Y, Z, at, hz, tall, k, mx, my, mz, m, rows: [0, 1, 2].map((i) => [turned(hx, i), turned(hy, i), turned(hz, i), m[i]]) };
+}
+/** Its head as a hand finds it: the middle, and its directions up and ahead, each as long as one unit of the drawing. */
+export type Head = { at: V3; up: V3; ahead: V3 };
+export function headOf(o: Pose): Head { const { m, rows } = standing(o); const way = (k: number): V3 => [rows[0][k], rows[1][k], rows[2][k]]; return { at: m, up: way(1), ahead: way(2) }; }
+
 export class Flowerbed {
   private readonly gl: GL; private readonly petal: Program; private readonly core: Program; private readonly stem: Program; private readonly leaf: Program; private readonly halo: Program; private readonly petals: Many; private readonly cores: Many; private readonly stems: Many; private readonly leaves: Many; private readonly drawn: WebGLTexture;
   private readonly tints = new Float32Array(TINTS.length * 12); private readonly own = new Float32Array([...OWN.stem, ...OWN.stemLine, ...OWN.leaf, ...OWN.leafLine, ...OWN.heart]);
@@ -90,14 +103,7 @@ export class Flowerbed {
   /** One flower as it is now. `shade` and `shine` are what the floor says about shadow and light. */
   add(o: Pose, tint: number, shade: RGBA, shine: RGBA) {
     if ((o.up <= 0.002 && o.there <= 0.01) || this.petals.full || this.cores.full || this.spotCount >= ROOM - 1) return; const { s } = o;
-    // The flower's own three directions in the world: to its side, up and ahead, leaning as it leans.
-    const [cp, sp, ct, st, cy, sy] = [Math.cos(o.side * RAD), Math.sin(o.side * RAD), Math.cos(o.fore * RAD), Math.sin(o.fore * RAD), Math.cos(o.yaw), Math.sin(o.yaw)]; const W = o.wide; const H = o.high;
-    const ax = [cp, -sp * ct, -sp * st]; const ay = [sp, cp * ct, cp * st]; const az = [0, -st, ct]; const X = [(ax[0] * cy + ax[2] * sy) * W, ax[1] * W, (-ax[0] * sy + ax[2] * cy) * W]; const Y = [(ay[0] * cy + ay[2] * sy) * H, ay[1] * H, (-ay[0] * sy + ay[2] * cy) * H]; const Z = [(az[0] * cy + az[2] * sy) * W, az[1] * W, (-az[0] * sy + az[2] * cy) * W];
-    const at = (x: number, y: number, z: number): V3 => [o.x + X[0] * x + Y[0] * y + Z[0] * z, o.base + o.lift + X[1] * x + Y[1] * y + Z[1] * z, o.z + X[2] * x + Y[2] * y + Z[2] * z];
-    // The head: turned to its side and up, on the end of the stem.
-    const [cu, su, cr, sr] = [Math.cos(o.rx * RAD), Math.sin(o.rx * RAD), Math.cos(o.ry * RAD), Math.sin(o.ry * RAD)]; const hx = [cr, -sr * su, -sr * cu]; const hy = [0, cu, -su]; const hz = [sr, cr * su, cr * cu]; const tall = o.stem * s * o.up; const k = s * o.head; const rings = o.petals.length / 4;
-    const mx = (o.bend * o.up + 30 * sr) * s; const my = tall + (6 + 16 * Math.sin((o.rx - 12) * RAD)) * s * o.head; const mz = 13 * cu * cr * s; const m = at(mx, my, mz); const turned = (h: number[], i: number) => (X[i] * h[0] + Y[i] * h[1] + Z[i] * h[2]) * k;
-    const rows = [0, 1, 2].map((i) => [turned(hx, i), turned(hy, i), turned(hz, i), m[i]]);
+    const { X, Y, Z, at, hz, tall, k, mx, my, mz, m, rows } = standing(o); const rings = o.petals.length / 4;
     if (o.there > 0.01 && o.head > 0.01) {
       let wide = 0; const { data } = this.petals; o.petals.forEach((petal, i) => { const q = this.petals.count * 16; for (let r = 0; r < 3; r++) data.set(rows[r], q + r * 4); data[q + 12] = petal.angle * RAD; data[q + 13] = o.bends[i] * RAD; data[q + 14] = -petal.ring * 3; data[q + 15] = tint; this.petals.count += 1; wide = Math.max(wide, Math.cos(o.bends[i] * RAD)); });
       const c = this.cores; const q = c.count * 16; for (let r = 0; r < 3; r++) c.data.set(rows[r], q + r * 4); c.data[q + 12] = (o.n === 4 ? 0.46 : 0.42) * o.heart * (wide > 0.55 ? 1 : 0.62 + wide * 0.69); c.data[q + 13] = 0.4; c.data[q + 14] = -rings * 3 - 1; c.data[q + 15] = Math.tan((o.bends[o.petals.length - 1] < 50 ? o.petals[o.petals.length - 1].lift * 0.85 : 34) * RAD); c.count += 1;
