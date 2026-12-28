@@ -45,6 +45,6 @@ test('the word in the last corner of the first page leads there, and the colours
 test.describe('for whoever likes things that move', () => {
   test.use({ reducedMotion: 'no-preference' });
   test('somebody falls out of the sparkle, is surprised, says hello, and later does something of their own', async ({ page }) => {
-    if (!(await arrive(page))) return; await expect(place(page)).toHaveAttribute('data-act', 'surprise'); await expect(place(page)).toHaveAttribute('data-act', 'hello'); await expect(place(page)).toHaveAttribute('data-act', ''); await expect(place(page)).toHaveAttribute('data-act', /^(pet|love|laugh|dance|wink|think|read|wonder|write|yawn)$/); await page.keyboard.down('KeyW'); await expect(place(page)).toHaveAttribute('data-act', ''); await page.keyboard.up('KeyW');
+    if (!(await arrive(page))) return; await expect(place(page)).toHaveAttribute('data-act', 'surprise'); await expect(place(page)).toHaveAttribute('data-act', 'hello'); await expect(place(page)).toHaveAttribute('data-act', ''); await expect(place(page)).toHaveAttribute('data-act', /^(pet|love|laugh|dance|wink|think|read|wonder|write|yawn|lean|sit)$/); await page.keyboard.down('KeyW'); await expect(place(page)).toHaveAttribute('data-act', ''); await page.keyboard.up('KeyW');
   });
 });
