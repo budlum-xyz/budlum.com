@@ -1,0 +1,401 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 20:34:50 +0300
+Subject: [PATCH] garden: a phone tells who lets it in what waits for a block
+
+Gossip carries a message once. A member's words that went into a connection
+which was just ending, as happens when two nodes of one phone knock together,
+or to a phone that had not let this node in yet, reached nobody. The pool
+offers them again every few seconds, but the topic takes the same words for a
+repetition for a whole minute, on both sides, and so nobody heard them and no
+block of the others carried them until then.
+
+What waits is now told from phone to phone, beside the topic: when the other
+end answers the greeting, which it does once it has let this node in, and
+again when one of several connections to that phone is over. Eight at most and
+once for each connection. The other end takes them as what its own user says,
+under the same rules.
+---
+ src/network/node.rs |  79 +++++++++++++++++-
+ src/tests/garden.rs | 195 +++++++++++++++++++++++++++-----------------
+ 2 files changed, 196 insertions(+), 78 deletions(-)
+
+diff --git a/src/network/node.rs b/src/network/node.rs
+index e8c1f09..937a6d0 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -1510,6 +1510,8 @@ struct Way {
+     /// node for each of its gardens, and `None` is one that has not said yet
+     /// which of them it is.
+     here: Option<bool>,
++    /// The other end was told what waits in this node's pool.
++    told: bool,
+ }
+ 
+ impl Way {
+@@ -2325,6 +2327,17 @@ impl Node {
+         if self.peer_count.load(Ordering::SeqCst) == 0 {
+             return;
+         }
++        // Whose garden became known only after there was reason to tell. One
++        // that has only just begun is told when the other end answers.
++        let old = |way: &Way| way.since.elapsed() > Way::BRIEF;
++        let ways = self.ways.iter().filter(|(_, ways)| ways.iter().any(old));
++        let peers: Vec<PeerId> = ways.map(|(peer, _)| *peer).collect();
++        for peer in peers {
++            let known = self.peer_manager_lock().is_handshaked(&peer);
++            if known {
++                self.tell_what_waits(peer).await;
++            }
++        }
+         for transaction in self.chain.get_pending_transactions(OFFERED).await {
+             let topic = gossipsub::IdentTopic::new("transactions");
+             let message = NetworkMessage::Transaction(transaction).to_bytes();
+@@ -2619,6 +2632,55 @@ impl Node {
+         old.len()
+     }
+ 
++    /// Tell a phone what waits here for a block, from one to the other and not
++    /// over the topic: once it has let this node in, and again when one of the
++    /// connections to it is over and another stands.
++    ///
++    /// Gossip carries a message once. What it handed to a connection that was
++    /// about to end, or to a phone that did not know this node yet, reached
++    /// nobody, and offered again it is a repetition for a minute: on this side
++    /// it does not leave, and on the other it is not looked at.
++    async fn tell_what_waits(&mut self, peer: PeerId) {
++        const TOLD: usize = 8;
++        let Some(garden) = self.garden else {
++            return;
++        };
++        let mut told = true;
++        for way in self.ways.get_mut(&peer).into_iter().flatten() {
++            if way.here == Some(true) {
++                told &= std::mem::replace(&mut way.told, true);
++            }
++        }
++        if told {
++            return;
++        }
++        for transaction in self.chain.get_pending_transactions(TOLD).await {
++            if transaction.chain_id != garden {
++                continue;
++            }
++            let message = NetworkMessage::Transaction(transaction).to_bytes();
++            let sync = &mut self.swarm.behaviour_mut().sync;
++            let _ = sync.send_request(&peer, message);
++        }
++    }
++
++    /// A phone of this garden told what waits in its pool. It is taken as
++    /// what its user says here: with the same rules, and to be told again.
++    async fn hear_what_waits(
++        &mut self,
++        peer: PeerId,
++        transaction: crate::core::transaction::Transaction,
++    ) {
++        let whole = NetworkMessage::validate_tx_size(&transaction).is_ok()
++            && crate::network::protocol::is_canonical_hash(&transaction.hash);
++        if !whole || Some(transaction.chain_id) != self.garden {
++            return;
++        }
++        if let Err(e) = self.chain.add_transaction(transaction).await {
++            tracing::debug!("What waits at {peer} is not taken: {e}");
++        }
++    }
++
+     async fn handle_sync_reconcile_tick(&mut self) {
+         self.expire_stuck_sync_round();
+         let tip = self.chain.get_height().await;
+@@ -5971,6 +6033,7 @@ impl Node {
+                                 dialed: endpoint.is_dialer(),
+                                 door: endpoint.is_dialer().then(|| door(far)).flatten(),
+                                 here: None,
++                                told: false,
+                             });
+                             // A party that comes back is tried at once, not
+                             // after its backoff.
+@@ -6194,6 +6257,13 @@ impl Node {
+                                 if let (Some(over), Some(_)) = (over, self.garden) {
+                                     if self.begin_anew(peer_id, &over) {
+                                         let _ = self.swarm.disconnect_peer_id(peer_id);
++                                    } else {
++                                        // What was said last may have gone
++                                        // into the one that is over.
++                                        for way in self.ways.get_mut(&peer_id).into_iter().flatten() {
++                                            way.told = false;
++                                        }
++                                        self.tell_what_waits(peer_id).await;
+                                     }
+                                 }
+                             }
+@@ -7969,7 +8039,9 @@ impl Node {
+                                                     continue;
+                                                 };
+                                                 self.sync_if_behind(peer, peer_best_height).await;
+-                                                if !ack {
++                                                if ack {
++                                                    self.tell_what_waits(peer).await;
++                                                } else {
+                                                     let response = Self::handshake_message(&self.chain, true).await;
+                                                     let sync = &mut self.swarm.behaviour_mut().sync;
+                                                     let _ = sync.send_request(&peer, response.to_bytes());
+@@ -8101,6 +8173,10 @@ impl Node {
+                                                             }
+                                                         }
+                                                     }
++                                                    NetworkMessage::Transaction(transaction) if self.garden.is_some() => {
++                                                        let _ = self.swarm.behaviour_mut().sync.send_response(channel, Vec::new());
++                                                        self.hear_what_waits(peer, transaction).await;
++                                                    }
+                                                     _ => {
+                                                         let _ = self.swarm.behaviour_mut().sync.send_response(channel, Vec::new());
+                                                     }
+@@ -10358,6 +10434,7 @@ mod nearest_way_tests {
+             dialed: door.is_some(),
+             door,
+             here,
++            told: false,
+         }
+     }
+ 
+diff --git a/src/tests/garden.rs b/src/tests/garden.rs
+index 18c8d5c..821879e 100644
+--- a/src/tests/garden.rs
++++ b/src/tests/garden.rs
+@@ -1215,84 +1215,101 @@ fn garden_node_introduces_itself() {
+     assert_eq!(garden::introduced(&garden::introduction(TESTNET)), None);
+ }
+ 
+-/// A phone in two gardens has two nodes and one name. A member of one of them
+-/// meets both on the same Wi-Fi: what the other one says closes its own
+-/// connection and no other.
+-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+-async fn garden_phone_in_two_gardens_is_met_in_each() {
+-    use crate::chain::{blockchain::Blockchain, chain_actor::ChainActor, chain_actor::ChainHandle};
+-    use crate::network::node::{Node, NodeClient};
+-    use libp2p::identity::Keypair;
+-    use std::time::{Duration, Instant};
++/// A node of a garden, running in this process.
++struct Phone {
++    node: crate::network::node::NodeClient,
++    chain: crate::chain::chain_actor::ChainHandle,
++    at: String,
++    tasks: [tokio::task::JoinHandle<()>; 2],
++}
+ 
+-    struct Phone {
+-        node: NodeClient,
+-        chain: ChainHandle,
+-        at: String,
+-        tasks: [tokio::task::JoinHandle<()>; 2],
++/// The node a phone called `name` has for one garden.
++async fn phone(
++    name: &libp2p::identity::Keypair,
++    genesis: &GardenGenesis,
++    knows: &[&Phone],
++) -> Phone {
++    use crate::chain::{blockchain::Blockchain, chain_actor::ChainActor};
++    use crate::network::node::Node;
++    let blockchain = Blockchain::new_with_genesis(
++        std::sync::Arc::new(PoAEngine::new(PoAConfig::default(), None)),
++        None,
++        genesis.chain_id,
++        None,
++        Some(genesis.to_genesis_config()),
++    );
++    let (actor, chain) = ChainActor::new(blockchain);
++    let actor = tokio::spawn(async move { actor.run().await });
++    let mut node = Node::with_key(chain.clone(), name.clone(), false, false).unwrap();
++    node.bootstrap_peers = knows.iter().map(|phone| phone.at.clone()).collect();
++    let port = std::net::TcpListener::bind("127.0.0.1:0")
++        .and_then(|taken| taken.local_addr())
++        .unwrap()
++        .port();
++    node.listen(port).unwrap();
++    let at = format!("/ip4/127.0.0.1/tcp/{port}/p2p/{}", node.peer_id);
++    let client = node.get_client();
++    let running = tokio::spawn(async move { node.run().await });
++    client.subscribe("transactions".to_string()).await;
++    Phone {
++        node: client,
++        chain,
++        at,
++        tasks: [actor, running],
+     }
++}
+ 
+-    /// The node a phone called `name` has for one garden.
+-    async fn phone(name: &Keypair, genesis: &GardenGenesis, knows: &[&Phone]) -> Phone {
+-        let blockchain = Blockchain::new_with_genesis(
+-            std::sync::Arc::new(PoAEngine::new(PoAConfig::default(), None)),
+-            None,
+-            genesis.chain_id,
+-            None,
+-            Some(genesis.to_genesis_config()),
+-        );
+-        let (actor, chain) = ChainActor::new(blockchain);
+-        let actor = tokio::spawn(async move { actor.run().await });
+-        let mut node = Node::with_key(chain.clone(), name.clone(), false, false).unwrap();
+-        node.bootstrap_peers = knows.iter().map(|phone| phone.at.clone()).collect();
+-        let port = std::net::TcpListener::bind("127.0.0.1:0")
+-            .and_then(|taken| taken.local_addr())
+-            .unwrap()
+-            .port();
+-        node.listen(port).unwrap();
+-        let at = format!("/ip4/127.0.0.1/tcp/{port}/p2p/{}", node.peer_id);
+-        let client = node.get_client();
+-        let running = tokio::spawn(async move { node.run().await });
+-        client.subscribe("transactions".to_string()).await;
+-        Phone {
+-            node: client,
+-            chain,
+-            at,
+-            tasks: [actor, running],
+-        }
+-    }
++async fn sees(one: &Phone, other: &Phone) -> bool {
++    let peers = one.node.admin_list_peers().await.unwrap();
++    peers.contains(&other.node.peer_id.to_string())
++}
+ 
+-    async fn sees(one: &Phone, other: &Phone) -> bool {
+-        let peers = one.node.admin_list_peers().await.unwrap();
+-        peers.contains(&other.node.peer_id.to_string())
++async fn within(seconds: u64, what: &str, mut is_so: impl AsyncFnMut() -> bool) {
++    use std::time::{Duration, Instant};
++    let began = Instant::now();
++    while !is_so().await {
++        assert!(began.elapsed() < Duration::from_secs(seconds), "{what}");
++        tokio::time::sleep(Duration::from_millis(20)).await;
+     }
++}
+ 
+-    async fn within(seconds: u64, what: &str, mut is_so: impl AsyncFnMut() -> bool) {
+-        let began = Instant::now();
+-        while !is_so().await {
+-            assert!(began.elapsed() < Duration::from_secs(seconds), "{what}");
+-            tokio::time::sleep(Duration::from_millis(20)).await;
+-        }
+-    }
++fn off(phone: &Phone) {
++    phone.tasks.iter().for_each(tokio::task::JoinHandle::abort);
++}
+ 
+-    fn off(phone: &Phone) {
+-        phone.tasks.iter().for_each(tokio::task::JoinHandle::abort);
+-    }
++/// A join that waits for a block at every phone it reaches.
++fn joins(genesis: &GardenGenesis, invite: &GardenInvite) -> Transaction {
++    let newcomer = key();
++    let invite = Box::new(invite.clone());
++    let join = ValidatorTx::GardenJoin { invite };
++    let mut join = garden_tx(address(&newcomer), 0, genesis.chain_id, join);
++    join.sign(&newcomer);
++    join
++}
++
++async fn waits_at(phone: &Phone, tx: &Transaction) -> bool {
++    let waits = phone.chain.get_pending_transactions(64).await;
++    waits.iter().any(|other| other.hash == tx.hash)
++}
++
++fn invited(by: &KeyPair, genesis: &GardenGenesis, now: u64) -> GardenInvite {
++    let (id, digest) = (genesis.chain_id, genesis.digest());
++    GardenInvite::sign(by, id, digest, now + 1_000, 32, [3; 16], Vec::new())
++}
++
++/// A phone in two gardens has two nodes and one name. A member of one of them
++/// meets both on the same Wi-Fi: what the other one says closes its own
++/// connection and no other.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn garden_phone_in_two_gardens_is_met_in_each() {
++    use libp2p::identity::Keypair;
+ 
+     let (rosa, milo) = (key(), key());
+     let now = u64::try_from(crate::consensus::now_millis() / 1_000).unwrap();
+     let founded =
+         |by: &KeyPair| GardenGenesis::new(by.public_key_bytes(), "the garden", 7, now).unwrap();
+     let (hers, his) = (founded(&rosa), founded(&milo));
+-    let invite = GardenInvite::sign(
+-        &rosa,
+-        hers.chain_id,
+-        hers.digest(),
+-        now + 1_000,
+-        32,
+-        [3; 16],
+-        Vec::new(),
+-    );
++    let invite = invited(&rosa, &hers, now);
+     let name = Keypair::generate_ed25519();
+     let at_home = phone(&name, &hers, &[]).await;
+ 
+@@ -1324,16 +1341,7 @@ async fn garden_phone_in_two_gardens_is_met_in_each() {
+         .await;
+         // And they hear each other: what one says once to a peer, the topics
+         // it listens to, was not said to his other node alone.
+-        let newcomer = key();
+-        let mut join = garden_tx(
+-            address(&newcomer),
+-            0,
+-            hers.chain_id,
+-            ValidatorTx::GardenJoin {
+-                invite: Box::new(invite.clone()),
+-            },
+-        );
+-        join.sign(&newcomer);
++        let join = joins(&hers, &invite);
+         let (from, to) = if round % 4 < 2 {
+             (&at_home, &in_hers)
+         } else {
+@@ -1341,8 +1349,7 @@ async fn garden_phone_in_two_gardens_is_met_in_each() {
+         };
+         from.chain.add_transaction(join.clone()).await.unwrap();
+         within(10, "one of them does not hear the other", async || {
+-            let waits = to.chain.get_pending_transactions(64).await;
+-            waits.iter().any(|tx| tx.hash == join.hash)
++            waits_at(to, &join).await
+         })
+         .await;
+         off(&in_hers);
+@@ -1351,6 +1358,40 @@ async fn garden_phone_in_two_gardens_is_met_in_each() {
+     off(&at_home);
+ }
+ 
++/// What was offered before somebody came, or while the connection to them was
++/// about to end, is not offered to them again by the topic for a minute. They
++/// hear it from the phone itself, and not after a minute.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn garden_who_comes_later_hears_what_waits() {
++    use libp2p::identity::Keypair;
++
++    let rosa = key();
++    let now = u64::try_from(crate::consensus::now_millis() / 1_000).unwrap();
++    let hers = GardenGenesis::new(rosa.public_key_bytes(), "the garden", 7, now).unwrap();
++    let join = joins(&hers, &invited(&rosa, &hers, now));
++    let at_home = phone(&Keypair::generate_ed25519(), &hers, &[]).await;
++    let early = phone(&Keypair::generate_ed25519(), &hers, &[&at_home]).await;
++    within(10, "they never met", async || {
++        sees(&at_home, &early).await && sees(&early, &at_home).await
++    })
++    .await;
++    at_home.chain.add_transaction(join.clone()).await.unwrap();
++    within(10, "whoever is there does not hear it", async || {
++        waits_at(&early, &join).await
++    })
++    .await;
++    off(&early);
++    // The topic tells whoever comes within a few seconds by itself.
++    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
++    let late = phone(&Keypair::generate_ed25519(), &hers, &[&at_home]).await;
++    within(10, "whoever comes later does not hear it", async || {
++        waits_at(&late, &join).await
++    })
++    .await;
++    off(&late);
++    off(&at_home);
++}
++
+ /// Two phones behind NAT reach each other: a Garden serves a relay by
+ /// default, and two nodes with no reachable address meet through one.
+ #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
