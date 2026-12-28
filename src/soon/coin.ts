@@ -45,6 +45,7 @@ type Flight = { from: () => V3; to: () => V3; at: number; caught: () => void; la
 export class Coins {
   private readonly gl: GL; private readonly paints: Program; private readonly mesh: WebGLVertexArrayObject; private readonly count: number; private flights: Flight[] = [];
   constructor(gl: GL) { const data = body(); this.gl = gl; this.count = data.length / 7; this.paints = program(gl, V, F); this.mesh = form(gl, [[numbers(gl, data), [{ at: 0, size: 3, step: 28 }, { at: 1, size: 3, step: 28, from: 12 }, { at: 2, size: 1, step: 28, from: 24 }]]]); }
+  /** How long one is in the air. */ readonly flies = FLIES;
   get many() { return this.flights.length; }
   /** One flies at `at` from one hand to another, wherever they are by then. */
   fly(at: number, from: () => V3, to: () => V3, caught: () => void) { this.flights.push({ at, from, to, caught, last: from(), yaw: 0, turns: 2 + (this.flights.length % 2) }); if (this.flights.length > 24) this.flights.shift(); }

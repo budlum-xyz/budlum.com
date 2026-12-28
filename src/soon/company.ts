@@ -7,6 +7,7 @@
  * that its tip is below, with the name beside it.
  */
 import { DEEDS } from './acts.ts';
+import type { Coins } from './coin.ts';
 import type { Figure } from './figure.ts';
 import { DASH, WALK, type Walker } from './gait.ts';
 import type { M44Like } from './gl.ts';
@@ -17,6 +18,7 @@ import { ROUND, WORD } from '../own/pointer.ts';
 
 /** What a shared garden needs of the page it is on. */
 export type Guests = {
+  /** Those who are there, and what one gives them: the world has neither where one is alone. */ Company: typeof Company; Coins: typeof Coins;
   /** This user's address. */ me: string; /** The colours the page has, as its addresses say them; and what they are now, when somebody turns them here. */ look: string; looks: (floor: Kind, hue: number) => void; nameOf: (id: string) => string; /** Whoever this user does not want to see. */ hidden: (id: string) => boolean;
   /** Say where this user is. */ say: (state: Uint8Array) => void; /** Beside whom this user stands, or nobody. */ near: (id: string | null) => void; /** Somebody was touched. */ pressed: (id: string) => void;
   /** Where the one who is followed is on the screen now: beside them, how large a step of the world is there, and whether they are in sight. */ at: (x: number, y: number, large: number, seen: boolean) => void;
@@ -55,15 +57,18 @@ class Other {
 }
 
 export class Company {
-  private readonly all = new Map<string, Other>(); private readonly guests: Guests; readonly layer: HTMLElement; private readonly make: (who: number, was: Walker | null) => Walker | null; private beside: string | null = null; private stood = 0; follows: string | null = null; private due = 0; private readonly me: string;
+  private readonly all = new Map<string, Other>(); private readonly guests: Guests; readonly layer: HTMLElement; private readonly make: (who: number, was: Walker | null) => Walker | null; private with_: string | null = null; private stood = 0; follows: string | null = null; private due = 0; private readonly me: string;
   /** What this user has done that the others have to hear of. */ leaps = 0; private readonly gifts: State['gifts'][number][] = []; private given = 0;
   /** `make` gives a walker of one of the four, once they are there. */
   constructor(guests: Guests, make: (who: number, was: Walker | null) => Walker | null) { this.guests = guests; this.make = make; this.me = shortOf(guests.me); this.layer = document.createElement('div'); this.layer.className = 'names'; }
   hear(id: string, bytes: Uint8Array, t: number) { const state = read(bytes); if (!state || shortOf(id) === this.me) return; const had = this.all.get(id); if (had) { had.hears(state, t); return; } if (this.all.size >= 64) return; const one = new Other(id, state, t); this.all.set(id, one); this.layer.append(one.name); }
-  left(id: string) { const one = this.all.get(id); if (!one) return; one.name.remove(); this.all.delete(id); if (this.beside === id) { this.beside = null; this.guests.near(null); } }
+  left(id: string) { const one = this.all.get(id); if (!one) return; one.name.remove(); this.all.delete(id); if (this.with_ === id) { this.with_ = null; this.guests.near(null); } }
   get list(): readonly Other[] { return [...this.all.values()]; }
   one(id: string): Other | undefined { return this.all.get(id) ?? this.list.find((other) => other.short === id); }
   get many() { return this.all.size; }
+  /** Whether one speaks with them still, and whether one stands close enough to give them something. */
+  beside(id: string) { return (this.one(id)?.far ?? Infinity) < PARTED; }
+  close(id: string) { return (this.one(id)?.far ?? Infinity) < NEAR * 1.6; }
 
   /** Everybody goes on; and whoever stands in this user's way makes room for them, as they do. */
   step(dt: number, t: number, own: Walker) {
@@ -74,7 +79,7 @@ export class Company {
       if (one.far < nearest) { nearest = one.far; next = one.id; }
     }
     // One stands beside somebody once one stands, and it is over when one has gone away.
-    this.stood = own.speed < 14 && !own.air ? this.stood + dt : 0; const now = this.beside ? this.all.get(this.beside) : undefined; if (this.beside && (!now || now.far > PARTED)) { this.beside = null; this.guests.near(null); } if (next && next !== this.beside && this.stood > 0.35) { this.beside = next; this.guests.near(next); }
+    this.stood = own.speed < 14 && !own.air ? this.stood + dt : 0; const now = this.with_ ? this.all.get(this.with_) : undefined; if (this.with_ && (!now || now.far > PARTED)) { this.with_ = null; this.guests.near(null); } if (next && next !== this.with_ && this.stood > 0.35) { this.with_ = next; this.guests.near(next); }
   }
   /** Tell the others where this user is: ten times a second while something happens, and now and then when nothing does. */
   tell(t: number, own: Walker, who: number, held: boolean, rests = false) {

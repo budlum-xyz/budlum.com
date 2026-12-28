@@ -104,7 +104,7 @@ const two = () => !plan(document.documentElement.clientWidth || window.innerWidt
 export const open = (kind: Kind, rest = '', from: Named | null = null, by?: Owner) => go(inFront(now(), (tabs) => opened(tabs, { kind, rest, by }, from)));
 export const close = (...gone: Named[]) => go(inFront(now(), (tabs) => { const left = closed(tabs, ...gone); return two() ? stays(tabs, left) : left; }));
 /** One takes the place of another: whom to write to is chosen, a group is founded. */
-export const instead = (gone: Named, kind: Kind, rest = '') => go(inFront(now(), (tabs) => { const old = tabs.find((tab) => same(tab, gone)); return old ? listed(columnsOf(tabs).map((one) => one.filter((tab) => tab === old || !same(tab, { kind, rest })).map((tab) => (tab === old ? { ...tab, kind, rest } : tab)))) : opened(tabs, { kind, rest }); }));
+export const instead = (gone: Named, kind: Kind, rest = '') => go(inFront(now(), (tabs) => { const old = tabs.find((tab) => same(tab, gone)); return old ? listed(columnsOf(tabs).map((one) => one.filter((tab) => tab === old || !same(tab, { kind, rest })).map((tab) => (tab === old ? { ...tab, kind, rest } : tab)))) : tabs.some((tab) => same(tab, { kind, rest })) ? [...tabs] : opened(tabs, { kind, rest }); }));
 export const press = (by: Owner) => go(inFront(now(), (tabs) => pressed(tabs, by)));
 export const putDown = (moved: Named, onto: Named, at: number) => go(inFront(now(), (tabs) => put(tabs, moved, onto, at)));
 export const takeOut = (moved: Named, side: 'l' | 'r') => go(inFront(now(), (tabs) => apart(tabs, moved, side)));

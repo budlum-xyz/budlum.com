@@ -49,7 +49,7 @@ export const count = (value: number, language: Language) => new Intl.NumberForma
 export const brief = (value: number, language: Language) => (value < 10_000 ? count(value, language) : new Intl.NumberFormat(WRITTEN[language], { notation: 'compact' }).format(value));
 
 /** What was given on the whole, out of four: `4`, `3.5`. */
-export const average = (value: number, language: Language) => new Intl.NumberFormat(WRITTEN[language], { maximumFractionDigits: 2 }).format(value);
+export const average = (value: number, language: Language) => new Intl.NumberFormat(WRITTEN[language], { maximumFractionDigits: 1 }).format(value);
 
 /** The start and the end of an address, enough to tell two apart. */
 export const short = (address: string) => `${address.slice(0, 6)}\u2026${address.slice(-4)}`;

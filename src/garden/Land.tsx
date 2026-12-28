@@ -13,7 +13,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Duo, Sign } from '../own/Sign.tsx';
 import { useLook, writeLook } from '../look/look';
-import type { Guests } from '../soon/company.ts';
+import { Coins } from '../soon/coin.ts';
+import { Company, type Guests } from '../soon/company.ts';
 import { coinsOf } from '../soon/state.ts';
 import { world, type World } from '../soon/world.ts';
 import styles from '../soon/world.css?inline';
@@ -57,7 +58,7 @@ export default function Land({ garden, tabs, plan, writes, show }: Props) {
     const host = place.current; if (!host || !me) return; const shade = host.shadowRoot ?? host.attachShadow({ mode: 'open' }); const style = document.createElement('style'); style.textContent = styles; const root = document.createElement('div'); root.className = 'soon'; shade.replaceChildren(style, root);
     const name = (id: string): Member | undefined => now.current.members.get(id); let side: 1 | -1 = 1;
     const guests: Guests = {
-      me, look: writeLook(look), nameOf: (id) => { const one = name(id); return one ? called(one) : ''; }, hidden: (id) => name(id)?.blocked === true, looks: (ground, hue) => setWears({ ground, hue }),
+      Company, Coins, me, look: writeLook(look), nameOf: (id) => { const one = name(id); return one ? called(one) : ''; }, hidden: (id) => name(id)?.blocked === true, looks: (ground, hue) => setWears({ ground, hue }),
       say: (state) => { sayNow(LAND, garden, state); }, near: (id) => { if (id) talk.current(id); else parted.current(); }, pressed: (id) => talk.current(id, made.current?.beside(id) !== true),
       // The pane stands at the side of whoever it is about, on whichever there is room.
       at: (x, y, large, seen_) => {

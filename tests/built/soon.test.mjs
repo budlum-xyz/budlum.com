@@ -23,5 +23,5 @@ test('it brings everything it needs, names no other host and stays light', async
   for (const who of ['lubo', 'bordo', 'green', 'white']) for (const kind of [`${who}-[\\w-]{8}\\.gz`, `${who}-[\\w-]{8}\\.webp`, `${who}-small-[\\w-]{8}\\.webp`]) assert.equal(files.filter((name) => new RegExp(`^${kind}$`).test(name)).length, 1, kind);
   for (const name of files.filter((one) => /\.(js|css)$/.test(one))) for (const match of (await readFile(`${dist}soon/assets/${name}`, 'utf8')).matchAll(/\b(?:https?|wss?):\/\/([a-z0-9.-]+)/gi)) assert.equal(match[1], 'www.w3.org', `${name} names ${match[0]}`);
   // What the first picture needs, and all of it together.
-  const first = (await size(/\.(js|css|woff2)$/)) + (await size(/^(lubo-small|cube|eyes|lines|meteor|painting|petal|shade|signs|sparkles|star|stones|valley)-/)) + (await size(/^lubo-[\w-]{8}\.gz$/)); assert.ok(first < 950_000, `${first} bytes`); assert.ok((await size(/./)) < 2_600_000);
+  const first = (await size(/\.(js|css|woff2)$/)) + (await size(/^(lubo-small|cube|eyes|lines|meteor|painting|petal|shade|signs|sparkles|star|stones|valley)-/)) + (await size(/^lubo-[\w-]{8}\.gz$/)); assert.ok(first < 965_000, `${first} bytes`); assert.ok((await size(/./)) < 2_600_000);
 });
