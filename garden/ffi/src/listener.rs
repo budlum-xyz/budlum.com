@@ -809,6 +809,8 @@ async fn websocket(
         (paired.generation, paired.changes.subscribe())
     };
     let mut feed = events.subscribe();
+    // The nodes keep their own pace for as long as this page listens.
+    let _looks = crate::rest::Somebody::looks();
     loop {
         tokio::select! {
             changed = session_changes.changed() => {

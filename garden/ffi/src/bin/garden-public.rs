@@ -114,7 +114,12 @@ async fn serve(
             (tls::Config::new, noise::Config::new),
             yamux::Config::default,
         )?
-        .with_quic()
+        // As the open network's own programs have it.
+        .with_quic_config(|mut config| {
+            config.keep_alive_interval = Duration::from_secs(15);
+            config.max_idle_timeout = 30_000;
+            config
+        })
         .with_behaviour(|key| {
             let mut kad = kad::Behaviour::with_config(
                 me,
@@ -127,7 +132,10 @@ async fn serve(
                     "ipfs/0.1.0".into(),
                     key.public(),
                 )),
-                ping: ping::Behaviour::default(),
+                // They answer, and hardly ever ask.
+                ping: ping::Behaviour::new(
+                    ping::Config::new().with_interval(Duration::from_secs(5 * 60)),
+                ),
                 kad,
                 relay: relay::Behaviour::new(
                     me,

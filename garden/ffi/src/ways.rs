@@ -7,11 +7,13 @@
 //! connected to, whom it still misses, and which door it should try.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use budlum_core::garden::pulse;
 use serde_json::{json, Value};
 
+use crate::rest::Looks;
 use crate::rpc::Rpc;
 use crate::wide::{Far, Seen, Wide};
 
@@ -19,32 +21,26 @@ use crate::wide::{Far, Seen, Wide};
 /// phone moved. A thread that is unparked while it waits for a node's answer
 /// has used that up when it comes to its pause. This is heard there.
 #[derive(Default)]
-pub struct Ring {
-    rung: Mutex<bool>,
-    heard: Condvar,
-}
+pub struct Ring(AtomicBool);
 
 impl Ring {
     pub fn ring(&self) {
-        if let Ok(mut rung) = self.rung.lock() {
-            *rung = true;
-        }
-        self.heard.notify_all();
+        self.0.store(true, Ordering::SeqCst);
+        pulse::tell();
     }
 
-    /// Wait until it rings, or for so long. That it rang since the last wait
-    /// counts.
-    pub fn wait(&self, long: Duration) {
-        let Ok(rung) = self.rung.lock() else {
-            std::thread::sleep(long);
-            return;
-        };
-        let waited = self.heard.wait_timeout_while(rung, long, |rung| !*rung);
-        if let Ok((mut rung, _)) = waited {
-            *rung = false;
-        }
+    /// Wait until it rings, or for as long as `looks` waits that come every
+    /// `pace`, and after `rest` while nothing goes on. That it rang since the
+    /// last wait counts.
+    pub fn wait(&self, looks: &mut Looks, pace: Duration, rest: Duration) {
+        looks.wait(SOON, pace, rest, &|| self.0.load(Ordering::SeqCst));
+        self.0.store(false, Ordering::SeqCst);
     }
 }
+
+/// How soon after a look comes the next one when something has happened in a
+/// node: a member came or went.
+const SOON: Duration = Duration::from_secs(1);
 
 /// How a member's phone is reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -214,9 +210,10 @@ mod tests {
     fn garden_ring_is_heard_at_the_next_pause() {
         let ring = std::sync::Arc::new(Ring::default());
         let long = Duration::from_secs(20);
-        let took = |ring: &Ring, long| {
+        let mut looks = Looks::default();
+        let mut took = |ring: &Ring, long| {
             let began = Instant::now();
-            ring.wait(long);
+            ring.wait(&mut looks, long, long);
             began.elapsed()
         };
         // It rang while the thread was busy elsewhere, and more than once.

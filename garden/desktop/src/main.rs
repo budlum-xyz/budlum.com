@@ -682,6 +682,7 @@ mod tests {
         fn authenticate(&self, _: Deed) {}
         fn settled(&self) {}
         fn notify(&self, _: String, _: String, _: String, _: String, _: String) {}
+        fn near(&self, _: bool) {}
         fn get(&self, _: String) -> HttpAnswer {
             self.post(String::new(), String::new())
         }

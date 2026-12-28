@@ -34,6 +34,10 @@ pub trait AppHost: Send + Sync {
     /// is `text`, `voice`, `image`, `file` or `call`, and `text` is the start
     /// of a text message.
     fn notify(&self, session: String, who: String, from: String, kind: String, text: String);
+    /// Listen for the phones on the same Wi-Fi from now on, or stop. A phone
+    /// that listens hears whatever anybody there says to everybody, and wakes
+    /// for all of it: it does so only while somebody may be met that way.
+    fn near(&self, listens: bool);
 }
 
 /// What the app shows of itself.

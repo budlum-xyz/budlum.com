@@ -9,10 +9,12 @@ are real, and everything is asked the way the page asks it: over the same door,
 with the same origin and secret. Nothing here is a stand-in but the phone.
 """
 import base64
+import contextlib
 import json
 import os
 import queue
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -134,6 +136,39 @@ class Phone:
             except urllib.error.HTTPError as error:
                 return error.code, error.read()
         return self._there(go)
+
+    @contextlib.contextmanager
+    def looks(self):
+        """Its user looks at the page, which listens to the app meanwhile. Only
+        then does a phone keep asking whether the others are still there."""
+        def go():
+            page = socket.create_connection(("127.0.0.1", 47613), 10)
+            page.sendall("\r\n".join((
+                "GET /v1/events HTTP/1.1", "Host: 127.0.0.1:47613", f"Origin: {ORIGIN}", "Upgrade: websocket", "Connection: Upgrade",
+                "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: " + base64.b64encode(os.urandom(16)).decode(), "", "")).encode())
+            answer = b""
+            while b"\r\n\r\n" not in answer:
+                more = page.recv(1024)
+                assert more, answer
+                answer += more
+            assert answer.startswith(b"HTTP/1.1 101"), answer
+            first, mask = json.dumps({"secret": self.secret}).encode(), os.urandom(4)
+            page.sendall(bytes((0x81, 0x80 | len(first))) + mask + bytes(byte ^ mask[i % 4] for i, byte in enumerate(first)))
+            page.settimeout(None)
+            return page
+
+        def listen():
+            with contextlib.suppress(OSError):
+                while page.recv(65536):
+                    pass
+        page = self._there(go)
+        threading.Thread(target=listen, daemon=True).start()
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                page.shutdown(socket.SHUT_RDWR)
+            page.close()
 
     def ask(self, method, **params):
         status, body = self.http("POST", "/v1/call", json.dumps({"method": method, "params": params}).encode())
@@ -350,8 +385,10 @@ def main():
         among = [f"{name} of the orchard" for name in everyone]
         until("where everyone is as well", lambda: all(p.here(orchard) == among and p.here() == everyone for p in PHONES), 120)
 
+        # The page is open on both phones that see it.
         sh("ip", "link", "set", "gv2", "down")
-        until("Milo walks out of the Wi-Fi", lambda: all(p.here() == ["Ines", "Rosa"] and len(p.here(orchard)) == 2 for p in (rosa, ines)), 120)
+        with rosa.looks(), ines.looks():
+            until("Milo walks out of the Wi-Fi", lambda: all(p.here() == ["Ines", "Rosa"] and len(p.here(orchard)) == 2 for p in (rosa, ines)), 120)
         sh("ip", "link", "set", "gv2", "up")
         until("and is here again when he is back in it", lambda: all(p.here() == everyone for p in PHONES), 90)
         until("and in the second one too", lambda: all(p.here(orchard) == among for p in PHONES), 60)

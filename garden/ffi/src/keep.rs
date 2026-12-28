@@ -63,6 +63,10 @@ const TRIES: u32 = 6;
 /// Streams of all the others this phone answers at a time, and pieces it
 /// films at a time.
 const GUESTS: usize = 48;
+/// How soon a node that does not take streams yet is asked again, and at most
+/// how late.
+const STARTS: Duration = Duration::from_millis(400);
+const STARTS_AT_MOST: Duration = Duration::from_secs(10);
 const FILMS: usize = 2;
 /// The videos kept for whoever asks for the same piece next.
 const RECENT: usize = 6;
@@ -219,6 +223,8 @@ pub struct Keep {
     films: Semaphore,
     guests: Arc<Semaphore>,
     ended: AtomicBool,
+    /// The same, for whoever waits.
+    over: tokio::sync::watch::Sender<bool>,
 }
 
 /// Who may have something, and how they are reached.
@@ -264,6 +270,7 @@ impl Keep {
             films: Semaphore::new(FILMS),
             guests: Arc::new(Semaphore::new(GUESTS)),
             ended: AtomicBool::new(false),
+            over: tokio::sync::watch::Sender::new(false),
         }))
     }
 
@@ -434,27 +441,34 @@ impl Keep {
         let Some(runtime) = runtime() else { return };
         let keep = Arc::downgrade(self);
         runtime.spawn(async move {
+            let mut starts = STARTS;
             loop {
                 let Some(here) = keep.upgrade().filter(|k| !k.ended.load(Ordering::SeqCst)) else {
                     return;
                 };
                 let incoming = streams::accept(here.chain_id);
+                let mut over = here.over.subscribe();
                 drop(here);
                 // The node may only just be starting, or start again.
                 let Some(mut incoming) = incoming else {
-                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    tokio::time::sleep(starts).await;
+                    starts = (starts * 2).min(STARTS_AT_MOST);
                     continue;
                 };
+                starts = STARTS;
                 loop {
-                    let next = timeout(Duration::from_secs(2), incoming.next()).await;
+                    let next = tokio::select! {
+                        next = incoming.next() => next,
+                        // It ended, or it is dropped.
+                        _ = over.changed() => return,
+                    };
                     let Some(here) = keep.upgrade().filter(|k| !k.ended.load(Ordering::SeqCst))
                     else {
                         return;
                     };
                     match next {
-                        Err(_) => {}
-                        Ok(None) => break,
-                        Ok(Some((_, stream))) => {
+                        None => break,
+                        Some((_, stream)) => {
                             if let Ok(room) = here.guests.clone().try_acquire_owned() {
                                 tokio::spawn(async move {
                                     let _ = here.answer(stream).await;
@@ -471,6 +485,7 @@ impl Keep {
     /// Hand nothing on any more.
     pub fn end(&self) {
         self.ended.store(true, Ordering::SeqCst);
+        self.over.send_replace(true);
     }
 
     async fn answer<S>(self: &Arc<Self>, mut stream: S) -> io::Result<()>

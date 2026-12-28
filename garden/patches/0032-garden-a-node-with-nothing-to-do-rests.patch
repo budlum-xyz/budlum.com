@@ -1,0 +1,972 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 15:13:48 +0000
+Subject: [PATCH] garden: a node with nothing to do rests
+
+A node looks after itself in beats: four times a second whether there is a
+block to make, twice whether a message waits, every four seconds how the
+others are. On a phone that lies in a pocket every one of them is a moment the
+processor is not asleep, and each that says something to a member keeps two
+radios awake, for a garden in which nobody has said a word since yesterday.
+
+The beats keep their own pace while something goes on, for twenty seconds after
+the last thing that happened, and for as long as somebody looks at the garden.
+Then they come together once a minute, by the clock on the wall. What happens
+next wakes all of them at once, so nothing waits for a beat that would have
+come sooner before.
+
+What is said only to say that one is here is said by one thing and not by
+three. A member is told how long the chain is, one at a time while something
+goes on, and every quarter of an hour at rest. Whoever does not answer that is
+away, and the connection is closed as it was after a ping that got no answer.
+A member who is off is looked for once an hour while nobody looks: whoever
+comes back looks for the others.
+
+Nothing of this touches a node that is in no garden.
+---
+ src/chain/chain_actor.rs        |  49 ++++-
+ src/garden/mod.rs               |   2 +
+ src/garden/pulse.rs             | 325 ++++++++++++++++++++++++++++++++
+ src/network/custody_duty.rs     |   2 +
+ src/network/gateway_delivery.rs |  11 +-
+ src/network/node.rs             | 171 ++++++++++++++---
+ src/network/party.rs            |  35 +++-
+ src/node_entry.rs               |   9 +-
+ 8 files changed, 570 insertions(+), 34 deletions(-)
+ create mode 100644 src/garden/pulse.rs
+
+diff --git a/src/chain/chain_actor.rs b/src/chain/chain_actor.rs
+index 263ef55..547834b 100644
+--- a/src/chain/chain_actor.rs
++++ b/src/chain/chain_actor.rs
+@@ -690,12 +690,22 @@ pub enum ChainCommand {
+ #[derive(Clone)]
+ pub struct ChainHandle {
+     tx: mpsc::Sender<ChainCommand>,
++    pulse: crate::garden::pulse::Pulse,
+ }
+ 
+ impl ChainHandle {
+     #[must_use]
+-    pub const fn new(tx: mpsc::Sender<ChainCommand>) -> Self {
+-        Self { tx }
++    pub fn new(tx: mpsc::Sender<ChainCommand>) -> Self {
++        Self {
++            tx,
++            pulse: crate::garden::pulse::Pulse::default(),
++        }
++    }
++
++    /// What happens in this node, for the beats of a Garden's.
++    #[must_use]
++    pub const fn pulse(&self) -> &crate::garden::pulse::Pulse {
++        &self.pulse
+     }
+ 
+     pub async fn get_height(&self) -> u64 {
+@@ -3012,6 +3022,9 @@ pub struct ChainActor {
+     /// The node's B.U.D. RPC service: the one answer to every
+     /// `bud_storage*` method the server declares.
+     bud_rpc: crate::bud::rpc::BudRpcService,
++    pulse: crate::garden::pulse::Pulse,
++    /// The chain and what waits for it, as they were told of last.
++    told: (usize, String, usize, u64),
+ }
+ 
+ impl ChainActor {
+@@ -3033,16 +3046,38 @@ impl ChainActor {
+ 
+     pub fn new(blockchain: Blockchain) -> (Self, ChainHandle) {
+         let (tx, rx) = mpsc::channel(1000);
++        let handle = ChainHandle::new(tx);
+         (
+             Self {
+                 blockchain,
+                 rx,
+                 bud_rpc: crate::bud::rpc::BudRpcService::default(),
++                pulse: handle.pulse.clone(),
++                told: (0, String::new(), 0, 0),
+             },
+-            ChainHandle { tx },
++            handle,
+         )
+     }
+ 
++    /// Whoever looks after this node hears of every change: a block that came
++    /// or went, one that is final now, and what waits to be put into the next.
++    fn tell_what_changed(&mut self) {
++        let chain = &self.blockchain.chain;
++        let tip = chain.last().map_or("", |block| block.hash.as_str());
++        let now = (
++            chain.len(),
++            tip,
++            self.blockchain.mempool.len(),
++            self.blockchain.finalized_height,
++        );
++        let told = &self.told;
++        if (told.0, told.1.as_str(), told.2, told.3) == now {
++            return;
++        }
++        self.told = (now.0, now.1.to_string(), now.2, now.3);
++        self.pulse.stir();
++    }
++
+     /// Proof for one account, drawn from the consensus accounts tree the
+     /// state root is folded from, with the height it was drawn at.
+     ///
+@@ -3065,7 +3100,11 @@ impl ChainActor {
+     }
+ 
+     pub async fn run(mut self) {
+-        while let Some(cmd) = self.rx.recv().await {
++        loop {
++            self.tell_what_changed();
++            let Some(cmd) = self.rx.recv().await else {
++                break;
++            };
+             match cmd {
+                 ChainCommand::GetHeight(tx) => {
+                     let height = self.blockchain.chain.len().saturating_sub(1) as u64;
+@@ -3486,6 +3525,8 @@ impl ChainActor {
+                     persist,
+                     reply,
+                 } => {
++                    // Whoever holds a share now has to say so.
++                    self.pulse.stir();
+                     let res = self
+                         .blockchain
+                         .admit_bud_symbols(&holder, &object, segment, &items, persist);
+diff --git a/src/garden/mod.rs b/src/garden/mod.rs
+index d178e91..5ad4e70 100644
+--- a/src/garden/mod.rs
++++ b/src/garden/mod.rs
+@@ -18,6 +18,7 @@
+ //!   no transaction that removes, mutes or freezes another member, or that
+ //!   closes the Garden: the type does not exist.
+ //! * [`streams`]: streams between the members' phones, for the app;
++//! * [`pulse`]: a node with nothing to do rests, and what happens wakes it;
+ //! * [`duty`]: the testnet duty a Garden phone runs beside its gardens, and
+ //!   the one state it shows, which claims nothing the chain has not proven.
+ //! * [`availability`]: an object whose holders are away is unreachable, not
+@@ -36,6 +37,7 @@ pub mod duty;
+ pub mod identity;
+ pub mod invite;
+ pub mod membership;
++pub mod pulse;
+ pub mod streams;
+ 
+ use crate::core::chain_config::Network;
+diff --git a/src/garden/pulse.rs b/src/garden/pulse.rs
+new file mode 100644
+index 0000000..637ce5d
+--- /dev/null
++++ b/src/garden/pulse.rs
+@@ -0,0 +1,325 @@
++//! A phone that has nothing to do does nothing.
++//!
++//! A node looks after itself in beats: four times a second whether there is a
++//! block to make, twice whether a message waits, every four seconds how the
++//! others are. On a server nobody notices. On a phone every beat is a moment
++//! the processor is not asleep, and every one that says something to another
++//! phone keeps two radios awake, for a garden in which nobody has said a word
++//! since yesterday.
++//!
++//! So the beats of a Garden's node go on at their own pace only while there is
++//! something to keep pace with: for a while after the last thing that happened
++//! ([`GOES_ON`]), and for as long as somebody looks at the garden on this phone
++//! ([`attend`]). Then they rest. What happens next ([`Pulse::stir`]) wakes all
++//! of them at once, and nothing waits for a beat that would have come sooner
++//! otherwise. If nothing happens they come once a [`MINUTE`], together, and
++//! with the other phones': a radio that is on for one of them is on for all.
++//!
++//! Every node has a pulse of its own. The program around the nodes can wait
++//! for the next thing that happens in any of them ([`wait`]).
++
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::sync::{Arc, Condvar, LazyLock, Mutex, PoisonError};
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++
++use tokio::sync::watch;
++
++/// How long the beats go on at their own pace after something happened. What
++/// follows from it (a block, its votes, a member who has to be asked twice)
++/// is over by then.
++pub const GOES_ON: Duration = Duration::from_secs(20);
++
++/// How far apart they are while nothing happens.
++pub const MINUTE: Duration = Duration::from_mins(1);
++
++/// Whether somebody looks at a garden on this phone.
++static ATTENDED: AtomicBool = AtomicBool::new(false);
++/// What the program around the nodes knows of that they do not: it is told to
++/// all of them.
++static ALL: LazyLock<watch::Sender<Option<Instant>>> = LazyLock::new(|| watch::Sender::new(None));
++/// How many things happened, in all nodes of this process, and when the last
++/// one did.
++static HAPPENED: AtomicU64 = AtomicU64::new(0);
++static WAITING: (Mutex<Option<Instant>>, Condvar) = (Mutex::new(None), Condvar::new());
++
++/// Somebody looks at a garden now, or nobody does any more. While somebody
++/// does, the beats keep their own pace.
++pub fn attend(on: bool) {
++    if ATTENDED.swap(on, Ordering::SeqCst) != on && on {
++        stir_all();
++    }
++}
++
++/// Whether somebody looks at a garden on this phone.
++#[must_use]
++pub fn attended() -> bool {
++    ATTENDED.load(Ordering::SeqCst)
++}
++
++/// Something happened that every node should look at: the phone is on another
++/// network, or it was away for a while.
++pub fn stir_all() {
++    ALL.send_replace(Some(Instant::now()));
++    tell();
++}
++
++/// How many things have happened until now, for [`wait`].
++#[must_use]
++pub fn happened() -> u64 {
++    HAPPENED.load(Ordering::SeqCst)
++}
++
++/// Wait on this thread until something happened after `seen`, or for
++/// `longest`, and say how many things have happened by then.
++#[must_use]
++pub fn wait(seen: u64, longest: Duration) -> u64 {
++    let (lock, bell) = &WAITING;
++    let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
++    let _over = bell
++        .wait_timeout_while(guard, longest, |_| happened() == seen)
++        .unwrap_or_else(PoisonError::into_inner);
++    happened()
++}
++
++/// Wake whoever [`wait`]s, on a thread of the program's own as well.
++pub fn tell() {
++    let (lock, bell) = &WAITING;
++    // Counted under the lock: whoever has just looked is waiting by now.
++    let mut last = lock.lock().unwrap_or_else(PoisonError::into_inner);
++    *last = Some(Instant::now());
++    HAPPENED.fetch_add(1, Ordering::SeqCst);
++    bell.notify_all();
++}
++
++/// Whether something goes on in any node of this process, or somebody looks:
++/// for the program around them, which rests when all of them do.
++#[must_use]
++pub fn goes_on() -> bool {
++    let last = *WAITING.0.lock().unwrap_or_else(PoisonError::into_inner);
++    attended() || last.is_some_and(|at| at.elapsed() < GOES_ON)
++}
++
++/// How long it is until the next full minute of the clock on the wall, which
++/// is the same for every phone.
++#[must_use]
++pub fn until_the_minute() -> Duration {
++    let since = SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .unwrap_or_default();
++    let minute = MINUTE.as_millis();
++    let left = minute - since.as_millis() % minute;
++    Duration::from_millis(u64::try_from(left).unwrap_or(60_000))
++}
++
++/// How long ago the last quarter of an hour began, by the same clock: what is
++/// done that often at rest is done by all of them at once, by whoever slept
++/// through it as soon as it wakes.
++#[must_use]
++pub fn since_the_quarter() -> Duration {
++    let since = SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .unwrap_or_default();
++    Duration::from_secs(since.as_secs() % (15 * 60))
++}
++
++/// The pulse of one node: what happens in it, for its own beats.
++#[derive(Debug, Clone)]
++pub struct Pulse(Arc<watch::Sender<Option<Instant>>>);
++
++impl Default for Pulse {
++    fn default() -> Self {
++        // A node that starts has everything before it.
++        tell();
++        Self(Arc::new(watch::Sender::new(Some(Instant::now()))))
++    }
++}
++
++impl Pulse {
++    /// Something happened in this node.
++    pub fn stir(&self) {
++        self.0.send_replace(Some(Instant::now()));
++        tell();
++    }
++
++    /// Whether the beats keep their own pace now.
++    #[must_use]
++    pub fn goes_on(&self) -> bool {
++        let lately = |at: &watch::Sender<Option<Instant>>| {
++            (*at.borrow()).is_some_and(|at| at.elapsed() < GOES_ON)
++        };
++        attended() || lately(&self.0) || lately(&ALL)
++    }
++
++    /// Wait for the next beat of something that comes every `pace` and came
++    /// at `last`.
++    ///
++    /// It may be given up and begun again at any time: when the beat is due
++    /// does not depend on how long this was waited for.
++    pub async fn beat(&self, last: Instant, pace: Duration) {
++        let mut here = self.0.subscribe();
++        let mut everywhere = ALL.subscribe();
++        loop {
++            let due = if self.goes_on() {
++                pace.saturating_sub(last.elapsed())
++            } else {
++                rest(last.elapsed(), pace, until_the_minute())
++            };
++            if due.is_zero() {
++                return;
++            }
++            tokio::select! {
++                () = tokio::time::sleep(due) => return,
++                _ = here.changed() => {}
++                _ = everywhere.changed() => {}
++            }
++        }
++    }
++}
++
++/// Something a node does every so often: in a Garden with its [`Pulse`], and
++/// anywhere else at the interval it always had.
++#[derive(Debug)]
++pub struct Beat {
++    interval: tokio::time::Interval,
++    pulse: Option<Pulse>,
++    last: Option<Instant>,
++}
++
++impl Beat {
++    /// What comes with `interval`, unless it has a `pulse` to rest with.
++    #[must_use]
++    pub const fn new(interval: tokio::time::Interval, pulse: Option<Pulse>) -> Self {
++        Self {
++            interval,
++            pulse,
++            last: None,
++        }
++    }
++
++    /// It has just come.
++    pub fn reset(&mut self) {
++        self.interval.reset();
++        self.last = Some(Instant::now());
++    }
++
++    /// The next one. The first comes at once, as an interval's does, and one
++    /// that is given up is not lost.
++    pub async fn tick(&mut self) {
++        let Some(pulse) = &self.pulse else {
++            self.interval.tick().await;
++            return;
++        };
++        if let Some(last) = self.last {
++            pulse.beat(last, self.interval.period()).await;
++        }
++        self.last = Some(Instant::now());
++    }
++}
++
++/// How long a beat waits while nothing happens, which came `ago` and is
++/// `left` from the full minute: until then, and one that comes less often than
++/// that until its minute.
++fn rest(ago: Duration, pace: Duration, left: Duration) -> Duration {
++    if ago + left < pace {
++        return pace - ago;
++    }
++    // The minute it was due in is over: it does not wait for another one.
++    if ago >= MINUTE.max(pace) {
++        return Duration::ZERO;
++    }
++    left
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// The tests of this module speak of the whole process.
++    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
++
++    fn quiet() -> Pulse {
++        let long_ago = Instant::now().checked_sub(GOES_ON * 2);
++        ALL.send_replace(long_ago);
++        *WAITING.0.lock().unwrap_or_else(PoisonError::into_inner) = long_ago;
++        Pulse(Arc::new(watch::Sender::new(long_ago)))
++    }
++
++    #[test]
++    fn garden_beat_at_rest_comes_with_the_minute() {
++        let s = Duration::from_secs;
++        // Four times a second, a moment ago: with the next minute.
++        assert_eq!(rest(s(1), Duration::from_millis(250), s(40)), s(40));
++        // It was missed: at once.
++        assert_eq!(rest(s(61), Duration::from_millis(250), s(40)), s(0));
++        // Every five minutes stays every five minutes, and with the minute.
++        assert_eq!(rest(s(100), s(300), s(10)), s(200));
++        assert_eq!(rest(s(290), s(300), s(20)), s(20));
++        assert_eq!(rest(s(300), s(300), s(20)), s(0));
++        assert!(until_the_minute() <= MINUTE);
++        assert!(until_the_minute() > Duration::ZERO);
++        assert!(since_the_quarter() < MINUTE * 15);
++    }
++
++    #[tokio::test]
++    async fn garden_beat_that_rests_is_woken_by_what_happens() {
++        let _one = ONE.lock().await;
++        let pulse = quiet();
++        assert!(!pulse.goes_on());
++        let resting = pulse.clone();
++        let beat = tokio::spawn(async move {
++            resting
++                .beat(Instant::now(), Duration::from_millis(20))
++                .await;
++        });
++        tokio::time::sleep(Duration::from_millis(200)).await;
++        // Another minute may just have begun.
++        let rested = !beat.is_finished() || until_the_minute() > Duration::from_secs(59);
++        assert!(rested, "it did not rest");
++        pulse.stir();
++        assert!(pulse.goes_on());
++        tokio::time::timeout(Duration::from_secs(2), beat)
++            .await
++            .expect("woken")
++            .expect("ended");
++        // From then on it keeps its own pace for a while.
++        let from = Instant::now();
++        pulse.beat(from, Duration::from_millis(20)).await;
++        assert!(from.elapsed() >= Duration::from_millis(19));
++        assert!(from.elapsed() < Duration::from_secs(1));
++    }
++
++    #[tokio::test]
++    async fn garden_nodes_are_awake_while_somebody_looks() {
++        let _one = ONE.lock().await;
++        let (one, other) = (quiet(), quiet());
++        let seen = happened();
++        attend(true);
++        assert!(one.goes_on() && other.goes_on());
++        assert!(happened() > seen);
++        attend(false);
++        // What was woken goes on for a while.
++        assert!(one.goes_on() && other.goes_on());
++        assert!(!quiet().goes_on());
++    }
++
++    #[tokio::test]
++    async fn garden_program_waits_for_what_happens_in_any_node() {
++        let _one = ONE.lock().await;
++        let pulse = quiet();
++        let seen = happened();
++        let waiting = std::thread::spawn(move || {
++            let from = Instant::now();
++            (wait(seen, Duration::from_secs(20)), from.elapsed())
++        });
++        tokio::time::sleep(Duration::from_millis(100)).await;
++        pulse.stir();
++        let (now, took) = waiting.join().expect("it waits");
++        assert!(now > seen);
++        assert!(took < Duration::from_secs(10));
++        // One node goes on, and so does the program.
++        assert!(goes_on());
++        assert!(!quiet().goes_on() && !goes_on());
++        // What happened before it began to wait is not waited for.
++        assert!(wait(seen, Duration::from_secs(20)) > seen);
++    }
++}
+diff --git a/src/network/custody_duty.rs b/src/network/custody_duty.rs
+index 4f0c047..a5816a7 100644
+--- a/src/network/custody_duty.rs
++++ b/src/network/custody_duty.rs
+@@ -289,12 +289,14 @@ pub async fn run(
+     key: Box<DutySigner>,
+     metrics: Arc<Metrics>,
+     slot_ms: u64,
++    pulse: Option<crate::garden::pulse::Pulse>,
+ ) {
+     let node = key.address();
+     let mut worker = DutyWorker::new();
+     let mut repairs = RepairLog::default();
+     let mut tick = tokio::time::interval(std::time::Duration::from_millis(slot_ms.max(250)));
+     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
++    let mut tick = crate::garden::pulse::Beat::new(tick, pulse);
+     tracing::info!("custody duty worker active for {node}");
+     loop {
+         tick.tick().await;
+diff --git a/src/network/gateway_delivery.rs b/src/network/gateway_delivery.rs
+index 19d7228..a1049a7 100644
+--- a/src/network/gateway_delivery.rs
++++ b/src/network/gateway_delivery.rs
+@@ -43,10 +43,17 @@ async fn send(chain: &ChainHandle, client: &NodeClient, push: &Push) -> Result<u
+         .await
+ }
+ 
+-/// Run the delivery loop for ever, one round every `slot_ms`.
+-pub async fn run(chain: ChainHandle, client: NodeClient, slot_ms: u64) {
++/// Run the delivery loop for ever, one round every `slot_ms`. In a Garden
++/// where nothing happens it rests (`pulse`).
++pub async fn run(
++    chain: ChainHandle,
++    client: NodeClient,
++    slot_ms: u64,
++    pulse: Option<crate::garden::pulse::Pulse>,
++) {
+     let mut tick = tokio::time::interval(std::time::Duration::from_millis(slot_ms.max(250)));
+     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
++    let mut tick = crate::garden::pulse::Beat::new(tick, pulse);
+     loop {
+         tick.tick().await;
+         for push in chain.bud_take_deliveries().await {
+diff --git a/src/network/node.rs b/src/network/node.rs
+index 3705af0..9294935 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -1,3 +1,4 @@
++use crate::garden::pulse::Beat;
+ use crate::network::protocol::NetworkMessage;
+ use libp2p::{
+     futures::StreamExt,
+@@ -608,6 +609,29 @@ fn budlum_topic_score_params() -> gossipsub::TopicScoreParams {
+     }
+ }
+ 
++/// Let the scores decay every so many seconds, by as much as they would have in
++/// that time: a phone does not wake every second to forget a little.
++fn decay_every(params: &mut gossipsub::PeerScoreParams, seconds: u8) {
++    params.decay_interval = Duration::from_secs(u64::from(seconds));
++    let times = i32::from(seconds);
++    for decay in [
++        &mut params.behaviour_penalty_decay,
++        &mut params.slow_peer_decay,
++    ] {
++        *decay = decay.powi(times);
++    }
++    for topic in params.topics.values_mut() {
++        for decay in [
++            &mut topic.first_message_deliveries_decay,
++            &mut topic.mesh_message_deliveries_decay,
++            &mut topic.mesh_failure_penalty_decay,
++            &mut topic.invalid_message_deliveries_decay,
++        ] {
++            *decay = decay.powi(times);
++        }
++    }
++}
++
+ /// First `max_chars` characters of a peer controlled string, for log lines.
+ ///
+ /// A byte slice such as `&s[..16]` panics when byte 16 is inside a multi byte
+@@ -1580,6 +1604,9 @@ impl Look {
+     /// few minutes ago.
+     const NEAR: Duration = Duration::from_secs(30);
+     const LAST: Duration = Duration::from_mins(5);
++    /// The same while nothing goes on here: whoever comes near by says so, and
++    /// whoever comes back anywhere else looks for this phone.
++    const AT_REST: Duration = Duration::from_hours(1);
+     /// The pause after a connection that ended as it began, a few times: the
+     /// two meet anew when one of them was next door first.
+     const AGAIN: Duration = Duration::from_millis(500);
+@@ -1649,6 +1676,9 @@ pub struct Node {
+     /// When one of them is looked for before the next tick.
+     look_soon: Option<std::time::Instant>,
+     stale_tip_ticks: u32,
++    /// The members of a Garden that know how long this node's chain is, and
++    /// since when. See [`Node::to_be_told`].
++    told: HashMap<PeerId, (u64, std::time::Instant)>,
+     pub bootstrap_peers: Vec<String>,
+     pub dns_seeds: Vec<String>,
+     pub dns_seed_port: u16,
+@@ -2350,6 +2380,11 @@ impl Node {
+             DialError,
+         };
+         let now = std::time::Instant::now();
++        let last = if self.chain.pulse().goes_on() {
++            Look::LAST
++        } else {
++            Look::AT_REST
++        };
+         let members = self.chain.garden_members().await;
+         let members = members.iter().filter_map(|member| {
+             crate::network::bud_protocol::ed25519_key_to_peer_id(&member.0).ok()
+@@ -2385,11 +2420,13 @@ impl Node {
+                 continue;
+             }
+             let look = self.member_looks.entry(peer).or_insert(Look::at(now));
+-            if look.next > now {
++            // A pause from before something went on here may be longer than any
++            // is now.
++            if look.next > now && look.next <= now + last {
+                 continue;
+             }
+             let longest = if near.is_empty() || passed_on {
+-                Look::LAST
++                last
+             } else {
+                 Look::NEAR
+             };
+@@ -2417,7 +2454,7 @@ impl Node {
+             }
+             *look = Look {
+                 next: now + look.pause.min(longest),
+-                pause: (look.pause * 2).min(Look::LAST),
++                pause: (look.pause * 2).min(last),
+                 near: !look.near,
+                 brief: look.brief,
+             };
+@@ -2670,11 +2707,22 @@ impl Node {
+             }
+         }
+         if !all_peers.is_empty() {
+-            let peer = all_peers[self.sync_poll_cursor % all_peers.len()];
++            let from = self.sync_poll_cursor % all_peers.len();
+             self.sync_poll_cursor = self.sync_poll_cursor.wrapping_add(1);
+-            let hs = Self::handshake_message(&self.chain, false).await;
+-            let sync = &mut self.swarm.behaviour_mut().sync;
+-            let _ = sync.send_request(&peer, hs.to_bytes());
++            all_peers.rotate_left(from);
++            if self.garden.is_some() {
++                self.to_be_told(&mut all_peers, tip);
++            } else {
++                all_peers.truncate(1);
++            }
++        }
++        if !all_peers.is_empty() {
++            let hs = Self::handshake_message(&self.chain, false).await.to_bytes();
++            for peer in all_peers {
++                self.told.insert(peer, (tip, std::time::Instant::now()));
++                let sync = &mut self.swarm.behaviour_mut().sync;
++                let _ = sync.send_request(&peer, hs.clone());
++            }
+         }
+         if !sync_peers.is_empty() {
+             let peer = sync_peers[self.sync_poll_cursor % sync_peers.len()];
+@@ -2704,6 +2752,33 @@ impl Node {
+         }
+     }
+ 
++    /// Leave the `members` in there who are told now that this node's chain is
++    /// `tip` long.
++    ///
++    /// Each time it wakes another phone, and it wakes this one again when that
++    /// answers: whoever knows how long the chain is and was here a moment ago
++    /// is left alone. One of them at a time while something goes on, as it is
++    /// with every other chain. At rest every quarter of an hour by the clock on
++    /// the wall, and then all who have not said anything themselves by then, so
++    /// that the radio is on once; and whoever does not answer is not here any
++    /// more. Nobody looks meanwhile, and as soon as somebody does all of them
++    /// are due.
++    fn to_be_told(&mut self, members: &mut Vec<PeerId>, tip: u64) {
++        /// How long a member who was here is taken to be here.
++        const HERE: Duration = Duration::from_secs(20);
++        const AT_REST: usize = 8;
++        let rests = !self.chain.pulse().goes_on();
++        let quarter = crate::garden::pulse::since_the_quarter();
++        let swarm = &self.swarm;
++        self.told.retain(|peer, _| swarm.is_connected(peer));
++        members.retain(|peer| {
++            let told = self.told.get(peer);
++            let long = if rests { HERE.max(quarter) } else { HERE };
++            told.is_none_or(|(length, at)| *length != tip || at.elapsed() >= long)
++        });
++        members.truncate(if rests { AT_REST } else { 1 });
++    }
++
+     /// Queue a validated missing LDF certificate, even when all fetch slots are busy.
+     fn request_ldf_certificate(&mut self, peer: PeerId, epoch: u64, height: u64, hash: String) {
+         if height == 0
+@@ -3797,6 +3872,9 @@ impl Node {
+                 budlum_topic_score_params(),
+             );
+         }
++        if mobile_mode {
++            decay_every(&mut score_params, 5);
++        }
+         let score_thresholds = gossipsub::PeerScoreThresholds::default();
+         gossipsub
+             .with_peer_score(score_params, score_thresholds)
+@@ -3819,6 +3897,9 @@ impl Node {
+         if mobile_mode {
+             kad_config.set_parallelism(std::num::NonZeroUsize::MIN);
+             kad_config.set_publication_interval(Some(Duration::from_hours(24)));
++            // The node looks after its routing table itself, with everything
++            // else it does every now and then.
++            kad_config.set_periodic_bootstrap_interval(None);
+         }
+ 
+         let kademlia = Kademlia::with_config(key.public().to_peer_id(), kad_store, kad_config);
+@@ -3901,9 +3982,17 @@ impl Node {
+             dcutr: dcutr::Behaviour::new(key.public().to_peer_id()),
+             autonat: autonat::Behaviour::new(
+                 key.public().to_peer_id(),
+-                autonat::Config {
+-                    only_global_ips: !mobile_mode,
+-                    ..autonat::Config::default()
++                if mobile_mode {
++                    // Where nobody can say, asking every other minute would
++                    // wake somebody else's phone for nothing.
++                    autonat::Config {
++                        only_global_ips: false,
++                        retry_interval: Duration::from_mins(15),
++                        refresh_interval: Duration::from_hours(1),
++                        ..autonat::Config::default()
++                    }
++                } else {
++                    autonat::Config::default()
+                 },
+             ),
+             limits: libp2p::connection_limits::Behaviour::new(
+@@ -4098,6 +4187,7 @@ impl Node {
+             member_looks: HashMap::new(),
+             look_soon: None,
+             stale_tip_ticks: 0,
++            told: HashMap::new(),
+             bootstrap_peers: Vec::new(),
+             dns_seeds: Vec::new(),
+             dns_seed_port: 0,
+@@ -4956,9 +5046,17 @@ impl Node {
+         });
+         if self.garden.is_some() {
+             let introduction = crate::garden::introduction(chain_id);
+-            let introduction = identify::Config::new(introduction, self.public_key.clone());
++            // Whatever changes about a node it says by itself.
++            let introduction = identify::Config::new(introduction, self.public_key.clone())
++                .with_interval(Duration::from_hours(24));
+             let behaviour = self.swarm.behaviour_mut();
+             behaviour.identify = identify::Behaviour::new(introduction);
++            // A member who is here says so now and then, and one who is away is
++            // noticed when nothing comes back: see `to_be_told`. A ping of its
++            // own every few seconds would keep both phones awake to say the
++            // same.
++            behaviour.ping =
++                ping::Behaviour::new(ping::Config::new().with_interval(Duration::from_hours(1)));
+             // All nodes of a phone may knock at once, and they have one name.
+             let limits = behaviour.limits.limits_mut();
+             *limits = limits
+@@ -5002,9 +5100,20 @@ impl Node {
+             }
+         }
+ 
+-        let mut gc_interval = tokio::time::interval(Duration::from_mins(1));
+-        let mut sentry_reconnect_interval = tokio::time::interval(Duration::from_secs(5));
+-        let mut discovery_interval = tokio::time::interval(Duration::from_mins(5));
++        // In a Garden all of them rest while nothing happens, and come together:
++        // see `garden::pulse`.
++        let pulse = self.garden.is_some().then(|| self.chain.pulse().clone());
++        let beats = |period: Duration| Beat::new(tokio::time::interval(period), pulse.clone());
++        let mut gc_interval = beats(Duration::from_mins(1));
++        let mut sentry_reconnect_interval = beats(Duration::from_secs(5));
++        // The members of a Garden are looked for by name (`look_for_members`):
++        // its table holds nobody else.
++        let discovery = if self.garden.is_some() {
++            Duration::from_hours(1)
++        } else {
++            DHT_BOOTSTRAP_INTERVAL
++        };
++        let mut discovery_interval = beats(discovery);
+         discovery_interval.reset();
+         // The vote beat. A checkpoint is `finality_checkpoint_interval` blocks
+         // away (two on the devnet, about 2.4 s) and an aggregator holds one
+@@ -5012,16 +5121,16 @@ impl Node {
+         // 30 s beat the devnet mesh started 445 rounds and cast five votes,
+         // and every round was displaced before a quorum could form. One
+         // command round trip per beat is the cost.
+-        let mut finality_interval = tokio::time::interval(Duration::from_millis(250));
++        let mut finality_interval = beats(Duration::from_millis(250));
+         // The health tick keeps its own, slower beat - it used to share the
+         // finality beat, and at 250 ms it would fire four times a second.
+-        let mut finality_health_interval = tokio::time::interval(Duration::from_secs(30));
+-        let mut ldf_retry_interval = tokio::time::interval(LDF_RETRY_DELAY);
+-        let mut sync_reconcile_interval = tokio::time::interval(Duration::from_secs(4));
+-        let mut slashing_gossip_interval = tokio::time::interval(Duration::from_secs(5));
+-        let mut dht_interval = tokio::time::interval(DHT_BOOTSTRAP_INTERVAL);
+-        let mut banning_interval = tokio::time::interval(Duration::from_mins(1));
+-        let mut ban_persist_interval = tokio::time::interval(Duration::from_mins(5));
++        let mut finality_health_interval = beats(Duration::from_secs(30));
++        let mut ldf_retry_interval = beats(LDF_RETRY_DELAY);
++        let mut sync_reconcile_interval = beats(Duration::from_secs(4));
++        let mut slashing_gossip_interval = beats(Duration::from_secs(5));
++        let mut dht_interval = beats(discovery);
++        let mut banning_interval = beats(Duration::from_mins(1));
++        let mut ban_persist_interval = beats(Duration::from_mins(5));
+         if let Some(ref profile) = self.mobile_profile {
+             info!(
+                 summary = %profile.summary(),
+@@ -5959,6 +6068,7 @@ impl Node {
+                             );
+                         }
+                         SwarmEvent::ConnectionEstablished { peer_id, connection_id, endpoint, .. } => {
++                            self.chain.pulse().stir();
+                             self.named_dials.remove(&connection_id);
+                             let far = endpoint.get_remote_address();
+                             let now = std::time::Instant::now();
+@@ -6200,6 +6310,7 @@ impl Node {
+                             if num_established > 0 {
+                                 continue;
+                             }
++                            self.chain.pulse().stir();
+                             if num_established == 0 {
+                                 self.peer_connected_at.remove(&peer_id);
+                                 self.cert_fetches.retain(|_, (p, _)| *p != peer_id);
+@@ -7969,6 +8080,10 @@ impl Node {
+                                                     continue;
+                                                 };
+                                                 self.sync_if_behind(peer, peer_best_height).await;
++                                                if self.garden.is_some() {
++                                                    let tip = self.chain.get_height().await;
++                                                    self.told.insert(peer, (tip, std::time::Instant::now()));
++                                                }
+                                                 if !ack {
+                                                     let response = Self::handshake_message(&self.chain, true).await;
+                                                     let sync = &mut self.swarm.behaviour_mut().sync;
+@@ -8670,7 +8785,7 @@ impl Node {
+                                         }
+                                     }
+                                 }
+-                                request_response::Event::OutboundFailure { peer, request_id, error, .. } => {
++                                request_response::Event::OutboundFailure { peer, connection_id, request_id, error } => {
+                                     let was_cert_fetch = self.cert_fetches.remove(&request_id).is_some();
+                                     let removed_ldf = self.ldf_fetches.remove(&request_id);
+                                     let was_ldf_fetch = removed_ldf.is_some();
+@@ -8690,6 +8805,16 @@ impl Node {
+                                         OutboundSyncKind::Handshake
+                                     };
+                                     warn!("Outbound sync failure to {}: {:?}", peer, error);
++                                    if self.garden.is_some() {
++                                        self.told.remove(&peer);
++                                        // As with a ping: see there.
++                                        if matches!(kind, OutboundSyncKind::Handshake)
++                                            && matches!(error, request_response::OutboundFailure::Timeout)
++                                        {
++                                            info!("Member {peer} does not answer any more");
++                                            self.swarm.close_connection(connection_id);
++                                        }
++                                    }
+                                     if kind.counts_as_sync_strike_for_error(&error) {
+                                         let mut pm = self.peer_manager_lock();
+                                         pm.report_unanswered_request(&peer);
+diff --git a/src/network/party.rs b/src/network/party.rs
+index 4a9e4f8..20d30f6 100644
+--- a/src/network/party.rs
++++ b/src/network/party.rs
+@@ -967,9 +967,16 @@ impl PartyService {
+         Ok(json!({ "session": h(id), "state": format!("{state:?}") }))
+     }
+ 
++    /// There is something to deliver: a round at once, and the next ones as
++    /// they come.
++    pub async fn deliver(&self) {
++        self.chain.pulse().stir();
++        self.round().await;
++    }
++
+     /// Run one round of delivery: every hello still to be taken, then every
+     /// link still to be delivered, to each party not in backoff.
+-    pub async fn deliver(&self) {
++    async fn round(&self) {
+         let _one = self.delivering.lock().await;
+         self.flush_calls();
+         let hellos = self.lock().store.hellos();
+@@ -1181,6 +1188,21 @@ impl PartyService {
+ 
+     /// The answer to `request` from `peer`.
+     pub async fn answer(&self, peer: PeerId, request: PartyRequest) -> PartyResponse {
++        let asked = matches!(request, PartyRequest::Fetch { .. });
++        let answer = self.answer_to(peer, request).await;
++        let refused = matches!(
++            answer,
++            PartyResponse::Reject { .. } | PartyResponse::Decline { .. }
++        );
++        // A message, a call, or one that was taken back: whoever is waiting
++        // for it hears of it.
++        if !asked && !refused {
++            self.chain.pulse().stir();
++        }
++        answer
++    }
++
++    async fn answer_to(&self, peer: PeerId, request: PartyRequest) -> PartyResponse {
+         match request {
+             PartyRequest::Hello {
+                 session_id: id,
+@@ -1374,12 +1396,17 @@ impl PartyService {
+         }
+     }
+ 
+-    /// Deliver forever, one round every `DELIVERY_INTERVAL`.
++    /// Deliver forever, one round every `DELIVERY_INTERVAL`, and in a Garden
++    /// where nothing happens with everything else there.
+     pub async fn run_delivery(self: Arc<Self>) {
+-        let mut tick = tokio::time::interval(DELIVERY_INTERVAL);
++        let chain_id = self.chain.get_chain_id().await;
++        let mut tick = crate::garden::pulse::Beat::new(
++            tokio::time::interval(DELIVERY_INTERVAL),
++            crate::garden::is_garden_chain_id(chain_id).then(|| self.chain.pulse().clone()),
++        );
+         loop {
+             tick.tick().await;
+-            self.deliver().await;
++            self.round().await;
+             // What came and what went since the last one.
+             self.lock().store.kv().settle();
+         }
+diff --git a/src/node_entry.rs b/src/node_entry.rs
+index 36673b7..b78aa65 100644
+--- a/src/node_entry.rs
++++ b/src/node_entry.rs
+@@ -2407,6 +2407,11 @@ pub async fn run(args: Vec<String>, shutdown: impl std::future::Future<Output =
+         }
+     }
+ 
++    // Everything a Garden's node does again and again rests while nothing
++    // happens there.
++    let in_garden = crate::garden::is_garden_chain_id(chain_id);
++    let pulse = in_garden.then(|| chain.pulse().clone());
++
+     // The gateway delivery loop: the shares of objects coded by this node's
+     // upload sessions go to their holders once the owner's registration is
+     // on chain.
+@@ -2414,6 +2419,7 @@ pub async fn run(args: Vec<String>, shutdown: impl std::future::Future<Output =
+         chain.clone(),
+         client.clone(),
+         network_params.slot_ms,
++        pulse.clone(),
+     ));
+ 
+     // The custody duty worker: acknowledgements, audit answers and repairs,
+@@ -2439,6 +2445,7 @@ pub async fn run(args: Vec<String>, shutdown: impl std::future::Future<Output =
+                 key,
+                 metrics.clone(),
+                 network_params.slot_ms,
++                pulse.clone(),
+             ));
+         }
+     }
+@@ -2447,7 +2454,6 @@ pub async fn run(args: Vec<String>, shutdown: impl std::future::Future<Output =
+         if let Some(producer) = cli_producer_address {
+             let chain_p = chain.clone();
+             let client_p = client.clone();
+-            let in_garden = crate::garden::is_garden_chain_id(chain_id);
+             let interval_ms = if in_garden {
+                 crate::garden::PRODUCER_TICK_MS
+             } else {
+@@ -2459,6 +2465,7 @@ pub async fn run(args: Vec<String>, shutdown: impl std::future::Future<Output =
+             tokio::spawn(async move {
+                 let mut tick = tokio::time::interval(std::time::Duration::from_millis(interval_ms));
+                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
++                let mut tick = crate::garden::pulse::Beat::new(tick, pulse);
+                 // First instant at which a sync round has been holding this
+                 // producer, or `None` when no round was holding it. Cleared on
+                 // every tick that produces, so a fresh round starts a fresh

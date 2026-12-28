@@ -1,0 +1,202 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 15:13:48 +0000
+Subject: [PATCH] garden: what another phone was told is here is on the disk
+
+A message is taken, and the one who sent it lets go of it. Whether it was on
+the disk by then was left to the database, which writes twice a second whether
+there is something to write or not: a phone wakes for that, and one whose
+system ends the app in between has lost what nobody else has any more. What
+was written since the last round of delivery is flushed with the round, and
+the database goes over it by itself every five seconds.
+---
+ src/bud/party/store.rs |  5 +++++
+ src/network/party.rs   |  2 ++
+ src/persistence/db.rs  | 50 +++++++++++++++++++++++++++++++++++++++---
+ 3 files changed, 54 insertions(+), 3 deletions(-)
+
+diff --git a/src/bud/party/store.rs b/src/bud/party/store.rs
+index 7215e55..0d354f2 100644
+--- a/src/bud/party/store.rs
++++ b/src/bud/party/store.rs
+@@ -48,6 +48,8 @@ pub trait PartyKv {
+     fn delete(&mut self, key: &[u8]) -> Result<(), PartyError>;
+     /// Every key under `prefix`, in order.
+     fn keys(&self, prefix: &[u8]) -> Vec<Vec<u8>>;
++    /// Have what was put and deleted until now last beyond this process soon.
++    fn settle(&self) {}
+ }
+ 
+ impl<T: PartyKv + ?Sized> PartyKv for Box<T> {
+@@ -63,6 +65,9 @@ impl<T: PartyKv + ?Sized> PartyKv for Box<T> {
+     fn keys(&self, prefix: &[u8]) -> Vec<Vec<u8>> {
+         (**self).keys(prefix)
+     }
++    fn settle(&self) {
++        (**self).settle();
++    }
+ }
+ 
+ /// An in-memory key-value space for the tests.
+diff --git a/src/network/party.rs b/src/network/party.rs
+index 31804ab..4a9e4f8 100644
+--- a/src/network/party.rs
++++ b/src/network/party.rs
+@@ -1380,6 +1380,8 @@ impl PartyService {
+         loop {
+             tick.tick().await;
+             self.deliver().await;
++            // What came and what went since the last one.
++            self.lock().store.kv().settle();
+         }
+     }
+ 
+diff --git a/src/persistence/db.rs b/src/persistence/db.rs
+index 03a704c..318787c 100644
+--- a/src/persistence/db.rs
++++ b/src/persistence/db.rs
+@@ -166,12 +166,15 @@ fn decode<T: DeserializeOwned>(value: &[u8]) -> std::io::Result<T> {
+ #[derive(Debug)]
+ pub struct Storage {
+     db: Db,
++    /// Something was written that nobody has flushed: see [`Storage::settle`].
++    owes: std::sync::Arc<std::sync::atomic::AtomicBool>,
+ }
+ 
+ impl Clone for Storage {
+     fn clone(&self) -> Self {
+         Self {
+             db: self.db.clone(),
++            owes: self.owes.clone(),
+         }
+     }
+ }
+@@ -186,8 +189,16 @@ impl Clone for Storage {
+ /// Persistent contention keep the exact same failure surface as before.
+ fn sled_open_with_retry<P: AsRef<std::path::Path>>(path: P) -> std::io::Result<Db> {
+     const MAX_ATTEMPTS: u32 = 40;
++    /// What matters is flushed where it is written, or a moment later
++    /// ([`Storage::settle`]). Beside that sled flushes by itself, whether
++    /// anything was written or not: twice a second unless told otherwise, and
++    /// a phone would wake for each.
++    const FLUSH_EVERY_MS: u64 = 5_000;
++    let config = sled::Config::new()
++        .path(path.as_ref())
++        .flush_every_ms(Some(FLUSH_EVERY_MS));
+     for attempt in 1..=MAX_ATTEMPTS {
+-        match sled::open(path.as_ref()) {
++        match config.open() {
+             Ok(db) => return Ok(db),
+             Err(e) => {
+                 // `sled::open` returns `sled::Error`; normalize through the
+@@ -224,12 +235,32 @@ impl Storage {
+     /// conditions.
+     pub fn new(path: &str) -> std::io::Result<Self> {
+         let db = sled_open_with_retry(path)?;
+-        let storage = Self { db };
++        let storage = Self {
++            db,
++            owes: std::sync::Arc::default(),
++        };
+         storage.apply_migrations()?;
+         storage.recover_interrupted_commit()?;
+         Ok(storage)
+     }
+ 
++    /// Something was written that is flushed with the next [`settle`].
++    ///
++    /// [`settle`]: Self::settle
++    fn owe(&self) {
++        self.owes.store(true, std::sync::atomic::Ordering::Release);
++    }
++
++    /// Have what was written and not flushed on disk soon, without waiting for
++    /// it. A phone's system ends an app without a word, and what another phone
++    /// was told is here is here afterwards too.
++    pub fn settle(&self) {
++        if self.owes.swap(false, std::sync::atomic::Ordering::AcqRel) {
++            // It goes on whether anybody waits for it or not.
++            drop(self.db.flush_async());
++        }
++    }
++
+     /// Approximate on-disk size of the sled database, for the
+     /// `storage_db_size_bytes` gauge.
+     /// # Errors
+@@ -494,7 +525,10 @@ impl Storage {
+             // Reopen races with it and flakes (tur13_5, 2026-07-18). The
+             // Semantics are unchanged - the checks run on the freshly
+             // Restored data exactly as `Storage::new` would run them.
+-            let restored = Self { db };
++            let restored = Self {
++                db,
++                owes: std::sync::Arc::default(),
++            };
+             restored.apply_migrations()?;
+             restored.recover_interrupted_commit()?;
+             let errors = restored.check_integrity().map_err(std::io::Error::other)?;
+@@ -1583,6 +1617,7 @@ impl Storage {
+         let key = format!("TX_IDX:{tx_hash}");
+         self.db
+             .insert(key.as_bytes(), block_height.to_string().as_bytes())?;
++        self.owe();
+         Ok(())
+     }
+     /// # Errors
+@@ -1623,6 +1658,7 @@ impl Storage {
+         let key = format!("ACCT:{pubkey}");
+         let val = encode(account)?;
+         self.db.insert(key.as_bytes(), val)?;
++        self.owe();
+         Ok(())
+     }
+     /// # Errors
+@@ -1653,6 +1689,7 @@ impl Storage {
+         let key = format!("MEMPOOL:{}", tx.hash);
+         let val = encode(tx)?;
+         self.db.insert(key.as_bytes(), val)?;
++        self.owe();
+         Ok(())
+     }
+     /// # Errors
+@@ -1662,6 +1699,7 @@ impl Storage {
+     pub fn remove_mempool_tx(&self, tx_hash: &str) -> std::io::Result<()> {
+         let key = format!("MEMPOOL:{tx_hash}");
+         self.db.remove(key.as_bytes())?;
++        self.owe();
+         Ok(())
+     }
+     /// # Errors
+@@ -1749,6 +1787,7 @@ impl Storage {
+         let key = format!("SEEN:{}:{}", producer, header.index);
+         let val = encode(&(header, sig))?;
+         self.db.insert(key.as_bytes(), val)?;
++        self.owe();
+         Ok(())
+     }
+     /// Removes the persisted seen-block records below `min_slot`. The memory
+@@ -2421,12 +2460,14 @@ impl crate::bud::party::store::PartyKv for Storage {
+         self.db.get(key).ok().flatten().map(|v| v.to_vec())
+     }
+     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), crate::bud::party::PartyError> {
++        self.owe();
+         self.db
+             .insert(key, value)
+             .map(|_| ())
+             .map_err(|_| crate::bud::party::PartyError::Store("database write"))
+     }
+     fn delete(&mut self, key: &[u8]) -> Result<(), crate::bud::party::PartyError> {
++        self.owe();
+         self.db
+             .remove(key)
+             .map(|_| ())
+@@ -2440,6 +2481,9 @@ impl crate::bud::party::store::PartyKv for Storage {
+             .map(|k| k.to_vec())
+             .collect()
+     }
++    fn settle(&self) {
++        Self::settle(self);
++    }
+ }
+ 
+ #[cfg(test)]

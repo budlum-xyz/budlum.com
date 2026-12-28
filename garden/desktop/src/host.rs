@@ -45,6 +45,9 @@ impl AppHost for Host {
             .show();
     }
 
+    /// A computer hears what is said to everybody in any case.
+    fn near(&self, _listens: bool) {}
+
     fn get(&self, url: String) -> HttpAnswer {
         ask(&url, None)
     }

@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use budlum_core::core::hash::hash_fields_bytes;
 use budlum_core::core::transaction::TransactionType;
 use budlum_core::garden::invite::GardenInvite;
+use budlum_core::garden::pulse;
 use budlum_core::socialfi::{NftMeta, NftMintData, VaultTx};
 use budlum_core::validators::ValidatorTx;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,7 @@ use tokio::sync::broadcast;
 use crate::blocks::Blocks;
 use crate::film::Hand;
 use crate::methods::{refuse, Refusal};
+use crate::rest::{until_the_minute, Looks};
 use crate::rpc::Rpc;
 use crate::soil::{number, Soil, Unread};
 
@@ -46,12 +48,15 @@ const FEED_WINDOW: u64 = 100;
 /// How long a ring is worth answering.
 const RING_SECS: u64 = 45;
 /// Between two looks while someone waits for what they show, and while
-/// nobody does.
+/// nobody does. When nothing goes on either, they rest ([`crate::rest`]).
 const LOOK_OPEN: Duration = Duration::from_millis(900);
 /// The same for a garden the open page asked nothing of for a while.
 const LOOK_NEAR: Duration = Duration::from_secs(2);
 const ASKED_FOR: u64 = 30_000;
 const LOOK_IDLE: Duration = Duration::from_secs(6);
+/// Between two looks when something has happened since the first of them: a
+/// message is not kept waiting, and a hundred blocks are not a hundred looks.
+const LOOK_SOON: Duration = Duration::from_millis(400);
 /// How long a phone that asks to be let in hears nothing before it says so.
 const ASKED_LONG: Duration = Duration::from_secs(90);
 /// The longest title of a post, in characters.
@@ -527,7 +532,7 @@ pub type Bell = Arc<dyn Fn(Notice) + Send + Sync>;
 struct State {
     height: Option<u64>,
     /// The height the records were last read at.
-    read: Option<u64>,
+    read: Option<(u64, String)>,
     /// When the height last moved.
     moved: Option<Instant>,
     /// Since when this phone asks to be let in.
@@ -582,8 +587,10 @@ pub struct Life {
     asked_at: AtomicU64,
     bell: Bell,
     stop: AtomicBool,
+    /// How often there was something to do for the threads that plant and
+    /// keep, and what wakes them.
     work: Condvar,
-    asked: Mutex<bool>,
+    asked: Mutex<u64>,
     /// The symbols of the calls going on, by call and by who shows them.
     lives: Mutex<BTreeMap<(String, String), crate::film::Live>>,
     /// The last blocks, each as it was read once.
@@ -630,7 +637,7 @@ impl Life {
             bell,
             stop: AtomicBool::new(false),
             work: Condvar::new(),
-            asked: Mutex::new(false),
+            asked: Mutex::new(0),
             lives: Mutex::default(),
             blocks: Blocks::default(),
         });
@@ -656,7 +663,8 @@ impl Life {
     pub fn end(&self) {
         self.stop.store(true, Ordering::SeqCst);
         self.soil.keep.end();
-        self.work.notify_all();
+        self.wake();
+        pulse::tell();
     }
 
     fn ended(&self) -> bool {
@@ -735,28 +743,30 @@ impl Life {
             .count()
     }
 
-    /// Wake the planting thread: there is something to do.
+    /// Wake the threads that plant and keep: there is something to do.
     fn wake(&self) {
-        *self.asked.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        *asked = asked.wrapping_add(1);
         self.work.notify_all();
     }
 
-    /// Wait for work or for `at_most`.
-    fn rest(&self, at_most: Duration) {
+    /// Wait for work that came after `seen`, or for `at_most`.
+    fn rest(&self, seen: &mut u64, at_most: Duration) {
         let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Ok((mut asked, _)) = self
+        let (asked, _) = self
             .work
-            .wait_timeout_while(asked, at_most, |asked| !*asked && !self.ended())
-        {
-            *asked = false;
-        }
+            .wait_timeout_while(asked, at_most, |asked| *asked == *seen && !self.ended())
+            .unwrap_or_else(PoisonError::into_inner);
+        *seen = *asked;
     }
 
+    /// Wait for so long, whatever there is to do, unless this ends.
     fn pause(&self, long: Duration) {
-        let end = Instant::now() + long;
-        while !self.ended() && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(100).min(long));
-        }
+        let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        let _over = self
+            .work
+            .wait_timeout_while(asked, long, |_| !self.ended())
+            .unwrap_or_else(PoisonError::into_inner);
     }
 
     // Looking.
@@ -764,6 +774,7 @@ impl Life {
     fn look_on(self: &Arc<Self>) {
         // What was said before this start is no news.
         let mut news = false;
+        let mut looks = Looks::default();
         while !self.ended() {
             self.look();
             self.meet();
@@ -775,13 +786,14 @@ impl Life {
                 let st = self.lock();
                 !st.members.contains(&self.me) || !st.pending.is_empty()
             };
-            self.pause(if close {
+            let pace = if close {
                 LOOK_OPEN
             } else if self.watched() {
                 LOOK_NEAR
             } else {
                 LOOK_IDLE
-            });
+            };
+            looks.wait(LOOK_SOON, pace, until_the_minute(), &|| self.ended());
         }
     }
 
@@ -833,16 +845,21 @@ impl Life {
         else {
             return;
         };
-        let connected: BTreeSet<String> = self
-            .operator
-            .call_sync("bud_nodeInfo", json!([]))
-            .ok()
-            .and_then(|v| serde_json::from_value(v.get("peers")?.clone()).ok())
-            .unwrap_or_default();
-        let read = {
+        let info = self.operator.call_sync("bud_nodeInfo", json!([])).ok();
+        // A node that is busy has not said that nobody is here.
+        let connected: Option<BTreeSet<String>> = info
+            .as_ref()
+            .and_then(|v| serde_json::from_value(v.get("peers")?.clone()).ok());
+        // Another block of the same height can take the place of the last one,
+        // when two phones made theirs apart from each other.
+        let tip = info.as_ref().map(|v| text_of(v, "blockHash"));
+        let (read, tip) = {
             let mut st = self.lock();
-            let read = st.read;
-            let here = here(&st.members, &connected);
+            let read = st.read.clone();
+            let tip = tip.or_else(|| read.as_ref().map(|(_, tip)| tip.clone()));
+            let here = connected
+                .as_ref()
+                .map_or_else(|| st.here.clone(), |who| here(&st.members, who));
             if st.here != here || st.height.is_none() {
                 st.here = here;
                 st.height = Some(height);
@@ -852,9 +869,9 @@ impl Life {
                 // Someone came: what they are still owed goes now.
                 self.wake();
             }
-            read
+            (read, tip.unwrap_or_default())
         };
-        if read == Some(height) {
+        if read.as_ref() == Some(&(height, tip.clone())) {
             return;
         }
         // A node that does not answer has said nothing about the garden: the
@@ -881,7 +898,9 @@ impl Life {
         st.moved = Some(Instant::now());
         let mut told = Vec::new();
         if st.members != members {
-            st.here = here(&members, &connected);
+            if let Some(connected) = &connected {
+                st.here = here(&members, connected);
+            }
             st.members = members;
             told.push(json!({ "type": "status" }));
             told.push(json!({ "type": "members" }));
@@ -935,6 +954,7 @@ impl Life {
         drop(st);
         self.let_go(&gone);
         if !older.is_empty() {
+            let read = read.map(|(height, _)| height);
             self.look_back(&older, self.burners(read, height).as_ref());
         }
         // Older than the window: each record once, by its number.
@@ -951,11 +971,14 @@ impl Life {
         {
             let mut st = self.lock();
             st.whole = true;
-            st.read = Some(height);
+            st.read = Some((height, tip));
         }
         for event in told {
             self.tell(&event);
         }
+        // A share that is in the garden now, or one that stands in the way of
+        // nothing any more.
+        self.wake();
     }
 
     /// Who took a record back since the height `read`: `None` when that cannot
@@ -1092,11 +1115,19 @@ impl Life {
             drop(done);
             found
         });
-        let mut st = self.lock();
-        match &found {
-            Err(Unread::Away) => st.wanted.insert(object.to_string()),
-            _ => st.wanted.remove(object),
+        let news = {
+            let mut st = self.lock();
+            match &found {
+                Err(Unread::Away) => st.wanted.insert(object.to_string()),
+                _ => {
+                    st.wanted.remove(object);
+                    false
+                }
+            }
         };
+        if news {
+            self.wake();
+        }
         found
     }
 
@@ -1220,6 +1251,8 @@ impl Life {
         }
         if opened {
             self.tell(&json!({ "type": "posts" }));
+            // What it names is to be kept too.
+            self.wake();
         }
     }
 
@@ -1481,8 +1514,9 @@ impl Life {
 
     fn plant_on(&self) {
         let mut due: BTreeMap<String, (Instant, u32)> = BTreeMap::new();
+        let mut seen = 0;
         while !self.ended() {
-            self.join();
+            let joining = self.join();
             let next = self
                 .lock()
                 .pending
@@ -1518,20 +1552,35 @@ impl Life {
                     }
                 }
             }
-            self.rest(Duration::from_secs(3));
+            // What waits for nothing but its time is not late.
+            let marked = {
+                let st = self.lock();
+                let marked = st.pending.values().filter_map(|p| {
+                    let waits = p.failed.is_none() && !p.minted && p.not_before > 0;
+                    waits.then(|| Duration::from_millis(p.not_before.saturating_sub(now_ms())))
+                });
+                marked.min().unwrap_or(Duration::MAX)
+            };
+            let next = if pulse::goes_on() && (joining || !due.is_empty()) {
+                Duration::from_secs(3)
+            } else {
+                until_the_minute()
+            };
+            self.rest(&mut seen, next.min(marked));
         }
     }
 
-    /// The invite this phone came with, until the chain has taken it.
-    fn join(&self) {
+    /// The invite this phone came with, until the chain has taken it. Whether
+    /// it is still to be taken.
+    fn join(&self) -> bool {
         let file = self.dir.join("pending-join.txt");
         let Ok(record) = std::fs::read_to_string(&file) else {
-            return;
+            return false;
         };
         let member = {
             let st = self.lock();
             if st.height.is_none() {
-                return;
+                return true;
             }
             st.members.contains(&self.me)
         };
@@ -1539,11 +1588,11 @@ impl Life {
             let _ = std::fs::remove_file(&file);
             self.lock().join_refused = None;
             self.tell(&json!({ "type": "status" }));
-            return;
+            return false;
         }
         let Ok(invite) = GardenInvite::from_record(record.trim()) else {
             let _ = std::fs::remove_file(&file);
-            return;
+            return false;
         };
         let since = *self.lock().asking.get_or_insert_with(Instant::now);
         let sent = self.soil.send(
@@ -1570,6 +1619,7 @@ impl Life {
             drop(st);
             self.tell(&json!({ "type": "status" }));
         }
+        true
     }
 
     /// Whether this phone may still be behind the garden: it reaches nobody
@@ -1807,6 +1857,7 @@ impl Life {
     fn keep_on(&self) {
         let mut later: BTreeMap<String, Instant> = BTreeMap::new();
         let mut swept: Option<Instant> = None;
+        let mut seen = 0;
         while !self.ended() {
             let clock = Instant::now();
             later.retain(|_, at| *at > clock);
@@ -1839,7 +1890,9 @@ impl Life {
                     self.tidy();
                     swept = Some(Instant::now());
                 }
-                self.pause(Duration::from_secs(2));
+                let next = later.values().min().filter(|_| pulse::goes_on());
+                let next = next.map(|at| at.saturating_duration_since(Instant::now()));
+                self.rest(&mut seen, next.unwrap_or_else(until_the_minute));
                 continue;
             };
             match self.open_named(&object) {

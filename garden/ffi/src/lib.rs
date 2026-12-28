@@ -20,6 +20,7 @@ pub mod listener;
 pub mod methods;
 pub mod nodes;
 pub mod peers;
+pub mod rest;
 pub mod rpc;
 pub mod soil;
 pub mod testnet;
@@ -37,6 +38,7 @@ use std::time::{Duration, Instant};
 use budlum_core::crypto::key_file;
 use budlum_core::crypto::primitives::ValidatorKeys;
 use budlum_core::garden::duty::TestnetStep;
+use budlum_core::garden::pulse;
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, Mutex};
 use zeroize::Zeroizing;
@@ -174,11 +176,16 @@ impl Shared {
     /// Bring the nodes in line with the device file, then let the door see
     /// the gardens that run now. Blocks: it stops and starts nodes.
     fn reconcile(&self, inner: &mut Inner) -> Result<(), GardenError> {
+        let before = inner.runs();
         let done = inner.reconcile();
         if let Ok(mut lives) = self.lives.write() {
             let mut all = inner.lived();
             all.sort_by_key(|(.., open)| !open);
             *lives = all.into_iter().map(|(_, life, ..)| life).collect();
+        }
+        if inner.runs() != before {
+            // Whoever looks after the ways has something else to look after.
+            pulse::tell();
         }
         done
     }
@@ -387,6 +394,14 @@ const CODE_AGAIN: Duration = Duration::from_secs(25);
 /// on the way in, and otherwise.
 const TEND: Duration = Duration::from_secs(2);
 const TEND_IDLE: Duration = Duration::from_secs(8);
+/// How often while nothing goes on, but this phone looks for its place in the
+/// testnet, and for how long. Whoever finds none in that time rests too.
+const TEND_UNSETTLED: Duration = Duration::from_secs(10);
+const UNSETTLED: Duration = Duration::from_secs(5 * 60);
+/// How long this phone listens for others on its Wi-Fi after it came into it,
+/// and after it met somebody from elsewhere who may be on it too. A phone that
+/// is new there asks for the others several times within the first minute.
+const LISTENS: Duration = Duration::from_secs(3 * 60);
 
 /// What the thread that looks after the ways keeps from one look to the next.
 #[derive(Default)]
@@ -396,26 +411,81 @@ struct Tending {
     meeting: Option<u64>,
     /// When the testnet's space was last measured.
     measured: Option<Instant>,
+    /// Since when this phone looks for its place in the testnet, or wants to
+    /// give it back.
+    unsettled: Option<Instant>,
+    /// The members it is connected to, but not from phone to phone near by.
+    away: BTreeSet<(u64, [u8; 32])>,
+    /// Until when it listens for them on its Wi-Fi, and what the app around
+    /// was told of that.
+    listen_until: Option<Instant>,
+    listens: Option<bool>,
+}
+
+impl Tending {
+    /// Let the app listen for the phones near by for as long as one of them
+    /// may be met that way: `anew` this phone is in another network, `alone`
+    /// there is no other way to anybody, `open` somebody waits for it.
+    fn listen(
+        &mut self,
+        host: Option<&dyn AppHost>,
+        away: BTreeSet<(u64, [u8; 32])>,
+        (anew, alone, open): (bool, bool, bool),
+    ) {
+        if anew || !away.is_subset(&self.away) {
+            self.listen_until = Some(Instant::now() + LISTENS);
+        }
+        self.away = away;
+        let lately = self
+            .listen_until
+            .is_some_and(|until| until > Instant::now());
+        let listens = lately || alone || open && !self.away.is_empty();
+        if self.listens.replace(listens) != Some(listens) {
+            if let Some(host) = host {
+                host.near(listens);
+            }
+        }
+    }
+
+    /// Nothing runs that could meet anybody.
+    fn listen_no_more(&mut self, host: Option<&dyn AppHost>) {
+        if let (Some(true), Some(host)) = (self.listens.take(), host) {
+            host.near(false);
+        }
+    }
 }
 
 impl Shared {
     /// Look after the ways of every node for as long as the app is there.
     fn tend_on(shared: &std::sync::Weak<Self>, ring: &ways::Ring) {
         let mut tending = Tending::default();
+        let mut looks = rest::Looks::default();
         loop {
-            let pause = match shared.upgrade() {
+            let pace = match shared.upgrade() {
                 Some(shared) => shared.tend(&mut tending),
                 None => return,
             };
-            ring.wait(pause);
+            let since = tending.unsettled;
+            let rest = if since.is_some_and(|since| since.elapsed() < UNSETTLED) {
+                TEND_UNSETTLED
+            } else {
+                rest::until_the_minute()
+            };
+            ring.wait(&mut looks, pace, rest);
         }
     }
 
     fn tend(&self, tending: &mut Tending) -> Duration {
         // What this look needs, and no longer than it takes to copy it.
-        let (wide, gardens, testnet, key, leaving, meeting, data_dir, open, moved) = {
+        let (wide, gardens, testnet, key, leaving, meeting, data_dir, open, moved, host) = {
             let mut inner = self.inner.blocking_lock();
-            if !inner.device.switch_on || inner.paused.is_some() || inner.beginning {
+            if !inner.device.switch_on || inner.paused.is_some() {
+                let host = inner.host.clone();
+                drop(inner);
+                tending.listen_no_more(host.as_deref());
+                return TEND;
+            }
+            if inner.beginning {
                 return TEND;
             }
             let Ok(keys) = inner.keys() else { return TEND };
@@ -436,10 +506,18 @@ impl Shared {
                 inner.data_dir.clone(),
                 inner.events.receiver_count() > 0,
                 inner.moved.take(),
+                inner.host.clone(),
             )
         };
         let seen = wide.as_ref().map(|w| w.seen()).unwrap_or_default();
         let mut close = open;
+        let mut away = BTreeSet::new();
+        let far = |ways: &BTreeMap<[u8; 32], ways::Way>, chain_id: u64| {
+            let far = ways.iter().filter(|(_, way)| **way != ways::Way::Near);
+            let far: Vec<_> = far.map(|(member, _)| (chain_id, *member)).collect();
+            far
+        };
+        let anew = moved.is_some() || tending.listens.is_none();
         for (chain_id, life, operator, shown) in gardens {
             let members = life.member_keys();
             let tended = ways::tend(
@@ -457,9 +535,12 @@ impl Shared {
             );
             close |= members.len() < 2 || tended.connected.len() + 1 < members.len();
             life.set_ways(&tended.ways);
+            away.extend(far(&tended.ways, chain_id));
         }
+        tending.listen(host.as_deref(), away, (anew, seen.around == 0, open));
         let Some((chain_id, (rpc, operator))) = testnet else {
             tending.commons = None;
+            tending.unsettled = None;
             return if close { TEND } else { TEND_IDLE };
         };
         let Some(season) = commons::Season::at(now()).filter(|s| s.chain_id() == chain_id) else {
@@ -520,6 +601,12 @@ impl Shared {
             if methods::dir_bytes(&season.dir(&data_dir)) > commons::MOST_BYTES {
                 step = commons::Step::Full;
             }
+        }
+        let settled = matches!(step, commons::Step::Validator | commons::Step::Full);
+        if settled {
+            tending.unsettled = None;
+        } else {
+            tending.unsettled.get_or_insert_with(Instant::now);
         }
         self.after(step, act, &season, &look, &key);
         if close || step != commons::Step::Validator {
@@ -658,7 +745,11 @@ fn key_files(
             .map_err(|e| storage(format!("{e:?}")))?;
     }
     let password = data_dir.join("phone.key.password");
-    key_file::write_atomic_owner_only(&password, secret.as_bytes()).map_err(storage)?;
+    // This is asked for every minute, and what is written there wakes the
+    // phone's storage.
+    if std::fs::read(&password).map_or(true, |there| there != secret.as_bytes()) {
+        key_file::write_atomic_owner_only(&password, secret.as_bytes()).map_err(storage)?;
+    }
     std::env::set_var(key_file::KEY_PASSWORD_FILE_ENV, &password);
     Ok(key)
 }
@@ -863,6 +954,12 @@ impl Inner {
     /// A garden as this phone lives in it, while its node runs.
     fn life(&self, id: &str) -> Option<&Arc<Life>> {
         self.gardens.get(&chain_number(id)?)?.life.as_ref()
+    }
+
+    /// Which nodes run, and which garden is shown.
+    fn runs(&self) -> (Vec<u64>, Option<u64>, Option<u64>) {
+        let gardens = self.gardens.keys().copied().collect();
+        (gardens, self.open_id(), self.testnet_chain())
     }
 
     /// Every garden lived in: its number, its life, its node, and whether it
@@ -1615,6 +1712,7 @@ impl GardenApp {
         let _ = self.shared.reconcile(&mut inner);
         inner.moved = Some(moved);
         inner.ring.ring();
+        pulse::stir_all();
     }
 
     /// Turn everything on: the wallet (made on the first switch), the
@@ -1887,6 +1985,7 @@ mod tests {
             }
         }
         fn notify(&self, _: String, _: String, _: String, _: String, _: String) {}
+        fn near(&self, _: bool) {}
         fn post(&self, _url: String, _body: String) -> host::HttpAnswer {
             host::HttpAnswer {
                 status: 0,
@@ -1908,6 +2007,7 @@ mod tests {
             TestHost.get(url)
         }
         fn notify(&self, _: String, _: String, _: String, _: String, _: String) {}
+        fn near(&self, _: bool) {}
         fn post(&self, url: String, body: String) -> host::HttpAnswer {
             TestHost.post(url, body)
         }
