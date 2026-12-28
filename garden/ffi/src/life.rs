@@ -628,6 +628,30 @@ impl Hears for Ear {
     }
 }
 
+/// Which page has this user in the game. One that closes late, when another
+/// has come after it, takes nobody out of there.
+#[derive(Default)]
+pub struct Player(Mutex<Option<u64>>);
+impl Player {
+    /// `page` says something of this kind, and `says` does it.
+    pub fn says(&self, page: u64, kind: u8, says: impl FnOnce()) {
+        let mut of = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match kind {
+            NOW_LAND => *of = Some(page),
+            NOW_LEFT if *of != Some(page) => return,
+            NOW_LEFT => *of = None,
+            // Nothing of the game: a call waits for nobody.
+            _ => drop(of),
+        }
+        says();
+    }
+
+    /// `page` is gone, and `leaves` is what that means for the game.
+    pub fn over(&self, page: u64, leaves: impl FnOnce()) {
+        self.says(page, NOW_LEFT, leaves);
+    }
+}
+
 /// Whether `from` is one of the others in a call with these parties.
 fn may_speak(parties: &[String], me: &str, from: &Member) -> bool {
     let is = |p: &String| p != me && crate::soil::parse32(p).as_ref() == Some(from);
@@ -3498,8 +3522,12 @@ impl Life {
             self.lanes.send(&others, raw, &pieces);
             symbol.map(|s| crate::film::packed(&s))
         } else {
-            let shown = self.show(session, media).ok();
-            shown.filter(|_| looked)
+            let Ok(shown) = self.show(session, media) else {
+                // It did not go, and what comes after it is made from it.
+                self.to_pages(NOW_WHOLE, &[raw]);
+                return;
+            };
+            looked.then_some(shown)
         };
         if let Some(symbol) = symbol {
             self.to_pages(NOW_SYMBOL, &[raw, &symbol]);
@@ -3968,6 +3996,22 @@ fn join_refusal(code: &str, reason: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn garden_a_page_that_closes_late_takes_nobody_out_of_the_game() {
+        let player = Player::default();
+        let said = std::cell::Cell::new(0);
+        let once = || said.set(said.get() + 1);
+        player.says(1, NOW_LAND, once);
+        player.says(2, NOW_LAND, once);
+        assert_eq!(said.get(), 2);
+        // The first one goes, and the user walks on in the second.
+        player.over(1, || panic!("not theirs to end"));
+        player.says(1, NOW_CALL, once);
+        player.over(2, once);
+        assert_eq!(said.get(), 4);
+        player.over(2, || panic!("they have left"));
+    }
 
     #[test]
     fn garden_only_a_party_of_a_call_is_heard_in_it() {

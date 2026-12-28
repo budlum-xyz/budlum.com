@@ -16,13 +16,17 @@
 //!   symbols say ([`crate::film`]), and it is drawn as symbols where somebody
 //!   looks at them. When a way cannot carry all of it, what waits is let go
 //!   and the page is asked for a whole picture: a call does not run late.
+//!   Below a lane lie a session and a connection that would take seconds of a
+//!   call and send them when they can, and there nothing can be let go. So the
+//!   other phone answers a **mark** after each load, and while an answer is
+//!   later than the way is long, nothing more is sent: what waits, waits here.
 //! * **A knock** says that something lies in a chat, so that nobody has to
 //!   look for it again and again.
 //!
 //! A phone from before knows no such stream and closes it. It is asked again
 //! after a while, and is reached the way it was before.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -40,6 +44,7 @@ const LAND: u8 = 1;
 const LEFT: u8 = 2;
 const CALL: u8 = 3;
 const KNOCK: u8 = 4;
+const MARK: u8 = 5;
 
 /// The longest state of somebody in the game, and the longest piece of a call.
 pub const MOST_STATE: usize = 1024;
@@ -47,9 +52,13 @@ const MOST_FRAME: usize = 64 * 1024;
 /// So much of a call waits for its way at most, and for so long. What is more
 /// than that is the past already.
 const MOST_WAITS: usize = 700 * 1024;
-const LATE: Duration = Duration::from_millis(900);
+const LATE: Duration = Duration::from_millis(600);
 /// So much goes in one go, so that a slow way is seen to be one.
 const ONE_GO: usize = 48 * 1024;
+/// So much later than the quickest answer one may come before the way counts
+/// as full, and how long the quickest is taken to be until there was one.
+const ROOM: Duration = Duration::from_millis(150);
+const UNKNOWN_WAY: Duration = Duration::from_millis(400);
 /// How often whoever is not in the game hears who is, and for how long
 /// somebody is there who says nothing any more.
 const NOW_AND_THEN: Duration = Duration::from_secs(3);
@@ -108,34 +117,61 @@ struct Lane {
     told: Mutex<Option<Instant>>,
 }
 
+/// What goes in one go, and the calls that are in it.
+#[derive(Default)]
+struct Load {
+    bytes: Vec<u8>,
+    calls: BTreeSet<Member>,
+    /// Calls of which something has waited too long, and does not go.
+    lost: BTreeSet<Member>,
+}
+
+/// The calls these pieces are of.
+fn calls(of: &VecDeque<(Instant, Vec<u8>)>) -> impl Iterator<Item = Member> + '_ {
+    of.iter().filter_map(|(_, piece)| named(piece))
+}
+fn named(piece: &[u8]) -> Option<Member> {
+    piece.first_chunk::<32>().copied()
+}
+fn late((at, _): &(Instant, Vec<u8>)) -> bool {
+    at.elapsed() > LATE
+}
+
 impl Lane {
     /// What there is to send now, in one go.
-    fn load(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+    fn load(&self) -> Load {
+        let mut load = Load::default();
+        let out = &mut load.bytes;
         if self.left.swap(false, Ordering::SeqCst) {
-            frame(&mut out, LEFT, &[]);
+            frame(out, LEFT, &[]);
         }
         if let Some(state) = lock(&self.state).take() {
-            frame(&mut out, LAND, &state);
+            frame(out, LAND, &state);
         }
         if self.knock.swap(false, Ordering::SeqCst) {
-            frame(&mut out, KNOCK, &[]);
+            frame(out, KNOCK, &[]);
         }
         let mut waits = lock(&self.waits);
+        // What waited while the way was held up is late, whether or not
+        // something new has been said since.
+        if waits.front().is_some_and(late) {
+            load.lost.extend(calls(&waits));
+            waits.clear();
+        }
         while out.len() < ONE_GO {
             let Some((_, piece)) = waits.pop_front() else {
                 break;
             };
-            frame(&mut out, CALL, &piece);
+            load.calls.extend(named(&piece));
+            frame(out, CALL, &piece);
         }
-        out
+        load
     }
 
     /// Take these pieces of a call. False when others had to go for them.
     fn take(&self, pieces: impl Iterator<Item = Vec<u8>>) -> bool {
         let mut waits = lock(&self.waits);
         let long: usize = waits.iter().map(|(_, piece)| piece.len()).sum();
-        let late = |(at, _): &(Instant, Vec<u8>)| at.elapsed() > LATE;
         let behind = long > MOST_WAITS || waits.front().is_some_and(late);
         if behind {
             waits.clear();
@@ -240,12 +276,10 @@ impl Lanes {
         if state.len() > MOST_STATE {
             return;
         }
-        let inside: Vec<Member> = {
-            let mut land = lock(&self.land);
-            land.own = Some(state.to_vec());
-            land.others.keys().copied().collect()
-        };
         self.want(here);
+        // Held until all of it is said: whoever leaves meanwhile leaves after.
+        let mut land = lock(&self.land);
+        land.own = Some(state.to_vec());
         self.tick();
         let all = lock(&self.lanes);
         for member in here {
@@ -254,7 +288,7 @@ impl Lanes {
             };
             let mut told = lock(&lane.told);
             let due = told.is_none_or(|at| at.elapsed() >= NOW_AND_THEN);
-            if inside.contains(member) || due {
+            if land.others.contains_key(member) || due {
                 *told = Some(Instant::now());
                 *lock(&lane.state) = Some(state.to_vec());
                 lane.more.notify_one();
@@ -264,7 +298,8 @@ impl Lanes {
 
     /// This user is not in the game any more.
     pub fn leave(&self) {
-        if lock(&self.land).own.take().is_none() {
+        let mut land = lock(&self.land);
+        if land.own.take().is_none() {
             return;
         }
         for lane in lock(&self.lanes).values() {
@@ -303,19 +338,21 @@ impl Lanes {
                         .filter_map(|(m, at)| late(at).then_some(*m))
                         .collect();
                     land.others.retain(|_, at| !late(at));
-                    (gone, land.own.clone(), land.others.is_empty())
+                    // Said while nobody can leave, so that it is not said
+                    // of somebody who has.
+                    if let Some(state) = &land.own {
+                        for lane in lock(&lanes.lanes).values() {
+                            *lock(&lane.used) = Some(Instant::now());
+                            lock(&lane.state).get_or_insert_with(|| state.clone());
+                            lane.more.notify_one();
+                        }
+                    }
+                    (gone, land.own.is_some(), land.others.is_empty())
                 };
                 for member in &gone {
                     lanes.hears.lands(Some(member));
                 }
-                if let Some(state) = &own {
-                    for lane in lock(&lanes.lanes).values() {
-                        *lock(&lane.used) = Some(Instant::now());
-                        lock(&lane.state).get_or_insert_with(|| state.clone());
-                        lane.more.notify_one();
-                    }
-                }
-                if own.is_none() && left {
+                if !own && left {
                     lanes.ticks.store(false, Ordering::SeqCst);
                     // Somebody may have come while this was said.
                     let land = lock(&lanes.land);
@@ -404,6 +441,16 @@ impl Lanes {
                     self.hears.call(&from, session, piece);
                 }
                 KNOCK => self.hears.knock(),
+                // Said back as it is, once all that came before it is heard.
+                MARK if long == 8 => {
+                    let mut back = Vec::new();
+                    frame(&mut back, MARK, &body);
+                    timeout(TAKES, async {
+                        stream.write_all(&back).await?;
+                        stream.flush().await
+                    })
+                    .await??;
+                }
                 // Something a later app says is nothing to this one.
                 _ => {}
             }
@@ -431,12 +478,19 @@ async fn run(lanes: Weak<Lanes>, lane: Arc<Lane>, member: Member) {
         match opened {
             Ok(Ok(mut stream)) => {
                 pause = FIRST;
-                // What was meant for a way that was gone is the past.
-                lock(&lane.waits).clear();
                 *lock(&lane.told) = None;
                 lane.open.store(true, Ordering::SeqCst);
-                let _ = speak(&lanes, &lane, &mut stream).await;
+                let mut lost = BTreeSet::new();
+                let _ = speak(&lanes, &lane, &mut stream, &mut lost).await;
                 lane.open.store(false, Ordering::SeqCst);
+                // What was meant for a way that is gone is the past, and the
+                // calls it was of begin anew with a whole picture.
+                {
+                    let mut waits = lock(&lane.waits);
+                    lost.extend(calls(&waits));
+                    waits.clear();
+                }
+                behind(&lanes, &lost);
                 let _ = timeout(FIRST, stream.close()).await;
             }
             // It answered, and did not know what this is.
@@ -459,19 +513,113 @@ async fn lane_left(lanes: &Weak<Lanes>, lane: &Lane) {
     }
 }
 
-async fn speak<S: AsyncWrite + Unpin + ?Sized>(
+/// Something of these calls did not come to somebody.
+fn behind(lanes: &Weak<Lanes>, calls: &BTreeSet<Member>) {
+    if let Some(lanes) = lanes.upgrade() {
+        for call in calls {
+            lanes.hears.behind(call);
+        }
+    }
+}
+
+/// What was sent and is not answered yet.
+#[derive(Default)]
+struct Marks {
+    /// Each mark's number, when it went, and the calls that went with it.
+    away: Mutex<VecDeque<(u64, Instant, BTreeSet<Member>)>>,
+    /// The quickest answer there was. It is forgotten slowly: phones move.
+    quick: Mutex<Option<Duration>>,
+    came: Notify,
+}
+
+impl Marks {
+    /// How long to wait before more may go. Nothing when there is room.
+    fn full(&self) -> bool {
+        let quick = lock(&self.quick).unwrap_or(UNKNOWN_WAY);
+        let first = lock(&self.away).front().map(|(_, at, _)| at.elapsed());
+        first.is_some_and(|since| since > quick + ROOM)
+    }
+
+    /// This mark was answered, and with it all before it.
+    fn answered(&self, mark: u64) {
+        let mut away = lock(&self.away);
+        while away.front().is_some_and(|(n, ..)| *n <= mark) {
+            let Some((n, at, _)) = away.pop_front() else {
+                break;
+            };
+            if n == mark {
+                let took = at.elapsed();
+                let mut quick = lock(&self.quick);
+                let had = quick.map_or(took, |had| had + had / 64);
+                *quick = Some(had.min(took));
+            }
+        }
+        drop(away);
+        self.came.notify_one();
+    }
+
+    /// Whether the first of them is not answered at all.
+    fn dead(&self) -> bool {
+        let away = lock(&self.away);
+        away.front().is_some_and(|(_, at, _)| at.elapsed() > TAKES)
+    }
+}
+
+/// Hear the other phone's answers.
+async fn answers<S: AsyncRead + Unpin>(marks: &Marks, stream: &mut S) -> io::Result<()> {
+    loop {
+        let mut head = [0u8; 13];
+        stream.read_exact(&mut head).await?;
+        let (Some((&MARK, _)), Some(mark)) = (head.split_first(), head.last_chunk::<8>()) else {
+            return Err(io::ErrorKind::InvalidData.into());
+        };
+        marks.answered(u64::from_be_bytes(*mark));
+    }
+}
+
+/// Send what there is until the way is gone. The calls whose last words may
+/// have gone with it are left in `lost`.
+async fn speak<S: AsyncRead + AsyncWrite + Unpin>(
     lanes: &Weak<Lanes>,
     lane: &Lane,
+    stream: S,
+    lost: &mut BTreeSet<Member>,
+) -> io::Result<()> {
+    let marks = Marks::default();
+    let (mut from, mut to) = stream.split();
+    let over = tokio::select! {
+        over = answers(&marks, &mut from) => over,
+        over = says(lanes, lane, &marks, &mut to) => over,
+    };
+    for (.., calls) in lock(&marks.away).drain(..) {
+        lost.extend(calls);
+    }
+    over
+}
+
+async fn says<S: AsyncWrite + Unpin>(
+    lanes: &Weak<Lanes>,
+    lane: &Lane,
+    marks: &Marks,
     stream: &mut S,
 ) -> io::Result<()> {
+    let mut mark = 0u64;
     loop {
+        // While the way is full, what comes meanwhile waits in the lane.
+        while marks.full() {
+            if marks.dead() || lanes.upgrade().is_none_or(|l| l.over()) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let _ = timeout(ROOM, marks.came.notified()).await;
+        }
         let mut load = lane.load();
-        if load.is_empty() {
+        behind(lanes, &load.lost);
+        if load.bytes.is_empty() {
             if timeout(QUIET, lane.more.notified()).await.is_err() {
                 if lanes.upgrade().is_none_or(|l| l.over()) || lane.idle() {
                     return Ok(());
                 }
-                frame(&mut load, STILL, &[]);
+                frame(&mut load.bytes, STILL, &[]);
             } else {
                 if lanes.upgrade().is_none_or(|l| l.over()) {
                     return Ok(());
@@ -479,8 +627,11 @@ async fn speak<S: AsyncWrite + Unpin + ?Sized>(
                 continue;
             }
         }
+        mark += 1;
+        frame(&mut load.bytes, MARK, &mark.to_be_bytes());
+        lock(&marks.away).push_back((mark, Instant::now(), load.calls));
         timeout(TAKES, async {
-            stream.write_all(&load).await?;
+            stream.write_all(&load.bytes).await?;
             stream.flush().await
         })
         .await??;
@@ -607,6 +758,76 @@ mod tests {
             // A chat knocks once, however much lies in it.
             one.knock(&to);
             until("the knock", || lock(&b).knocks > 0);
+        });
+    }
+
+    #[test]
+    fn garden_what_waited_too_long_does_not_go_and_its_call_begins_anew() {
+        let lane = Lane::default();
+        let piece = |call: u8, n: u8| [vec![call; 32], vec![n; 9]].concat();
+        assert!(lane.take([piece(1, 1), piece(2, 1)].into_iter()));
+        let load = lane.load();
+        assert_eq!((load.calls.len(), load.lost.len()), (2, 0));
+        // The way was held up, and nothing was said since.
+        let then = Instant::now().checked_sub(LATE * 2).unwrap();
+        lock(&lane.waits).push_back((then, piece(1, 2)));
+        lock(&lane.waits).push_back((Instant::now(), piece(1, 3)));
+        let load = lane.load();
+        assert!(load.bytes.is_empty() && load.calls.is_empty());
+        assert_eq!(load.lost.into_iter().collect::<Vec<_>>(), [[1; 32]]);
+        assert!(lane.load().lost.is_empty());
+    }
+
+    #[test]
+    fn garden_a_way_is_full_while_its_answers_are_late() {
+        let marks = Marks::default();
+        assert!(!marks.full() && !marks.dead());
+        let ago = |ms| {
+            Instant::now()
+                .checked_sub(Duration::from_millis(ms))
+                .unwrap()
+        };
+        let send = |n, ms| lock(&marks.away).push_back((n, ago(ms), BTreeSet::new()));
+        // Nobody knows yet how long the way is.
+        send(1, 300);
+        assert!(!marks.full());
+        send(2, 100);
+        send(3, 0);
+        marks.answered(2);
+        assert_eq!(lock(&marks.away).len(), 1);
+        let quick = lock(&marks.quick).unwrap();
+        assert!((95..200).contains(&quick.as_millis()), "{quick:?}");
+        // It takes a tenth of a second: three of them are too many.
+        lock(&marks.away).clear();
+        send(4, 400);
+        assert!(marks.full() && !marks.dead());
+        send(5, 0);
+        assert!(marks.full(), "the first one counts");
+        marks.answered(4);
+        assert!(!marks.full());
+        lock(&marks.away).clear();
+        send(6, 7_000);
+        assert!(marks.dead());
+    }
+
+    #[test]
+    fn garden_whoever_has_left_the_game_is_not_said_to_be_in_it() {
+        on(|| {
+            let garden = Garden::new();
+            let (one, _) = phone(&garden, 1);
+            let to = [[2; 32]];
+            one.want(&to);
+            let lane = |of: &Arc<Lanes>| lock(&of.lanes).get(&to[0]).cloned().unwrap();
+            for _ in 0..200 {
+                std::thread::scope(|s| {
+                    s.spawn(|| one.say(&to, b"at the gate"));
+                    s.spawn(|| one.leave());
+                });
+                let (inside, _) = one.who();
+                let said = lock(&lane(&one).state).is_some();
+                assert!(inside || !said, "said to be there after leaving");
+                one.leave();
+            }
         });
     }
 

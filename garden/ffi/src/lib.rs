@@ -167,6 +167,7 @@ struct Shared {
     events: broadcast::Sender<String>,
     /// And the one for what is worth something only now.
     pages: life::Pages,
+    player: life::Player,
     me: std::sync::Weak<Shared>,
 }
 
@@ -1238,14 +1239,15 @@ impl Handler for Shared {
         })
     }
 
-    fn now(&self, said: &[u8]) {
+    fn now(&self, page: u64, said: &[u8]) {
         let Some(([kind, chain @ ..], body)) = said.split_first_chunk::<9>() else {
             return;
         };
         let garden = format!("0x{}", hex::encode(chain));
         let lives = self.lives();
         if let Some(life) = lives.iter().find(|life| life.garden() == garden) {
-            life.now_said(*kind, body);
+            let says = || life.now_said(*kind, body);
+            self.player.says(page, *kind, says);
         }
     }
 
@@ -1253,10 +1255,12 @@ impl Handler for Shared {
         Some(self.pages.subscribe())
     }
 
-    fn now_over(&self) {
-        for life in self.lives() {
-            life.now_over();
-        }
+    fn now_over(&self, page: u64) {
+        self.player.over(page, || {
+            for life in self.lives() {
+                life.now_over();
+            }
+        });
     }
 
     fn upload(&self) -> Option<(String, PathBuf)> {
@@ -1624,6 +1628,7 @@ impl GardenApp {
             asks,
             events,
             pages,
+            player: life::Player::default(),
             me: me.clone(),
         });
         let tended = Arc::downgrade(&shared);

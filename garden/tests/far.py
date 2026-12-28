@@ -40,7 +40,8 @@ With `together` two phones take the same invite at the same moment, and know of
 each other as soon as whoever has met both tells them.
 
 With `live` three homes play the game of their garden and call each other, and
-what is measured is how late one is seen by the others.
+what is measured is how late one is seen by the others. Their ways take as long
+as real ones, lose a packet now and then, and carry eight megabits in a second.
 
 With `world` nothing is made up but the homes: their routers go out through this
 computer into the open network itself, and the phones ask those the app is
@@ -133,6 +134,30 @@ def home_of(n, every_connection_another_port, through=None):
     for chain in ("FORWARD", "INPUT"):
         sh(*inside, "iptables", "-A", chain, "-i", "wan", "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT")
         sh(*inside, "iptables", "-A", chain, "-i", "wan", "-j", "DROP")
+
+
+def far_off(n):
+    """The way from home `n` to the others takes as long as a real one."""
+    g = ("ip", "-n", "gnet")
+    slow = os.path.join(os.path.dirname(os.path.abspath(__file__)), "slow.py")
+    sh(*g, "link", "add", f"in{n}", "type", "veth", "peer", "name", f"at{n}")
+    sh(*g, "link", "set", f"up{n}", "nomaster")
+    sh(*g, "link", "set", f"at{n}", "master", "wide", "up")
+    sh(*g, "link", "set", f"in{n}", "up")
+    # The two ends in the middle belong to nobody: whoever asks for an address
+    # there hears from the internet beyond, and not from this computer at once.
+    for end in ("up", "in"):
+        sh(*g, "link", "set", f"{end}{n}", "arp", "off")
+    for where, device in ((f"gr{n}", "wan"), ("gnet", f"at{n}")):
+        sh("ip", "netns", "exec", where, sys.executable, slow, "whole", device)
+    SERVED.append(subprocess.Popen(["ip", "netns", "exec", "gnet", sys.executable, slow, f"up{n}", f"in{n}"]))
+    began = time.time()
+    while "bytes from" not in sh("ip", "netns", "exec", f"gr{n}", "ping", "-c", "1", "-W", "1", "203.0.113.10", check=False):
+        assert time.time() - began < 20, f"nothing comes over the way from home {n}"
+    for peer in range(PEERS):
+        said = sh("ip", "netns", "exec", f"gr{n}", "ping", "-c", "3", "-i", "0.1", "-W", "1", f"203.0.113.{10 + peer}", check=False)
+        quickest = float(re.search(r"= ([\d.]+)/", said).group(1))
+        assert quickest > 26, f"home {n} is {quickest} ms from peer {peer} and back, which is no way at all"
 
 
 def in_the_open(n):
@@ -416,8 +441,7 @@ def live(program, meeting, home):
     # The first two reach each other by themselves, and the third over a relay.
     for n in (1, 2, 3):
         home_of(n, n == 3)
-        # A real way is some hundredths of a second long, and loses something.
-        sh("ip", "netns", "exec", f"gr{n}", "tc", "qdisc", "add", "dev", "wan", "root", "netem", "delay", "20ms", "3ms", "loss", "0.5%", check=False)
+        far_off(n)
     rosa = founded(program, meeting, home)
     invites = [rosa.ask("garden.invite")["invite"] for _ in range(2)]
     milo, ines = (Phone(n, name, program, home, "--meeting", meeting) for n, name in ((2, "Milo"), (3, "Ines")))
@@ -468,8 +492,9 @@ def live(program, meeting, home):
         ines.ask("chat.send", session=chat, text=text)
         until(f"{text} is read", lambda: all(p.chat_ending_in(text) for p in (rosa, milo)), 5)
 
-    # A call: pictures of four kilobytes, twenty of them a second, and a large
-    # one every now and then.
+    # A call, as a page holds it: twenty pictures a second, a whole one now and
+    # then and whenever something was lost, and larger ones or smaller ones as
+    # the way allows (src/garden/talk.ts).
     call = rosa.ask("call.start", **{"with": [p.ask("status")["address"] for p in (milo, ines)], "video": True})["session"]
     until("both phones ring", lambda: all(any(n["kind"] == "call" for n in p.notices) for p in (milo, ines)), 40)
     for phone in (milo, ines):
@@ -478,21 +503,53 @@ def live(program, meeting, home):
     for page in pages.values():
         page.say(Now.LOOKS, raw + b"\0")
     time.sleep(2)
+    sizes = (1_400, 3_000, 6_900, 13_700)
+    step, fell, well, least, wholes, sent = ({p.name: of for p in PHONES} for of in (1, 0, 0.0, 9.0, 0, 0))
+
+    def lateness(p, q, since):
+        came = pages[p.name].of(Now.CALL)
+        return [at - struct.unpack(">d", body[68:76])[0] for at, body in came if body[32:64] == key[q.name] and at > since]
+
+    def worse(name, now):
+        if now - well[name] > 0.7:
+            step[name], well[name] = max(0, step[name] - 1), now
+            fell[name] += 1
+
     began = time.time()
     n = 0
-    while time.time() - began < 12:
-        for name in ("Rosa", "Milo", "Ines"):
-            pages[name].say(Now.CALL, raw + struct.pack(">d", time.time()) + os.urandom(40_000 if n % 60 == 0 else 5_000))
+    while time.time() - began < 20:
+        now = time.time()
+        for p in PHONES:
+            name = p.name
+            lost = len(pages[name].of(Now.WHOLE))
+            whole = n % 60 == 0 or lost > wholes[name]
+            if lost > wholes[name]:
+                worse(name, now)
+            wholes[name] = lost
+            if n % 10 == 9:
+                late = max((max(lateness(q, p, now - 0.5), default=0) for q in PHONES if q is not p))
+                least[name] = min(least[name] + 0.002, late or 9.0)
+                over = late - least[name]
+                if over > 0.52:
+                    worse(name, now)
+                elif over > 0.16:
+                    well[name] = now
+                elif now - well[name] > 2.6 * min(6, 1 + fell[name]):
+                    step[name], well[name] = min(len(sizes) - 1, step[name] + 1), now
+            picture = os.urandom(sizes[step[name]] * (5 if whole else 1))
+            sent[name] += len(picture)
+            pages[name].say(Now.CALL, raw + struct.pack(">d", now) + picture)
         n += 1
         time.sleep(max(0, began + n / 20 - time.time()))
     time.sleep(2)
+    print("         " + ", ".join(f"{name} showed {much * 8 / 20_000:.0f} kbit/s and began anew {wholes[name]} times" for name, much in sent.items()), flush=True)
     for p in PHONES:
         for q in PHONES:
             if p is q:
                 continue
-            late = sorted(at - struct.unpack(">d", body[68:76])[0] for at, body in pages[p.name].of(Now.CALL) if body[32:64] == key[q.name])
+            late = sorted(lateness(p, q, began))
             print(f"         {p.name} sees {len(late)} of {n} pictures of {q.name}, {late[len(late) // 2] * 1000:.0f} ms late, 95 of 100 within {late[len(late) * 95 // 100] * 1000:.0f} ms", flush=True)
-            assert len(late) > n * 0.9 and late[len(late) // 2] < 0.5, late
+            assert len(late) > n * 0.7 and late[len(late) // 2] < 0.3 and late[len(late) * 95 // 100] < 1.5, late
     # Whoever looks at the codes sees them, their own too.
     assert not pages["Rosa"].of(Now.SYMBOL)
     pages["Rosa"].say(Now.LOOKS, raw + b"\1")
