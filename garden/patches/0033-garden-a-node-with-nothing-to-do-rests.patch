@@ -531,7 +531,7 @@ index 19d7228..a1049a7 100644
          tick.tick().await;
          for push in chain.bud_take_deliveries().await {
 diff --git a/src/network/node.rs b/src/network/node.rs
-index 3705af0..9294935 100644
+index f217d83..e67945d 100644
 --- a/src/network/node.rs
 +++ b/src/network/node.rs
 @@ -1,3 +1,4 @@
@@ -569,7 +569,7 @@ index 3705af0..9294935 100644
  /// First `max_chars` characters of a peer controlled string, for log lines.
  ///
  /// A byte slice such as `&s[..16]` panics when byte 16 is inside a multi byte
-@@ -1580,6 +1604,9 @@ impl Look {
+@@ -1582,6 +1606,9 @@ impl Look {
      /// few minutes ago.
      const NEAR: Duration = Duration::from_secs(30);
      const LAST: Duration = Duration::from_mins(5);
@@ -579,7 +579,7 @@ index 3705af0..9294935 100644
      /// The pause after a connection that ended as it began, a few times: the
      /// two meet anew when one of them was next door first.
      const AGAIN: Duration = Duration::from_millis(500);
-@@ -1649,6 +1676,9 @@ pub struct Node {
+@@ -1651,6 +1678,9 @@ pub struct Node {
      /// When one of them is looked for before the next tick.
      look_soon: Option<std::time::Instant>,
      stale_tip_ticks: u32,
@@ -589,7 +589,7 @@ index 3705af0..9294935 100644
      pub bootstrap_peers: Vec<String>,
      pub dns_seeds: Vec<String>,
      pub dns_seed_port: u16,
-@@ -2350,6 +2380,11 @@ impl Node {
+@@ -2363,6 +2393,11 @@ impl Node {
              DialError,
          };
          let now = std::time::Instant::now();
@@ -601,7 +601,7 @@ index 3705af0..9294935 100644
          let members = self.chain.garden_members().await;
          let members = members.iter().filter_map(|member| {
              crate::network::bud_protocol::ed25519_key_to_peer_id(&member.0).ok()
-@@ -2385,11 +2420,13 @@ impl Node {
+@@ -2398,11 +2433,13 @@ impl Node {
                  continue;
              }
              let look = self.member_looks.entry(peer).or_insert(Look::at(now));
@@ -617,7 +617,7 @@ index 3705af0..9294935 100644
              } else {
                  Look::NEAR
              };
-@@ -2417,7 +2454,7 @@ impl Node {
+@@ -2430,7 +2467,7 @@ impl Node {
              }
              *look = Look {
                  next: now + look.pause.min(longest),
@@ -626,7 +626,7 @@ index 3705af0..9294935 100644
                  near: !look.near,
                  brief: look.brief,
              };
-@@ -2670,11 +2707,22 @@ impl Node {
+@@ -2732,11 +2769,22 @@ impl Node {
              }
          }
          if !all_peers.is_empty() {
@@ -653,7 +653,7 @@ index 3705af0..9294935 100644
          }
          if !sync_peers.is_empty() {
              let peer = sync_peers[self.sync_poll_cursor % sync_peers.len()];
-@@ -2704,6 +2752,33 @@ impl Node {
+@@ -2766,6 +2814,33 @@ impl Node {
          }
      }
  
@@ -687,7 +687,7 @@ index 3705af0..9294935 100644
      /// Queue a validated missing LDF certificate, even when all fetch slots are busy.
      fn request_ldf_certificate(&mut self, peer: PeerId, epoch: u64, height: u64, hash: String) {
          if height == 0
-@@ -3797,6 +3872,9 @@ impl Node {
+@@ -3859,6 +3934,9 @@ impl Node {
                  budlum_topic_score_params(),
              );
          }
@@ -697,7 +697,7 @@ index 3705af0..9294935 100644
          let score_thresholds = gossipsub::PeerScoreThresholds::default();
          gossipsub
              .with_peer_score(score_params, score_thresholds)
-@@ -3819,6 +3897,9 @@ impl Node {
+@@ -3881,6 +3959,9 @@ impl Node {
          if mobile_mode {
              kad_config.set_parallelism(std::num::NonZeroUsize::MIN);
              kad_config.set_publication_interval(Some(Duration::from_hours(24)));
@@ -707,7 +707,7 @@ index 3705af0..9294935 100644
          }
  
          let kademlia = Kademlia::with_config(key.public().to_peer_id(), kad_store, kad_config);
-@@ -3901,9 +3982,17 @@ impl Node {
+@@ -3963,9 +4044,17 @@ impl Node {
              dcutr: dcutr::Behaviour::new(key.public().to_peer_id()),
              autonat: autonat::Behaviour::new(
                  key.public().to_peer_id(),
@@ -728,7 +728,7 @@ index 3705af0..9294935 100644
                  },
              ),
              limits: libp2p::connection_limits::Behaviour::new(
-@@ -4098,6 +4187,7 @@ impl Node {
+@@ -4160,6 +4249,7 @@ impl Node {
              member_looks: HashMap::new(),
              look_soon: None,
              stale_tip_ticks: 0,
@@ -736,7 +736,7 @@ index 3705af0..9294935 100644
              bootstrap_peers: Vec::new(),
              dns_seeds: Vec::new(),
              dns_seed_port: 0,
-@@ -4956,9 +5046,17 @@ impl Node {
+@@ -5018,9 +5108,17 @@ impl Node {
          });
          if self.garden.is_some() {
              let introduction = crate::garden::introduction(chain_id);
@@ -755,7 +755,7 @@ index 3705af0..9294935 100644
              // All nodes of a phone may knock at once, and they have one name.
              let limits = behaviour.limits.limits_mut();
              *limits = limits
-@@ -5002,9 +5100,20 @@ impl Node {
+@@ -5064,9 +5162,20 @@ impl Node {
              }
          }
  
@@ -779,7 +779,7 @@ index 3705af0..9294935 100644
          discovery_interval.reset();
          // The vote beat. A checkpoint is `finality_checkpoint_interval` blocks
          // away (two on the devnet, about 2.4 s) and an aggregator holds one
-@@ -5012,16 +5121,16 @@ impl Node {
+@@ -5074,16 +5183,16 @@ impl Node {
          // 30 s beat the devnet mesh started 445 rounds and cast five votes,
          // and every round was displaced before a quorum could form. One
          // command round trip per beat is the cost.
@@ -804,7 +804,7 @@ index 3705af0..9294935 100644
          if let Some(ref profile) = self.mobile_profile {
              info!(
                  summary = %profile.summary(),
-@@ -5959,6 +6068,7 @@ impl Node {
+@@ -6021,6 +6130,7 @@ impl Node {
                              );
                          }
                          SwarmEvent::ConnectionEstablished { peer_id, connection_id, endpoint, .. } => {
@@ -812,7 +812,7 @@ index 3705af0..9294935 100644
                              self.named_dials.remove(&connection_id);
                              let far = endpoint.get_remote_address();
                              let now = std::time::Instant::now();
-@@ -6200,6 +6310,7 @@ impl Node {
+@@ -6268,6 +6378,7 @@ impl Node {
                              if num_established > 0 {
                                  continue;
                              }
@@ -820,7 +820,7 @@ index 3705af0..9294935 100644
                              if num_established == 0 {
                                  self.peer_connected_at.remove(&peer_id);
                                  self.cert_fetches.retain(|_, (p, _)| *p != peer_id);
-@@ -7969,6 +8080,10 @@ impl Node {
+@@ -8037,6 +8148,10 @@ impl Node {
                                                      continue;
                                                  };
                                                  self.sync_if_behind(peer, peer_best_height).await;
@@ -828,10 +828,10 @@ index 3705af0..9294935 100644
 +                                                    let tip = self.chain.get_height().await;
 +                                                    self.told.insert(peer, (tip, std::time::Instant::now()));
 +                                                }
-                                                 if !ack {
-                                                     let response = Self::handshake_message(&self.chain, true).await;
-                                                     let sync = &mut self.swarm.behaviour_mut().sync;
-@@ -8670,7 +8785,7 @@ impl Node {
+                                                 if ack {
+                                                     self.tell_what_waits(peer).await;
+                                                 } else {
+@@ -8744,7 +8859,7 @@ impl Node {
                                          }
                                      }
                                  }
@@ -840,7 +840,7 @@ index 3705af0..9294935 100644
                                      let was_cert_fetch = self.cert_fetches.remove(&request_id).is_some();
                                      let removed_ldf = self.ldf_fetches.remove(&request_id);
                                      let was_ldf_fetch = removed_ldf.is_some();
-@@ -8690,6 +8805,16 @@ impl Node {
+@@ -8766,6 +8881,16 @@ impl Node {
                                          OutboundSyncKind::Handshake
                                      };
                                      warn!("Outbound sync failure to {}: {:?}", peer, error);

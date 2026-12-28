@@ -37,6 +37,7 @@ A garden is a blockchain network that belongs to the people in it. One device is
 - **One switch.** The app has a single control. It starts a whole Budlum node on the device; everything else happens at [budlum.com/garden](https://budlum.com/garden/), in the browser of the same device.
 - **No host.** Whoever founded a garden has no power the others lack. Nobody can remove, mute or freeze anyone.
 - **Posts, files, messages and calls.** They are sealed on the sender's device and travel as QR videos through B.U.D., the Broad Universal Database.
+- **A game in every group.** The plus of a chat leads into a garden of cubes and flowers in which the group walks about together, talks and calls. There is no server in it either: each device tells the others where its user is.
 - **On any network.** Devices on one Wi-Fi find each other by themselves. Elsewhere they meet through the public libp2p network. This project runs no server for it.
 - **Part of the testnet.** While its garden is open, a device also validates the Budlum testnet. Its user can leave that at any time.
 
@@ -122,6 +123,8 @@ flowchart LR
 
 **Sharing.** A text, a picture, a voice message, a file and every piece of a call become the scenes of a QR video on the sender's device and are read back out of them on the other. A post is such an object with an NFT over it, and each picture and file it carries is an object of its own. Messages and calls travel as party sessions between their parties alone. A picture or file has no limit of size: it is cut into pieces, stays with whoever shared it, and comes to another device when somebody there opens it. B.U.D.'s difference machine works between everybody of a garden: what is shared again is not stored or sent again, and of a later version only the difference is. What a member shared stays on their device, and what came from others makes room when it is needed. Lists are vault folders: a member's own posts by their records, the others' by a note that names them.
 
+**What happens now.** Where everybody is in the game of a group, and what a call says and shows, is worth something only in that moment. It goes on lanes, one from each device to every other that is here, on the connection the two hold anyway (`garden/ffi/src/lane.rs`): the other device confirms what came, no more is sent than the way carries at that moment, what could not be sent in time is let go and never sent late, and nothing of it is kept. The page has a socket of its own for it. A chat uses them too: a device is told that something lies there, and does not have to look again and again. An app from before knows no lanes and is reached as before.
+
 **Taking back.** What its writer takes back is deleted on every member's device: posts, words under them, messages, voice messages and files, with their videos. A device that is away does it when it is back. A picture somebody took of a screen is beyond anybody's reach.
 
 **The testnet.** The devices carry that chain themselves: whoever finds nobody begins it, everyone who comes lets themselves in, and it begins anew with every month.
@@ -145,6 +148,7 @@ flowchart LR
 | `src/` | The website: React, TypeScript and Vite |
 | `src/garden/` | Garden's page, which is interface alone. Its Turkish is in `src/garden/l10n/tr-TR/` |
 | `src/scan/` | The scan of the testnet at `/scan/`. It has no server: it asks the garden that is open in the same browser |
+| `src/soon/` | The world of cubes and flowers at `/soon/`, and with others in it the game of a group. It uses WebGL and no library |
 | `src/own/`, `src/look/` | The brand's drawings, colours and parts, shared by the page and the desktop app |
 | `garden/ffi/` | The native half in Rust: the node in process, the wallet, the way to devices elsewhere (`src/wide/`), the testnet (`src/commons.rs`) and the door the page talks to. It holds no chain rule, encoding or cryptography of its own |
 | `garden/android/` | The Android app in Kotlin. `assets/meeting.json` names the computers of the open network a device asks first, and `assets/testnet.json` a testnet with servers of its own, if there ever is one. The desktop app reads the same two |
@@ -268,7 +272,7 @@ The code draws from the same outlines. The desktop window uses `src/own/` and `s
 
 - The ground is a grid. Where something stands, whole cubes of it are missing: no border, no shadow, no panel.
 - White, black and a colour are three modes of the same variables. The colour is any of thirty places on the painted ring; the grass never changes with it.
-- At most two tabs are seen, one on a phone. What is opened out of a tab stands beside it, and the button it came from closes all of them.
+- Two columns are seen, one on a phone. What is opened out of a tab stands beside it, and the button it came from closes all of them. A tab is held by its arrow and put under another one; nothing is pressed together for it, the page goes on below, cube by cube. The line between a tab and the cubes round it can be drawn.
 - What somebody shared has their picture on its upper left corner and its sparkle on the upper right one. The name and what others said lie along the edge between them, and what can be done with it comes out of three dots.
 - A sign shows its own state: lines at rest, a soft body when it is on. In a garden everybody is a flower of the land, open while their device is here.
 - The site's docs are a map. `src/lib/docs.ts` says what is on it and where it stands. The documents are those of `protocol/docs/`; what they speak of is read out of them when the site is built (`src/lib/docs-words.ts`), so a search also finds words that no title has.

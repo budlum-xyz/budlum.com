@@ -5,6 +5,7 @@ import '@fontsource/bricolage-grotesque/500.css';
 import './look/look.css';
 import './styles.css';
 import './look/parts.css';
+import './look/pointer.css';
 // The styles of a page come with it, after those of all of them.
 import { App } from './App';
 

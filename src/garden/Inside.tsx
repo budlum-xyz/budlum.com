@@ -1,5 +1,5 @@
 /** The page once it is with the user's app: the ground, one's own flower, the five buttons, and the tabs they open. */
-import { useEffect, useMemo, useRef } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef } from 'react';
 import { Ground } from '../own/Ground.tsx';
 import { writeHoles } from '../own/ground.ts';
 import { Pointers } from '../own/Pointers.tsx';
@@ -18,12 +18,14 @@ import { Everybody } from './People';
 import { Rail, useMoving } from './Rail';
 import { Search } from './Search';
 import { useSession } from './session';
-import { close, forward, open, pair, parts, usePlan, useTabs, widened, type Plan, type Tab } from './tabs';
+import { close, forgetLand, forward, halves, open, pair, parts, usePlan, useTabs, widened, type Plan, type Tab } from './tabs';
 import type { Ringing } from './types';
 import { Wallet } from './Wallet';
 import { answerScans } from '../scan/bridge';
 import { useWords } from './words';
 
+/** The world is large, and most pages never lead into it. */
+const Land = lazy(() => import('./Land'));
 type Props = Looks & { invite: string | null; onInvite: () => void; chat: string | null };
 const BEGIN: readonly Tab[] = [{ kind: 'begin', rest: '', by: 'd' }]; const NONE: readonly Tab[] = [];
 
@@ -34,10 +36,11 @@ function Notice({ plan, children }: { plan: Plan; children: string }) {
 }
 export function Inside(props: Props) { return <Everybody><Stands {...props} /></Everybody>; }
 function Stands({ invite, onInvite, chat, ...looks }: Props) {
-  const { status, live } = useSession(); const { t } = useWords(); const page = usePlan(); const named = useTabs(); const ratio = useRatio(named.at(-1)); const alone = named.length < 2; const plan = useMemo(() => (ratio === null ? page : widened(page, ratio, alone)), [page, ratio, alone]); const { moves, writes, onMove } = useMoving(plan.phone); const news = useNews();
+  const { status, live } = useSession(); const { t } = useWords(); const page = usePlan(); const all = useTabs(); const { land, inside } = useMemo(() => halves(all), [all]); const game = land !== null && status?.gardens.some((line) => line.chain_id === land.rest) ? land.rest : null; const named = useMemo(() => (game ? inside : halves(all).page), [all, game, inside]); const ratio = useRatio(named.at(-1)); const alone = named.length < 2; const plan = useMemo(() => (ratio === null ? page : widened(page, ratio, alone)), [page, ratio, alone]); const { moves, writes, onMove } = useMoving(plan.phone); const news = useNews();
   // A notification of the app opened the page: at a chat of any garden, at what a whole group says, or while somebody rings.
   const opened = useRef(false);
   useEffect(() => { if (!chat || opened.current || !status) return; opened.current = true; void call<{ chain_id: string | null; group: boolean; ring: Ringing | null }>('chat.where', { session: chat }).then(({ chain_id: id, group, ring }) => { if (!id) return; if (ring) rung(id, ring, status.address); else open(group ? 'group' : 'chat', group ? id : pair(id, chat)); }).catch(() => undefined); }, [chat, status]);
+  const astray = land !== null && status !== null && game === null; useEffect(() => { if (astray) forgetLand(); }, [astray]);
   // Without a group there is one to found or to come into.
   useEffect(() => answerScans(), []); const bare = status !== null && status.gardens.length === 0; const tabs = named.length ? named : bare ? BEGIN : NONE; useEffect(() => { if (invite) forward('join'); }, [invite]); const last = named.at(-1);
   // The last tab goes with a key, where nothing else took it.
@@ -49,10 +52,11 @@ function Stands({ invite, onInvite, chat, ...looks }: Props) {
     switch (kind) {
       case 'wallet': return <Wallet />; case 'search': return <Search />; case 'mix': return <Mix />; case 'lists': return <Lists />; case 'list': return <OneList garden={garden} id={Number(what)} />; case 'pick': return <Pick garden={garden} id={Number(what)} />; case 'words': return <Words garden={garden} id={Number(what)} />; case 'write': return <Write />;
       case 'me': return <Me />; case 'edit': return <Edit />; case 'settings': return <Settings {...looks} />; case 'keys': return <Keys />; case 'restore': return <Restore />; case 'space': return <Space />; case 'blocks': return <Blocks garden={rest} />;
-      case 'chats': return <Chats chosen={chosen} />; case 'group': return <Group garden={rest} />; case 'about': return <About garden={rest} />; case 'invite': return <Invite garden={rest} />; case 'begin': return <Begin />; case 'found': return <Found />; case 'join': return <Join invite={invite} onUsed={onInvite} />; case 'chat': return <OneChat garden={garden} session={what} />; case 'person': return <OnePerson garden={garden} address={what} />; case 'call': return <OneCall />; case 'picture': return <Picture rest={rest} />;
+      case 'chats': return <Chats chosen={chosen} />; case 'group': return <Group garden={rest} />; case 'about': return <About garden={rest} />; case 'invite': return <Invite garden={rest} />; case 'begin': return <Begin />; case 'found': return <Found />; case 'join': return <Join invite={invite} onUsed={onInvite} />; case 'chat': return <OneChat garden={garden} session={what} />; case 'person': return <OnePerson garden={garden} address={what} />; case 'call': return <OneCall />; case 'picture': return <Picture rest={rest} />; case 'land': return null;
     }
   }, [looks.language, looks.putOn, invite, onInvite, chosen]);
+  if (game) return <div className={`inside is-playing${plan.phone ? ' is-phone' : ''}${writes ? ' is-writing' : ''}`}><Pointers /><Light /><Calls tabs={all} /><main id="main-content" tabIndex={-1}><h1 className="garden-sr">Garden</h1><Suspense fallback={<div className="play-waits"><Thinks size={26} /></div>}><Land garden={game} tabs={named} plan={page} writes={writes} show={show} /></Suspense></main>{notice && <p className="play-old" role="status">{notice}</p>}</div>;
   return <div className={`inside${plan.phone ? ' is-phone' : ''}${moves ? ' is-moving' : ''}${writes ? ' is-writing' : ''}`}><Ground /><Pointers /><Light />
-    {status && <Own address={status.address} plan={plan} tabs={tabs} />}<Calls tabs={named} /><Rail tabs={tabs} plan={plan} news={news} away={moves || (plan.phone && writes)} named={bare} />
+    {status && <Own address={status.address} plan={plan} tabs={tabs} />}<Calls tabs={all} /><Rail tabs={tabs} plan={plan} news={news} away={moves || (plan.phone && writes)} named={bare} />
     <main id="main-content" tabIndex={-1}><h1 className="garden-sr">Garden</h1><Nest tabs={tabs} plan={plan} moves={moves} writes={writes} onMove={onMove} show={show} /></main>{notice && <Notice plan={plan}>{notice}</Notice>}</div>;
 }

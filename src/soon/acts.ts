@@ -92,7 +92,15 @@ export const ACTS = {
   gaze: { long: 1e6, stays: true, mien: () => 'wonder', hold: (t) => { const k = smooth(0, 0.9, t); return { nod: -16 * k, low: 0.45 * k, roll: 2 * k * wave(t, 0.21), openS: 40 * k, swingS: -34 * k, bendS: -26 * k, foreS: -14 * k, swingB: -34 * k, bendB: -34 * k, foreB: -14 * k, front: k * (3 + wave(t, 0.3)), back: k * (4 + wave(t, 0.3, 1)) }; } },
   find: { long: 2, mien: () => 'joy', hop: [[0.14, 58]], signs: [[0.26, 'key']], hold: (t) => { const k = over(t, 1.85, 0.22, 0.45); return { raiseS: k, outS: 16 * k, bendS: -26 * k, curlS: 14 * k * wave(t, 3) * smooth(1.6, 0.5, t), roll: -6 * k, side: -1 * k, nod: -6 * k, low: -1.8 * smooth(0, 0.07, t) * smooth(0.2, 0.12, t), ...akimbo(k), front: 9 * k, back: 11 * k }; } },
   write: { long: 2.8, mien: () => 'think', gaze: [0.45, -0.5], signs: [[0.35, 'pencil']], hands: (t) => ({ S: [0.72 + 0.05 * wave(t, 2.6) - 0.04 * wave(t, 0.5), 0.24 + 0.03 * wave(t, 3.7), 1.8, over(t, 2.5, 0.45, 0.4)] }), hold: (t) => { const k = over(t, 2.65, 0.4, 0.4); return { nod: 7 * k, turn: 6 * k, roll: 2 * k, low: -0.6 * k, dipS: -8 * k, outB: 6 * k, swingB: 16 * k, foreB: 44 * k, bendB: -20 * k }; } },
+  /* A coin for somebody: the arm goes back, the book turns with it, and then all of it goes forward and the hand opens. The other arm goes the other way. */
+  give: { long: 1.2, mien: (t) => (t < 0.34 ? 'will' : 'joy'), hold: (t) => { const back = smooth(0.02, 0.22, t) * smooth(0.42, 0.3, t); const on = smooth(0.28, 0.42, t) * smooth(1.15, 0.72, t); return { low: -2.2 * back + 0.4 * on, ahead: -0.8 * back + 1.4 * on, turn: -14 * back + 9 * on, nod: -4 * back + 7 * on, openS: 60 * back + 80 * on, outS: 12 * back + 10 * on, swingS: -52 * back + 84 * on, foreS: -14 * back + 20 * on, dipS: -18 * back + 26 * on, outB: 14 * back + 18 * on, swingB: 30 * back - 34 * on, foreB: 10 * back - 8 * on, front: 4 * back + 8 * on, back: 5 * back + 9 * on }; } },
+  /* They lean towards it with both hands held out, and when it is there they take it to themselves. */
+  catch: { long: 1.45, mien: (t) => (t < 0.5 ? 'wonder' : 'joy'), gaze: [0.1, 0.35], signs: [[0.52, 'sparkle']], hold: (t) => { const k = smooth(0.02, 0.32, t) * smooth(1.4, 0.95, t); const got = smooth(0.46, 0.56, t) * smooth(1.05, 0.66, t); return { nod: 17 * k + 4 * got, ahead: 2.4 * k, low: -2.2 * k - 2 * got, openS: 85 * k, outS: 8 * k, swingS: 72 * k - 14 * got, foreS: 10 * k + 34 * got, dipS: -12 * k + 20 * got, outB: 10 * k, swingB: 66 * k - 14 * got, foreB: 12 * k + 30 * got, dipB: -12 * k + 20 * got, front: 4 * k + 9 * got, back: 5 * k + 9 * got }; } },
 } satisfies Record<string, Act>;
+/** Their names in their order: in the shared garden one says a number. */
+export const DEEDS = Object.keys(ACTS) as ActName[];
+/** When a coin leaves the hand of the one who gives, and how long before it comes the other leans towards it. */
+export const LETS_GO = 0.38; export const LEANS = 0.5;
 export type ActName = keyof typeof ACTS;
 
 /** Where somebody is and what goes on round them. Every look and every act has something here that it is for. */

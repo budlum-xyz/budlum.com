@@ -855,6 +855,47 @@
       "shows": [
         "mix"
       ]
+    },
+    "land/desktop/dark": {
+      "id": "3373:105942",
+      "image": "docs/garden/figma/land-desktop-dark.webp",
+      "shows": [
+        "land",
+        "group",
+        "call",
+        "chat"
+      ]
+    },
+    "land/phone/dark": {
+      "id": "3373:106273",
+      "image": "docs/garden/figma/land-phone-dark.webp",
+      "shows": [
+        "land",
+        "group"
+      ]
+    },
+    "two/desktop/light": {
+      "id": "3376:106567",
+      "image": "docs/garden/figma/two-desktop-light.webp",
+      "shows": [
+        "chats",
+        "group",
+        "wallet"
+      ]
+    },
+    "edit-crop/desktop/light": {
+      "id": "3376:106945",
+      "image": "docs/garden/figma/edit-crop-desktop-light.webp",
+      "shows": [
+        "edit"
+      ]
+    },
+    "edit-crop/phone/light": {
+      "id": "3376:107187",
+      "image": "docs/garden/figma/edit-crop-phone-light.webp",
+      "shows": [
+        "edit"
+      ]
     }
   },
   "app": {

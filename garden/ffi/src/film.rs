@@ -464,20 +464,10 @@ impl Live {
     ///
     /// When there is nothing in it or too much.
     pub fn show(&mut self, media: &[u8]) -> Result<(Vec<Vec<u8>>, Symbol), Broken> {
-        let parts = media.len().div_ceil(LIVE_BODY);
-        if parts == 0 || parts > LIVE_PARTS {
-            return Err("a piece of a call is empty or too long".into());
-        }
-        let number = self.next;
-        self.next = self.next.wrapping_add(1);
-        let mut said = Vec::with_capacity(parts);
+        let frames = self.say(media)?;
+        let mut said = Vec::with_capacity(frames.len());
         let mut last = None;
-        for (part, body) in media.chunks(LIVE_BODY).enumerate() {
-            let mut frame = LIVE.to_vec();
-            frame.extend(number.to_be_bytes());
-            frame.push(part as u8);
-            frame.push(parts as u8);
-            frame.extend_from_slice(body);
+        for frame in frames {
             let symbol = self.layouts.draw(&frame).map_err(broken)?;
             said.push(self.layouts.read(&symbol).map_err(broken)?.0);
             last = Some(symbol);
@@ -485,16 +475,39 @@ impl Live {
         Ok((said, last.ok_or("no symbol")?))
     }
 
-    /// See a symbol of the other side, which says `payload`: the piece, once
-    /// it is whole, and the symbol.
+    /// The payloads of a piece's symbols, without drawing them: what a symbol
+    /// says is known before it is drawn, and the way it goes takes the bytes.
     ///
     /// # Errors
     ///
-    /// When it is no symbol of a call.
-    pub fn see(&mut self, payload: &[u8]) -> Result<(Option<Vec<u8>>, Symbol), Broken> {
-        let symbol = self.layouts.draw(payload).map_err(broken)?;
-        let (said, _) = self.layouts.read(&symbol).map_err(broken)?;
-        let (Some(head), Some(body)) = (said.get(..8), said.get(8..)) else {
+    /// When there is nothing in it or too much.
+    pub fn say(&mut self, media: &[u8]) -> Result<Vec<Vec<u8>>, Broken> {
+        let parts = media.len().div_ceil(LIVE_BODY);
+        if parts == 0 || parts > LIVE_PARTS {
+            return Err("a piece of a call is empty or too long".into());
+        }
+        let number = self.next;
+        self.next = self.next.wrapping_add(1);
+        let whole = media.chunks(LIVE_BODY).enumerate();
+        Ok(whole
+            .map(|(part, body)| {
+                let mut frame = LIVE.to_vec();
+                frame.extend(number.to_be_bytes());
+                frame.push(part as u8);
+                frame.push(parts as u8);
+                frame.extend_from_slice(body);
+                frame
+            })
+            .collect())
+    }
+
+    /// Hear what a symbol of the other side says: the piece, once it is whole.
+    ///
+    /// # Errors
+    ///
+    /// When it is of no symbol of a call.
+    pub fn hear(&mut self, payload: &[u8]) -> Result<Option<Vec<u8>>, Broken> {
+        let Some((head, body)) = payload.split_first_chunk::<8>() else {
             return Err("a symbol is cut".into());
         };
         if head[..2] != LIVE {
@@ -512,10 +525,30 @@ impl Live {
         }
         self.parts[part] = Some(body.to_vec());
         if self.parts.iter().any(Option::is_none) {
-            return Ok((None, symbol));
+            return Ok(None);
         }
-        let whole = self.parts.drain(..).flatten().flatten().collect();
-        Ok((Some(whole), symbol))
+        Ok(Some(self.parts.drain(..).flatten().flatten().collect()))
+    }
+
+    /// The symbol that says `payload`, for whoever looks at it.
+    ///
+    /// # Errors
+    ///
+    /// When it says too much for one.
+    pub fn draw(&mut self, payload: &[u8]) -> Result<Symbol, Broken> {
+        self.layouts.draw(payload).map_err(broken)
+    }
+
+    /// See a symbol of the other side, which says `payload`: the piece, once
+    /// it is whole, and the symbol.
+    ///
+    /// # Errors
+    ///
+    /// When it is no symbol of a call.
+    pub fn see(&mut self, payload: &[u8]) -> Result<(Option<Vec<u8>>, Symbol), Broken> {
+        let symbol = self.layouts.draw(payload).map_err(broken)?;
+        let (said, _) = self.layouts.read(&symbol).map_err(broken)?;
+        Ok((self.hear(&said)?, symbol))
     }
 }
 

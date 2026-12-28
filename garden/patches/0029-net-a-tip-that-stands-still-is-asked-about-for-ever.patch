@@ -13,10 +13,10 @@ night that is the whole night.
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/src/network/node.rs b/src/network/node.rs
-index e8c1f09..3705af0 100644
+index aff93ea..f217d83 100644
 --- a/src/network/node.rs
 +++ b/src/network/node.rs
-@@ -1648,7 +1648,7 @@ pub struct Node {
+@@ -1650,7 +1650,7 @@ pub struct Node {
      member_looks: HashMap<PeerId, Look>,
      /// When one of them is looked for before the next tick.
      look_soon: Option<std::time::Instant>,

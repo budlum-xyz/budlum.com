@@ -116,7 +116,7 @@ index 637ce5d..29c9adf 100644
  /// Somebody looks at a garden now, or nobody does any more. While somebody
  /// does, the beats keep their own pace.
 diff --git a/src/network/node.rs b/src/network/node.rs
-index 9294935..8286526 100644
+index e67945d..6479707 100644
 --- a/src/network/node.rs
 +++ b/src/network/node.rs
 @@ -1525,8 +1525,9 @@ struct Way {
@@ -131,17 +131,17 @@ index 9294935..8286526 100644
      /// The port of the other phone this node dialed. A connection that came in
      /// does not say which door it came out of.
      door: Option<u16>,
-@@ -1534,6 +1535,9 @@ struct Way {
-     /// node for each of its gardens, and `None` is one that has not said yet
-     /// which of them it is.
+@@ -1536,6 +1537,9 @@ struct Way {
      here: Option<bool>,
+     /// The other end was told what waits in this node's pool.
+     told: bool,
 +    /// The doors of the node it leads to, as that one told them, until the
 +    /// other nodes of this phone have heard of it.
 +    news: Option<Vec<u16>>,
  }
  
  impl Way {
-@@ -1585,6 +1589,16 @@ fn door(address: &Multiaddr) -> Option<u16> {
+@@ -1587,6 +1591,16 @@ fn door(address: &Multiaddr) -> Option<u16> {
      })
  }
  
@@ -158,7 +158,7 @@ index 9294935..8286526 100644
  /// When a member of a Garden that is not connected is looked for next.
  struct Look {
      next: std::time::Instant,
-@@ -1596,6 +1610,8 @@ struct Look {
+@@ -1598,6 +1612,8 @@ struct Look {
      near: bool,
      /// How many of its connections ended as they began.
      brief: u8,
@@ -167,7 +167,7 @@ index 9294935..8286526 100644
  }
  
  impl Look {
-@@ -1610,6 +1626,8 @@ impl Look {
+@@ -1612,6 +1628,8 @@ impl Look {
      /// The pause after a connection that ended as it began, a few times: the
      /// two meet anew when one of them was next door first.
      const AGAIN: Duration = Duration::from_millis(500);
@@ -176,7 +176,7 @@ index 9294935..8286526 100644
      const AGAIN_AT_MOST: u8 = 10;
  
      const fn at(next: std::time::Instant) -> Self {
-@@ -1618,6 +1636,7 @@ impl Look {
+@@ -1620,6 +1638,7 @@ impl Look {
              pause: Self::FIRST,
              near: true,
              brief: 0,
@@ -184,7 +184,7 @@ index 9294935..8286526 100644
          }
      }
  }
-@@ -2457,16 +2476,37 @@ impl Node {
+@@ -2470,16 +2489,37 @@ impl Node {
                  pause: (look.pause * 2).min(last),
                  near: !look.near,
                  brief: look.brief,
@@ -224,7 +224,7 @@ index 9294935..8286526 100644
          let ways = self.ways.values().flatten();
          let elsewhere = ways.filter(|way| way.here == Some(false));
          let over: Vec<ConnectionId> = elsewhere
-@@ -2542,6 +2582,68 @@ impl Node {
+@@ -2555,6 +2595,68 @@ impl Node {
          self.look_soon = Some(now);
      }
  
@@ -293,7 +293,7 @@ index 9294935..8286526 100644
      /// The other end of a connection said which garden it is in: this one
      /// (`here`) or another. `doors` are the ports its node listens at, as far
      /// as it told them.
-@@ -2563,7 +2665,11 @@ impl Node {
+@@ -2576,7 +2678,11 @@ impl Node {
              return;
          };
          let said_before = way.here.replace(here) == Some(here);
@@ -306,7 +306,7 @@ index 9294935..8286526 100644
          for near in self.nearby.get_mut(&peer).into_iter().flatten() {
              let told = |port| through == Some(port) || doors.contains(&port);
              if door(&near.at).is_some_and(told) {
-@@ -2584,20 +2690,33 @@ impl Node {
+@@ -2597,20 +2703,33 @@ impl Node {
              return;
          }
          let alone = ways.len() == 1;
@@ -344,7 +344,7 @@ index 9294935..8286526 100644
              self.swarm.close_connection(connection);
          }
      }
-@@ -2609,18 +2728,23 @@ impl Node {
+@@ -2622,18 +2741,23 @@ impl Node {
      /// says as the first connection begins, and over whichever of them is ready
      /// for it. When one that began then led into another garden, or never said
      /// where, the peer may not have heard it, and would never hear it again.
@@ -374,7 +374,7 @@ index 9294935..8286526 100644
              }
              return false;
          };
-@@ -2632,6 +2756,14 @@ impl Node {
+@@ -2645,6 +2769,14 @@ impl Node {
              way.here = None;
          }
          self.look_at_once(peer);
@@ -389,7 +389,7 @@ index 9294935..8286526 100644
          true
      }
  
-@@ -5047,8 +5179,12 @@ impl Node {
+@@ -5109,8 +5241,12 @@ impl Node {
          if self.garden.is_some() {
              let introduction = crate::garden::introduction(chain_id);
              // Whatever changes about a node it says by itself.
@@ -403,7 +403,7 @@ index 9294935..8286526 100644
              let behaviour = self.swarm.behaviour_mut();
              behaviour.identify = identify::Behaviour::new(introduction);
              // A member who is here says so now and then, and one who is away is
-@@ -5103,6 +5239,7 @@ impl Node {
+@@ -5165,6 +5301,7 @@ impl Node {
          // In a Garden all of them rest while nothing happens, and come together:
          // see `garden::pulse`.
          let pulse = self.garden.is_some().then(|| self.chain.pulse().clone());
@@ -411,7 +411,7 @@ index 9294935..8286526 100644
          let beats = |period: Duration| Beat::new(tokio::time::interval(period), pulse.clone());
          let mut gc_interval = beats(Duration::from_mins(1));
          let mut sentry_reconnect_interval = beats(Duration::from_secs(5));
-@@ -5227,6 +5364,11 @@ impl Node {
+@@ -5289,6 +5426,11 @@ impl Node {
                  _ = sync_reconcile_interval.tick() => {
                      self.handle_sync_reconcile_tick().await;
                  }
@@ -423,7 +423,7 @@ index 9294935..8286526 100644
                  _ = finality_health_interval.tick() => {
                      // Every node checks its own view, validator or not,
                      // so the health tick runs on a beat of its own.
-@@ -6078,9 +6220,10 @@ impl Node {
+@@ -6140,10 +6282,11 @@ impl Node {
                                  since: now,
                                  met: ways.first().map_or(now, |way| way.met),
                                  passed_on: is_loopback(far),
@@ -431,11 +431,12 @@ index 9294935..8286526 100644
 +                                dialed: endpoint.is_dialer().then(|| far.clone()),
                                  door: endpoint.is_dialer().then(|| door(far)).flatten(),
                                  here: None,
+                                 told: false,
 +                                news: None,
                              });
                              // A party that comes back is tried at once, not
                              // after its backoff.
-@@ -7903,7 +8046,7 @@ impl Node {
+@@ -7971,7 +8114,7 @@ impl Node {
                                  }
                              }
                          }
@@ -444,7 +445,7 @@ index 9294935..8286526 100644
                              let identified = info.public_key.to_peer_id();
                              info!("Received identity from {identified:?}");
                              let theirs = crate::garden::introduced(&info.protocol_version);
-@@ -7916,6 +8059,11 @@ impl Node {
+@@ -7984,6 +8127,11 @@ impl Node {
                                      info!("Peer {identified} is in another garden at the end of this connection");
                                      continue;
                                  }
@@ -456,7 +457,7 @@ index 9294935..8286526 100644
                              }
                              let serves_hop = info
                                  .protocols
-@@ -10480,9 +10628,13 @@ mod nearest_way_tests {
+@@ -10556,10 +10704,14 @@ mod nearest_way_tests {
              since,
              met: since,
              passed_on,
@@ -467,11 +468,12 @@ index 9294935..8286526 100644
 +            }),
              door,
              here,
+             told: false,
 +            news: None,
          }
      }
  
-@@ -10580,6 +10732,34 @@ mod nearest_way_tests {
+@@ -10657,6 +10809,34 @@ mod nearest_way_tests {
          let pause = node.member_looks[&phone].next - Instant::now();
          assert!(pause > Duration::from_secs(50));
  
@@ -506,7 +508,7 @@ index 9294935..8286526 100644
          // It comes in, and the door it has now is the right one.
          node.ways.insert(phone, vec![way(4, false, None, None)]);
          node.introduced(phone, id(4), true, &[47630]);
-@@ -10590,6 +10770,127 @@ mod nearest_way_tests {
+@@ -10667,6 +10847,127 @@ mod nearest_way_tests {
          assert_eq!(left(&node), both(47630));
      }
  
@@ -634,7 +636,7 @@ index 9294935..8286526 100644
      /// What is said once to a peer is said as the first connection begins. The
      /// others are not kept when it may have been said next door, and the two
      /// meet anew.
-@@ -10614,10 +10915,13 @@ mod nearest_way_tests {
+@@ -10691,10 +10992,13 @@ mod nearest_way_tests {
          let mut late = way(1, false, None, Some(false));
          late.since += Duration::from_secs(5);
          assert_eq!(over(other(), late), (false, None));

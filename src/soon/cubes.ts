@@ -14,20 +14,20 @@ import { CELL, PERIOD, REST, TIP } from './plan.ts';
 import { curve, type Curve } from './time.ts';
 
 /** So many cubes each way are kept in mind; further away nobody sees them open. */
-const KEPT = 128; const KEEPS = 1e9;
+const KEPT = 128; const KEEPS = 1e9; /** And so many things go on in one of them at a time. */ const LAYERS = 6;
 type Lit = { c: number; r: number; from: number; hold: number; to: number; part: number; /** How far it comes into flower, and in which of the four colours; less than nothing is its own. */ flower: number; kind: number };
 export type Way = { part?: number; hold?: number; over?: boolean; flower?: number; kind?: number };
 /** Which cubes are open, and how far. The timing is the one of the site. */
 export class Cubes {
-  private lit = new Map<string, Lit>(); readonly now = new Uint8Array(KEPT * KEPT * 4); fresh = true; private shown = new Set<number>();
-  bloom(c: number, r: number, t: number, { part = 1, hold = 0.3, over = false, flower = 0, kind = -1 }: Way = {}) { const key = `${c} ${r}`; const had = this.lit.get(key); if (had && (had.hold >= KEEPS || (!over && t < had.to))) return; this.lit.set(key, { c, r, from: t, hold, to: t + 1.1 + hold, part, flower, kind }); }
+  /** What goes on in each cube. Each runs to its own end, so that a second press does not break off the first. */ private lit = new Map<string, Lit[]>(); readonly now = new Uint8Array(KEPT * KEPT * 4); fresh = true; private shown = new Set<number>();
+  bloom(c: number, r: number, t: number, { part = 1, hold = 0.3, over = false, flower = 0, kind = -1 }: Way = {}) { const key = `${c} ${r}`; const all = this.lit.get(key); const one: Lit = { c, r, from: t, hold, to: t + 1.1 + hold, part, flower, kind }; if (!all) { this.lit.set(key, [one]); return; } if (all.some((had) => had.hold >= KEEPS || (!over && t < had.to))) return; all.push(one); if (all.length > LAYERS) all.shift(); }
   /** Somebody steps on a place. */
   step(x: number, z: number, t: number, part = 1) { this.bloom(Math.floor(x / CELL), Math.floor(z / CELL), t, { part, hold: 0.12, over: true }); }
   /** Somebody comes down on it: like a drop into water. */
   wave(x: number, z: number, t: number, far = 7.3) { const c = Math.floor(x / CELL); const r = Math.floor(z / CELL); for (let j = Math.ceil(-far); j <= far; j++) for (let i = Math.ceil(-far); i <= far; i++) { const d = Math.hypot(i, j); if (d < far) this.bloom(c + i, r + j, t + d * 0.055, { part: 1 - d / (far * 1.15), hold: 0, over: true }); } }
   /** A flower stands there: its cube flowers under it until it goes. */
-  keep(x: number, z: number, t: number, kind: number) { const [c, r] = [Math.floor(x / CELL), Math.floor(z / CELL)]; this.lit.set(`${c} ${r}`, { c, r, from: t, hold: KEEPS, to: 2 * KEEPS, part: 1, flower: 1, kind }); }
-  leave(x: number, z: number, t: number) { const one = this.lit.get(`${Math.floor(x / CELL)} ${Math.floor(z / CELL)}`); if (!one || one.hold < KEEPS) return; one.hold = Math.max(0.2, t - one.from - 0.36); one.to = t + 1.4; }
+  keep(x: number, z: number, t: number, kind: number) { const [c, r] = [Math.floor(x / CELL), Math.floor(z / CELL)]; this.lit.set(`${c} ${r}`, [{ c, r, from: t, hold: KEEPS, to: 2 * KEEPS, part: 1, flower: 1, kind }]); }
+  leave(x: number, z: number, t: number) { const one = this.lit.get(`${Math.floor(x / CELL)} ${Math.floor(z / CELL)}`)?.find((had) => had.hold >= KEEPS); if (!one) return; one.hold = Math.max(0.2, t - one.from - 0.36); one.to = t + 1.4; }
   forget() { this.lit.clear(); this.fresh = true; }
   private light({ from, hold, part, flower }: Lit, t: number): [alpha: number, size: number, flower: number] | null {
     if (t < from) return null; const u = t - from; const way = (at: number, long: number, a: number, b: number, e: Curve) => a + (b - a) * curve(e, clamp((u - at) / long));
@@ -35,7 +35,11 @@ export class Cubes {
   }
   read(t: number) {
     const before = this.shown; this.shown = new Set(); const { now } = this;
-    for (const [key, one] of this.lit) { if (t > one.to) { this.lit.delete(key); continue; } const seen = this.light(one, t); if (!seen) continue; const i = ((((one.r % KEPT) + KEPT) % KEPT) * KEPT + (((one.c % KEPT) + KEPT) % KEPT)) * 4; now[i] = Math.round(clamp(seen[0]) * 255); now[i + 1] = Math.round(clamp(seen[1] / 1.275) * 255); now[i + 2] = Math.round(clamp(seen[2]) * 255); now[i + 3] = one.kind + 1; this.shown.add(i); before.delete(i); }
+    for (const [key, all] of this.lit) {
+      if (all.some((one) => t > one.to)) { const left = all.filter((one) => t <= one.to); if (!left.length) { this.lit.delete(key); continue; } this.lit.set(key, left); }
+      let dark = 1; let sum = 0; let sizes = 0; let flower = 0; let kind = -1; for (const one of this.lit.get(key) ?? []) { const seen = this.light(one, t); if (!seen) continue; const alpha = clamp(seen[0]); dark *= 1 - alpha; sum += alpha; sizes += alpha * seen[1]; if (seen[2] >= flower) { flower = seen[2]; kind = one.kind; } } if (!sum) continue;
+      const { c, r } = all[0]; const i = ((((r % KEPT) + KEPT) % KEPT) * KEPT + (((c % KEPT) + KEPT) % KEPT)) * 4; now[i] = Math.round((1 - dark) * 255); now[i + 1] = Math.round(clamp(sizes / sum / 1.275) * 255); now[i + 2] = Math.round(clamp(flower) * 255); now[i + 3] = kind + 1; this.shown.add(i); before.delete(i);
+    }
     for (const i of before) now.fill(0, i, i + 4); this.fresh = this.fresh || before.size > 0 || this.shown.size > 0;
   }
 }

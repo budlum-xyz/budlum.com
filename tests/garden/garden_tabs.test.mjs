@@ -1,7 +1,8 @@
 /** The tabs: two at most are seen, a button closes all that came out of it, and an arrow uncovers the one behind. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FIRST, HOME, KINDS, OWNERS, closed, nameOf, opened, pair, parts, plan, pressed, read, write } from '../../src/garden/tabs.ts';
+import { drawOut, frames, highTo, LEAST_HIGH, leastOf } from '../../src/garden/columns.ts';
+import { FIRST, HOME, KINDS, OWNERS, apart, closed, columnsOf, halves, nameOf, opened, pair, parts, plan, pressed, put, read, stays, write } from '../../src/garden/tabs.ts';
 
 const names = (tabs) => tabs.map(nameOf);
 /** What stands on a wide screen: the last two, the newest on the right. */
@@ -80,4 +81,32 @@ test('garden_tabs_stand_on_whole_cells_at_every_size', () => {
   const design = plan(1920, 1080); assert.deepEqual([design.columns, design.rows, design.cell, design.left, design.right, design.wide], [64, 36, 30, 13, 33, 18]);
   // A phone of the design: eighteen cells, and B, U and D with one between them in the middle below.
   const phone = plan(390, 845); assert.deepEqual([phone.columns, phone.rows, phone.keys.b[0], phone.keys.u[0], phone.keys.d[0]], [18, 39, 5, 8, 11]);
+});
+
+const columns = (tabs) => columnsOf(tabs).map((one) => names(one).join('+')); const one = (kind, rest = '') => ({ kind, rest });
+test('garden_a_tab_is_put_under_another_and_is_waited_for_there', () => {
+  // Of the two that are seen one goes under the other: the next that waits comes beside them, and the column stays on its side.
+  let tabs = read('#/d.chats/d.group=a/s.wallet/q.search'); tabs = put(tabs, one('search'), one('wallet'), 1); assert.deepEqual(columns(tabs), ['chats', 'wallet+search', 'group=a']); assert.equal(write(tabs), '#/d.chats/s.wallet/+q.search/d.group=a'); assert.deepEqual(read(write(tabs)), tabs);
+  // Over it, and into the column on the other side, as many as one likes.
+  assert.deepEqual(columns(put(read('#/d.chats/s.wallet/q.search'), one('search'), one('wallet'), 0)), ['search+wallet', 'chats']); const more = put(tabs, one('search'), one('group', 'a'), 1); assert.deepEqual(columns(more), ['chats', 'wallet', 'group=a+search']); assert.deepEqual(columns(put(more, one('wallet'), one('group', 'a'), 2)), ['chats', 'group=a+search+wallet']);
+  // Nothing comes under a tab by itself: what is opened stands beside, and the next one that waits comes only when all of a column is closed.
+  const next = opened(tabs, { ...one('mix'), by: 'b' }); assert.deepEqual(columns(next), ['chats', 'wallet+search', 'group=a', 'mix']); const left = stays(tabs, closed(tabs, one('wallet'))); assert.deepEqual(columns(left), ['chats', 'search', 'group=a']); assert.deepEqual(columns(stays(left, closed(left, one('search')))), ['chats', 'group=a']);
+  // Beside it again, and a phone has one place for each.
+  const last = read('#/d.chats/s.wallet/+q.search'); assert.deepEqual(columns(apart(last, one('search'), 'r')), ['chats', 'wallet', 'search']); assert.deepEqual(columns(apart(last, one('search'), 'l')), ['chats', 'search', 'wallet']); assert.equal(columnsOf(tabs, true).length, 4);
+});
+
+test('garden_a_made_column_keeps_its_side_when_the_other_one_is_closed', () => {
+  const tabs = read('#/b.mix/d.chats/+d.group=a/s.wallet'); assert.deepEqual(columns(stays(tabs, closed(tabs, one('wallet')))), ['chats+group=a', 'mix']); const many = Array.from({ length: 20 }, (_, i) => one('chat', String(i))).reduce((all, next) => opened(all, { ...next, by: 'd' }), []); assert.ok(many.length <= 12);
+});
+
+test('garden_the_game_of_a_group_stands_before_the_page_and_the_page_waits', () => {
+  const tabs = read('#/d.group=a/d.land=a/d.group=a/q.chat=a.@0x1/q.person=a.0x1'); const { page, land, inside } = halves(tabs); assert.deepEqual(names(page), ['group=a']); assert.equal(nameOf(land), 'land=a'); assert.deepEqual(names(inside), ['group=a', 'chat=a.@0x1', 'person=a.0x1']); assert.deepEqual(read(write(tabs)), tabs); assert.deepEqual(halves(read('#/d.chats')).inside, []);
+});
+
+test('garden_a_column_is_drawn_cube_by_cube_and_the_other_gives_way', () => {
+  const wide = plan(1920, 1080); const l = [one('chats')]; const r = [one('group', 'a')]; const now = frames(wide, l, r, new Map()); assert.deepEqual(now, { l: { column: wide.left, wide: wide.wide }, r: { column: wide.right, wide: wide.wide } }); const least = leastOf(wide);
+  const more = drawOut(wide, now, 'r', 'l', now.r.column - 5, true); assert.equal(more.over, false); assert.equal(more.frames.r.wide, now.r.wide + 5); assert.ok(more.frames.l.column + more.frames.l.wide + 2 <= more.frames.r.column); assert.equal(more.frames.r.column + more.frames.r.wide, now.r.column + now.r.wide);
+  // All the way: it has the page for itself, and the buttons stay free.
+  const all = drawOut(wide, now, 'r', 'l', 0, true); assert.equal(all.over, true); assert.equal(all.frames.l, null); assert.ok(all.frames.r.column >= 7); const slim = drawOut(wide, now, 'l', 'r', now.l.column + 1, true); assert.equal(slim.frames.l.wide, least);
+  assert.equal(highTo(wide, 3, 20), 17); assert.equal(highTo(wide, 3, 4), LEAST_HIGH); assert.equal(highTo(wide, 3, 999), wide.rows * 3);
 });
