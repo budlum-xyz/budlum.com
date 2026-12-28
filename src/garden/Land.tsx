@@ -38,6 +38,8 @@ const LONG = 'A garden of cubes';
 const BARE: Box = { column: 0, row: 0, wide: 0, tall: 0, set: null, edges: { l: false, r: false, low: false } };
 const nothing = () => undefined;
 
+/** Whom this user chose last, as long as the page is open. Before that everybody is one of the four by their address, so that not all of a group look the same. */
+let chosen: number | null = null; const born = (address: string) => (parseInt(address.replace(/^0x/, '').slice(6, 8), 16) || 0) % 4;
 type Props = { garden: string; tabs: readonly Tab[]; plan: Plan; writes: boolean; show: (tab: Tab) => ReactNode };
 /** Which of the tabs that came out of one button are seen: the last, and under it the call. */
 function seen(tabs: readonly Tab[], beside: boolean): { main: Tab | null; call: Tab | null } { const own = tabs.filter((tab) => (tab.by === 'q') === beside); const last = own.filter((tab) => tab.kind !== 'call').at(-1) ?? null; return { main: last, call: own.find((tab) => tab.kind === 'call') ?? null }; }
@@ -58,7 +60,7 @@ export default function Land({ garden, tabs, plan, writes, show }: Props) {
     const host = place.current; if (!host || !me) return; const shade = host.shadowRoot ?? host.attachShadow({ mode: 'open' }); const style = document.createElement('style'); style.textContent = styles; const root = document.createElement('div'); root.className = 'soon'; shade.replaceChildren(style, root);
     const name = (id: string): Member | undefined => now.current.members.get(id); let side: 1 | -1 = 1;
     const guests: Guests = {
-      Company, Coins, me, look: writeLook(look), nameOf: (id) => { const one = name(id); return one ? called(one) : ''; }, hidden: (id) => name(id)?.blocked === true, looks: (ground, hue) => setWears({ ground, hue }),
+      Company, Coins, me, who: chosen ?? born(me), chose: (who) => { chosen = who; }, look: writeLook(look), nameOf: (id) => { const one = name(id); return one ? called(one) : ''; }, hidden: (id) => name(id)?.blocked === true, looks: (ground, hue) => setWears({ ground, hue }),
       say: (state) => { sayNow(LAND, garden, state); }, near: (id) => { if (id) talk.current(id); else parted.current(); }, pressed: (id) => talk.current(id, made.current?.beside(id) !== true),
       // The pane stands at the side of whoever it is about, on whichever there is room.
       at: (x, y, large, seen_) => {

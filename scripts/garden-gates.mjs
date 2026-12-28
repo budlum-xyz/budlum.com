@@ -83,12 +83,13 @@ const ACCEPTANCE = {
     'garden_tabs_fit_at_every_width', 'garden_text_is_small_and_in_the_brand_s_face', 'garden_words_are_readable_at_every_place_of_the_ring', 'garden_drawing_is_one_drawing',
     'garden_group_is_his_land_with_a_flower_for_everybody', 'garden_whole_group_is_spoken_to_at_once', 'garden_phone_validates_where_its_user_says', 'garden_is_a_validator_of_the_testnet',
     'garden_bud_is_sent_in_one_line_and_confirmed_on_the_phone', 'garden_chats_are_pinned_muted_named_and_blocked', 'garden_share_goes_into_the_garden_and_back_out', 'garden_screens_show_every_state',
+    'garden_a_group_has_its_game_and_whoever_goes_in_is_seen', 'garden_whoever_stands_beside_somebody_writes_to_them_and_gives_them_coins', 'garden_a_tab_is_carried_under_another_and_the_page_goes_on_below',
   ],
   ffi: [
     'garden_wallet_is_created_without_password', 'garden_switch_off_serves_nothing', 'garden_first_switch_joins_testnet_as_mobile',
     'garden_faucet_limit_becomes_a_wait', 'garden_testnet_exit_releases_and_unbonds', 'garden_status_never_claims_unproven_state',
     'garden_and_testnet_run_together', 'garden_search_runs_on_the_device', 'garden_leaving_wipes_the_device', 'garden_block_is_local',
-    'garden_names_no_fixed_server', 'garden_node_refuses_unpaired_origin',
+    'garden_names_no_fixed_server', 'garden_node_refuses_unpaired_origin', 'garden_everybody_in_the_game_hears_where_the_others_are', 'garden_a_call_goes_in_its_order_and_never_late',
   ],
   android: [
     'garden_apk_has_one_control', 'garden_apk_manifest_rules', 'garden_service_returns_after_reboot', 'garden_testnet_duty_stays_in_budget',

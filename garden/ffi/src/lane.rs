@@ -611,6 +611,33 @@ mod tests {
     }
 
     #[test]
+    fn garden_a_lane_that_says_what_cannot_be_is_closed() {
+        on(|| {
+            let garden = Garden::new();
+            let (one, a) = phone(&garden, 1);
+            let hear = |said: Vec<u8>| {
+                let mut stream = libp2p::futures::io::Cursor::new(said);
+                let heard = one.hear(&mut stream, [7; 32]);
+                tokio::runtime::Handle::current().block_on(heard)
+            };
+            let mut long = vec![CALL];
+            long.extend(u32::MAX.to_be_bytes());
+            let why = hear(long).map_err(|e| e.kind());
+            assert_eq!(why, Err(io::ErrorKind::InvalidData));
+            // A call without the name of its session, and a state too long to
+            // be one: nothing of either is told.
+            let mut short = Vec::new();
+            frame(&mut short, LAND, &[1; MOST_STATE + 1]);
+            frame(&mut short, 99, b"something a later app says");
+            frame(&mut short, CALL, &[1; 31]);
+            let why = hear(short).map_err(|e| e.kind());
+            assert_eq!(why, Err(io::ErrorKind::InvalidData));
+            let heard = lock(&a);
+            assert!(heard.land.is_empty() && heard.call.is_empty());
+        });
+    }
+
+    #[test]
     fn garden_a_way_that_is_cut_opens_again() {
         on(|| {
             let garden = Garden::new();

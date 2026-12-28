@@ -628,6 +628,12 @@ impl Hears for Ear {
     }
 }
 
+/// Whether `from` is one of the others in a call with these parties.
+fn may_speak(parties: &[String], me: &str, from: &Member) -> bool {
+    let is = |p: &String| p != me && crate::soil::parse32(p).as_ref() == Some(from);
+    parties.iter().any(is)
+}
+
 /// A garden this phone lives in.
 pub struct Life {
     /// Its objects.
@@ -3506,7 +3512,12 @@ impl Life {
             return;
         };
         // Only a party of the call has something to say in it.
-        if !self.others_in(&session).contains(from) {
+        let parties = {
+            let st = self.lock();
+            let chat = st.chats.get(&session);
+            chat.map(|c| c.parties.clone()).unwrap_or_default()
+        };
+        if !may_speak(&parties, &self.me, from) {
             return;
         }
         let looked = self.looked(&session);
@@ -3957,6 +3968,17 @@ fn join_refusal(code: &str, reason: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn garden_only_a_party_of_a_call_is_heard_in_it() {
+        let name = |n: u8| format!("0x{}", hex::encode([n; 32]));
+        let parties = [name(1), name(2)];
+        assert!(may_speak(&parties, &name(1), &[2; 32]));
+        // Another member of the garden is none, and nobody speaks as this user.
+        assert!(!may_speak(&parties, &name(1), &[3; 32]));
+        assert!(!may_speak(&parties, &name(1), &[1; 32]));
+        assert!(!may_speak(&[], &name(1), &[2; 32]));
+    }
 
     #[test]
     fn garden_documents_are_held_to_their_shape() {

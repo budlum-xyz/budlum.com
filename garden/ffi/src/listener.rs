@@ -860,7 +860,10 @@ async fn lively(
             match message {
                 Message::Binary(bytes) if bytes.len() <= MAX_BODY => {
                     let ear = ear.clone();
-                    if tokio::task::spawn_blocking(move || ear.now(&bytes)).await.is_err() {
+                    if tokio::task::spawn_blocking(move || ear.now(&bytes))
+                        .await
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -1133,6 +1136,94 @@ mod tests {
         )
         .await;
         assert!(hello.starts_with("HTTP/1.1 200"), "{hello}");
+    }
+
+    /// Says back what it hears, and counts who has gone.
+    struct Now(
+        broadcast::Sender<Arc<Vec<u8>>>,
+        std::sync::atomic::AtomicUsize,
+    );
+    impl Handler for Now {
+        fn version(&self) -> String {
+            "1.2.2".into()
+        }
+        fn call(&self, _: &str, _: serde_json::Value) -> CallFuture<'_> {
+            Box::pin(async { Ok(serde_json::json!({})) })
+        }
+        fn content(&self, _: &str) -> ContentFuture<'_> {
+            Box::pin(async { Err("gone".to_string()) })
+        }
+        fn upload(&self) -> Option<(String, PathBuf)> {
+            None
+        }
+        fn now(&self, said: &[u8]) {
+            let _ = self.0.send(Arc::new(said.to_vec()));
+        }
+        fn nows(&self) -> Option<broadcast::Receiver<Arc<Vec<u8>>>> {
+            Some(self.0.subscribe())
+        }
+        fn now_over(&self) {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn garden_the_way_for_now_is_for_the_paired_page_alone() {
+        let port = 47_719;
+        let session = Arc::new(Mutex::new(Session::default()));
+        let secret = session.lock().await.pair().unwrap();
+        let handler = Arc::new(Now(broadcast::channel(16).0, 0.into()));
+        let limits = (REQUEST_TIMEOUT, 8);
+        let _listener = start_with_limits(
+            port,
+            session.clone(),
+            handler.clone(),
+            quiet(),
+            limits.0,
+            limits.1,
+        )
+        .await
+        .unwrap();
+        let knock = |origin: &'static str, secret: String| async move {
+            let mut request = format!("ws://127.0.0.1:{port}/v1/live")
+                .into_client_request()
+                .unwrap();
+            let headers = request.headers_mut();
+            headers.insert("origin", origin.parse().unwrap());
+            let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let (mut socket, _) = tokio_tungstenite::client_async(request, stream)
+                .await
+                .ok()?;
+            let first = serde_json::json!({ "secret": secret }).to_string();
+            socket.send(Message::Text(first.into())).await.ok()?;
+            let said = Message::binary(vec![1, 2, 3]);
+            socket.send(said).await.ok()?;
+            Some(socket)
+        };
+        // Another site does not come in, and this one not without its secret.
+        assert!(knock("https://evil.example", secret.clone())
+            .await
+            .is_none());
+        let mut stranger = knock(SITE_ORIGIN, "a guess".into()).await.unwrap();
+        let heard = stranger.next().await;
+        assert!(!matches!(heard, Some(Ok(Message::Binary(_)))), "{heard:?}");
+        // The page that is paired says something, and hears what comes.
+        let mut page = knock(SITE_ORIGIN, secret.clone()).await.unwrap();
+        let Some(Ok(Message::Binary(back))) = page.next().await else {
+            panic!("nothing came back")
+        };
+        assert_eq!(back.as_ref(), [1, 2, 3]);
+        // When another page is paired this one is out, and is not in the game.
+        session.lock().await.pair().unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(1), page.next())
+            .await
+            .unwrap();
+        assert!(
+            !matches!(closed, Some(Ok(Message::Binary(_)))),
+            "{closed:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(handler.1.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

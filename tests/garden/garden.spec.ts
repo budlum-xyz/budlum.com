@@ -655,6 +655,8 @@ test('garden_a_group_has_its_game_and_whoever_goes_in_is_seen', async ({ page, i
   // What everybody says stands at the book, on the left, one's own words as well; and it is the chat of the garden.
   const book = page.getByRole('button', { name: /^What everybody says/ }); await book.click(); const talk = page.locator('.play-pane.is-left .tab.is-group'); await expect(talk).toBeVisible(); await expect(talk.locator('.said.is-own').filter({ hasText: 'is in the game' })).toBeVisible(); const [own, other] = [await middle(talk.locator('.said.is-own .bubble').first()), await middle(talk.locator('.said:not(.is-own) .bubble').first())]; expect(own.left).toBeCloseTo(other.left, 0);
   await talk.getByLabel('Write', { exact: true }).fill('wasd'); await talk.getByRole('button', { name: 'Send', exact: true }).click(); await expect(talk.locator('.said').last()).toContainText('wasd'); await book.click(); await expect(talk).toHaveCount(0);
+  // Whoever is blocked is not seen here either.
+  await book.click(); await talk.getByRole('button', { name: 'The picture of Theo' }).or(talk.locator('.whose[aria-label="Theo"]')).first().click(); const person = page.locator('.play-pane.is-left .tab.is-person'); await person.getByRole('button', { name: 'Block', exact: true }).click(); await person.getByRole('button', { name: 'Press again' }).click(); await expect(world(page).locator('.name', { hasText: 'Theo' })).toHaveCount(0); await person.getByRole('button', { name: 'Unblock' }).click(); await expect(world(page).locator('.name', { hasText: 'Theo' })).toBeAttached();
   // Whoever leaves is gone, and the page is as it was.
   await control({ play: ['milo'] }); await expect(world(page).locator('.name', { hasText: 'Theo' })).toHaveCount(0); await page.getByRole('button', { name: 'Leave the game' }).click(); await expect(tab(page, 'group')).toBeVisible(); await expect(page.locator('.play')).toHaveCount(0); expect(theo).toMatch(/^0x/);
 });
@@ -758,7 +760,7 @@ for (const [ground, ink] of [['light', 'dark'], ['light', 'colored'], ['dark', '
 }
 
 // Once with the app as it is, and once with the one from before, which hands every piece over by itself.
-for (const [version, how] of [['1.2.2', 'on_a_way_of_its_own'], ['1.2.1', 'with_an_app_from_before']] as const) test(`garden_call_carries_sound_and_picture_as_qr_codes_${how}`, async ({ page, isMobile }) => {
+const calls = (version: string) => async ({ page, isMobile }: { page: Page; isMobile: boolean }) => {
   test.slow(); await control({ version });
   await page.addInitScript(() => {
     const heard = window as unknown as { heard: number }; heard.heard = 0;
@@ -785,7 +787,9 @@ for (const [version, how] of [['1.2.2', 'on_a_way_of_its_own'], ['1.2.1', 'with_
   // And the other way round: Milo calls.
   await control({ event: { type: 'ring', garden: chain, session: `0x${'ef'.repeat(32)}`, from: milo, with: [rosa, milo], video: true } }); await expect(call.getByRole('alert')).toContainText('Milo'); await button('Answer').click();
   await expect(call.locator('.bar')).toContainText(/00:0[1-9]/); await button('End').click(); await expect(page.locator('.tab.is-call')).toHaveCount(0);
-});
+};
+test('garden_call_carries_sound_and_picture_as_qr_codes', calls('1.2.2'));
+test('garden_call_goes_with_an_app_from_before', calls('1.2.1'));
 
 test('garden_call_is_flowers_that_talk', async ({ page }) => {
   await pair(page); const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Call', exact: true }).click(); const call = tab(page, 'call');

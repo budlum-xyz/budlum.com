@@ -19,7 +19,7 @@ import { ROUND, WORD } from '../own/pointer.ts';
 /** What a shared garden needs of the page it is on. */
 export type Guests = {
   /** Those who are there, and what one gives them: the world has neither where one is alone. */ Company: typeof Company; Coins: typeof Coins;
-  /** This user's address. */ me: string; /** The colours the page has, as its addresses say them; and what they are now, when somebody turns them here. */ look: string; looks: (floor: Kind, hue: number) => void; nameOf: (id: string) => string; /** Whoever this user does not want to see. */ hidden: (id: string) => boolean;
+  /** This user's address. */ me: string; /** Which of the four this user is at first, and whom they chose from then on. */ who: number; chose: (who: number) => void; /** The colours the page has, as its addresses say them; and what they are now, when somebody turns them here. */ look: string; looks: (floor: Kind, hue: number) => void; nameOf: (id: string) => string; /** Whoever this user does not want to see. */ hidden: (id: string) => boolean;
   /** Say where this user is. */ say: (state: Uint8Array) => void; /** Beside whom this user stands, or nobody. */ near: (id: string | null) => void; /** Somebody was touched. */ pressed: (id: string) => void;
   /** Where the one who is followed is on the screen now: beside them, how large a step of the world is there, and whether they are in sight. */ at: (x: number, y: number, large: number, seen: boolean) => void;
 };
