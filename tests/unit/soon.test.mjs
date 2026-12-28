@@ -8,6 +8,7 @@ import { ACTS, DEEDS, HOLDS, LEANS, LETS_GO, KNOCKS, Mood } from '../../src/soon
 import { aim, bent, petalsOf, Rig, SHUT } from '../../src/soon/blossom.ts';
 import { body as coinOf, reach, WIDE } from '../../src/soon/coin.ts';
 import { Care, NEAR } from '../../src/soon/care.ts';
+import { Company } from '../../src/soon/company.ts';
 import { Cubes } from '../../src/soon/cubes.ts';
 import { Face, FACES, MIENS, PARTS } from '../../src/soon/face.ts';
 import { marked, plan, read } from '../../src/soon/figure.ts';
@@ -391,4 +392,15 @@ test('whoever gives lets go in the middle of the throw, and whoever catches lean
 test('a second press on the floor does not break off what the first one began', () => {
   const cubes = new Cubes(); const at = (t) => { cubes.read(t); let sum = 0; for (let i = 0; i < cubes.now.length; i += 4) sum += cubes.now[i]; return sum; }; cubes.wave(10, 10, 0, 5); const alone = [0.1, 0.2, 0.3, 0.4, 0.5].map(at); const both = new Cubes(); both.wave(10, 10, 0, 5); both.wave(14, 10, 0.05, 5); const now = (t) => { both.read(t); let sum = 0; for (let i = 0; i < both.now.length; i += 4) sum += both.now[i]; return sum; };
   [0.1, 0.2, 0.3, 0.4, 0.5].forEach((t, i) => assert.ok(now(t) >= alone[i], `${t}`)); both.read(9); assert.ok(both.now.every((v) => v === 0));
+});
+
+test('one speaks with whoever stands beside one, and not with who flies over one\'s head', () => {
+  const thing = () => ({ style: { setProperty: () => undefined }, dataset: {}, classList: { toggle: () => undefined }, setAttribute: () => undefined, append: () => undefined, remove: () => undefined }); const was = globalThis.document; globalThis.document = { createElement: thing, createElementNS: thing };
+  try {
+    const met = []; const own = walkerOf('lubo'); own.place(0, 0, 0); const company = new Company({ me: '0xaa', hidden: () => false, near: (id) => met.push(id), say: () => undefined }, () => walkerOf('bordo')); const at = (y, air) => said({ who: 1, air, held: false, x: 30, y, z: 0, yaw: 0, speed: 0, leaps: 0, deeds: 0, act: null, gifts: [] });
+    const other = `0x${'bc'.repeat(32)}`; let t = 0; const live = (seconds, y) => { for (let i = 0; i < seconds * 60; i++) { t += 1 / 60; if (i % 6 === 0) company.hear(other, at(y, y > 0), t); own.step(1 / 60, { x: 0, z: 0 }); company.step(1 / 60, t, own); if (y > 0) { const { walker } = company.one(other); walker.y = y; walker.air = true; } } };
+    live(1, 190); assert.deepEqual(met, []); assert.equal(company.close(other), false, 'nothing is thrown up there'); live(3, 0); assert.deepEqual(met, [other]); assert.ok(company.beside(other) && company.close(other));
+    // A leap beside somebody is none away from them.
+    let high = 0; own.step(1 / 60, { x: 0, z: 0, leap: true, held: true }); for (let i = 0; i < 90; i++) { t += 1 / 60; own.step(1 / 60, { x: 0, z: 0, held: true }); high = Math.max(high, own.y); company.hear(other, at(0, false), t); company.step(1 / 60, t, own); assert.ok(company.beside(other)); } assert.ok(high > 12, `${high}`); assert.deepEqual(met, [other]);
+  } finally { globalThis.document = was; }
 });

@@ -24,7 +24,7 @@ export type Guests = {
   /** Where the one who is followed is on the screen now: beside them, how large a step of the world is there, and whether they are in sight. */ at: (x: number, y: number, large: number, seen: boolean) => void;
 };
 /** How near one stands to speak with somebody or to give them something, and how far one goes away before that is over. */
-export const NEAR = 44; export const PARTED = 150;
+export const NEAR = 44; export const PARTED = 150; const LEAP = 60;
 /** How far somebody is whose name stands over them; whoever is further has a pin. */
 const NAMED = 210;
 /** After so long somebody of whom nothing is heard is gone, and after so long they are taken to stand. */
@@ -36,7 +36,7 @@ const NS = 'http://www.w3.org/2000/svg';
 class Other {
   readonly id: string; readonly short: string; state: State; came: number; walker: Walker | null = null; who = -1; leaps: number; deeds: number; gifts = new Set<number>(); private leaping = 0;
   /** Which way they are to look while they have to do with somebody. */ faces: { to: () => readonly [number, number]; until: number } | null = null;
-  readonly name: HTMLElement; private readonly word: HTMLElement; private readonly pin: SVGElement; /** Where they are on the screen, for whoever touches them. */ box: [x: number, y: number, wide: number, high: number] | null = null; root: Float32Array | null = null; far = 0;
+  readonly name: HTMLElement; private readonly word: HTMLElement; private readonly pin: SVGElement; /** Where they are on the screen, for whoever touches them. */ box: [x: number, y: number, wide: number, high: number] | null = null; root: Float32Array | null = null; far = 0; /** The same with how much higher one of the two is than a leap goes: whoever flies over somebody's head does not stand beside them. */ away = 0;
   constructor(id: string, state: State, t: number) {
     this.id = id; this.short = shortOf(id); this.state = state; this.came = t; this.leaps = state.leaps; this.deeds = state.deeds; for (const gift of state.gifts) this.gifts.add(gift.n);
     this.name = document.createElement('span'); this.name.className = 'name'; this.name.dataset.id = id; this.pin = document.createElementNS(NS, 'svg'); this.pin.setAttribute('viewBox', '-34 -40 131 140'); this.pin.setAttribute('class', 'pin'); this.pin.innerHTML = `<g transform="rotate(-133 31.5 30)"><path class="pin-body" d="${WORD}${ROUND}" fill-rule="evenodd"/></g>`; this.word = document.createElement('b'); this.name.append(this.pin, this.word);
@@ -71,19 +71,19 @@ export class Company {
   one(id: string): Other | undefined { return this.all.get(id) ?? this.list.find((other) => other.short === id); }
   get many() { return this.all.size; }
   /** Whether one speaks with them still, and whether one stands close enough to give them something. */
-  beside(id: string) { return (this.one(id)?.far ?? Infinity) < PARTED; }
-  close(id: string) { return (this.one(id)?.far ?? Infinity) < NEAR * 1.6; }
+  beside(id: string) { return (this.one(id)?.away ?? Infinity) < PARTED; }
+  close(id: string) { return (this.one(id)?.away ?? Infinity) < NEAR * 1.6; }
 
   /** Everybody goes on; and whoever stands in this user's way makes room for them, as they do. */
   step(dt: number, t: number, own: Walker) {
     let next: string | null = null; let nearest = NEAR;
     for (const one of this.all.values()) {
       if (t - one.came > GONE || this.guests.hidden(one.id)) { this.left(one.id); continue; } if (one.who !== one.state.who) { const made = this.make(one.state.who, one.walker); if (made) { const first = !one.walker; if (first) { made.place(one.state.x, one.state.z, one.state.yaw); if (one.state.air) made.drop(one.state.y); } one.walker = made; one.who = one.state.who; one.deeds = one.state.deeds; /* Whoever sleeps when one comes is asleep. */ const does = one.state.act === null ? null : DEEDS[one.state.act]; const act: Act | null = does && ACTS[does]; if (does && act?.stays) made.do(does); } }
-      const w = one.walker; if (!w) continue; one.step(dt, t); const [dx, dz] = [own.x - w.x, own.z - w.z]; one.far = Math.hypot(dx, dz); if (one.far < 21 && Math.abs(own.y - w.y) < 40) { const k = (21 - one.far) * ease(9, dt); const [nx, nz] = one.far > 0.1 ? [dx / one.far, dz / one.far] : [1, 0]; own.x += nx * k; own.z += nz * k; }
-      if (one.far < nearest) { nearest = one.far; next = one.id; }
+      const w = one.walker; if (!w) continue; one.step(dt, t); const [dx, dz] = [own.x - w.x, own.z - w.z]; one.far = Math.hypot(dx, dz); one.away = Math.hypot(one.far, Math.max(0, Math.abs(own.y - w.y) - LEAP)); if (one.far < 21 && Math.abs(own.y - w.y) < 40) { const k = (21 - one.far) * ease(9, dt); const [nx, nz] = one.far > 0.1 ? [dx / one.far, dz / one.far] : [1, 0]; own.x += nx * k; own.z += nz * k; }
+      if (one.away < nearest) { nearest = one.away; next = one.id; }
     }
     // One stands beside somebody once one stands, and it is over when one has gone away.
-    this.stood = own.speed < 14 && !own.air ? this.stood + dt : 0; const now = this.with_ ? this.all.get(this.with_) : undefined; if (this.with_ && (!now || now.far > PARTED)) { this.with_ = null; this.guests.near(null); } if (next && next !== this.with_ && this.stood > 0.35) { this.with_ = next; this.guests.near(next); }
+    this.stood = own.speed < 14 && !own.air ? this.stood + dt : 0; const now = this.with_ ? this.all.get(this.with_) : undefined; if (this.with_ && (!now || now.away > PARTED)) { this.with_ = null; this.guests.near(null); } if (next && next !== this.with_ && this.stood > 0.35) { this.with_ = next; this.guests.near(next); }
   }
   /** Tell the others where this user is: ten times a second while something happens, and now and then when nothing does. */
   tell(t: number, own: Walker, who: number, held: boolean, rests = false) {

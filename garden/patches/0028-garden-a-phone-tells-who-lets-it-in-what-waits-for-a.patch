@@ -13,15 +13,15 @@ block of the others carried them until then.
 What waits is now told from phone to phone, beside the topic: when the other
 end answers the greeting, which it does once it has let this node in, and
 again when one of several connections to that phone is over. Eight at most and
-once for each connection. The other end takes them as what its own user says,
-under the same rules.
+once for each connection, unless no answer came. The other end takes them as
+what its own user says, under the same rules.
 ---
  src/network/node.rs |  79 +++++++++++++++++-
  src/tests/garden.rs | 195 +++++++++++++++++++++++++++-----------------
  2 files changed, 196 insertions(+), 78 deletions(-)
 
 diff --git a/src/network/node.rs b/src/network/node.rs
-index e8c1f09..937a6d0 100644
+index e8c1f09..aff93ea 100644
 --- a/src/network/node.rs
 +++ b/src/network/node.rs
 @@ -1510,6 +1510,8 @@ struct Way {
@@ -37,8 +37,8 @@ index e8c1f09..937a6d0 100644
          if self.peer_count.load(Ordering::SeqCst) == 0 {
              return;
          }
-+        // Whose garden became known only after there was reason to tell. One
-+        // that has only just begun is told when the other end answers.
++        // Whoever was not told yet, or did not answer it. One that has only
++        // just begun is told when the other end has let this node in.
 +        let old = |way: &Way| way.since.elapsed() > Way::BRIEF;
 +        let ways = self.ways.iter().filter(|(_, ways)| ways.iter().any(old));
 +        let peers: Vec<PeerId> = ways.map(|(peer, _)| *peer).collect();
@@ -115,21 +115,19 @@ index e8c1f09..937a6d0 100644
                              });
                              // A party that comes back is tried at once, not
                              // after its backoff.
-@@ -6194,6 +6257,13 @@ impl Node {
+@@ -6194,6 +6257,11 @@ impl Node {
                                  if let (Some(over), Some(_)) = (over, self.garden) {
                                      if self.begin_anew(peer_id, &over) {
                                          let _ = self.swarm.disconnect_peer_id(peer_id);
 +                                    } else {
 +                                        // What was said last may have gone
 +                                        // into the one that is over.
-+                                        for way in self.ways.get_mut(&peer_id).into_iter().flatten() {
-+                                            way.told = false;
-+                                        }
++                                        self.ways.get_mut(&peer_id).into_iter().flatten().for_each(|way| way.told = false);
 +                                        self.tell_what_waits(peer_id).await;
                                      }
                                  }
                              }
-@@ -7969,7 +8039,9 @@ impl Node {
+@@ -7969,7 +8037,9 @@ impl Node {
                                                      continue;
                                                  };
                                                  self.sync_if_behind(peer, peer_best_height).await;
@@ -140,7 +138,7 @@ index e8c1f09..937a6d0 100644
                                                      let response = Self::handshake_message(&self.chain, true).await;
                                                      let sync = &mut self.swarm.behaviour_mut().sync;
                                                      let _ = sync.send_request(&peer, response.to_bytes());
-@@ -8101,6 +8173,10 @@ impl Node {
+@@ -8101,6 +8171,10 @@ impl Node {
                                                              }
                                                          }
                                                      }
@@ -151,6 +149,15 @@ index e8c1f09..937a6d0 100644
                                                      _ => {
                                                          let _ = self.swarm.behaviour_mut().sync.send_response(channel, Vec::new());
                                                      }
+@@ -8679,6 +8753,8 @@ impl Node {
+                                         self.retry_ldf_fetch(&fetch);
+                                         self.drain_ldf_fetches();
+                                     }
++                                    // What it was told may not have come.
++                                    self.ways.get_mut(&peer).into_iter().flatten().for_each(|way| way.told = false);
+                                     let was_active_sync = self.active_sync_request == Some(request_id);
+                                     let kind = if was_active_sync {
+                                         OutboundSyncKind::ActiveSync
 @@ -10358,6 +10434,7 @@ mod nearest_way_tests {
              dialed: door.is_some(),
              door,
