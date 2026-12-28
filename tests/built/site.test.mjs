@@ -105,8 +105,8 @@ test('every page connects only to the site and the loopback listener', async () 
     const source = await readFile(dist + 'assets/' + name, 'utf8');
     for (const match of source.matchAll(/\b(?:https?|wss?):\/\/([a-z0-9.-]+)(?::\d+)?/gi)) {
       const host = match[1].toLowerCase();
-      // Namespace and library documentation addresses are not connections.
-      if (['www.w3.org', 'reactjs.org', 'react.dev', 'github.com', 'budlum.com'].includes(host)) continue;
+      // Namespace and library documentation addresses are not connections, nor is budlum.xyz: the page is left for it, and connect-src above does not let it be asked.
+      if (['www.w3.org', 'reactjs.org', 'react.dev', 'github.com', 'budlum.com', 'budlum.xyz'].includes(host)) continue;
       assert.equal(host, '127.0.0.1', `${name} names ${match[0]}`);
     }
   }
