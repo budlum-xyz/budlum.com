@@ -34,16 +34,17 @@ let way: ReturnType<typeof lively_> | null = null; let holders = 0; let again: n
 export const bytesOf = (hex: string, long: number): Bytes => { const plain = hex.replace(/^0x/, '').padStart(long * 2, '0'); return Uint8Array.from({ length: long }, (_, i) => parseInt(plain.slice(i * 2, i * 2 + 2), 16)); };
 export const hexOf = (bytes: Uint8Array) => { let text = '0x'; for (const byte of bytes) text += byte.toString(16).padStart(2, '0'); return text; };
 
-function begin() {
+/** Open it, where somebody holds it and it is not open: called as well when the app is known to have it. */
+export function wakeNow() {
   window.clearTimeout(again); if (way || !holders || !isLively()) return;
   way = lively_((bytes) => { if (bytes.length < 9) return; const body = bytes.subarray(9); const garden = hexOf(bytes.subarray(1, 9)); for (const ear of [...(ears.get(bytes[0]) ?? [])]) ear(body, garden); },
     () => { there = true; waiting = 250; for (const on of [...opened]) on(); },
-    () => { way = null; there = false; again = window.setTimeout(begin, waiting); waiting = Math.min(4000, waiting * 2); });
+    () => { way = null; there = false; again = window.setTimeout(wakeNow, waiting); waiting = Math.min(4000, waiting * 2); });
 }
 
 /** Hold the way open until the answer is called. `on` is called whenever it has opened: what was said before is forgotten there. */
 export function holdNow(on?: () => void): () => void {
-  let held = true; holders += 1; if (on) { opened.add(on); if (there) on(); } begin();
+  let held = true; holders += 1; if (on) { opened.add(on); if (there) on(); } wakeNow();
   return () => { if (!held) return; held = false; if (on) opened.delete(on); holders -= 1; if (holders) return; window.clearTimeout(again); way?.close(); way = null; there = false; };
 }
 export function hearNow(kind: number, ear: Ear): () => void { const all = ears.get(kind) ?? new Set<Ear>(); ears.set(kind, all); all.add(ear); return () => { all.delete(ear); }; }

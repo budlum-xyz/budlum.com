@@ -31,7 +31,7 @@ export function body(): Float32Array {
   // The sparkle on both sides: its top, and what leads up to it.
   for (const side of [1, -1]) for (let k = 0; k < ROUND * 2; k++) {
     const [a, b] = [(k / ROUND) * Math.PI, ((k + 1) / ROUND) * Math.PI]; const [ra, rb] = [reach(a) * WIDE * STAR, reach(b) * WIDE * STAR]; const [low, high] = [(H - 0.36) * side, (H + 0.18) * side]; const up: V3 = [0, 0, side]; const [ta, tb] = [at(ra * 0.94, high, a), at(rb * 0.94, high, b)]; const [fa, fb] = [at(ra, low, a), at(rb, low, b)];
-    tri([[0, 0, high], ta, tb], [up, up, up], 1); const [dx, dy] = [fb[0] - fa[0], fb[1] - fa[1]]; const l = Math.hypot(dx, dy) || 1; const out_: V3 = [dy / l, -dx / l, 0.45 * side]; tri([ta, fa, fb], [out_, out_, out_], 1); tri([ta, fb, tb], [out_, out_, out_], 1);
+    /* Seen from the other side, what goes round one way goes round the other. */ const face = (p: V3, q: V3, r: V3, n: V3) => tri(side > 0 ? [p, q, r] : [p, r, q], [n, n, n], 1); face([0, 0, high], ta, tb, up); const [dx, dy] = [fb[0] - fa[0], fb[1] - fa[1]]; const l = Math.hypot(dx, dy) || 1; const out_: V3 = [dy / l, -dx / l, 0.45 * side]; face(ta, fa, fb, out_); face(ta, fb, tb, out_);
   }
   return new Float32Array(out);
 }

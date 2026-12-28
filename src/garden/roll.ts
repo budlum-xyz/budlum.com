@@ -15,7 +15,7 @@ const PACE = 0.2;
 function reads(target: EventTarget | null, within: HTMLElement, by: number): boolean {
   for (let one = target instanceof Element ? target : null; one && one !== within; one = one.parentElement) { if (one.scrollHeight - one.clientHeight < 2 || !/auto|scroll/.test(getComputedStyle(one).overflowY)) continue; if (by > 0 ? one.scrollTop + one.clientHeight < one.scrollHeight - 1 : one.scrollTop > 0) return true; } return false;
 }
-export type Roll = { /** So many rows further. */ by: (rows: number) => void; /** These rows of the page are to be seen. */ show: (from: number, to: number) => void };
+export type Roll = { /** Where the page is at this moment, in rows and parts of one, and whether it moves. */ at: () => number; moves: () => boolean; /** So many rows further. */ by: (rows: number) => void; /** These rows of the page are to be seen. */ show: (from: number, to: number) => void };
 export function useRoll(nest: RefObject<HTMLDivElement | null>, limit: number, plan: Plan, onMove: (on: boolean) => void): Roll {
   const now = useRef({ limit, plan, onMove, /** Where the page is, and to which row it goes. */ at: 0, to: 0, frame: 0, on: false, last: 0, sum: 0 }); Object.assign(now.current, { limit, plan, onMove });
   const roll = useMemo(() => {
@@ -28,7 +28,7 @@ export function useRoll(nest: RefObject<HTMLDivElement | null>, limit: number, p
     };
     /** Nobody looks at it any more. */
     const end = () => { const state = now.current; cancelAnimationFrame(state.frame); state.frame = 0; if (state.on) over(); };
-    return { go, lay, end, by: (rows: number) => go(now.current.to + rows), show: (from: number, to: number) => { const { to: at, plan: { rows } } = now.current; if (from < at + 2) go(from - 2); else if (to > at + rows - 1) go(to - rows + 1); } };
+    return { go, lay, end, at: () => now.current.at / now.current.plan.row, moves: () => now.current.on, by: (rows: number) => go(now.current.to + rows), show: (from: number, to: number) => { const { to: at, plan: { rows } } = now.current; if (from < at + 2) go(from - 2); else if (to > at + rows - 1) go(to - rows + 1); } };
   }, [nest]);
   // Shorter than it was, it comes back as far as there is something; and a cube of another size leaves it on its row.
   useEffect(() => { if (now.current.to > limit) roll.go(limit); }, [limit, roll]); useEffect(() => { const state = now.current; if (state.on) return; state.at = state.to * plan.row; roll.lay(); }, [plan.row, roll]);

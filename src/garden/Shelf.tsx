@@ -5,7 +5,7 @@
  * whoever shared it, as if they were taken by the hand themselves. The mixes
  * come to meet it, it falls into one, and that one is stirred.
  */
-import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as Pressed, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as Pressed, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { stage } from '../own/Ground.tsx';
 import { calm } from '../own/paint.ts';
@@ -45,19 +45,20 @@ export function takeUp(event: Pressed<HTMLElement>, one: Held) {
   window.addEventListener('pointermove', move); window.addEventListener('pointerup', lift); window.addEventListener('pointercancel', lift); window.addEventListener('keydown', lift, true); document.addEventListener('touchmove', still, { passive: false }); box.addEventListener('dragstart', no); box.addEventListener('contextmenu', no);
 }
 
-type Listed = { garden: string; list: List };
+type Listed = { garden: string; list: List }; type Wanted = Held & { name: string; had: ReadonlySet<string> };
 type Props = { lists: readonly Listed[]; /** Everything that is known of what was shared, to say who is in a mix. */ posts: readonly { garden: string; post: Post }[]; cover: (one: Listed) => ReactNode; onOpen: (one: Listed) => void; /** A form for a new one. */ make: (done: (name?: string) => void, garden: string | null) => ReactNode };
 /** The mixes, one beside the other. While a post is carried they are over everything in the tab, however far it was read. */
 export function Shelf({ lists, posts, cover, onOpen, make }: Props) {
-  const { t } = useWords(); const now = useHeldPost(); const known = useKnown(); const turns = useStirred(); const [makes, setMakes] = useState(false); const waits = useRef<Held | null>(null); const [wanted, setWanted] = useState<(Held & { name: string }) | null>(null);
-  useEffect(() => { const ask = (one: Held) => { waits.current = one; setMakes(true); }; asks.add(ask); return () => { asks.delete(ask); }; }, []);
+  const { t } = useWords(); const now = useHeldPost(); const known = useKnown(); const turns = useStirred(); /** The form that is open: for what was let go over the plus, or for nothing yet. */ const [makes, setMakes] = useState<{ n: number; post: Held | null } | null>(null); /** What waits for a list that is on its way: its name, and which lists there were before it. */ const [wanted, setWanted] = useState<readonly Wanted[]>([]); const there = useRef<ReadonlySet<string>>(new Set()); there.current = new Set(lists.map((one) => pair(one.garden, one.list.id)));
+  useEffect(() => { const ask = (post: Held) => setMakes((was) => ({ n: (was?.n ?? 0) + 1, post })); asks.add(ask); return () => { asks.delete(ask); }; }, []);
   // What was let go over the plus goes into the new one as soon as that is there.
-  useEffect(() => { if (!wanted) return; const found = lists.find((one) => one.garden === wanted.garden && one.list.name === wanted.name); if (!found) return; setWanted(null); void into(found.garden, found.list.id, wanted.post, pair(found.garden, found.list.id)).catch(() => undefined); }, [wanted, lists]);
+  useEffect(() => { for (const one of wanted) { const found = lists.find(({ garden, list }) => garden === one.garden && list.name === one.name && !one.had.has(pair(garden, list.id))); if (!found) continue; setWanted((all) => all.filter((other) => other !== one)); void into(found.garden, found.list.id, one.post, pair(found.garden, found.list.id)).catch(() => undefined); return; } }, [wanted, lists]);
   const who = ({ garden, list }: Listed): Person[] => { const out = new Map<string, Person>(); for (const one of posts) if (one.garden === garden && list.posts.includes(one.post.id)) out.set(one.post.author.address, known.get(one.post.author.address) ?? one.post.author); return [...out.values()].slice(0, 3); };
-  const done = (name?: string) => { setMakes(false); if (name && waits.current) setWanted({ ...waits.current, name }); waits.current = null; };
+  /** Each form knows what it was opened for: an answer that comes late closes no other one, and takes nothing of it. */
+  const form = useMemo(() => { if (!makes) return null; const { post } = makes; const had = there.current; return { garden: post?.garden ?? null, done: (name?: string) => { setMakes((now_) => (now_ === makes ? null : now_)); if (name && post) setWanted((all) => [...all, { ...post, name, had }]); } }; }, [makes]);
   return <div className={`shelf${now ? ' is-met' : ''}${lists.length ? '' : ' is-bare'}`}><ul className="shelf-row" aria-label={t('lists.shelf')}>{lists.map((one) => { const key = pair(one.garden, one.list.id); const has = now !== null && one.garden === now.garden; const inside = now !== null && one.list.posts.includes(now.post.id); return <li key={key}><button type="button" className={`mix-of${now && !has ? ' is-other' : ''}${inside ? ' is-in' : ''}`} data-into={one.list.id} data-garden={one.garden} aria-label={`${one.list.name}, ${t('lists.count', { count: one.list.count })}`} title={now && has ? t('lists.into', { name: one.list.name }) : one.list.name} onClick={() => onOpen(one)}>
       <span key={turns?.key === key ? turns.n : 0} className={`mix-cover${turns?.key === key ? ' is-stirred' : ''}`}>{cover(one)}<span className="mix-who">{who(one).map((person) => <Face key={person.address} who={person} size={19} />)}</span></span><strong>{one.list.name}</strong><small>{one.list.count}</small></button></li>; })}
-    <li><button type="button" className="mix-of is-new" data-into="new" aria-expanded={makes} aria-label={t('lists.new')} title={now ? t('lists.intoNew') : t('lists.new')} onClick={() => { waits.current = null; setMakes(!makes); }}><span className="mix-cover"><span className={`turning${makes ? ' is-on' : ''}`}><Sign name="plus" size={24} /><Sign name="cross" size={24} /></span></span><strong>{t('lists.new')}</strong></button></li></ul>{makes && make(done, waits.current?.garden ?? null)}{!lists.length && !makes && <p className="quiet">{t('lists.carry')}</p>}</div>;
+    <li><button type="button" className="mix-of is-new" data-into="new" aria-expanded={makes !== null} aria-label={t('lists.new')} title={now ? t('lists.intoNew') : t('lists.new')} onClick={() => setMakes(makes ? null : { n: 0, post: null })}><span className="mix-cover"><span className={`turning${makes ? ' is-on' : ''}`}><Sign name="plus" size={24} /><Sign name="cross" size={24} /></span></span><strong>{t('lists.new')}</strong></button></li></ul>{form && <Fragment key={makes?.n}>{make(form.done, form.garden)}</Fragment>}{!lists.length && !makes && <p className="quiet">{t('lists.carry')}</p>}</div>;
 }
 /** The face that goes along with the hand. */
 export function HeldFace() { const now = useHeldPost(); const known = useKnown(); if (!now) return null; const { author } = now.post; const who = known.get(author.address) ?? author; return createPortal(<div className="held-face" role="status" aria-label={called(who)}><Face who={who} size={SIDE} /></div>, document.querySelector('.inside') ?? document.body); }

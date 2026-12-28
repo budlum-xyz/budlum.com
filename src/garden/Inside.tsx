@@ -18,7 +18,7 @@ import { Everybody } from './People';
 import { Rail, useMoving } from './Rail';
 import { Search } from './Search';
 import { useSession } from './session';
-import { close, forward, halves, open, pair, parts, usePlan, useTabs, widened, type Plan, type Tab } from './tabs';
+import { close, forgetLand, forward, halves, open, pair, parts, usePlan, useTabs, widened, type Plan, type Tab } from './tabs';
 import type { Ringing } from './types';
 import { Wallet } from './Wallet';
 import { answerScans } from '../scan/bridge';
@@ -40,6 +40,7 @@ function Stands({ invite, onInvite, chat, ...looks }: Props) {
   // A notification of the app opened the page: at a chat of any garden, at what a whole group says, or while somebody rings.
   const opened = useRef(false);
   useEffect(() => { if (!chat || opened.current || !status) return; opened.current = true; void call<{ chain_id: string | null; group: boolean; ring: Ringing | null }>('chat.where', { session: chat }).then(({ chain_id: id, group, ring }) => { if (!id) return; if (ring) rung(id, ring, status.address); else open(group ? 'group' : 'chat', group ? id : pair(id, chat)); }).catch(() => undefined); }, [chat, status]);
+  const astray = land !== null && status !== null && game === null; useEffect(() => { if (astray) forgetLand(); }, [astray]);
   // Without a group there is one to found or to come into.
   useEffect(() => answerScans(), []); const bare = status !== null && status.gardens.length === 0; const tabs = named.length ? named : bare ? BEGIN : NONE; useEffect(() => { if (invite) forward('join'); }, [invite]); const last = named.at(-1);
   // The last tab goes with a key, where nothing else took it.

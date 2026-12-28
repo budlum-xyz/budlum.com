@@ -6,7 +6,7 @@
  * away, or out of sight, is shown by a pin: the pointer of the page, turned so
  * that its tip is below, with the name beside it.
  */
-import { DEEDS } from './acts.ts';
+import { ACTS, DEEDS, type Act } from './acts.ts';
 import type { Coins } from './coin.ts';
 import type { Figure } from './figure.ts';
 import { DASH, WALK, type Walker } from './gait.ts';
@@ -61,7 +61,7 @@ export class Company {
   /** What this user has done that the others have to hear of. */ leaps = 0; private readonly gifts: State['gifts'][number][] = []; private given = 0;
   /** `make` gives a walker of one of the four, once they are there. */
   constructor(guests: Guests, make: (who: number, was: Walker | null) => Walker | null) { this.guests = guests; this.make = make; this.me = shortOf(guests.me); this.layer = document.createElement('div'); this.layer.className = 'names'; }
-  hear(id: string, bytes: Uint8Array, t: number) { const state = read(bytes); if (!state || shortOf(id) === this.me) return; const had = this.all.get(id); if (had) { had.hears(state, t); return; } if (this.all.size >= 64) return; const one = new Other(id, state, t); this.all.set(id, one); this.layer.append(one.name); }
+  hear(id: string, bytes: Uint8Array, t: number) { const state = read(bytes); if (!state || shortOf(id) === this.me) return; /* Whoever is blocked is not even made. */ if (this.guests.hidden(id)) { this.left(id); return; } const had = this.all.get(id); if (had) { had.hears(state, t); return; } if (this.all.size >= 64) return; const one = new Other(id, state, t); this.all.set(id, one); this.layer.append(one.name); }
   left(id: string) { const one = this.all.get(id); if (!one) return; one.name.remove(); this.all.delete(id); if (this.with_ === id) { this.with_ = null; this.guests.near(null); } }
   get list(): readonly Other[] { return [...this.all.values()]; }
   one(id: string): Other | undefined { return this.all.get(id) ?? this.list.find((other) => other.short === id); }
@@ -74,7 +74,7 @@ export class Company {
   step(dt: number, t: number, own: Walker) {
     let next: string | null = null; let nearest = NEAR;
     for (const one of this.all.values()) {
-      if (t - one.came > GONE || this.guests.hidden(one.id)) { this.left(one.id); continue; } if (one.who !== one.state.who) { const made = this.make(one.state.who, one.walker); if (made) { const first = !one.walker; if (first) { made.place(one.state.x, one.state.z, one.state.yaw); if (one.state.air) made.drop(one.state.y); } one.walker = made; one.who = one.state.who; one.deeds = one.state.deeds; } }
+      if (t - one.came > GONE || this.guests.hidden(one.id)) { this.left(one.id); continue; } if (one.who !== one.state.who) { const made = this.make(one.state.who, one.walker); if (made) { const first = !one.walker; if (first) { made.place(one.state.x, one.state.z, one.state.yaw); if (one.state.air) made.drop(one.state.y); } one.walker = made; one.who = one.state.who; one.deeds = one.state.deeds; /* Whoever sleeps when one comes is asleep. */ const does = one.state.act === null ? null : DEEDS[one.state.act]; const act: Act | null = does && ACTS[does]; if (does && act?.stays) made.do(does); } }
       const w = one.walker; if (!w) continue; one.step(dt, t); const [dx, dz] = [own.x - w.x, own.z - w.z]; one.far = Math.hypot(dx, dz); if (one.far < 21 && Math.abs(own.y - w.y) < 40) { const k = (21 - one.far) * ease(9, dt); const [nx, nz] = one.far > 0.1 ? [dx / one.far, dz / one.far] : [1, 0]; own.x += nx * k; own.z += nz * k; }
       if (one.far < nearest) { nearest = one.far; next = one.id; }
     }

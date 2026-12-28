@@ -23,7 +23,7 @@ export class Hands {
   /** Two keys may do the same: it goes on until both are up. */
   private count() { this.held.clear(); for (const code of this.downs) this.held.add(CODES[code]); }
   /** Nobody is there any more: whatever was begun is let go, and nothing of it waits for them. */
-  private drop() { this.downs.clear(); this.held.clear(); this.leaps = false; this.side = 0; this.up = 0; this.near = 1; this.fingers.clear(); this.thumb = -1; this.stick = [0, 0]; this.holds = false; this.rest(); }
+  private drop() { this.downs.clear(); this.held.clear(); this.leaps = false; this.taps = []; this.side = 0; this.up = 0; this.near = 1; this.fingers.clear(); this.thumb = -1; this.stick = [0, 0]; this.holds = false; this.rest(); }
   /** The petals come to where the thumb is put down, and go back when it is lifted. */
   private push(event: PointerEvent, there = false) { this.thumb = event.pointerId; this.used = true; const box = this.pad.getBoundingClientRect(); const [x, y] = [box.left + box.width / 2, box.top + box.height / 2]; this.home = there ? [x, y] : [event.clientX, event.clientY]; if (!there) this.pad.style.setProperty('translate', `${event.clientX - x}px ${event.clientY - y}px`); this.pad.classList.add('is-held'); this.steer(event); }
   private rest() { this.pad.style.removeProperty('translate'); this.pad.classList.remove('is-held'); this.knob.style.removeProperty('translate'); }

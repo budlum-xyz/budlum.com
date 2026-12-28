@@ -175,7 +175,8 @@ export class Talk {
   private clock = () => Math.round(performance.now() - this.began);
 
   /** Who opened the call waits; who was called answers by beginning. */
-  async begin(): Promise<void> {
+  async begin(): Promise<void> { try { await this.starts(); } catch (wrong) { this.over = true; this.release(); throw wrong; } }
+  private async starts(): Promise<void> {
     this.room = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
     void this.room.resume();
     if (this.lively) this.open();
@@ -337,12 +338,16 @@ export class Talk {
 
   async end(why: TalkState['why'] = null) {
     if (this.over) return;
-    this.word(this.state.state === 'ringing' && !this.mine ? 'no' : 'bye'); this.over = true; this.lets.forEach((let_) => let_()); void this.awake?.release().catch(() => undefined);
+    this.word(this.state.state === 'ringing' && !this.mine ? 'no' : 'bye'); this.over = true; this.release();
+    this.set({ state: 'over', why });
+    await call('call.end', this.which).catch(() => undefined);
+  }
+  /** Nothing of it is held any more. */
+  private release() {
+    this.lets.forEach((let_) => let_()); this.lets = []; void this.awake?.release().catch(() => undefined);
     this.timers.forEach((timer) => { window.clearInterval(timer); window.clearTimeout(timer); });
     this.streams.forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
     this.others.forEach((other) => other.end());
     void this.room?.close().catch(() => undefined);
-    this.set({ state: 'over', why });
-    await call('call.end', this.which).catch(() => undefined);
   }
 }

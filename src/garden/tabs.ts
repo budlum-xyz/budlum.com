@@ -105,12 +105,14 @@ export const open = (kind: Kind, rest = '', from: Named | null = null, by?: Owne
 export const close = (...gone: Named[]) => go(inFront(now(), (tabs) => { const left = closed(tabs, ...gone); return two() ? stays(tabs, left) : left; }));
 /** One takes the place of another: whom to write to is chosen, a group is founded. */
 export const instead = (gone: Named, kind: Kind, rest = '') => go(inFront(now(), (tabs) => { const old = tabs.find((tab) => same(tab, gone)); return old ? listed(columnsOf(tabs).map((one) => one.filter((tab) => tab === old || !same(tab, { kind, rest })).map((tab) => (tab === old ? { ...tab, kind, rest } : tab)))) : tabs.some((tab) => same(tab, { kind, rest })) ? [...tabs] : opened(tabs, { kind, rest }); }));
-export const press = (by: Owner) => go(inFront(now(), (tabs) => pressed(tabs, by)));
+export const press = (by: Owner) => go(inFront(now(), (tabs) => { const next = pressed(tabs, by); return two() && tabs.some((tab) => tab.by === by) ? stays(tabs, next) : next; }));
 export const putDown = (moved: Named, onto: Named, at: number) => go(inFront(now(), (tabs) => put(tabs, moved, onto, at)));
 export const takeOut = (moved: Named, side: 'l' | 'r') => go(inFront(now(), (tabs) => apart(tabs, moved, side)));
 /** Into the game of a group, and back to the page as it was left. */
 export const enterLand = (garden: string) => { const { page } = halves(now()); go([...page, { kind: 'land', rest: garden, by: 'd' }]); };
 export const leaveLand = () => go(halves(now()).page);
+/** The address names the game of a group this user is not in: what is seen is the page, and so is what the address says. */
+export function forgetLand() { window.history.replaceState(window.history.state, '', write(halves(now()).page)); window.dispatchEvent(new HashChangeEvent('hashchange')); }
 /** One comes by itself: somebody calls. It is no step of this user's, so the way back does not lead through it. */
 export function forward(kind: Kind, rest = '') { const tabs = now(); if (tabs.at(-1)?.kind === kind) return; window.history.replaceState(window.history.state, '', write(inFront(tabs, (some) => opened(some, { kind, rest })))); window.dispatchEvent(new HashChangeEvent('hashchange')); }
 

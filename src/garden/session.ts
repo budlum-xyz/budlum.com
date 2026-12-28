@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { call, events, forget, hello, isOffline, letGo, setLively, setRenewed, LIVELY, RENEWED, LocalError, loopbackPermissionState, objectPath, paired, type Event } from './local';
+import { wakeNow } from './now';
 import { NEEDS, newer } from './release';
 import type { Status } from './types';
 
@@ -99,7 +100,7 @@ export async function enter(): Promise<void> {
     return;
   }
   if (newer(NEEDS, app.version)) { set({ phase: 'old', live: false }); return; }
-  setRenewed(!newer(RENEWED, app.version)); setLively(!newer(LIVELY, app.version)); await refresh(); listen();
+  setRenewed(!newer(RENEWED, app.version)); setLively(!newer(LIVELY, app.version)); wakeNow(); await refresh(); listen();
 }
 
 /** What the page can do by itself when it opens: nothing that would make the browser ask. */

@@ -50,9 +50,9 @@ export default function Land({ garden, tabs, plan, writes, show }: Props) {
   // What the world asks of the page is asked now and not when it was made.
   const now = useRef({ members, chats: chats.data?.chats ?? [], tabs, whose }); now.current = { members, chats: chats.data?.chats ?? [], tabs, whose }; const talk = useRef<(id: string, far?: boolean) => void>(nothing); const parted = useRef(nothing);
   talk.current = (id, far = false) => {
-    const had = now.current.chats.find((chat) => chat.with.length === 1 && chat.with[0].address === id); const next = far ? (['person', pair(garden, id)] as const) : (['chat', pair(garden, had ? had.session : `@${id}`)] as const); const own = tabs.filter((tab) => tab.by === 'q'); if (whose === id && own.length) return; setWhose(id);
+    const had = now.current.chats.find((chat) => chat.with.length === 1 && chat.with[0].address === id); const next = far ? (['person', pair(garden, id)] as const) : (['chat', pair(garden, had ? had.session : `@${id}`)] as const); const own = tabs.filter((tab) => tab.by === 'q'); if (whose === id && own.length) return;
     // Whoever is in a call beside somebody keeps it: nobody comes in between.
-    if (own.some((tab) => tab.kind === 'call')) return; if (own.length) close(...own); open(next[0], next[1], null, 'q');
+    if (own.some((tab) => tab.kind === 'call')) return; setWhose(id); if (own.length) close(...own); open(next[0], next[1], null, 'q');
   };
   parted.current = () => { const own = now.current.tabs.filter((tab) => tab.by === 'q'); if (own.length && !own.some((tab) => tab.kind === 'call')) close(...own); };
 

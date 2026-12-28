@@ -613,7 +613,7 @@ test('garden_lists_stand_first_and_a_post_is_carried_into_one_by_the_face_of_who
   const count = async () => Number(/(\d+) posts?$/.exec(await first.getByRole('button').getAttribute('aria-label') ?? '')?.[1]); const before = await count(); const garden = await first.locator('[data-into]').getAttribute('data-garden'); const { chain } = await phone(); expect(garden).toBe(chain); const face = await middle(post(page, 'The first tomatoes').locator('.by .face')); const to = await middle(first);
   await carry(page, face, to); await expect(page.locator('.held-face')).toBeVisible(); expect(await page.locator('.held-face img, .held-face svg, .held-face .face').count()).toBeGreaterThan(0); await expect(first.locator('.mix-of')).toHaveClass(/is-over/); await page.mouse.up(); await expect.poll(count).toBe(before + 1); await expect(page.locator('.held-face')).toHaveCount(0); expect(await asked()).toContain('list.add');
   // The way over the pin is still there.
-  await post(page, 'The stones for the path').getByRole('button', { name: /dots|More|do with/i }).click(); await expect(page.locator('.post-doings, .doings-of, .post')).not.toHaveCount(0);
+  const other = post(page, 'The stones for the path'); await other.getByRole('button', { name: /dots|More|do with/i }).click(); await expect(other.getByRole('button', { name: 'Add to a list' })).toBeVisible();
 });
 
 test('garden_a_tab_is_carried_under_another_and_the_page_goes_on_below', async ({ page, isMobile }) => {
@@ -634,9 +634,11 @@ test('garden_an_edge_is_drawn_a_cube_at_a_time', async ({ page, isMobile }) => {
   const now = await middle(group); const low = group.locator('.grip.is-low'); await expect(low).toHaveAttribute('data-cursor', 'tall'); await carry(page, { x: now.x, y: now.bottom }, { x: now.x, y: now.bottom - row * 6 }, 20); await page.mouse.up(); await page.waitForTimeout(500); expect(Math.round((now.bottom - (await middle(group)).bottom) / row)).toBe(6);
 });
 
+/** Until something that comes in from the side stands where it stays. */
+const still = async (one: Locator) => { let last = ''; await expect.poll(async () => { const now = JSON.stringify(await one.boundingBox()); const same = now === last; last = now; return same; }, { intervals: [120] }).toBe(true); };
 test('garden_the_part_of_a_picture_one_wants_is_chosen_before_it_is_kept', async ({ page }) => {
   await pair(page); await open(page, 'edit'); const edit = tab(page, 'edit'); await edit.locator('input[type="file"]').first().setInputFiles({ name: 'path.webp', mimeType: 'image/webp', buffer: await readFile(root + 'tests/garden/stones.webp') }); const square = edit.getByRole('slider', { name: 'Move and size the square' }); await expect(square).toBeVisible(); await expect(edit.getByRole('textbox')).toHaveCount(0); expect(await page.evaluate(() => location.hash)).toMatch(/edit$/);
-  const whole = await middle(edit.locator('.crop-place')); const at = await middle(square); expect(at.width).toBeCloseTo(Math.min(whole.width, whole.bottom - whole.top) * 0.82, 0); await square.focus(); await page.keyboard.press('-'); await page.keyboard.press('ArrowRight'); const next = await middle(square); expect(next.width).toBeLessThan(at.width); expect(next.x).toBeGreaterThan(at.x);
+  await still(square); const whole = await middle(edit.locator('.crop-place')); const at = await middle(square); expect(at.width).toBeCloseTo(Math.min(whole.width, whole.bottom - whole.top) * 0.82, 0); await square.focus(); await page.keyboard.press('-'); await expect.poll(async () => (await middle(square)).width).toBeLessThan(at.width); await page.keyboard.press('ArrowRight'); await expect.poll(async () => (await middle(square)).x).toBeGreaterThan(at.x);
   await edit.getByRole('button', { name: 'Take this part' }).click(); await expect(edit.getByRole('textbox').first()).toBeVisible(); await expect(edit.locator('.crop')).toHaveCount(0); await edit.getByRole('button', { name: 'Save', exact: true }).click(); await expect.poll(asked).toContain('profile.set');
 });
 
@@ -648,7 +650,7 @@ test('garden_a_face_that_is_held_is_seen_large_beside_the_chat', async ({ page, 
 const world = (page: Page) => page.locator('.play-world .soon'); /** Until somebody stands there: a page without a graphics card needs a while for that. */
 const lands = async (page: Page) => { await expect(world(page)).toHaveAttribute('data-state', 'there', { timeout: 60_000 }); };
 test('garden_a_group_has_its_game_and_whoever_goes_in_is_seen', async ({ page, isMobile }) => {
-  test.setTimeout(150_000); await page.setViewportSize(isMobile ? { width: 360, height: 640 } : { width: 620, height: 460 }); await pair(page); const { chain, theo } = await phone(); await open(page, `group=${chain}`); const group = tab(page, 'group'); await group.getByRole('button', { name: 'Add something' }).click(); await group.getByRole('button', { name: 'Game', exact: true }).click(); await control({ play: ['theo', 'milo'] });
+  test.setTimeout(270_000); await page.setViewportSize(isMobile ? { width: 360, height: 640 } : { width: 620, height: 460 }); await pair(page); const { chain, theo } = await phone(); await open(page, `group=${chain}`); const group = tab(page, 'group'); await group.getByRole('button', { name: 'Add something' }).click(); await group.getByRole('button', { name: 'Game', exact: true }).click(); await control({ play: ['theo', 'milo'] });
   await lands(page); expect(await page.evaluate(() => location.hash)).toBe(`#/d.group=${chain}/d.land=${chain}`); await expect(page.locator('.rail')).toHaveCount(0); expect(await asked()).toContain('chat.send');
   // The others have their names over them, or beside a pin when they are far away.
   await expect(world(page).locator('.name', { hasText: 'Theo' })).toBeAttached(); await expect(world(page).locator('.name.is-far', { hasText: 'Milo' })).toBeAttached(); await expect(world(page).locator('.name')).toHaveCount(2);
