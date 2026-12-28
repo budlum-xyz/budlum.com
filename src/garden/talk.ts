@@ -135,7 +135,7 @@ class Other {
   /** Something of it is missing. */
   lost() { if (!this.ready) return; this.ready = false; this.onLost(); }
   /** They show nothing any more. */
-  none() { if (!this.pictured) return; this.pictured = false; this.ready = false; this.canvas.width = 0; this.onPicture(); }
+  none() { this.ready = false; /* What is still being read was shown before they stopped. */ try { this.pictures?.close(); } catch { /* Closed by its error. */ } this.pictures = null; if (!this.pictured) return; this.pictured = false; this.canvas.width = 0; this.onPicture(); }
   /** Whether they show a picture, and whether it is their screen. */
   pictured = false; screen = false; private seen = 0;
   /** A picture that stopped coming is no longer shown. */

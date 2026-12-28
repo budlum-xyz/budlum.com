@@ -37,6 +37,8 @@ const WORDS: Record<string, Key> = {
 const LONG = 'A garden of cubes';
 const BARE: Box = { column: 0, row: 0, wide: 0, tall: 0, set: null, edges: { l: false, r: false, low: false } };
 const nothing = () => undefined;
+/** How wide the two panes are, as garden.css has them: the group's on the left, and the one beside somebody. */
+const GROUPS = 372; const BESIDE = 336;
 
 /** Whom this user chose last, as long as the page is open. Before that everybody is one of the four by their address, so that not all of a group look the same. */
 let chosen: number | null = null; const born = (address: string) => (parseInt(address.replace(/^0x/, '').slice(6, 8), 16) || 0) % 4;
@@ -46,9 +48,10 @@ function seen(tabs: readonly Tab[], beside: boolean): { main: Tab | null; call: 
 
 export default function Land({ garden, tabs, plan, writes, show }: Props) {
   const { t } = useWords(); const me = useMe(); const members = useMembers(garden); const line = useGarden(garden); const look = useLook(); const [wears, setWears] = useState({ ground: look.ground as string, hue: look.hue }); const place = useRef<HTMLDivElement>(null); const made = useRef<World | null>(null); const pane = useRef<HTMLDivElement>(null);
+  /* Where there is no room for both, as on a phone, the pane that was opened last is seen, and a call before anything else. */ const wide = plan.columns * plan.cell; const behind = plan.phone || wide < plan.cell * 5 + GROUPS + BESIDE + 36 ? (tabs.some((tab) => tab.by !== 'q' && tab.kind === 'call') || tabs.at(-1)?.by !== 'q' ? 'beside' : 'left') : null;
   const chats = use<{ chats: Chat[] }>('chats', { garden }, (event) => event.type === 'chats'); const [whose, setWhose] = useState<string | null>(null); const left = seen(tabs, false); const beside = seen(tabs, true);
   // What the world asks of the page is asked now and not when it was made.
-  const now = useRef({ members, chats: chats.data?.chats ?? [], tabs, whose }); now.current = { members, chats: chats.data?.chats ?? [], tabs, whose }; const talk = useRef<(id: string, far?: boolean) => void>(nothing); const parted = useRef(nothing);
+  /* How far to the left the pane beside somebody may go: not over the other one, and not over the book. */ const free = (left.main || left.call) && behind === null ? plan.cell * 5 + GROUPS + 12 : (plan.keys.d[0] + 2) * plan.cell + 8; const least = free + BESIDE + 12 > wide ? 12 : free; const now = useRef({ members, chats: chats.data?.chats ?? [], tabs, whose, least }); now.current = { members, chats: chats.data?.chats ?? [], tabs, whose, least }; const talk = useRef<(id: string, far?: boolean) => void>(nothing); const parted = useRef(nothing);
   talk.current = (id, far = false) => {
     const had = now.current.chats.find((chat) => chat.with.length === 1 && chat.with[0].address === id); const next = far ? (['person', pair(garden, id)] as const) : (['chat', pair(garden, had ? had.session : `@${id}`)] as const); const own = tabs.filter((tab) => tab.by === 'q'); if (whose === id && own.length) return;
     // Whoever is in a call beside somebody keeps it: nobody comes in between.
@@ -65,24 +68,26 @@ export default function Land({ garden, tabs, plan, writes, show }: Props) {
       // The pane stands at the side of whoever it is about, on whichever there is room.
       at: (x, y, large, seen_) => {
         const box = pane.current; if (!box) return; if (!seen_ || box.classList.contains('is-low')) { box.classList.add('is-docked'); box.style.removeProperty('transform'); return; } box.classList.remove('is-docked'); const [w, h] = [box.offsetWidth, box.offsetHeight]; const gap = Math.max(26, 17 * large); /* This user stands in the middle: the pane is on the other side of whoever it is about, and does not go to and fro while they pass. */ if (x > window.innerWidth * 0.54) side = 1; else if (x < window.innerWidth * 0.46) side = -1;
-        const left_ = Math.max(12, Math.min(window.innerWidth - w - 12, side > 0 ? x + gap : x - gap - w)); const top = Math.max(12, Math.min(window.innerHeight - h - 12, y - h * 0.62)); box.dataset.side = side > 0 ? 'r' : 'l'; box.style.transform = `translate(${Math.round(left_)}px, ${Math.round(top)}px)`; box.style.setProperty('--tail', `${Math.max(18, Math.min(h - 18, y - top)).toFixed(0)}px`);
+        const left_ = Math.max(now.current.least, Math.min(window.innerWidth - w - 12, side > 0 ? x + gap : x - gap - w)); const top = Math.max(12, Math.min(window.innerHeight - h - 12, y - h * 0.62)); box.dataset.side = side > 0 ? 'r' : 'l'; box.style.transform = `translate(${Math.round(left_)}px, ${Math.round(top)}px)`; box.style.setProperty('--tail', `${Math.max(18, Math.min(h - 18, y - top)).toFixed(0)}px`);
       },
     };
     const words = (word: string) => (word.startsWith(LONG) ? t('land.long') : WORDS[word] ? t(WORDS[word]) : word); const own = world(root, guests, words); made.current = own;
     const lets = [holdNow(), hearNow(LAND, (body, of) => { if (of !== garden || body.length < 33) return; own.hear(hexOf(body.subarray(0, 32)), body.subarray(32)); }), hearNow(LEFT, (body, of) => { if (of === garden && body.length >= 32) own.left(hexOf(body.subarray(0, 32))); }), onGiven((to, bud) => { own.give(to, coinsOf(bud)); })];
     return () => { sayNow(LEFT, garden); made.current = null; own.end(); lets.forEach((let_) => let_()); };
   }, [garden, me]);
-  useEffect(() => { made.current?.follow(beside.main || beside.call ? whose : null); }, [whose, beside.main !== null || beside.call !== null]);
+  // Whom the pane is about, when the way back leads to it: its tabs say so.
+  const told = tabs.filter((tab) => tab.by === 'q').map(({ kind, rest }) => { const what = parts(rest)[1]; return kind === 'person' ? what : kind !== 'chat' ? null : what.startsWith('@') ? what.slice(1) : (chats.data?.chats.find((chat) => chat.session === what && chat.with.length === 1)?.with[0].address ?? null); }).filter(Boolean).at(-1) ?? whose; const follows = beside.main || beside.call ? told : null;
+  useEffect(() => { made.current?.follow(follows); if (!follows) pane.current?.classList.add('is-docked'); }, [follows]);
 
   const paned = (tab: Tab) => { const box = { ...BARE, wide: plan.phone ? plan.columns - 2 : Math.max(9, Math.round(372 / plan.cell)), tall: plan.tall }; return <TabPlace key={nameOf(tab)} value={{ tab, slot: 'm', plan, box, open: (kind, rest = '') => open(kind, rest, tab), close: () => close(tab), onMove: nothing, moves: false, writes, floats: true }}>{show(tab)}</TabPlace>; };
   const [column, row] = plan.keys.d; const on = tabs.some((tab) => tab.by !== 'q'); const about = beside.main ? parts(beside.main.rest)[1] : ''; const news = line?.unread ?? 0;
-  const book = () => { const own = tabs.filter((tab) => tab.by !== 'q'); if (own.length) close(...own); else open('group', garden, null, 'd'); };
+  const book = () => { const own = tabs.filter((tab) => tab.by !== 'q'); const hidden = behind === 'left' && own.length > 0; if (own.length) close(...own); if (!own.length || hidden) open('group', garden, null, 'd'); };
   return <div className={`play${plan.phone ? ' is-phone' : ''}`} data-ground={wears.ground} style={{ '--hue': wears.hue } as CSSProperties} role="group" aria-label={t('land.name', { garden: line?.name ?? '' })}>
     <div ref={place} className="play-world" />
     <button type="button" className="press play-leave" aria-label={t('land.leave')} title={t('land.leave')} onClick={leaveLand}><Sign name="fold" size={23} /></button>
     {!isLively() && <p className="play-old" role="status">{t('land.old')}</p>}
     <button type="button" className="key play-book" style={{ '--x': column, '--y': row } as CSSProperties} aria-label={news ? `${t('land.chat')}, ${t('chat.unread', { count: news })}` : t('land.chat')} title={t('land.chat')} aria-expanded={on} onClick={book}><span className="key-sign"><Duo name="book" on={on} size={plan.phone ? 24 : 26} />{news > 0 && !on && <svg className="ribbon" viewBox="0 0 16 34" aria-hidden="true"><path d="M0 0H16V34L8 26.6L0 34Z" /></svg>}</span></button>
-    {(left.main || left.call) && <div className="play-pane is-left">{left.main && paned(left.main)}{left.call && paned(left.call)}</div>}
-    {(beside.main || beside.call) && <div ref={pane} className={`play-pane is-beside${plan.phone ? ' is-low is-docked' : ''}`} data-about={about}>{beside.main && paned(beside.main)}{beside.call && paned(beside.call)}</div>}
+    {(left.main || left.call) && <div className={`play-pane is-left${behind === 'left' && (beside.main || beside.call) ? ' is-behind' : ''}`}>{left.main && paned(left.main)}{left.call && paned(left.call)}</div>}
+    {(beside.main || beside.call) && <div ref={pane} className={`play-pane is-beside${plan.phone ? ' is-low is-docked' : ''}${behind === 'beside' && (left.main || left.call) ? ' is-behind' : ''}`} data-about={about}>{beside.main && paned(beside.main)}{beside.call && paned(beside.call)}</div>}
   </div>;
 }

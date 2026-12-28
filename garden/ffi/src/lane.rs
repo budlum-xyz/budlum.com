@@ -95,6 +95,11 @@ pub trait Hears: Send + Sync {
     fn behind(&self, session: &Member);
     /// Something lies in a chat.
     fn knock(&self);
+    /// The members who are here now. Whoever is none any more hears nothing,
+    /// even where their lane still stands. `None` is everybody.
+    fn here(&self) -> Option<Vec<Member>> {
+        None
+    }
 }
 
 /// The way to one other phone.
@@ -331,6 +336,7 @@ impl Lanes {
                 let Some(lanes) = lanes.upgrade().filter(|l| !l.over()) else {
                     return;
                 };
+                let here = lanes.hears.here();
                 let (gone, own, left) = {
                     let mut land = lock(&lanes.land);
                     let late = |at: &Instant| at.elapsed() > GONE;
@@ -341,7 +347,10 @@ impl Lanes {
                     // Said while nobody can leave, so that it is not said
                     // of somebody who has.
                     if let Some(state) = &land.own {
-                        for lane in lock(&lanes.lanes).values() {
+                        for (member, lane) in lock(&lanes.lanes).iter() {
+                            if here.as_ref().is_some_and(|h| !h.contains(member)) {
+                                continue;
+                            }
                             *lock(&lane.used) = Some(Instant::now());
                             lock(&lane.state).get_or_insert_with(|| state.clone());
                             lane.more.notify_one();

@@ -1247,7 +1247,7 @@ impl Handler for Shared {
         let lives = self.lives();
         if let Some(life) = lives.iter().find(|life| life.garden() == garden) {
             let says = || life.now_said(*kind, body);
-            self.player.says(page, *kind, says);
+            self.player.says(page, &garden, *kind, says);
         }
     }
 
@@ -1256,8 +1256,9 @@ impl Handler for Shared {
     }
 
     fn now_over(&self, page: u64) {
-        self.player.over(page, || {
-            for life in self.lives() {
+        let lives = self.lives();
+        self.player.over(page, |garden| {
+            for life in lives.iter().filter(|life| life.garden() == garden) {
                 life.now_over();
             }
         });

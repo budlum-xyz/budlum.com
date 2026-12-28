@@ -1,5 +1,5 @@
 /** One thing is done with a touch, and another with a touch that stays: a face leads to whoever it is, and held it is seen large. */
-import { useEffect, useRef, type PointerEvent } from 'react';
+import { useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
 
 const LONG = 420; const STILL = 9;
 export function useHeld(press: (() => void) | undefined, held: (() => void) | undefined) {
@@ -11,6 +11,7 @@ export function useHeld(press: (() => void) | undefined, held: (() => void) | un
     onPointerMove: (event: PointerEvent) => { const now = state.current; if (now.timer && Math.hypot(event.clientX - now.x, event.clientY - now.y) > STILL) stop(); }, onPointerUp: stop, onPointerCancel: stop, onPointerLeave: stop,
     // The system would open its own list of things to do with a picture.
     onContextMenu: (event: { preventDefault: () => void }) => { if (held) event.preventDefault(); },
-    onClick: () => { const now = state.current; if (now.done) { now.done = false; return; } press?.(); },
+    // The press that held it is no touch besides. A key is one, whatever a hand did before.
+    onClick: (event: MouseEvent) => { const now = state.current; const held_ = now.done && event.detail > 0; now.done = false; if (!held_) press?.(); },
   };
 }

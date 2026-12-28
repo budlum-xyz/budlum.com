@@ -84,7 +84,7 @@ export function Ground({ long = false, bare, stepped = true }: Props) {
     };
     const sized = () => {
       const wide = root.clientWidth; const seen = cells(wide, long ? window.innerHeight : box.clientHeight || window.innerHeight); const high = long ? Math.max(box.clientHeight, window.innerHeight) : seen.height; const rows = long ? Math.max(seen.rows, Math.ceil(high / seen.row - 0.02)) : seen.rows; const dense = Math.min(window.devicePixelRatio || 1, high > 2400 ? 1.5 : 2);
-      if (size && size.width === seen.width && size.row === seen.row && cubes.rows === rows && ratio === dense) return; size = { ...seen, rows }; ratio = dense; root.style.setProperty('--c', `${seen.cell}px`); root.style.setProperty('--r', `${seen.row}px`); root.style.setProperty('--columns', String(seen.columns)); root.style.setProperty('--rows', String(seen.rows));
+      if (size && size.width === seen.width && size.row === seen.row && cubes.rows === rows && ratio === dense) return; size = { ...seen, rows }; ratio = dense; if (slid !== null && pages) slid = (far.current - rolled) * size.row; root.style.setProperty('--c', `${seen.cell}px`); root.style.setProperty('--r', `${seen.row}px`); root.style.setProperty('--columns', String(seen.columns)); root.style.setProperty('--rows', String(seen.rows));
       canvas.width = Math.round(wide * ratio); canvas.height = Math.round(rows * seen.row * ratio); canvas.style.height = `${rows * seen.row}px`; tiles.clear(); cubes.size(seen.columns, rows, seen.phone ? SEED.phone : SEED.wide); key = ''; read(); cubes.all(); go();
     };
     let asked = 0; const ask = () => { if (!asked) asked = requestAnimationFrame(() => { asked = 0; if (long) sized(); read(); }); };

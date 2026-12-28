@@ -621,6 +621,10 @@ impl Hears for Ear {
         }
     }
 
+    fn here(&self) -> Option<Vec<Member>> {
+        self.0.upgrade().map(|life| life.near())
+    }
+
     fn knock(&self) {
         if let Some(life) = self.0.upgrade() {
             life.knocked.store(KNOCKED, Ordering::SeqCst);
@@ -628,27 +632,38 @@ impl Hears for Ear {
     }
 }
 
-/// Which page has this user in the game. One that closes late, when another
-/// has come after it, takes nobody out of there.
+/// Which page has this user in the game of which garden. One that closes late,
+/// when another has come after it, takes nobody out of there.
 #[derive(Default)]
-pub struct Player(Mutex<Option<u64>>);
+pub struct Player(Mutex<BTreeMap<String, u64>>);
 impl Player {
-    /// `page` says something of this kind, and `says` does it.
-    pub fn says(&self, page: u64, kind: u8, says: impl FnOnce()) {
+    /// `page` says something of this kind in `garden`, and `says` does it.
+    pub fn says(&self, page: u64, garden: &str, kind: u8, says: impl FnOnce()) {
         let mut of = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         match kind {
-            NOW_LAND => *of = Some(page),
-            NOW_LEFT if *of != Some(page) => return,
-            NOW_LEFT => *of = None,
+            NOW_LAND => {
+                of.insert(garden.to_string(), page);
+            }
+            NOW_LEFT if of.get(garden) != Some(&page) => return,
+            NOW_LEFT => {
+                of.remove(garden);
+            }
             // Nothing of the game: a call waits for nobody.
             _ => drop(of),
         }
         says();
     }
 
-    /// `page` is gone, and `leaves` is what that means for the game.
-    pub fn over(&self, page: u64, leaves: impl FnOnce()) {
-        self.says(page, NOW_LEFT, leaves);
+    /// `page` is gone, and `leaves` is what that means for the game of each
+    /// garden it had this user in.
+    pub fn over(&self, page: u64, leaves: impl Fn(&str)) {
+        let mut of = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        of.retain(|garden, whose| {
+            if *whose == page {
+                leaves(garden);
+            }
+            *whose != page
+        });
     }
 }
 
@@ -3514,6 +3529,9 @@ impl Life {
             let own = lives.entry((session.to_string(), self.me.clone()));
             let live = own.or_default();
             let Ok(pieces) = live.say(media) else {
+                // Longer than a piece may be: the page makes it smaller.
+                drop(lives);
+                self.to_pages(NOW_WHOLE, &[raw]);
                 return;
             };
             let last = pieces.last().filter(|_| looked);
@@ -4002,15 +4020,23 @@ mod tests {
         let player = Player::default();
         let said = std::cell::Cell::new(0);
         let once = || said.set(said.get() + 1);
-        player.says(1, NOW_LAND, once);
-        player.says(2, NOW_LAND, once);
-        assert_eq!(said.get(), 2);
+        player.says(1, "a", NOW_LAND, once);
+        player.says(2, "a", NOW_LAND, once);
+        player.says(1, "b", NOW_LAND, once);
+        assert_eq!(said.get(), 3);
         // The first one goes, and the user walks on in the second.
-        player.over(1, || panic!("not theirs to end"));
-        player.says(1, NOW_CALL, once);
-        player.over(2, once);
-        assert_eq!(said.get(), 4);
-        player.over(2, || panic!("they have left"));
+        player.says(1, "a", NOW_LEFT, || panic!("not theirs to end"));
+        player.over(1, |garden| {
+            assert_eq!(garden, "b");
+            once();
+        });
+        player.says(1, "a", NOW_CALL, once);
+        player.over(2, |garden| {
+            assert_eq!(garden, "a");
+            once();
+        });
+        assert_eq!(said.get(), 6);
+        player.over(2, |_| panic!("they have left"));
     }
 
     #[test]
