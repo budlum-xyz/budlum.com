@@ -175,6 +175,9 @@ jobs:
         run: cargo install cargo-audit --locked --version 0.22.2
       - name: Advisories against garden/ffi/Cargo.lock
         run: cargo audit --file garden/ffi/Cargo.lock
+      # What the app is built with is only known with the protocol beside it.
+      - name: protocol/ with garden/patches/ on top
+        run: garden/protocol.sh
       # keyring names two ways to the keeper of secrets on Linux. The app is
       # built with the one over libdbus, but the lockfile holds the other too,
       # with the last zbus 4 there will be. What is in no build cannot be cut
