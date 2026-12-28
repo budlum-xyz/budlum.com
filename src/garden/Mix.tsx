@@ -12,6 +12,7 @@ import { Field, FileLine, Line, Nothing, Row, Shown, Twice, Waits } from './bits
 import { Codes } from './Codes';
 import { drop, ready, setDraft, share, take, useDraft } from './draft';
 import { call, isRenewed, LocalError, objectPath } from './local';
+import { after, givenOf, mean, type Given } from './marks';
 import { pictured } from './Picture';
 import { called, Face, GroupFace, useContent, useGarden, useMembers, useRunning } from './People';
 import { use, useEach, useEvents, useSession } from './session';
@@ -25,19 +26,6 @@ import { average, brief, dateOf, moment, useReason, useWords, wholeDate } from '
 export type Placed = { garden: string; post: One };
 const LONG = 420;
 
-/**
- * What is given is a part of four: one of four, two, three, and all four. The
- * next touch gives a nought, which is something given as well: the sparkle is
- * empty and lies as a cross, turned by an eighth where it stands. The one
- * after it takes all of it back: then nothing was given, as before the first
- * touch. Beside it stands what everybody gave on the whole, out of four; while
- * one gives, what one gives. Nothing round it moves for that.
- */
-type Given = 0 | 1 | 2 | 3 | 4 | null;
-export const after = (now: Given): Given => (now === null ? 1 : now === 0 ? null : now === 4 ? 0 : ((now + 1) as Given));
-const givenOf = ({ mine, given }: One['marks']): Given => (mine > 0 ? (Math.min(4, mine) as Given) : given ? 0 : null);
-/** What everybody gave on the whole, with what this user gives now in the place of what they gave before. */
-export function mean({ sum, count, mine }: One['marks'], before: Given, now: Given): number | null { const gave = count - Number(before !== null) + Number(now !== null); return gave > 0 ? (sum - mine + (now ?? 0)) / gave : null; }
 export function Spark({ garden, post }: { garden: string; post: One }) {
   const { t, language } = useWords(); const mine = givenOf(post.marks); const [step, setStep] = useState<Given>(mine); const [says, setSays] = useState(false); const sent = useRef<Given>(mine); const timer = useRef(0); const quiet = useRef(0); const now = useRef(step); now.current = step;
   useEffect(() => { if (!timer.current) { setStep(mine); sent.current = mine; } }, [mine]); useEffect(() => () => window.clearTimeout(quiet.current), []);

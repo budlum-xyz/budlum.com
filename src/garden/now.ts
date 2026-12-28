@@ -8,7 +8,7 @@
  *
  * Nothing of it is asked for again: whatever comes too late is worth nothing.
  */
-import { isLively, lively_ } from './local';
+import { isLively, lively_ } from './local.ts';
 
 /** Where somebody is in the game: a member (32) and their state; from this page the state alone. */
 export const LAND = 1;

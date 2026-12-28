@@ -4,8 +4,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { ACTS, HOLDS, Mood } from '../../src/soon/acts.ts';
+import { ACTS, DEEDS, HOLDS, LEANS, LETS_GO, Mood } from '../../src/soon/acts.ts';
 import { aim, bent, petalsOf, Rig, SHUT } from '../../src/soon/blossom.ts';
+import { body as coinOf, reach, WIDE } from '../../src/soon/coin.ts';
 import { Cubes } from '../../src/soon/cubes.ts';
 import { Face, FACES, MIENS, PARTS } from '../../src/soon/face.ts';
 import { marked, plan, read } from '../../src/soon/figure.ts';
@@ -18,6 +19,7 @@ import { Meadow, tintsOfBed } from '../../src/soon/meadow.ts';
 import { away, BED, bedOf, CELL, middle, PERIOD, PLACES, placed, REST, SPAN, sparkle, TIP, turned } from '../../src/soon/plan.ts';
 import { HEART, LEAF, PETAL } from '../../src/soon/shapes.ts';
 import { MOON } from '../../src/soon/sky.ts';
+import { coinsOf, read as heard, shortOf, write as said } from '../../src/soon/state.ts';
 import { Spring, Track } from '../../src/soon/time.ts';
 import { Town } from '../../src/soon/towers.ts';
 
@@ -249,9 +251,9 @@ test('every ground has its own sky, floor and flowers, and one follows the other
 });
 
 test('what is written over the world can be read there, at every place of the ring', () => {
-  const css = readFileSync(`${root}src/soon/soon.css`, 'utf8'); const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); const light = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  const css = readFileSync(`${root}src/soon/world.css`, 'utf8'); const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); const light = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
   const hsl = (h, s, l) => { const q = (s / 100) * Math.min(l / 100, 1 - l / 100); return [0, 8, 4].map((n) => { const k = (((n + h / 30) % 12) + 12) % 12; return l / 100 - q * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }); }; const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-  const [, low, high] = /l < ([\d.]+) \? 'dark' : l > ([\d.]+) \? 'light' : 'colored'/.exec(readFileSync(`${root}src/soon/main.ts`, 'utf8')) ?? []; assert.ok(low && high);
+  const [, low, high] = /l < ([\d.]+) \? 'dark' : l > ([\d.]+) \? 'light' : 'colored'/.exec(readFileSync(`${root}src/soon/world.ts`, 'utf8')) ?? []; assert.ok(low && high);
   // The palest and the darkest ground each set of signs may stand on.
   const grounds = { dark: [0, Number(low)], colored: [Number(low), Number(high)], light: [Number(high), 1] };
   for (const [on, range] of Object.entries(grounds)) { const rule = new RegExp(`\\[data-on='${on}'\\] \\{([^}]+)\\}`).exec(css)?.[1] ?? ''; const sign = /--sign: ([^;]+);/.exec(rule)?.[1] ?? ''; for (let hue = 0; hue < 360; hue += STEP) { const parts = /hsl\((?:calc\(var\(--hue\) ([-+]) ([\d.]+)\)|var\(--hue\)) ([\d.]+)% ([\d.]+)%\)/.exec(sign); const colour = parts ? hsl(hue + (parts[2] ? Number(`${parts[1]}${parts[2]}`) : 0), Number(parts[3]), Number(parts[4])) : [1, 3, 5].map((i) => parseInt(sign.slice(i, i + 2), 16) / 255); for (const grey of range) assert.ok(contrast(light(colour), light([grey, grey, grey])) >= 3, `${on} at ${hue}`); } }
@@ -266,15 +268,42 @@ test('a track goes on from where it is, and a spring comes to rest', () => {
 });
 
 test('no shader steps down from a higher number to a lower one: that is not defined on every card', () => {
-  for (const name of ['cubes', 'figure', 'flowers', 'light', 'signs', 'sky', 'towers']) for (const [all, from, to] of readFileSync(`${root}src/soon/${name}.ts`, 'utf8').matchAll(/smoothstep\(([^,()]+), ([^,()]+), /g)) { if (/^-?[\d.]+$/.test(from) && /^-?[\d.]+$/.test(to)) assert.ok(Number(from) < Number(to), `${name}: ${all}`); else assert.ok(!(to.startsWith(`${from} - `)), `${name}: ${all}`); }
+  for (const name of ['coin', 'cubes', 'figure', 'flowers', 'light', 'signs', 'sky', 'towers']) for (const [all, from, to] of readFileSync(`${root}src/soon/${name}.ts`, 'utf8').matchAll(/smoothstep\(([^,()]+), ([^,()]+), /g)) { if (/^-?[\d.]+$/.test(from) && /^-?[\d.]+$/.test(to)) assert.ok(Number(from) < Number(to), `${name}: ${all}`); else assert.ok(!(to.startsWith(`${from} - `)), `${name}: ${all}`); }
 });
 
-test('one word on the first page leads to the world at /soon/ and nothing else does, no search finds it, and nothing of it is kept', () => {
-  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src', 'public', 'index.html', 'scripts'], { cwd: root, encoding: 'utf8' }).split('\n').filter((name) => /\.(tsx?|mjs|js|css|html|svg|json|txt|xml)$/.test(name) && !name.startsWith('src/soon/')); assert.deepEqual(files.filter((name) => /["'`(/]soon\/?["'`)?#]/.test(readFileSync(root + name, 'utf8'))), ['src/pages/Home.tsx']);
+test('one word on the first page leads to the world at /soon/ and nothing else does but the game of a group, which is made of it; no search finds it, and nothing of it is kept', () => {
+  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src', 'public', 'index.html', 'scripts'], { cwd: root, encoding: 'utf8' }).split('\n').filter((name) => /\.(tsx?|mjs|js|css|html|svg|json|txt|xml)$/.test(name) && !name.startsWith('src/soon/')); assert.deepEqual(files.filter((name) => /["'`(/]soon\/?["'`)?#]/.test(readFileSync(root + name, 'utf8').replace(/from '\.\.\/soon\/[a-z]+\.(?:ts|css\?inline)'|className = 'soon'/g, ''))), ['src/pages/Home.tsx']);
   const page = readFileSync(`${root}src/soon/index.html`, 'utf8'); assert.match(page, /<meta name="robots" content="noindex, nofollow" \/>/); assert.match(page, /script-src 'self';/); assert.doesNotMatch(page, /<a\b/);
 });
 
 test('nothing here is drawn anew: every picture is one that came out of the design file', () => {
   const pictures = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src/soon'], { cwd: root, encoding: 'utf8' }).split('\n').filter((name) => /\.(webp|png|jpe?g|svg|avif)$/.test(name) && existsSync(root + name)).map((name) => name.replace('src/soon/', '')).sort();
-  assert.deepEqual(pictures, [...['cube', 'eyes', 'lines', 'meteor', 'painting', 'petal', 'shade', 'signs', 'sparkles', 'star', 'stones', 'valley'].map((name) => `art/${name}.webp`), ...NAMES.toSorted().flatMap((name) => [`figures/${name}-small.webp`, `figures/${name}.webp`]), 'ring.webp']); const code = readFileSync(`${root}src/soon/main.ts`, 'utf8'); for (const name of pictures.filter((one) => one.startsWith('art/'))) assert.ok(code.includes(`'./${name}?url'`), `${name} is used`);
+  assert.deepEqual(pictures, [...['cube', 'eyes', 'lines', 'meteor', 'painting', 'petal', 'shade', 'signs', 'sparkles', 'star', 'stones', 'valley'].map((name) => `art/${name}.webp`), ...NAMES.toSorted().flatMap((name) => [`figures/${name}-small.webp`, `figures/${name}.webp`]), 'ring.webp']); const code = readFileSync(`${root}src/soon/world.ts`, 'utf8'); for (const name of pictures.filter((one) => one.startsWith('art/'))) assert.ok(code.includes(`'./${name}?url'`), `${name} is used`);
+});
+
+test('what somebody says of themselves in a shared garden is small, comes out as it went in, and nothing else is taken for it', () => {
+  const state = { who: 2, air: true, held: false, x: -1234.5, y: 61.25, z: 987.75, yaw: -2.4, speed: 96.3, leaps: 300, deeds: 7, act: DEEDS.indexOf('give'), gifts: [{ n: 9, to: `0x${'ab'.repeat(32)}`, coins: 3 }] }; const bytes = said(state); assert.ok(bytes.length <= 32, `${bytes.length} bytes`); const back = heard(bytes);
+  assert.equal(back.who, 2); assert.equal(back.air, true); assert.equal(back.held, false); assert.equal(back.leaps, 300 & 255); assert.equal(back.deeds, 7); assert.equal(DEEDS[back.act], 'give'); assert.deepEqual(back.gifts, [{ n: 9, to: 'ab'.repeat(8), coins: 3 }]); for (const [key, off] of [['x', 0.01], ['y', 0.02], ['z', 0.01], ['yaw', 0.001], ['speed', 0.01]]) assert.ok(Math.abs(back[key] - state[key]) <= off, key);
+  // From a page that is newer, cut off, or of somebody who makes it up: it is nothing.
+  assert.equal(heard(bytes.slice(0, 20)), null); assert.equal(heard(bytes.slice(0, -1)), null); assert.equal(heard(Uint8Array.from(bytes, (v, i) => (i === 0 ? 2 : v))), null); assert.equal(heard(Uint8Array.from(bytes, (v, i) => (i === 1 ? 4 : v))), null); const nowhere = bytes.slice(); new DataView(nowhere.buffer).setFloat32(10, NaN, true); assert.equal(heard(nowhere), null); assert.equal(heard(said({ ...state, x: Infinity, speed: NaN })).x, 0); assert.equal(shortOf('0xAB12'), 'ab12000000000000');
+});
+
+test('one coin is thrown for ten BUD, two for a hundred and three for a thousand', () => {
+  assert.deepEqual([0.5, 1, 9, 10, 99, 100, 999, 1000, 9999, 10_000, 5e9].map(coinsOf), [1, 1, 1, 1, 1, 2, 2, 3, 3, 4, 5]);
+});
+
+test('a coin is round and whole, a little thick, and the sparkle stands out on both of its sides', () => {
+  const data = coinOf(); assert.equal(data.length % 21, 0); const points = Array.from({ length: data.length / 7 }, (_, i) => [...data.subarray(i * 7, i * 7 + 7)]); assert.ok(points.every((p) => p.every(Number.isFinite) && Math.hypot(p[0], p[1]) <= WIDE + 1e-3)); const thick = Math.max(...points.map((p) => p[2])) - Math.min(...points.map((p) => p[2])); assert.ok(thick > WIDE * 0.3 && thick < WIDE * 0.6, `${thick}`);
+  for (const side of [1, -1]) { const star = Math.max(...points.filter((p) => p[6] === 1).map((p) => p[2] * side)); const rim = Math.max(...points.filter((p) => p[6] === 0).map((p) => p[2] * side)); assert.ok(star > rim); } assert.ok(Math.abs(reach(0) - 1) < 1e-3 && Math.abs(reach(Math.PI / 2) - 1) < 1e-3); assert.ok(reach(Math.PI / 4) < 0.5);
+  // The triangles look outwards: no side of it is missing.
+  let volume = 0; for (let i = 0; i < points.length; i += 3) { const [a, b, c] = [points[i], points[i + 1], points[i + 2]]; if (a[6]) continue; const n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]), (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])]; assert.ok(n[0] * a[3] + n[1] * a[4] + n[2] * a[5] >= -1e-6 || Math.hypot(...n) < 1e-6, `${i}`); volume += (a[0] * n[0] + a[1] * n[1] + a[2] * n[2]) / 6; } assert.ok(volume > 0);
+});
+
+test('whoever gives lets go in the middle of the throw, and whoever catches leans forward before it comes and stands again after', () => {
+  const lean = (act, t) => ACTS[act].hold(t).nod ?? 0; assert.ok(ACTS.give.hold(LETS_GO).swingS > 20); assert.ok(ACTS.give.hold(0.2).swingS < -10); assert.ok(lean('catch', LEANS) > 10); assert.ok(Math.abs(lean('catch', ACTS.catch.long)) < 0.5); assert.ok(ACTS.catch.long > LEANS);
+});
+
+test('a second press on the floor does not break off what the first one began', () => {
+  const cubes = new Cubes(); const at = (t) => { cubes.read(t); let sum = 0; for (let i = 0; i < cubes.now.length; i += 4) sum += cubes.now[i]; return sum; }; cubes.wave(10, 10, 0, 5); const alone = [0.1, 0.2, 0.3, 0.4, 0.5].map(at); const both = new Cubes(); both.wave(10, 10, 0, 5); both.wave(14, 10, 0.05, 5); const now = (t) => { both.read(t); let sum = 0; for (let i = 0; i < both.now.length; i += 4) sum += both.now[i]; return sum; };
+  [0.1, 0.2, 0.3, 0.4, 0.5].forEach((t, i) => assert.ok(now(t) >= alone[i], `${t}`)); both.read(9); assert.ok(both.now.every((v) => v === 0));
 });

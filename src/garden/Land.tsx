@@ -30,7 +30,7 @@ import { useWords } from './words';
 
 /** What is written on the world itself, and what the page calls it. */
 const WORDS: Record<string, Key> = {
-  Lubo: 'land.lubo', Burgundy: 'land.bordo', Green: 'land.green', White: 'land.white', Choose: 'land.choose', Close: 'close', 'Who walks': 'land.who', 'From where you see': 'land.views', Colours: 'land.colours', 'Another floor': 'land.floor', 'Another sky': 'land.sky', 'The ring of colours': 'land.ring', 'Colour of the world': 'land.hue', 'See with their own eyes': 'land.eyes', 'See them from behind': 'land.behind', 'See them from the front': 'land.front', TAP: 'land.tap',
+  Lubo: 'land.lubo', Burgundy: 'land.bordo', Green: 'land.green', White: 'land.white', Choose: 'land.choose', Close: 'close', 'Who walks': 'land.who', 'From where you see': 'land.sees', Colours: 'land.colours', 'Another floor': 'land.floor', 'Another sky': 'land.sky', 'The ring of colours': 'land.ring', 'Colour of the world': 'land.hue', 'See with their own eyes': 'land.eyes', 'See them from behind': 'land.behind', 'See them from the front': 'land.front', TAP: 'land.tap',
   'This place needs WebGL 2, and this browser does not have it.': 'land.missing', 'This place could not be loaded.': 'land.lost', 'Try again': 'again',
 };
 const LONG = 'A garden of cubes';
