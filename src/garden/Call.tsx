@@ -34,16 +34,28 @@ async function begin() {
     const id = mine.session ?? (await call<{ session: string }>('call.start', { garden: mine.garden, with: mine.with, video: mine.video })).session;
     if (now !== mine) { void call('call.end', { garden: mine.garden, session: id }).catch(() => undefined); return; }
     const talk = new Talk(mine.garden, id, !mine.session, mine.video, self); set({ ...mine, talk, failed: null }); await talk.begin();
-  } catch (reason) { if (now) set({ ...now, talk: null, failed: (reason as { code?: string }).code ?? 'error' }); }
+  } catch (reason) { const one = now; if (one && (one === mine || (one.garden === mine.garden && one.with === mine.with))) { set({ ...one, talk: null, failed: (reason as { code?: string }).code ?? 'error' }); void one.talk?.end(); } }
 }
 /** End it, or say no to it. */
 function hang() { const { talk, session, garden } = now ?? {}; set(null); if (talk) void talk.end(); else if (session) void call('call.say', { garden, session, word: 'no' }).then(() => call('call.end', { garden, session })).catch(() => undefined); }
 
 /** Somebody rings: the page is told by the app, or was opened by its notification. */
 export function rung(garden: string, ring: Pick<Ringing, 'session' | 'from' | 'with' | 'video'>, me: string | null) { if (now) return; const others = ring.with.filter((one) => one !== me); set({ garden, session: ring.session, from: ring.from, with: others, group: others.length > 1, video: ring.video, talk: null, failed: null }); open('call'); }
+/** So long somebody rings: whoever has not answered by then was not there. */
+const RINGS = 45_000;
+/** While somebody rings it is heard whether they still wait: one who gave up, or whose phone went away, does not ring on here. */
+function useStillRings(ring: Ring | null) {
+  const { garden, session, from } = ring ?? {}; const waits = session !== undefined && !ring?.talk;
+  useEffect(() => {
+    if (!waits || !session) return; const there = new Set([from]);
+    const over = () => { if (now?.session !== session) return; if (now.talk) { void now.talk.end('bye'); return; } set(null); close(TAB); void call('call.end', { garden, session }).catch(() => undefined); };
+    const timer = window.setInterval(() => void call<{ frames: { from: string; word?: string }[] }>('call.next', { garden, session }).then(({ frames }) => { for (const { from: who, word } of frames) { if (word === 'here') there.add(who); if (word === 'bye' || word === 'no') { there.delete(who); if (!there.size) over(); } } }).catch(() => undefined), 1000); const late = window.setTimeout(over, RINGS);
+    return () => { window.clearInterval(timer); window.clearTimeout(late); };
+  }, [waits, garden, session, from]);
+}
 /** Who rings is let in here, whichever tab is open; and a call whose tab is gone is over. */
 export function Calls({ tabs }: { tabs: readonly OneTab[] }) {
-  const mine = useRing(); const me = useMe(); self = me ?? ''; const stood = useRef(false); const stands = tabs.some((tab) => tab.kind === 'call'); const on = mine !== null;
+  const mine = useRing(); const me = useMe(); self = me ?? ''; const stood = useRef(false); const stands = tabs.some((tab) => tab.kind === 'call'); const on = mine !== null; useStillRings(mine);
   useEvents((event) => { if (event.type === 'ring' && event.session && event.from) rung(event.garden ?? '', { session: event.session, from: event.from, with: event.with ?? [event.from], video: event.video === true }, me); });
   useEffect(() => { if (stands) { stood.current = true; if (!now) close(TAB); } else if (stood.current) { stood.current = false; if (now) hang(); } }, [stands]);
   useEffect(() => { if (!on) return; keepListening(true); return () => keepListening(false); }, [on]);

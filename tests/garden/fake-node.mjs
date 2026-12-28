@@ -10,7 +10,10 @@
  * the design file's frames; {"asks"} has the phone ask its user first, and
  * {"says"} is what they answer, yes or no; {"crowd"} lets so many more in, and
  * {"extreme"} makes everything as long and as much as the app allows it to
- * be. `GET /asked` names the methods the page called. garden/tests/shapes.mjs
+ * be. {"older"} lets so many posts have been shared before all others, the
+ * oldest twenty of them and more in a list; {"cut"} loses every page and lets
+ * Milo say so much that no page is told of; and {"gives": "up"} has whoever
+ * rings not wait any longer. `GET /asked` names the methods the page called. garden/tests/shapes.mjs
  * holds the answers against those of the app itself, and runs without a
  * package of its own.
  */
@@ -119,7 +122,8 @@ export function answer(g, method, params, tell = () => {}) {
   const at = () => { const one = garden_(params.garden ?? g.current); return runs(g, one) && one.state === 'open' ? one : refuse('no_garden'); };
   const here = (one) => one.people.filter((who) => who.here).length; const say = (what, one) => tell({ ...what, garden: one.chain }); const known = () => [...new Map(phone().flatMap((one) => one.people.map((who) => [who.address, who]))).values()];
   const member = (who) => ({ ...who, blocked: g.blocked.has(who.address) }); const find = (one, address) => one.people.find((who) => who.address === address) ?? refuse('no_member');
-  const page = (posts) => ({ posts: posts.map((post) => ({ ...post, author: bare(post.author) })), more: false, unread: 0 });
+  /** As many at once as the app gives, and those after any of them. */
+  const page = (all) => { const from = params.after === undefined ? 0 : (all.findIndex((post) => post.id === params.after) + 1 || all.length); return { posts: all.slice(from, from + 30).map((post) => ({ ...post, author: bare(post.author) })), more: all.length > from + 30, unread: 0 }; };
   const last = (messages) => { const one = messages.at(-1); return one ? { at: one.at, kind: one.kind, text: one.text, mine: one.mine } : null; };
   const summary = (chat) => ({ session: chat.session, with: chat.with.map(party), last: last(chat.messages), unread: chat.unread, waiting: 0, muted_until: chat.muted_until, marked: chat.marked, pinned: chat.pinned });
   const testnet = () => ({ state: g.settings.testnet ? 'validator' : 'off', retry_at: null, serve: g.settings.testnet, chain_id: '0x4741d2f0a1b2c3d4', height: 40_216, members: 4, here: 4, month: '2026-12' });
@@ -141,7 +145,7 @@ export function answer(g, method, params, tell = () => {}) {
     }
     case 'nick': { const who = known().find((each) => each.address === params.address) ?? refuse('no_member'); who.nick = params.name || null; tell({ type: 'members' }); return { address: params.address, nick: params.name }; }
     case 'mark': { const one = at(); const post = one.posts.find((each) => each.id === params.post) ?? refuse('no_post'); const before = post.marks; const given = params.step > 0 || params.given === true; post.marks = { sum: before.sum - before.mine + params.step, count: before.count - Number(before.given) + Number(given), mine: params.step, given }; say({ type: 'marks', post: post.id }, one); return {}; }
-    case 'words': return { words: at().words.filter((word) => word.of === params.post).map(({ of: _, ...word }) => ({ ...word, author: bare(word.author) })) };
+    case 'words': return { words: at().words.filter((word) => word.of === params.post).map(({ of: _, ...word }) => ({ ...word, author: bare(word.author) })), post: page(at().posts.filter((post) => post.id === params.post)).posts[0] ?? null };
     case 'word': { const one = at(); const post = one.posts.find((each) => each.id === params.post) ?? refuse('no_post'); one.words.push({ id: g.number += 1, of: post.id, author: g.rosa, mine: true, at: NOW, to: params.to ?? null, text: params.text }); post.words += 1; say({ type: 'words', post: post.id }, one); say({ type: 'posts' }, one); return {}; }
     case 'profile': { const one = at(); const who = find(one, params.address ?? g.rosa.address); return { member: { ...member(who), member: true, growing: false }, ...page(one.posts.filter((post) => post.author.address === who.address)) }; }
     case 'members': return { members: at().people.map(member) };
@@ -233,6 +237,9 @@ async function serve() {
       if (next.version) g.version = next.version;
       if (next.crowd) { const more = Array.from({ length: next.crowd }, (_, i) => person(`Somebody ${i + 1}`, '', false, i % 3 ? {} : { here: false, way: null })); g.gardens[0].people.push(...more); tell({ type: 'members' }); tell({ type: 'status' }); }
       if (next.extreme) extreme(g);
+      if (next.older) { const [one] = g.gardens; const all = Array.from({ length: next.older }, (_, i) => ({ id: 1000 - i, object: hex(`post ${1000 - i}`), author: g.theo, mine: false, at: NOW - (2000 + i) * minute, title: '', text: `Older ${i + 1}`, media: [], lists: [6], marks: { sum: 0, count: 0, mine: 0, given: false }, words: 0 })); one.posts.push(...all); one.lists[0].posts.push(...all.map((post) => post.id)); tell({ type: 'posts', garden: one.chain }); }
+      if (next.cut) { for (const page of pages) page.close(); pages.clear(); said(next.cut, false); }
+      if (next.gives === 'up') { g.call = { session: `0x${hex('a call of milo')}`, from: g.milo.address, frames: [{ from: g.milo.address, word: 'bye' }] }; g.ringing = null; }
       if (next.asks !== undefined) g.asks = next.asks;
       if (next.says && g.asked) { g.asked.said = next.says; tell({ type: 'answered' }); }
       if (next.message) said(next.message, false);

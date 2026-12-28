@@ -59,7 +59,8 @@ export type Opened = { paired: boolean; invite: string | null; chat: string | nu
  */
 export function takeFragment(location: Location, history: History): Opened {
   const opened: Opened = { paired: false, invite: null, chat: null };
-  const code = decodeURIComponent(location.hash.slice(1)).toUpperCase(); if (CODE.test(code)) return { ...opened, invite: code };
+  // Whatever else was written behind the address is no code: a broken one must not keep the page from beginning.
+  let code = ''; try { code = decodeURIComponent(location.hash.slice(1)).toUpperCase(); } catch { /* No code. */ } if (CODE.test(code)) return { ...opened, invite: code };
   if (!/^#(?:paired|invite)=/.test(location.hash)) return opened;
   const parts = new URLSearchParams(location.hash.slice(1));
   const invite = parts.get('invite'); const chat = parts.get('chat'); const value = parts.get('paired');
@@ -73,7 +74,8 @@ export function takeFragment(location: Location, history: History): Opened {
 }
 
 export function paired(): boolean { return secret !== null; }
-export function forget() { secret = null; }
+/** Nothing the app gave stays in the page either. */
+export function forget() { secret = null; for (const path of [...shown.keys()]) letGo(path); }
 
 export class LocalError extends Error {
   readonly code: string;
@@ -140,10 +142,15 @@ export async function upload(file: Blob): Promise<{ upload: string; bytes: numbe
 
 /**
  * The bytes of an object or of a chat message, as an address this page can
- * show. The newest are kept while the page is open, and let go after that.
+ * show. The newest are kept while the page is open, as many as that and as
+ * much as that, and let go after that.
  */
-const shown = new Map<string, Promise<string>>();
-const SHOWN = 160;
+const shown = new Map<string, Promise<string>>(); const weighs = new Map<string, number>();
+const SHOWN = 160; const HELD = 256 * 1024 * 1024;
+function makeRoom() {
+  let all = 0; for (const bytes of weighs.values()) all += bytes;
+  for (const oldest of [...shown.keys()].slice(0, -1)) { if (shown.size <= SHOWN && all <= HELD) return; all -= weighs.get(oldest) ?? 0; letGo(oldest); }
+}
 export function content(path: string): Promise<string> {
   const known = shown.get(path);
   if (known) { shown.delete(path); shown.set(path, known); return known; }
@@ -155,15 +162,11 @@ export function content(path: string): Promise<string> {
       const body = await response.json().catch(() => null) as Answer<never>;
       throw new LocalError(body?.error?.code ?? 'away', 'It cannot be read now.');
     }
-    return URL.createObjectURL(await response.blob());
+    const blob = await response.blob(); if (shown.has(path)) { weighs.set(path, blob.size); makeRoom(); }
+    return URL.createObjectURL(blob);
   })();
-  shown.set(path, wanted);
-  wanted.catch(() => shown.delete(path));
-  while (shown.size > SHOWN) {
-    const [oldest, address] = shown.entries().next().value as [string, Promise<string>];
-    shown.delete(oldest);
-    void address.then((url) => URL.revokeObjectURL(url), () => undefined);
-  }
+  shown.set(path, wanted); makeRoom();
+  wanted.catch(() => { if (shown.get(path) === wanted) shown.delete(path); });
   return wanted;
 }
 /**
@@ -178,7 +181,7 @@ export async function passage(path: string): Promise<string> {
 export function letGo(path: string) {
   const address = shown.get(path);
   if (!address) return;
-  shown.delete(path);
+  shown.delete(path); weighs.delete(path);
   void address.then((url) => URL.revokeObjectURL(url), () => undefined);
 }
 
@@ -220,14 +223,15 @@ export type Event = { type: string; /** In which garden. */ garden?: string; ses
 
 /**
  * Listen to the app's events. The secret goes in the first message, never in
- * the address, so no log of the address holds it.
+ * the address, so no log of the address holds it. `onHere` is told when the
+ * app listens to this page as well.
  */
-export function events(onEvent: (event: Event) => void, onEnd: () => void): () => void {
+export function events(onEvent: (event: Event) => void, onEnd: () => void, onHere: () => void = () => undefined): () => void {
   if (!secret || typeof WebSocket === 'undefined') return () => {};
   const mine = secret;
   const socket = new WebSocket(LOCAL_EVENTS);
   let over = false;
-  socket.addEventListener('open', () => socket.send(JSON.stringify({ secret: mine })));
+  socket.addEventListener('open', () => { socket.send(JSON.stringify({ secret: mine })); onHere(); });
   socket.addEventListener('message', (message) => {
     try {
       const event = JSON.parse(String(message.data)) as Event;

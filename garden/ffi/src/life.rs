@@ -2260,6 +2260,17 @@ impl Life {
         all.into_iter().map(|(_, word)| word).collect()
     }
 
+    /// One post by itself, however many came after it. None when it is gone,
+    /// or when it is of somebody in `without`.
+    #[must_use]
+    pub fn post(&self, id: u64, without: &[String]) -> Option<Value> {
+        let st = self.lock();
+        if without.contains(&st.shared.get(&id)?.owner) {
+            return None;
+        }
+        self.post_json(&st, &self.said(&st, without), id)
+    }
+
     fn post_json(&self, st: &State, said: &Said, id: u64) -> Option<Value> {
         let shared = st.shared.get(&id)?;
         let Some(Doc::Post {

@@ -51,6 +51,8 @@ const MAX_BODY: usize = 4 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Passes given out and not yet forgotten.
 const PASSES: usize = 512;
+/// Said to a page that was told less than what happened.
+const ANEW: &str = r#"{"type":"anew"}"#;
 
 /// Whether `origin` may talk to the listener.
 #[must_use]
@@ -826,7 +828,8 @@ async fn websocket(
                 }
                 match event {
                     Ok(text) => if socket.send(Message::text(text)).await.is_err() { break },
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    // More happened than it could be told: it asks for everything anew.
+                    Err(broadcast::error::RecvError::Lagged(_)) => if socket.send(Message::text(ANEW)).await.is_err() { break },
                     Err(_) => break,
                 }
             },
@@ -1037,6 +1040,53 @@ mod tests {
         )
         .await;
         assert!(hello.starts_with("HTTP/1.1 200"), "{hello}");
+    }
+
+    /// A page that is slower than what happens is told that it missed some
+    /// of it, and hears what comes after.
+    #[tokio::test]
+    async fn garden_a_page_that_missed_something_is_told_so() {
+        let port = 47_719;
+        let session = Arc::new(Mutex::new(Session::default()));
+        let secret = session.lock().await.pair().unwrap();
+        let events = quiet();
+        let _listener = start_with_limits(
+            port,
+            session.clone(),
+            echo(),
+            events.clone(),
+            REQUEST_TIMEOUT,
+            1,
+        )
+        .await
+        .unwrap();
+        let mut request = format!("ws://127.0.0.1:{port}/v1/events")
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("origin", SITE_ORIGIN.parse().unwrap());
+        let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let (mut socket, _) = tokio_tungstenite::client_async(request, stream)
+            .await
+            .unwrap();
+        let hello = serde_json::json!({ "secret": secret }).to_string();
+        socket.send(Message::text(hello)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // More at once than what waits for a page is kept for.
+        for number in 0..20 {
+            events.send(format!("event {number}")).unwrap();
+        }
+        let mut heard = Vec::new();
+        for _ in 0..9 {
+            let next = tokio::time::timeout(Duration::from_secs(1), socket.next()).await;
+            let Ok(Some(Ok(Message::Text(text)))) = next else {
+                panic!("{next:?} after {heard:?}");
+            };
+            heard.push(text.to_string());
+        }
+        assert_eq!(heard.first().map(String::as_str), Some(ANEW));
+        assert_eq!(heard.last().map(String::as_str), Some("event 19"));
     }
 
     #[tokio::test]

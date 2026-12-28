@@ -6,7 +6,7 @@ import { linkOf } from '../../src/garden/link.ts';
 
 const releaseSource = await readFile(new URL('../../src/garden/release.ts', import.meta.url), 'utf8');
 const session = await readFile(new URL('../../src/garden/session.ts', import.meta.url), 'utf8');
-const body = (name) => { const start = session.indexOf(`export async function ${name}(`); return session.slice(start, session.indexOf('\n}', start)); };
+const body = (name, exported = 'export ') => session.slice(session.indexOf(`\n${exported}async function ${name}(`)).split('\n}')[0];
 
 test('garden_loopback_permission_query_is_safe_on_older_browsers', async () => {
   assert.equal(await loopbackPermissionState(undefined), 'unsupported');
@@ -18,10 +18,12 @@ test('garden_does_not_probe_loopback_on_page_load_before_permission', () => {
   assert.match(releaseSource, /if \(await permission\(\) !== 'granted'\) return downloadState\(release, null\)/);
   assert.match(releaseSource, /permission: \(\) => Promise<LoopbackPermission> = loopbackPermissionState/);
   // Opened by the app or by a browser it knows, the page asks what the
-  // browser would do before it reaches for the app.
-  const begin = body('begin');
-  assert.ok(begin.indexOf('await loopbackPermissionState()') > 0);
-  assert.match(begin, /permission === 'denied'\) set\(\{ phase: 'blocked' \}\);\s*else if \(permission === 'prompt'\) set\(\{ phase: 'asking' \}\);\s*else await enter\(\)/);
+  // browser would do before it reaches for the app; and so it does whenever
+  // somebody comes back to it.
+  assert.doesNotMatch(body('begin'), /enter\(|hello\(/); assert.match(body('begin'), /await look\(\)/);
+  const look = body('look', '');
+  assert.ok(look.indexOf('await loopbackPermissionState()') > 0);
+  assert.match(look, /permission === 'denied'\) set\(\{ phase: 'blocked' \}\);\s*else if \(permission === 'prompt'\) set\(\{ phase: 'asking' \}\);\s*else await enter\(\)/);
 });
 
 test('garden_connect_starts_request_from_user_click_before_permission_query', () => {
@@ -39,6 +41,8 @@ test('garden_fragment_is_read_once_and_leaves_no_secret_behind', () => {
   assert.deepEqual(open('#paired=short'), { paired: false, invite: null, chat: null, left: ['/garden/'] });
   assert.deepEqual(open('#invite=<script>'), { paired: false, invite: null, chat: null, left: [] });
   assert.deepEqual(open('#/feed'), { paired: false, invite: null, chat: null, left: [] });
+  // What nobody can read is no invite, and keeps nothing from beginning.
+  for (const broken of ['#%', '#%E0%A4%A', '#%zz&paired=']) assert.deepEqual(open(broken), { paired: false, invite: null, chat: null, left: [] });
   // The twelve letters of a short invite stand alone, in whatever case they were typed; letters that look like others are none.
   assert.deepEqual(open('#7KQF-3MZX-9TPA'), { paired: false, invite: '7KQF-3MZX-9TPA', chat: null, left: [] });
   assert.equal(open('#7kqf-3mzx-9tpa').invite, '7KQF-3MZX-9TPA'); assert.equal(open(`#paired=${secret}&invite=7KQF-3MZX-9TPA`).invite, '7KQF-3MZX-9TPA');

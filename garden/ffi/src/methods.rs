@@ -639,7 +639,10 @@ pub fn garden_call(
             Ok((json!({}), none))
         }
         "words" => Ok((
-            json!({ "words": life.words(need_id(params, "post")?, &view.blocked) }),
+            {
+                let post = need_id(params, "post")?;
+                json!({ "words": life.words(post, &view.blocked), "post": life.post(post, &view.blocked) })
+            },
             none,
         )),
         "word" => {

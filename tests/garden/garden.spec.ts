@@ -41,7 +41,7 @@ const open = (page: Page, path: string) => page.evaluate((to) => { location.hash
 /** The tab of a kind that is seen: whatever lies behind it is there and hidden. */
 const tab = (page: Page, kind: string) => page.locator(`.tab.is-${kind}:not([data-slot='off'])`);
 const seen = (page: Page) => page.locator(".tab:not([data-slot='off'])");
-const post = (page: Page, text: string) => tab(page, 'mix').locator('.post').filter({ hasText: text });
+const post = (page: Page, text: string | RegExp) => tab(page, 'mix').locator('.post').filter({ hasText: text });
 /** The three dots of a post. */
 const more = (of: Locator) => of.getByRole('button', { name: 'What to do with this post' });
 /** One of the five buttons: what is new is said after its name. */
@@ -340,8 +340,8 @@ test('garden_group_is_his_land_with_a_flower_for_everybody', async ({ page, isMo
   const own = async () => { const [grass, soil] = await share(group.locator('.land canvas').first(), [[152, 174, 137], [174, 168, 137]]); return grass > 0.2 && soil > 0.05; }; await expect.poll(own).toBe(true);
   await open(page, 'settings'); await stand(page, 'light', 'dark'); await open(page, `group=${chain}`); await expect.poll(own).toBe(true);
   // Everybody in it stands there; one of them is touched, and whose flower it is opens.
-  const box = await land.boundingBox(); if (!box) throw new Error('no land'); let found = false;
-  for (const [x, y] of [[0.3, 0.28], [0.7, 0.28], [0.5, 0.2], [0.31, 0.2], [0.69, 0.2]]) { await page.mouse.click(box.x + box.width * x, box.y + box.height * y); if (await tab(page, 'person').isVisible()) { found = true; break; } }
+  let found = false;
+  for (const [x, y] of [[0.3, 0.28], [0.7, 0.28], [0.5, 0.2], [0.31, 0.2], [0.69, 0.2]]) { const box = await land.boundingBox(); if (!box) throw new Error('no land'); await page.mouse.click(box.x + box.width * x, box.y + box.height * y); found = await tab(page, 'person').waitFor({ timeout: 700 }).then(() => true, () => false); if (found) break; }
   expect(found, 'a flower was touched').toBe(true); expect(ines).toBeTruthy();
   if (isMobile) return;
   // It stays when the colours change beside it, and lies in the middle again when the window changed while it was behind other tabs.
@@ -480,6 +480,34 @@ test('garden_three_dots_bring_out_what_can_be_done_with_a_post', async ({ page }
   await signs.nth(2).click(); await expect(page.locator('html')).toHaveAttribute('data-copied', 'The stones for the path are here. Two hours of carrying, if four of us come.'); await expect(signs).toHaveCount(0);
   // They stay while the lists they lead to are open; the dots take both away.
   await more(stones).click(); await signs.first().click(); await expect(tab(page, 'pick')).toBeVisible(); if (await stones.isVisible()) { await expect(signs).toHaveCount(3); await more(stones).click(); await expect(page.locator('.tab.is-pick')).toHaveCount(0); await expect(signs).toHaveCount(0); }
+});
+
+/** Whether anybody looks at the page: a browser says so when its tab is changed. */
+const look = (page: Page, seen: boolean) => page.evaluate((visible) => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (visible ? 'visible' : 'hidden') }); document.dispatchEvent(new Event('visibilitychange')); }, seen);
+
+test('garden_page_that_was_away_shows_what_happened_meanwhile', async ({ page }) => {
+  await pair(page); const { chain, chat: id } = await phone(); await open(page, `mix/chat=${chain}.${id}`); const chat = tab(page, 'chat'); await expect(chat.locator('.talk')).toContainText('They piled the stones');
+  // The app loses the page for a moment, and then nobody looks at it: it is told of neither.
+  await control({ cut: 'While you were cut off' }); await expect(chat.locator('.talk')).toContainText('While you were cut off');
+  await look(page, false); await page.waitForTimeout(200); await control({ message: 'While you were away' }); await page.waitForTimeout(300); await expect(chat.locator('.talk')).not.toContainText('While you were away'); await look(page, true); await expect(chat.locator('.talk')).toContainText('While you were away');
+  // And the app says so itself when more happened than it could tell.
+  await control({ cut: 'One more' }); await expect(chat.locator('.talk')).toContainText('One more'); const before = (await asked()).filter((one) => one === 'chat.messages').length; await control({ event: { type: 'anew' } }); await expect.poll(async () => (await asked()).filter((one) => one === 'chat.messages').length).toBeGreaterThan(before);
+});
+
+test('garden_address_that_is_broken_does_not_keep_the_page_from_beginning', async ({ page }) => {
+  const failed: string[] = []; page.on('pageerror', (error) => failed.push(error.message)); await page.goto('garden/#%E0%A4%A'); await expect(page.locator('.garden')).toBeVisible(); await page.waitForTimeout(300); expect(failed).toEqual([]);
+});
+
+test('garden_older_posts_stay_when_something_new_is_shared', async ({ page }) => {
+  await control({ older: 70 }); await pair(page); await key(page, 'Mix').click(); const all = tab(page, 'mix').locator('.post'); await expect(all).toHaveCount(31);
+  // To the end of them, a page at a time.
+  await expect.poll(async () => { await all.last().scrollIntoViewIfNeeded(); return all.count(); }, { timeout: 20_000 }).toBe(73); await expect(all.last()).toContainText('Older 70');
+  // The first page has room for as many as before: what it no longer holds is not lost.
+  await fetch(`${APP}/v1/call`, { method: 'POST', headers: { Origin: 'http://127.0.0.1:8787', Authorization: `Bearer ${SECRET}` }, body: JSON.stringify({ method: 'post', params: { text: 'The newest of all' } }) });
+  await expect(post(page, 'The newest of all')).toHaveCount(1); await expect(all).toHaveCount(74); await expect(post(page, /^.*Older 28\b/)).toHaveCount(1); await expect(post(page, /Older 29\b/)).toHaveCount(1);
+  // One far down is opened with its words, and a list goes on as well.
+  const { chain } = await phone(); await open(page, `words=${chain}.931`); await expect(tab(page, 'words').locator('.post')).toContainText('Older 70');
+  await open(page, `list=${chain}.6`); const listed = tab(page, 'list').locator('.post'); await expect(listed.first()).toBeVisible(); await expect.poll(async () => { await listed.last().scrollIntoViewIfNeeded(); return listed.count(); }, { timeout: 20_000 }).toBe(71);
 });
 
 test('garden_words_stand_under_a_post', async ({ page }) => {
@@ -721,6 +749,18 @@ test('garden_call_carries_sound_and_picture_as_qr_codes', async ({ page, isMobil
   // And the other way round: Milo calls.
   await control({ event: { type: 'ring', garden: chain, session: `0x${'ef'.repeat(32)}`, from: milo, with: [rosa, milo], video: true } }); await expect(call.getByRole('alert')).toContainText('Milo'); await button('Answer').click();
   await expect(call.locator('.bar')).toContainText(/00:0[1-9]/); await button('End').click(); await expect(page.locator('.tab.is-call')).toHaveCount(0);
+});
+
+test('garden_microphone_is_let_go_when_nobody_waits_for_it_any_more', async ({ page }) => {
+  // The browser asks the user, who hangs up before they answer it.
+  await page.addInitScript(() => { const all = window as unknown as { allow: () => void; track: MediaStreamTrack }; navigator.mediaDevices.getUserMedia = () => new Promise((resolve) => { all.allow = () => { const room = new AudioContext(); const stream = room.createMediaStreamDestination().stream; [all.track] = stream.getAudioTracks(); resolve(stream); }; }); });
+  await pair(page); const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Call', exact: true }).click(); const call = tab(page, 'call'); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/);
+  await call.getByRole('button', { name: 'End', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0); expect(await page.evaluate(async () => { const all = window as unknown as { allow: () => void; track: MediaStreamTrack }; all.allow(); await new Promise((resolve) => setTimeout(resolve, 100)); return all.track.readyState; })).toBe('ended');
+});
+
+test('garden_call_that_nobody_waits_in_does_not_ring_on', async ({ page }) => {
+  await pair(page); await page.waitForTimeout(500); await control({ ring: 'voice' }); const call = tab(page, 'call'); await expect(call.getByRole('alert')).toContainText('Milo'); await page.waitForTimeout(1500); await expect(call.getByRole('alert')).toBeVisible();
+  await control({ gives: 'up' }); await expect(page.locator('.tab.is-call')).toHaveCount(0); await expect.poll(asked).toContain('call.end');
 });
 
 test('garden_call_is_flowers_that_talk', async ({ page }) => {

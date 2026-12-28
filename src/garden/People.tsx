@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { kindOf, type Somebody } from '../own/living.ts';
 import { numberOf } from '../own/shapes.ts';
 import { content, LocalError, objectPath } from './local';
-import { useEach, useEvents, useSession } from './session';
+import { ANEW, useEach, useEvents, useSession } from './session';
 import type { GardenLine, Media, Member, Party } from './types';
 import { short } from './words';
 
@@ -49,7 +49,7 @@ export function useContent(path: string | null): { url: string | null; error: st
   const [found, setFound] = useState<{ path: string | null; url: string | null; error: string | null }>({ path: null, url: null, error: null }); const [turn, setTurn] = useState(0);
   useEffect(() => { if (!path) return; let here = true; content(path).then((url) => { if (here) setFound({ path, url, error: null }); }, (error) => { if (here) setFound({ path, url: null, error: error instanceof LocalError ? error.code : 'away' }); }); return () => { here = false; }; }, [path, turn]);
   // What was away is there when its member is back; what was taken back is not shown any longer.
-  useEvents((event) => { if (!event.object || path !== objectPath(event.object)) return; if (event.type === 'object' && found.error) setTurn((n) => n + 1); if (event.type === 'gone') setFound({ path, url: null, error: 'gone' }); });
+  useEvents((event) => { if (event.type === ANEW && found.error) setTurn((n) => n + 1); if (!event.object || path !== objectPath(event.object)) return; if (event.type === 'object' && found.error) setTurn((n) => n + 1); if (event.type === 'gone') setFound({ path, url: null, error: 'gone' }); });
   return found.path === path ? found : { url: null, error: null };
 }
 

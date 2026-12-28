@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { content, isRenewed, LocalError, passage } from './local';
-import { useEvents } from './session';
+import { ANEW, useEvents } from './session';
 
 /** What is smaller comes without being asked for. */
 const ITSELF = 48 * 1024 * 1024;
@@ -24,7 +24,7 @@ export function useComing(object: string | null | undefined): number | null {
 export function useFilm(path: string, wanted: boolean): { url: string | null; error: string | null; fail: () => void } {
   const [found, setFound] = useState<{ url: string | null; error: string | null }>({ url: null, error: null }); const whole = useRef(false); const [turn, setTurn] = useState(0);
   useEffect(() => { if (!wanted) return; let here = true; const asked = isRenewed() && !whole.current ? passage(path) : content(path); asked.then((url) => { if (here) setFound({ url, error: null }); }, (error) => { if (here) setFound({ url: null, error: error instanceof LocalError ? error.code : 'away' }); }); return () => { here = false; }; }, [path, wanted, turn]);
-  useEvents((event) => { if (event.type === 'object' && found.error && event.object && path.endsWith(event.object.replace(/^0x/, ''))) setTurn((n) => n + 1); });
+  useEvents((event) => { if (event.type === ANEW && found.error) setTurn((n) => n + 1); if (event.type === 'object' && found.error && event.object && path.endsWith(event.object.replace(/^0x/, ''))) setTurn((n) => n + 1); });
   // Where the browser does not let the film read it by itself, the page does.
   return { ...found, fail: () => { if (whole.current) { setFound({ url: null, error: 'away' }); return; } whole.current = true; setFound({ url: null, error: null }); setTurn((n) => n + 1); } };
 }
