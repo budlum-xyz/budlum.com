@@ -22,6 +22,8 @@ export function spotOf(plan: Plan, tabs: readonly { kind: Kind }[]): Spot | unde
  */
 export function underOf(plan: Plan, tabs: readonly Hole[], now: Spot | undefined = null): Spot {
   const last = plan.rows - 3;
+  // One column that somebody made leaves the other side of the page to it.
+  if (tabs.length === 1 && tabs[0][0] >= 7 + 2 * WIDE) return [Math.floor(tabs[0][0] / 2) + 4, Math.round((plan.rows * 16) / 36)];
   for (const [column, row, wide, rows] of tabs) {
     const at = column + Math.floor(wide / 2); const foot = row + rows + UNDER; if (foot > last) continue;
     return now && now[0] === at && now[1] >= foot && now[1] - foot < 3 ? now : [at, foot];

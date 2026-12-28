@@ -48,7 +48,7 @@ export const count = (value: number, language: Language) => new Intl.NumberForma
 /** The same where there is little room: `12K`. */
 export const brief = (value: number, language: Language) => (value < 10_000 ? count(value, language) : new Intl.NumberFormat(WRITTEN[language], { notation: 'compact' }).format(value));
 
-/** Points, in the quarters they are given in: `3.25`. */
+/** What was given on the whole, out of four: `4`, `3.5`. */
 export const average = (value: number, language: Language) => new Intl.NumberFormat(WRITTEN[language], { maximumFractionDigits: 2 }).format(value);
 
 /** The start and the end of an address, enough to tell two apart. */

@@ -14,7 +14,7 @@ import { draw, shine } from '../own/flower.ts';
 import { grain } from '../own/grain.ts';
 import { slides, stage } from '../own/Ground.tsx';
 import { Flowers, type Pointer, type Stand } from '../own/living.ts';
-import { readHoles } from '../own/ground.ts';
+import { readHoles, type Hole } from '../own/ground.ts';
 import { calm, fit, follow, seconds } from '../own/paint.ts';
 import { flowerOf } from './People';
 import { spotOf, towards, underOf, type Spot } from './spot.ts';
@@ -32,8 +32,11 @@ function useSpot(plan: Plan, tabs: readonly { kind: Kind }[]): Spot {
   const beside = spotOf(plan, tabs); const [under, setUnder] = useState<Spot | undefined>(undefined); const stood = useRef<Spot>(null); const falls = beside === undefined; const key = tabs.map((tab) => tab.kind).join();
   useEffect(() => {
     if (!falls) { setUnder(undefined); return; } const nest = document.querySelector('.nest'); if (!nest) return; let timer = 0;
-    const look = () => { const holes = [...nest.querySelectorAll<HTMLElement>(".tab:not([data-slot='off'])[data-slot]")].filter((one) => one.dataset.box && one.closest<HTMLElement>('.place')?.dataset.leaves === undefined).sort((a, b) => (a.dataset.slot ?? '').localeCompare(b.dataset.slot ?? '')).flatMap((one) => readHoles(one.dataset.box ?? '')); if (!holes.length) return; setUnder((had) => { const next = underOf(plan, holes, had); return had !== undefined && same(had, next) ? had : next; }); };
-    timer = window.setTimeout(look, SOON); const watched = new MutationObserver(() => { window.clearTimeout(timer); timer = window.setTimeout(look, LATER); }); watched.observe(nest, { subtree: true, attributes: true, attributeFilter: ['data-box', 'data-slot'] }); return () => { window.clearTimeout(timer); watched.disconnect(); };
+    const look = () => {
+      // A column of several is as long as all of them, and lies where the page has been moved to.
+      const columns = new Map<string, Hole>(); for (const one of nest.querySelectorAll<HTMLElement>(".tab:not([data-slot='off'])[data-slot]")) { const [box] = readHoles(one.dataset.box ?? ''); if (!box || one.closest<HTMLElement>('.place')?.dataset.leaves !== undefined) continue; const slot = one.dataset.slot ?? ''; const [column, row, wide, rows] = [box[0], box[1] - stage.rolled(), box[2], box[3]]; const had = columns.get(slot); const top = had ? Math.min(had[1], row) : row; columns.set(slot, [column, top, wide, (had ? Math.max(had[1] + had[3], row + rows) : row + rows) - top]); }
+      const holes = [...columns].sort(([a], [b]) => a.localeCompare(b)).map(([, one]) => one); if (!holes.length) return; setUnder((had) => { const next = underOf(plan, holes, had); return had !== undefined && same(had, next) ? had : next; }); };
+    timer = window.setTimeout(look, SOON); const watched = new MutationObserver(() => { window.clearTimeout(timer); timer = window.setTimeout(look, LATER); }); watched.observe(nest, { subtree: true, attributes: true, attributeFilter: ['data-box', 'data-slot'] }); const slid = (on: boolean) => { if (!on) { window.clearTimeout(timer); timer = window.setTimeout(look, SOON); } }; slides.add(slid); return () => { slides.delete(slid); window.clearTimeout(timer); watched.disconnect(); };
   }, [falls, key, plan]);
   // Until that is known it stays where it was: it falls from there, and does not come up anew.
   const spot = beside === undefined ? (under === undefined ? stood.current : under) : beside; useEffect(() => { stood.current = spot; }); return spot;

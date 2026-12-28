@@ -4,6 +4,7 @@ import { pageHref } from '../metadata';
 import { Meadow } from '../own/Meadow.tsx';
 import { Code, Copy, Field, Nothing, Row, Waits } from './bits';
 import { call, LocalError } from './local';
+import { isGame } from './game';
 import { gardenName, linkOf } from './link';
 import { called, Face, flowerOf, GroupFace, useGarden, useKnown, useMe, useRunning } from './People';
 import { thisDevice } from './device';
@@ -16,7 +17,7 @@ import { moment, useReason, useWords } from './words';
 
 type Entry = { key: string; at: number; pinned: boolean; news: number } & ({ line: GardenLine } | { garden: string; chat: Chat });
 /** What was said last, in few words. */
-function useLast() { const { t } = useWords(); return (last: Last | null | undefined, from?: string | null) => { if (!last) return ''; if (last.kind !== 'text') return from ? t(`chats.${last.kind}`, { name: from }) : t(`chat.${last.kind}`); return from ? `${from}: ${last.text}` : last.text; }; }
+function useLast() { const { t } = useWords(); return (last: Last | null | undefined, from?: string | null) => { if (!last) return ''; if (last.kind === 'text' && isGame(last.text)) return from ? t('chat.plays', { name: from }) : last.text.slice(2); if (last.kind !== 'text') return from ? t(`chats.${last.kind}`, { name: from }) : t(`chat.${last.kind}`); return from ? `${from}: ${last.text}` : last.text; }; }
 /** Whether a chat says nothing for a while. */
 export const muted = (until: number | undefined) => (until ?? 0) > Date.now();
 /** In how many places something new was said: the ribbon in the book. */

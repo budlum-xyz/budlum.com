@@ -1,0 +1,23 @@
+/**
+ * The game of a group: its garden, to walk in. Whoever goes in tells the others
+ * with a message, and the message is one like any other: five points in a cross
+ * before their name. A page that knows them draws its own cross of cubes there,
+ * lit as long as that friend is in the game, and a touch leads in as well.
+ */
+import { call, isLively } from './local';
+import { use } from './session';
+import { enterLand } from './tabs';
+
+/** Five points in a cross. */
+const GAME = '\u2059';
+/** Whether a message says that somebody went into the game. */
+export const isGame = (text: string) => text.startsWith(`${GAME} `) && text.length < 90;
+export const gameWords = (words: string) => `${GAME} ${words}`;
+
+/** Said once in a while, however often one goes in and out. */
+const AGAIN = 45_000; const said = new Map<string, number>();
+export function play(garden: string, words: string) {
+  const now = Date.now(); if (now - (said.get(garden) ?? 0) > AGAIN) { said.set(garden, now); void call('chat.send', { garden, group: true, text: gameWords(words) }).catch(() => { said.delete(garden); }); } enterLand(garden);
+}
+/** Who of a group is in its game now. An app from before the game knows of nobody. */
+export function usePlaying(garden: string): ReadonlySet<string> { const { data } = use<{ people: string[] }>(isLively() && garden ? 'land.who' : null, { garden }, (event) => event.type === 'land'); return new Set(data?.people ?? []); }
