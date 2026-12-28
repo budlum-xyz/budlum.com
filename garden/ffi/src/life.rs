@@ -447,7 +447,9 @@ pub fn read_message(sender: &str, seq: u64, raw: &[u8]) -> Option<Message> {
     Some(Message {
         sender: sender.to_string(),
         seq,
-        at: head.at,
+        // A phone whose clock is ahead said it now: what comes after it is not
+        // put before it.
+        at: head.at.min(now_ms()),
         body: if head.k == "text" { Vec::new() } else { body },
         kind: head.k,
         text,
@@ -1573,7 +1575,7 @@ impl Life {
     /// The invite this phone came with, until the chain has taken it. Whether
     /// it is still to be taken.
     fn join(&self) -> bool {
-        let file = self.dir.join("pending-join.txt");
+        let file = self.dir.join(crate::methods::PENDING_JOIN);
         let Ok(record) = std::fs::read_to_string(&file) else {
             return false;
         };
@@ -1810,12 +1812,23 @@ impl Life {
 
     /// Write down how far a share is, unless it was dropped meanwhile.
     fn keep_pending(&self, pending: &Pending) {
-        if self.wanted(&pending.id) {
-            self.write_pending(pending);
+        let mut st = self.lock();
+        if let Some(known) = st.pending.get_mut(&pending.id) {
+            known.clone_from(pending);
+            // Written while it is held: one that is dropped is not written
+            // once more after its file is gone.
+            self.write_down(pending);
         }
     }
 
     fn write_pending(&self, pending: &Pending) {
+        self.write_down(pending);
+        self.lock()
+            .pending
+            .insert(pending.id.clone(), pending.clone());
+    }
+
+    fn write_down(&self, pending: &Pending) {
         let path = self.dir.join("pending").join(&pending.id);
         if let Ok(raw) = serde_json::to_vec(pending) {
             let tmp = path.with_extension("tmp");
@@ -1823,9 +1836,6 @@ impl Life {
                 let _ = std::fs::rename(tmp, path);
             }
         }
-        self.lock()
-            .pending
-            .insert(pending.id.clone(), pending.clone());
     }
 
     /// Where the page's upload `name` is kept once this garden has it.
@@ -2829,6 +2839,8 @@ impl Life {
         without: &[String],
     ) -> Vec<(&'a Message, &'a String, bool)> {
         let mut once: BTreeMap<_, (&'a Message, &'a String, bool)> = BTreeMap::new();
+        // Its number is what a message is told by: when it was read is not the
+        // same in every session.
         for (session, chat) in st.chats.iter().filter(|(_, c)| !c.call) {
             let waits = chat.waits(&self.me);
             for m in &chat.messages {
@@ -2836,12 +2848,14 @@ impl Life {
                     continue;
                 }
                 let waiting = waits.contains(&(m.sender.clone(), m.seq));
-                once.entry((m.at, &m.sender, m.group))
+                once.entry((&m.sender, m.group))
                     .and_modify(|one| one.2 |= waiting)
                     .or_insert((m, session, waiting));
             }
         }
-        once.into_values().collect()
+        let mut said: Vec<_> = once.into_values().collect();
+        said.sort_by_key(|(m, ..)| (m.at, &m.sender, m.group));
+        said
     }
 
     /// What the whole garden says, without what the members of `without` do,
@@ -3829,6 +3843,20 @@ mod tests {
         assert!(read_message("0xaa", 0, b"{\"k\":\"poll\",\"at\":1}\nx").is_none());
         // A message that ends in the middle of a character is no text.
         assert!(read_message("0xaa", 0, b"{\"k\":\"text\",\"at\":1}\n\xff").is_none());
+    }
+
+    /// No server has the time for everybody. What a phone with a clock that is
+    /// ahead says stands where it came, and not under all that is said later.
+    #[test]
+    fn garden_a_clock_that_is_ahead_moves_no_message() {
+        let at = |at: u64| {
+            let raw = format!("{{\"k\":\"text\",\"at\":{at}}}\nhello");
+            read_message("0xaa", 0, raw.as_bytes()).map(|m| m.at)
+        };
+        let before = now_ms();
+        let ahead = at(before + 7_200_000).expect("a message");
+        assert!((before..=now_ms()).contains(&ahead), "{ahead}");
+        assert_eq!(at(5), Some(5));
     }
 
     /// An upload stands in the open until a garden seals it. The last garden

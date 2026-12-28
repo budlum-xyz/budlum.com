@@ -1163,7 +1163,7 @@ impl Work {
             } else {
                 let known = work.keep.contents(&near)?;
                 let known: Vec<&[u8]> = known.iter().map(Vec::as_slice).collect();
-                crate::film::play_beside(&body, &known).unwrap_or_default()
+                crate::film::play_beside(&body, &known, long).unwrap_or_default()
             };
             if digest(&piece) != work.list.pieces[index] {
                 return Ok(false);

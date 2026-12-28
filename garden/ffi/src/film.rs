@@ -38,6 +38,18 @@ const SEVERAL: [u8; 4] = *b"BQVP";
 const ANY: &[u8] = b"BQV";
 /// How much of a long content is one video.
 const PIECE: usize = 4 << 20;
+/// The most a message says: what one carried before large files stayed with
+/// whoever sent them, and its head.
+const MESSAGE: u64 = 68 << 20;
+/// A short video that says more than this, or than so many times its own
+/// length, is none anybody's app wrote. A few hundred bytes can say a million
+/// times as much, and a phone that plays them stands still or ends: what it
+/// takes to play a message is bound to what it took to send it.
+const LITTLE: u64 = 1 << 20;
+const TIMES: u64 = 64;
+/// What is packed in a content opens to so much when it is written, and to
+/// twice as much when it is played: the apps before had no such bound.
+const OPENED: u64 = 64 << 20;
 /// The processors that write and play a long video.
 const HANDS: usize = 2;
 /// Up to here the symbols shown are those of the differences. Of what is
@@ -78,7 +90,7 @@ fn care() -> Care {
 fn made(content: &[u8], known: &[&[u8]]) -> Result<Object, Broken> {
     let made = Object::make_wide(content, known, care()).map_err(broken)?;
     let played = |object: &Object| object.clone().open_wide(known, HANDS).map_err(broken);
-    if played(&made).is_ok_and(|said| said == content) {
+    if made.shown <= OPENED && played(&made).is_ok_and(|said| said == content) {
         return Ok(made);
     }
     // Something in it was packed by nobody the machine knows: it stays
@@ -103,6 +115,9 @@ fn made_before(content: &[u8]) -> Result<Vec<u8>, Broken> {
             ..Care::default()
         };
         let made = Object::make_wide(content, &[], care).map_err(broken)?;
+        if made.shown > OPENED {
+            continue;
+        }
         let said = made.clone().open_wide(&[], HANDS);
         if said.is_ok_and(|said| said == content) {
             return Ok(made.to_bytes());
@@ -128,15 +143,33 @@ pub fn film_beside(content: &[u8], known: &[&[u8]]) -> Result<Vec<u8>, Broken> {
     Ok(made(content, known)?.to_bytes())
 }
 
-/// Play what [`film_beside`] made, beside the same contents.
+/// Play what [`film_beside`] made, beside the same contents: a piece of `long`
+/// bytes.
 ///
 /// # Errors
 ///
-/// When it does not play.
-pub fn play_beside(video: &[u8], known: &[&[u8]]) -> Result<Vec<u8>, Broken> {
-    Object::from_bytes(video)
-        .and_then(|mut object| object.open_wide(known, HANDS))
-        .map_err(broken)
+/// When it does not play, or is of another length.
+pub fn play_beside(video: &[u8], known: &[&[u8]], long: usize) -> Result<Vec<u8>, Broken> {
+    let mut object = Object::from_bytes(video).map_err(broken)?;
+    fits(object.len, object.shown, long as u64)?;
+    object.open_wide(known, HANDS).map_err(broken)
+}
+
+/// Whether a video that says `len` bytes, and shows `shown` to do it, may be
+/// played where `most` are expected. Its cover tells both before it takes any
+/// memory.
+fn fits(len: u64, shown: u64, most: u64) -> Result<(), Broken> {
+    if len > most.min(PIECE as u64) || shown > len.max(2 * OPENED) {
+        return Err("a video that says too much".into());
+    }
+    Ok(())
+}
+
+/// The most a message may say that came as so many bytes.
+fn said_by(video: &[u8]) -> u64 {
+    (video.len() as u64)
+        .saturating_mul(TIMES)
+        .clamp(LITTLE, MESSAGE)
 }
 
 /// Whether these bytes are a video, or several.
@@ -213,22 +246,22 @@ fn film_to(
     Ok(())
 }
 
-fn play_one(video: &[u8]) -> Result<Vec<u8>, Broken> {
+fn play_one(video: &[u8], most: u64) -> Result<Vec<u8>, Broken> {
     if video.starts_with(&FIRST) {
-        return bud_qrv1::video::Object::from_bytes(video)
-            .and_then(|mut object| object.open(&[], &mut bud_qrv1::fmd2::Blind))
-            .map_err(broken);
+        let mut object = bud_qrv1::video::Object::from_bytes(video).map_err(broken)?;
+        fits(object.len, object.shown, most)?;
+        return object.open(&[], &mut bud_qrv1::fmd2::Blind).map_err(broken);
     }
     if video.starts_with(&SECOND) {
-        return bud_qrv2::video::Object::from_bytes(video)
-            .and_then(|mut object| object.open_wide(&[], HANDS))
-            .map_err(broken);
+        let mut object = bud_qrv2::video::Object::from_bytes(video).map_err(broken)?;
+        fits(object.len, object.shown, most)?;
+        return object.open_wide(&[], HANDS).map_err(broken);
     }
-    play_beside(video, &[])
+    play_beside(video, &[], most.min(PIECE as u64) as usize)
 }
 
-/// Play what was filmed: what its symbols say. Something that is no video is
-/// from before there were any, and is given back as it is.
+/// Play a message: what its symbols say. Something that is no video is from
+/// before there were any, and is given back as it is.
 ///
 /// # Errors
 ///
@@ -241,7 +274,7 @@ pub fn play(video: &[u8]) -> Result<Vec<u8>, Broken> {
         return Ok(video.to_vec());
     }
     let mut out = Vec::new();
-    play_to(&mut io::Cursor::new(video), &mut out)?;
+    play_to(&mut io::Cursor::new(video), &mut out, said_by(video))?;
     Ok(out)
 }
 
@@ -265,18 +298,20 @@ pub fn play_file(from: &Path, to: &Path) -> Result<(), Broken> {
     }
     let mut source = File::open(from).map_err(broken)?;
     let mut out = io::BufWriter::new(File::create(to).map_err(broken)?);
-    play_to(&mut source, &mut out)?;
+    play_to(&mut source, &mut out, crate::soil::MAX_OBJECT_BYTES)?;
     out.flush().map_err(broken)
 }
 
-fn play_to(source: &mut impl Read, out: &mut impl Write) -> Result<(), Broken> {
+/// Play all of `source`, which says `most` bytes and no more.
+fn play_to(source: &mut impl Read, out: &mut impl Write, most: u64) -> Result<(), Broken> {
     let mut head = [0u8; 4];
     source.read_exact(&mut head).map_err(broken)?;
     if head != SEVERAL {
         let mut video = head.to_vec();
         source.read_to_end(&mut video).map_err(broken)?;
-        return out.write_all(&play_one(&video)?).map_err(broken);
+        return out.write_all(&play_one(&video, most)?).map_err(broken);
     }
+    let mut left = most;
     loop {
         let mut size = [0u8; 4];
         match source.read_exact(&mut size) {
@@ -298,7 +333,9 @@ fn play_to(source: &mut impl Read, out: &mut impl Write) -> Result<(), Broken> {
         if video.len() as u64 != size {
             return Err("a piece is cut".into());
         }
-        out.write_all(&play_one(&video)?).map_err(broken)?;
+        let said = play_one(&video, left)?;
+        left -= said.len() as u64;
+        out.write_all(&said).map_err(broken)?;
     }
 }
 
@@ -362,6 +399,7 @@ fn drawn(frames: &[Vec<u8>], from: u64) -> Result<(u64, Vec<Symbol>), Broken> {
 pub fn symbols_of(video: &[u8], from: u64) -> Result<(u64, Vec<Symbol>), Broken> {
     if video.starts_with(&ONE) && video.len() as u64 <= SHORT {
         let mut object = Object::from_bytes(video).map_err(broken)?;
+        fits(object.len, object.shown, said_by(video))?;
         // Where each scene ends is found by playing it.
         object.open(&[], &mut Blind).map_err(broken)?;
         return drawn(&object.frames(), from);
@@ -369,6 +407,7 @@ pub fn symbols_of(video: &[u8], from: u64) -> Result<(u64, Vec<Symbol>), Broken>
     if video.starts_with(&SECOND) && video.len() as u64 <= SHORT {
         use bud_qrv2::{machine::Blind, video::Object};
         let mut object = Object::from_bytes(video).map_err(broken)?;
+        fits(object.len, object.shown, said_by(video))?;
         object.open(&[], &mut Blind).map_err(broken)?;
         return drawn(&object.frames(), from);
     }
@@ -551,6 +590,60 @@ mod tests {
         }
     }
 
+    /// A few hundred bytes can say a gibibyte of nothing. Whoever sends them
+    /// must not take the memory of everybody they are sent to.
+    #[test]
+    fn garden_a_small_video_cannot_fill_a_phone() {
+        let nothing = |long: usize| {
+            Object::make_wide(&vec![0; long], &[], care())
+                .map(|object| object.to_bytes())
+                .unwrap_or_default()
+        };
+        let whole = nothing(PIECE);
+        assert!(whole.len() < 1024, "{}", whole.len());
+        let much = nothing(PIECE + 1);
+        for video in [&whole, &much] {
+            assert!(play(video).is_err());
+            assert!(symbols_of(video, 0).is_err());
+        }
+        // A file may be nothing but zeros, a piece at a time, and never more
+        // than a file is.
+        let dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(e) => panic!("{e}"),
+        };
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        let file = |video: &[u8]| {
+            assert!(std::fs::write(&from, video).is_ok());
+            play_file(&from, &to).map(|()| std::fs::metadata(&to).map_or(0, |m| m.len()))
+        };
+        assert_eq!(file(&whole), Ok(PIECE as u64));
+        assert!(file(&much).is_err());
+        let several = |times: u64| {
+            let mut video = SEVERAL.to_vec();
+            for _ in 0..times {
+                video.extend((whole.len() as u32).to_be_bytes());
+                video.extend(&whole);
+            }
+            video
+        };
+        assert_eq!(file(&several(3)), Ok(3 * PIECE as u64));
+        assert!(play(&several(3)).is_err());
+        assert_eq!(
+            play_to(
+                &mut io::Cursor::new(several(3)),
+                &mut io::sink(),
+                2 * PIECE as u64
+            ),
+            Err("a video that says too much".into())
+        );
+        // What people do send is played, however often it says the same.
+        for content in [vec![0; LITTLE as usize], noise(200_000)] {
+            let video = film(&content, Hand::New).unwrap_or_default();
+            assert_eq!(play(&video).ok(), Some(content));
+        }
+    }
+
     /// Somebody in the group still has the machine before: they are written to
     /// with that one, and it plays here like any other.
     #[test]
@@ -573,8 +666,10 @@ mod tests {
         after.splice(90_000..90_010, *b"a new line of it");
         let video = film_beside(&after, &[&before]).unwrap_or_default();
         assert!(!video.is_empty() && video.len() < 400, "{}", video.len());
-        assert_eq!(play_beside(&video, &[&before]).ok(), Some(after));
-        assert!(play_beside(&video, &[]).is_err());
+        assert!(play_beside(&video, &[], after.len()).is_err());
+        assert!(play_beside(&video, &[&before], after.len() - 1).is_err());
+        let said = play_beside(&video, &[&before], after.len());
+        assert_eq!(said.ok(), Some(after));
     }
 
     #[test]

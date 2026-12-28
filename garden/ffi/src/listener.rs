@@ -614,6 +614,13 @@ pub fn sniff(head: &[u8]) -> &'static str {
     }
 }
 
+/// The most of a part that is asked for without an end. A film that rests
+/// takes nothing off its way and does not let go of it either: a page has six
+/// of them, and with six films that rest it would ask for nothing any more.
+/// With a part of this size a way is free again, and the film asks for the
+/// next when it comes to it.
+const PART: u64 = 2 << 20;
+
 /// The part of something that is asked for: from a byte on, and up to one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Range(u64, Option<u64>);
@@ -632,7 +639,8 @@ impl Range {
 
     /// Where it begins in something of this length, and how long it is.
     fn of(self, length: u64) -> Option<(u64, u64)> {
-        let end = self.1.map_or(length, |to| to.saturating_add(1).min(length));
+        let open = self.0.saturating_add(PART);
+        let end = self.1.map_or(open, |to| to.saturating_add(1)).min(length);
         (self.0 < end).then(|| (self.0, end - self.0))
     }
 }
@@ -1224,6 +1232,13 @@ mod tests {
         assert!(last.ends_with("\r\n\r\nsee"), "{last}");
         let past = raw(port, part("/v1/object/film", &pass, "bytes=99-")).await;
         assert!(past.starts_with("HTTP/1.1 416"), "{past}");
+        // As much as it likes, a film gets it in parts.
+        assert_eq!(Range(8, None).of(12), Some((8, 4)));
+        assert_eq!(Range(8, None).of(PART * 9), Some((8, PART)));
+        assert_eq!(
+            Range(8, Some(PART * 4)).of(PART * 9),
+            Some((8, PART * 4 - 7))
+        );
         for (path, pass) in [("/v1/object/other", &*pass), ("/v1/object/film", "wrong")] {
             let shut = raw(port, part(path, pass, "bytes=0-")).await;
             assert!(shut.starts_with("HTTP/1.1 401"), "{shut}");

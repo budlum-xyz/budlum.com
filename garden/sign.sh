@@ -39,8 +39,9 @@ if [ "$signer" != "$(tr -d '[:space:]' < "$here/certificate.sha256")" ]; then
   exit 1
 fi
 
-# One version lies there: the newest.
-rm -rf "$here/release"
-mkdir "$here/release"
+# One version lies there: the newest. The files for computers stay until
+# their own release puts others in their place.
+mkdir -p "$here/release"
+rm -f "$here/release/budlum-garden-"*.apk "$here/release/budlum-garden-"*.apk.sha256
 cp "$work/$name" "$here/release/$name"
 (cd "$here/release" && sha256sum "$name" | tee "$name.sha256")
