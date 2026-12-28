@@ -57,6 +57,8 @@ def main():
         until("they see each other", lambda: all(p.here() == ["Milo", "Rosa"] for p in PHONES), 120)
         media = next(post for post in milo.ask("feed")["posts"] if post["media"])["media"][0]
         until("the picture still opens", lambda: all(p.http("GET", "/v1/object/" + media["object"]) == (200, picture) for p in PHONES), 60)
+        # A phone that has only just started reads its chats right after its garden.
+        until("each finds the chat again", lambda: all(p.chat_ending_in("Hello Rosa") == chat for p in PHONES), 60)
         until("and so does what they said", lambda: all(p.said(chat) == ["Hello Milo", "Hello Rosa"] for p in PHONES), 60)
 
         rosa.ask("chat.send", session=chat, text="Are you there")

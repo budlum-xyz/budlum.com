@@ -1959,11 +1959,14 @@ impl Life {
         }
     }
 
+    /// Something new is to be brought into the garden, by the thread that
+    /// rests until it hears of that.
     fn write_pending(&self, pending: &Pending) {
         self.write_down(pending);
         self.lock()
             .pending
             .insert(pending.id.clone(), pending.clone());
+        self.wake();
     }
 
     fn write_down(&self, pending: &Pending) {
@@ -2562,7 +2565,6 @@ impl Life {
     ) -> Result<String, Refusal> {
         let pending = self.new_pending(doc, seeds, list)?;
         self.write_pending(&pending);
-        self.wake();
         self.tell(&json!({ "type": "posts" }));
         Ok(pending.id)
     }

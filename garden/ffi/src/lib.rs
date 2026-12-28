@@ -277,7 +277,11 @@ impl Shared {
                     if restart {
                         inner.close_gardens();
                     }
-                    shared.reconcile(&mut inner)
+                    let done = shared.reconcile(&mut inner);
+                    // The user wants something else: no node has to start or
+                    // stop for that, and it is not left for the next minute.
+                    pulse::tell();
+                    done
                 })
                 .await
                 .map_err(lost)?
