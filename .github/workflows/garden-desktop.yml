@@ -42,7 +42,8 @@ jobs:
     name: ${{ matrix.name }}
     if: ${{ !inputs.from_run }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 180
+    # An Intel Mac there needs more than three hours for both kinds.
+    timeout-minutes: 345
     strategy:
       fail-fast: false
       matrix:
