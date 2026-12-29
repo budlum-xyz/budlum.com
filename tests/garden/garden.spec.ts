@@ -74,6 +74,28 @@ test('garden_waits_for_the_user_before_it_reaches_for_the_app', async ({ page })
   expect(reached).toEqual([]);
 });
 
+/** A computer that has the app, and what it is asked to open. */
+async function computer(page: Page) { await page.route('**/garden/release.json', (route) => route.fulfill({ json: { ...release('1.3.1'), desktop: windows('1.3.1') } })); }
+test('garden_a_computer_connects_the_tab_that_asked', async ({ page, context, isMobile }) => {
+  test.skip(isMobile, 'a phone opens the page'); await computer(page); await page.goto('garden/#invite=budlum-com-plays'); const join = page.locator('.entry-ways a[href^="budlum-garden://pair"]'); await expect(join).toHaveAttribute('href', 'budlum-garden://pair?invite=budlum-com-plays');
+  // It says that it waits, and goes in from there: the same tab, and no other one.
+  await join.click(); await expect(page.locator('.one h1')).toHaveText('Waiting for the app'); await page.waitForTimeout(1600); await expect(page.locator('.one h1')).toHaveText('Waiting for the app'); await control({ lets: true }); await expect(page.locator('.garden.is-inside')).toBeVisible(); await expect(tab(page, 'chats').getByText('Whose game do you want into', { exact: true })).toBeVisible(); expect(context.pages()).toHaveLength(1); expect(page.url()).not.toContain(SECRET);
+  // Whoever does not want to wait is where they were. The browser asks whether the app may be opened, and takes no mouse meanwhile.
+  await page.goto('about:blank'); await page.goto('garden/'); await join.click(); await page.getByRole('button', { name: 'Cancel' }).dispatchEvent('click'); await expect(page.locator('.page.is-entry')).toBeVisible();
+});
+
+test('garden_a_tab_the_app_opened_hands_over_to_the_one_that_waits', async ({ page, context, isMobile }) => {
+  test.skip(isMobile, 'a phone opens the page'); await control({ lets: 'old' }); await computer(page); await page.goto('garden/'); await page.locator('.entry-ways a[href^="budlum-garden://pair"]').click(); await expect(page.locator('.one h1')).toHaveText('Waiting for the app');
+  const other = await context.newPage(); await other.goto(`garden/#paired=${SECRET}`).catch(() => undefined); const ask = page.getByRole('button', { name: 'Continue', exact: true }); const inside = page.locator('.garden.is-inside'); await expect(inside.or(ask).first()).toBeVisible(); if (await ask.isVisible()) await ask.dispatchEvent('click'); await expect(inside).toBeVisible();
+});
+
+test('garden_two_tabs_are_open_at_once', async ({ page, context }) => {
+  await pair(page); const other = await context.newPage(); await other.goto('garden/'); const ask = other.getByRole('button', { name: 'Continue', exact: true }); const inside = other.locator('.garden.is-inside'); await expect(inside.or(ask).first()).toBeVisible(); if (await ask.isVisible()) await ask.click(); await expect(inside).toBeVisible();
+  await open(other, 'wallet'); await expect(tab(other, 'wallet')).toContainText('1,000'); await page.bringToFront(); await open(page, 'me'); await expect(tab(page, 'me')).toContainText('Tomatoes, mostly'); await expect(page.locator('.garden.is-inside')).toBeVisible();
+  // One that is closed takes nothing from the other.
+  await page.close(); await open(other, 'me'); await expect(tab(other, 'me')).toContainText('Tomatoes, mostly');
+});
+
 /** What the computer of these tests says it is, and its file. */
 const windows = (version: string) => ({ version, files: [{ system: 'windows', kind: 'exe', file: `budlum-garden-${version}-windows-x64.exe`, bytes: 31_457_280, sha256: 'a'.repeat(64) }] });
 const release = (version: string) => ({ published: true, version, file: `budlum-garden-${version}.apk`, bytes: 21_500_000, sha256: 'a'.repeat(64), certificate: 'b'.repeat(64) });
@@ -677,6 +699,20 @@ test('garden_a_face_that_is_held_is_seen_large_beside_the_chat', async ({ page, 
   const at = await middle(face); await page.mouse.move(at.x, at.y); await page.mouse.down(); await expect(tab(page, 'picture')).toBeVisible(); await page.mouse.up(); await expect(tab(page, 'picture').locator('.view')).toBeVisible(); await expect(tab(page, 'person')).toHaveCount(0); await expect(chat).toBeVisible();
 });
 
+test('garden_a_message_says_when_it_was_written_and_whoever_writes_is_seen_writing', async ({ page }) => {
+  await pair(page); const { chain, chat: session } = await phone(); await open(page, `group=${chain}`); const group = tab(page, 'group'); const one = said(group, 'Who has the long ladder?'); await expect(one).toBeVisible(); await expect(group.locator('.said-note time')).toHaveCount(0);
+  await one.locator('.bubble').click(); const time = one.locator('.said-note time'); await expect(time).toBeVisible(); await expect(time).toHaveText(/\d{1,2} \w+ \d{4}.*\d{2}:\d{2}/); await expect(time).toHaveAttribute('datetime', /^\d{4}-\d\d-\d\dT/); await one.locator('.bubble').click(); await expect(time).toHaveCount(0);
+  // The flower that thinks opens and closes where their words will be, and goes when nobody writes any more.
+  await control({ writes: { who: 'theo' } }); const writes = group.locator('.said.is-writing'); await expect(writes).toHaveCount(1); await expect(writes.locator('.bubble')).toHaveAttribute('aria-label', 'Theo is writing'); await expect(writes.locator('.bubble svg, .bubble canvas').first()).toBeVisible(); await control({ writes: null }); await expect(writes).toHaveCount(0);
+  // Of a chat of two only those two are told.
+  await control({ writes: { who: 'milo', session } }); await page.waitForTimeout(700); await expect(writes).toHaveCount(0); await open(page, `chat=${chain}.${session}`); await expect(tab(page, 'chat').locator('.said.is-writing')).toHaveCount(1); await control({ writes: null });
+});
+
+test('garden_whoever_comes_to_play_is_asked_in_which_group', async ({ page }) => {
+  test.setTimeout(180_000); await page.goto('garden/#invite=budlum-com-plays'); await expect(page.getByText('the game of your friends opens')).toBeVisible(); await expect(page.locator('a[href*="invite=budlum-com-plays"]').first()).toBeAttached();
+  await pair(page, '&invite=budlum-com-plays'); const chats = tab(page, 'chats'); await expect(chats.getByText('Whose game do you want into', { exact: true })).toBeVisible(); const { chain } = await phone(); await expect(chats.locator('.row')).toHaveCount(2); await chats.locator('.row').filter({ hasText: 'Kiraz Street' }).click(); await expect.poll(() => page.evaluate(() => location.hash)).toContain(`d.land=${chain}`); await expect(page.locator('.play')).toBeVisible({ timeout: 60_000 });
+});
+
 const world = (page: Page) => page.locator('.play-world .soon'); /** Until somebody stands there: a page without a graphics card needs a while for that. */
 const lands = async (page: Page) => { await expect(world(page)).toHaveAttribute('data-state', 'there', { timeout: 60_000 }); };
 test('garden_a_group_has_its_game_and_whoever_goes_in_is_seen', async ({ page, isMobile }) => {
@@ -684,6 +720,8 @@ test('garden_a_group_has_its_game_and_whoever_goes_in_is_seen', async ({ page, i
   await lands(page); expect(await page.evaluate(() => location.hash)).toBe(`#/d.group=${chain}/d.land=${chain}`); await expect(page.locator('.rail')).toHaveCount(0); expect(await asked()).toContain('chat.send');
   // The others have their names over them, or beside a pin when they are far away.
   await expect(world(page).locator('.name', { hasText: 'Theo' })).toBeAttached(); await expect(world(page).locator('.name.is-far', { hasText: 'Milo' })).toBeAttached(); await expect(world(page).locator('.name')).toHaveCount(2);
+  // Everybody's life stands beside their names, above on the left, and this user's below in the middle.
+  await control({ life: { who: 'theo', petals: 10 } }); const lives = world(page).locator('.lives > li'); await expect(lives).toHaveCount(3); await expect(lives.filter({ hasText: 'Theo' })).toContainText('2.5'); await expect(lives.first()).toContainText('10'); await expect(world(page).locator('.life > .life-cube')).toHaveCount(10);
   // What everybody says stands at the book, on the left, one's own words as well; and it is the chat of the garden.
   const book = page.getByRole('button', { name: /^What everybody says/ }); await book.click(); const talk = page.locator('.play-pane.is-left .tab.is-group'); await expect(talk).toBeVisible(); await expect(talk.locator('.said.is-own').filter({ hasText: 'is in the game' })).toBeVisible(); const [own, other] = [await middle(talk.locator('.said.is-own .bubble').first()), await middle(talk.locator('.said:not(.is-own) .bubble').first())]; expect(own.left).toBeCloseTo(other.left, 0);
   await talk.getByLabel('Write', { exact: true }).fill('wasd'); await talk.getByRole('button', { name: 'Send', exact: true }).click(); await expect(talk.locator('.said').last()).toContainText('wasd'); await book.click(); await expect(talk).toHaveCount(0);
@@ -710,11 +748,13 @@ test('garden_the_game_of_a_group_one_is_not_in_leads_to_the_page', async ({ page
   await key(page, 'Blender').click(); await expect(tab(page, 'mix')).toBeVisible();
 });
 
-test('garden_whoever_stands_beside_somebody_writes_to_them_and_gives_them_coins', async ({ page, isMobile }) => {
+test('garden_a_key_opens_the_chat_with_whoever_is_nearest_and_one_gives_them_coins', async ({ page, isMobile }) => {
   test.skip(isMobile, 'walks with the keys'); test.setTimeout(360_000); await page.setViewportSize({ width: 700, height: 480 }); await control({ asks: true }); await pair(page); const { chain, theo } = await phone(); await control({ play: ['theo'] }); await open(page, `land=${chain}`); await lands(page);
-  const beside = page.locator('.play-pane.is-beside'); for (let i = 0; i < 40 && !(await beside.count()); i++) { const [x, z] = (await world(page).getAttribute('data-at') ?? '0 0').split(' ').map(Number); const [dx, dz] = [40 - x, 12 - z]; const keys = [dx > 9 ? 'KeyA' : dx < -9 ? 'KeyD' : '', dz > 9 ? 'KeyW' : dz < -9 ? 'KeyS' : ''].filter(Boolean); for (const one of keys) await page.keyboard.down(one); await page.waitForTimeout(500); for (const one of keys) await page.keyboard.up(one); await page.waitForTimeout(keys.length ? 250 : 700); }
-  // The pane is there by itself, and goes along with them. Nobody hears of a chat before the first word.
-  await expect(beside.locator('.tab.is-chat')).toContainText('Theo'); expect(await asked()).not.toContain('chat.open'); await beside.getByLabel('Write', { exact: true }).fill('Over here'); await beside.getByRole('button', { name: 'Send', exact: true }).click(); await expect(beside.locator('.said').last()).toContainText('Over here'); expect(await asked()).toContain('chat.open');
+  const beside = page.locator('.play-pane.is-beside'); for (let i = 0; i < 40 && !(await beside.count()); i++) { const [x, z] = (await world(page).getAttribute('data-at') ?? '0 0').split(' ').map(Number); const [dx, dz] = [40 - x, 12 - z]; const keys = [dx > 9 ? 'KeyA' : dx < -9 ? 'KeyD' : '', dz > 9 ? 'KeyW' : dz < -9 ? 'KeyS' : ''].filter(Boolean); for (const one of keys) await page.keyboard.down(one); await page.waitForTimeout(500); for (const one of keys) await page.keyboard.up(one); await page.waitForTimeout(keys.length ? 250 : 700); if (!keys.length) break; }
+  // Nothing opens by itself, and a press with the mouse opens nothing either: that is for the game.
+  await page.waitForTimeout(1200); await expect(beside).toHaveCount(0); const name = await world(page).locator('.name', { hasText: 'Theo' }).boundingBox(); if (name) await page.mouse.click(name.x + name.width / 2, name.y + name.height + 24); await page.waitForTimeout(600); await expect(beside).toHaveCount(0);
+  // The key does, and one writes there at once: Enter sends, and with Shift there is a new line. Nobody hears of a chat before the first word.
+  await page.keyboard.press('KeyQ'); await expect(beside.locator('.tab.is-chat')).toContainText('Theo'); const field = beside.getByLabel('Write', { exact: true }); await expect(field).toBeFocused(); await expect(field).toHaveValue(''); expect(await asked()).not.toContain('chat.open'); await page.keyboard.type('Over here'); await page.keyboard.press('Shift+Enter'); await page.keyboard.type('quick'); await expect(field).toHaveValue('Over here\nquick'); await page.keyboard.press('Enter'); await expect(field).toHaveValue(''); await expect(beside.locator('.said').last()).toContainText('Over here'); expect(await asked()).toContain('chat.open');
   // From there to the person, and from the person to what one gives them: all of it in one place, and the arrow leads back.
   await beside.locator('.bar-words').click(); await expect(beside.locator('.tab')).toHaveCount(1); await beside.locator('.tab.is-person').getByRole('button', { name: 'Send', exact: true }).click(); await beside.getByLabel('Amount').fill('1000'); await beside.locator('.pay-line .press').click(); await control({ says: 'yes' }); await expect(beside.locator('.pay-state')).toHaveText('Sent'); await expect(world(page)).toHaveAttribute('data-act', 'give', { timeout: 20_000 }); await control({ gives: { from: 'theo', coins: 2 } }); await expect(world(page)).toHaveAttribute('data-act', 'catch', { timeout: 30_000 });
   await beside.getByRole('button', { name: 'Close Wallet' }).click(); await expect(beside.locator('.tab.is-person')).toBeVisible(); expect(theo).toMatch(/^0x/);

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { approvalIntent, askedBy, call, content, forget, hello, landOf, loopbackPermissionState, pairingIntent, symbolsOf, takeFragment } from '../../src/garden/local.ts';
+import { approvalIntent, askedBy, call, come, content, forget, hello, landOf, loopbackPermissionState, newKey, pairingIntent, pairingLink, reachesApp, symbolsOf, takeFragment } from '../../src/garden/local.ts';
 import { linkOf } from '../../src/garden/link.ts';
 
 const releaseSource = await readFile(new URL('../../src/garden/release.ts', import.meta.url), 'utf8');
@@ -49,6 +50,13 @@ test('garden_fragment_is_read_once_and_leaves_no_secret_behind', () => {
   for (const none of ['#7KQF-3MZX', '#7KQF-3MZX-9TPI', '#7KQF3MZX9TPA', '#7KQF-3MZX-9TPA-7KQF']) assert.equal(open(none).invite, null, none);
   assert.match(pairingIntent(invite), new RegExp(`^intent://pair\\?invite=${invite}#Intent;scheme=budlum-garden;package=com\\.budlum\\.garden;`));
   forget();
+});
+
+test('garden_a_link_to_the_app_carries_a_digest_and_no_key', async () => {
+  const [one, two] = [await newKey(), await newKey()]; assert.match(one, /^[A-Za-z0-9_-]{43}$/); assert.notEqual(one, two); assert.equal(pairingLink(null), 'budlum-garden://pair'); assert.equal(pairingLink('7KQF-3MZX-9TPA', one), `budlum-garden://pair?invite=7KQF-3MZX-9TPA&page=${one}`); assert.equal(pairingLink(null, one), `budlum-garden://pair?page=${one}`);
+  // The key itself is shown to the app alone, and what it hashes to is what the link said.
+  const original = globalThis.fetch; let shown = ''; globalThis.fetch = async (url, init) => { shown = `${new URL(url).pathname} ${init.headers.Authorization}`; return new Response(null, { status: 204 }); }; try { assert.equal(await come(), 'waits'); } finally { globalThis.fetch = original; } const key = /^\/v1\/come Page ([A-Za-z0-9_-]{43})$/.exec(shown)?.[1]; assert.ok(key); assert.equal(createHash('sha256').update(key).digest('base64url'), two); forget();
+  const agents = { chrome: 'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36', firefox: 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0', safari: 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15' }; assert.deepEqual(Object.values(agents).map(reachesApp), [true, true, false]);
 });
 
 test('garden_what_has_just_come_is_not_let_go_of_for_its_size', async () => {

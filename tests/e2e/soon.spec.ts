@@ -1,23 +1,24 @@
 import { expect as sure, test, type Page } from '@playwright/test';
+import { plan } from '../../src/garden/tabs';
 
 /** The world is painted by a graphics card, and here there is none: it is small and slow, and where there is no WebGL 2 at all the page says so. */
 test.use({ viewport: { width: 400, height: 300 }, deviceScaleFactor: 1 }); test.describe.configure({ timeout: 120_000 }); const expect = sure.configure({ timeout: 25_000 });
 const place = (page: Page) => page.locator('#soon');
 async function arrive(page: Page): Promise<boolean> { const wrong: string[] = []; page.on('pageerror', (error) => wrong.push(error.message)); page.on('console', (message) => { if (message.type() === 'error') wrong.push(message.text()); }); await page.goto('soon/'); await expect(place(page)).toHaveAttribute('data-state', /there|missing/, { timeout: 25_000 }); expect(wrong).toEqual([]); return (await place(page).getAttribute('data-state')) === 'there'; }
 
-test('somebody falls out of the sparkle into the garden, walks where the keys say, jumps and flies', async ({ page }) => {
+test('somebody falls out of the sparkle into the garden, walks where the keys say, and jumps twice', async ({ page }) => {
   if (!(await arrive(page))) { await expect(page.getByText('This place needs WebGL 2')).toBeVisible(); return; }
-  await expect(page).toHaveTitle(/soon/); await expect(place(page)).toHaveAttribute('data-who', 'lubo'); await expect(place(page)).toHaveAttribute('data-view', 'behind'); await expect(page.locator('a')).toHaveCount(0); await expect.poll(async () => Number(await place(page).getAttribute('data-beds'))).toBeGreaterThan(2);
+  await expect(page).toHaveTitle(/soon/); await expect(place(page)).toHaveAttribute('data-who', 'lubo'); await expect(place(page)).toHaveAttribute('data-view', 'behind'); await expect(page.locator('.life > .life-cube')).toHaveCount(10); await expect.poll(async () => Number(await place(page).getAttribute('data-beds'))).toBeGreaterThan(2);
   const at = async () => (await place(page).getAttribute('data-at'))?.split(' ').map(Number) ?? [0, 0]; const before = await at(); await page.keyboard.down('KeyW'); await expect(place(page)).toHaveAttribute('data-gait', 'walks'); await page.keyboard.down('ShiftLeft'); await expect(place(page)).toHaveAttribute('data-gait', 'runs'); await page.keyboard.down('ArrowUp'); await page.keyboard.up('KeyW'); await page.waitForTimeout(400); await expect(place(page)).toHaveAttribute('data-gait', /^(runs|dashes)$/); await page.keyboard.up('ShiftLeft'); await page.keyboard.up('ArrowUp'); await expect(place(page)).toHaveAttribute('data-gait', 'stands'); const now = await at(); expect(Math.hypot(now[0] - before[0], now[1] - before[1])).toBeGreaterThan(8);
   const high = async () => Number(await place(page).getAttribute('data-high')); for (let i = 0; i < 40 && (await high()) < 34; i++) { await page.keyboard.press('Space'); await page.waitForTimeout(120); } expect(await high()).toBeGreaterThan(30); await expect(place(page)).toHaveAttribute('data-gait', 'air'); await expect(place(page)).toHaveAttribute('data-gait', 'stands');
 });
 
 test('the sparkle opens the four, the views and the colours, and closes them again', async ({ page }) => {
-  if (!(await arrive(page))) return; const open = page.getByRole('button', { name: 'Choose' }); await expect(open).toHaveAttribute('aria-expanded', 'false'); await expect(page.getByRole('button', { name: 'Burgundy' })).toHaveCount(0);
+  if (!(await arrive(page))) return; const open = page.getByRole('button', { name: 'Choose' }); await expect(open).toHaveAttribute('aria-expanded', 'false'); await expect(page.getByRole('button', { name: 'Ebysa' })).toHaveCount(0);
   await open.click(); await expect(page.getByRole('button', { name: 'Close' })).toHaveAttribute('aria-expanded', 'true'); await expect(page.getByRole('group', { name: 'Who walks' }).getByRole('button')).toHaveCount(4); await expect(page.getByRole('group', { name: 'From where you see' }).getByRole('button')).toHaveCount(3); await expect(page.locator('.cube')).toHaveCount(3);
   const boxes = await page.evaluate(() => { const box = (name: string) => { const { left, right, top, bottom } = (document.querySelector(name) as HTMLElement).getBoundingClientRect(); return { left, right, top, bottom }; }; return { open: box('.open'), people: box('.people'), views: box('.views'), cubes: box('.cubes') }; });
   expect(boxes.people.right).toBeLessThanOrEqual(boxes.open.left); expect(boxes.views.bottom).toBeLessThanOrEqual(boxes.open.top); expect(boxes.cubes.right).toBeLessThanOrEqual(boxes.views.left); expect(boxes.cubes.bottom).toBeLessThanOrEqual(boxes.people.top);
-  await page.getByRole('button', { name: 'See with their own eyes' }).click(); await expect(place(page)).toHaveAttribute('data-view', 'eyes'); await page.getByRole('button', { name: 'Burgundy' }).click(); await expect(place(page)).toHaveAttribute('data-who', 'bordo');
+  await page.getByRole('button', { name: 'See with their own eyes' }).click(); await expect(place(page)).toHaveAttribute('data-view', 'eyes'); await page.getByRole('button', { name: 'Ebysa' }).click(); await expect(place(page)).toHaveAttribute('data-who', 'bordo');
   await page.getByRole('button', { name: 'Another floor' }).click(); await expect(place(page)).toHaveAttribute('data-floor', 'colored'); await page.getByRole('button', { name: 'Another sky' }).click(); await expect(place(page)).toHaveAttribute('data-sky', 'colored');
   await page.getByRole('button', { name: 'The ring of colours' }).click(); const ring = page.getByRole('slider'); await ring.focus(); await page.keyboard.press('ArrowRight'); await expect(place(page)).toHaveAttribute('data-hue', '108'); await page.keyboard.press('Escape'); await expect(open).toHaveAttribute('aria-expanded', 'false'); await expect(page.getByRole('slider')).toHaveCount(0);
 });
@@ -34,6 +35,18 @@ test('nobody walks on because of a key that came up while a Mac had its command 
 test('a card that forgets everything gets the world again', async ({ page }) => {
   if (!(await arrive(page))) return; const card = (what: 'loseContext' | 'restoreContext') => page.evaluate((name) => { const all = window as unknown as { card?: WEBGL_lose_context | null }; all.card ??= (document.querySelector('canvas.world') as HTMLCanvasElement).getContext('webgl2')?.getExtension('WEBGL_lose_context'); all.card?.[name](); }, what);
   await card('loseContext'); await page.waitForTimeout(300); await card('restoreContext'); const at = await place(page).getAttribute('data-at'); await page.keyboard.down('KeyW'); await expect(place(page)).not.toHaveAttribute('data-at', at ?? ''); await page.keyboard.up('KeyW'); await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('the book leads to one\'s friends, and what one wants there goes along', async ({ page }) => {
+  if (!(await arrive(page))) return; const book = page.getByRole('button', { name: 'Chats' }); await expect(book).toHaveAttribute('aria-expanded', 'false'); await book.click(); await expect(book).toHaveAttribute('aria-expanded', 'true'); await expect(page.getByText('Chat with your friends')).toBeVisible(); const way = page.getByRole('link', { name: 'Connect to Garden' }); await expect(way).toHaveAttribute('href', '../garden/#invite=budlum-com-plays'); await page.keyboard.press('Escape'); await expect(book).toHaveAttribute('aria-expanded', 'false'); await book.click(); await way.click(); await expect(page).toHaveURL(/\/garden\/#invite=budlum-com-plays$/); await expect(page.getByText('the game of your friends opens')).toBeVisible();
+});
+
+test('the book stands on the left in the middle, where it stands in the game of a group', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'a phone has it above'); await page.setViewportSize({ width: 1440, height: 900 }); await page.goto('soon/'); const box = await page.locator('.door-book').boundingBox(); const { cell, row, keys } = plan(1440, 900); expect(Math.abs((box?.x ?? 0) - keys.d[0] * cell)).toBeLessThan(2); expect(Math.abs((box?.y ?? 0) - keys.d[1] * row)).toBeLessThan(2); expect((box?.y ?? 0) / 900).toBeGreaterThan(0.4); expect((box?.y ?? 0) / 900).toBeLessThan(0.65);
+});
+
+test('E is a card in the hand, and a press throws it', async ({ page }) => {
+  if (!(await arrive(page))) return; await page.keyboard.down('KeyE'); await expect(place(page)).toHaveAttribute('data-holds', '2'); await page.mouse.click(200, 250); await expect(place(page)).toHaveAttribute('data-cards', /^[12]$/); await page.keyboard.up('KeyE'); await expect(place(page)).toHaveAttribute('data-holds', '0'); await expect(place(page)).toHaveAttribute('data-life', '10');
 });
 
 test('who drags looks round and up into the sky, and nothing is kept for the next time', async ({ page }) => {
@@ -59,6 +72,6 @@ test('the word in the last corner of the first page leads there, and the colours
 test.describe('for whoever likes things that move', () => {
   test.use({ reducedMotion: 'no-preference' });
   test('somebody falls out of the sparkle, is surprised, says hello, and later does something of their own', async ({ page }) => {
-    if (!(await arrive(page))) return; await expect(place(page)).toHaveAttribute('data-act', 'surprise'); await expect(place(page)).toHaveAttribute('data-act', 'hello'); await expect(place(page)).toHaveAttribute('data-act', ''); await expect(place(page)).toHaveAttribute('data-act', /^(pet|love|laugh|dance|wink|think|read|wonder|write|yawn|lean|sit)$/); await page.keyboard.down('KeyW'); await expect(place(page)).toHaveAttribute('data-act', ''); await page.keyboard.up('KeyW');
+    if (!(await arrive(page))) return; await expect(place(page)).toHaveAttribute('data-act', 'surprise'); await expect(place(page)).toHaveAttribute('data-act', 'hello'); await expect(place(page)).toHaveAttribute('data-act', ''); await expect(place(page)).toHaveAttribute('data-act', /^(pet|love|laugh|dance|wink|think|read|wonder|write|yawn|lean|sit|cards|lie)$/); await page.keyboard.down('KeyW'); await expect(place(page)).toHaveAttribute('data-act', ''); await page.keyboard.up('KeyW');
   });
 });

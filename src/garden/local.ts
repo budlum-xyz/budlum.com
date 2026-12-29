@@ -5,8 +5,13 @@
  * Pairing: the app opens `https://budlum.com/garden/#paired=<secret>`. The
  * page takes the secret from the fragment, removes it from the address bar
  * and the history, and keeps it in this module's memory alone. Nothing is
- * written to the browser: a tab that is closed or loaded again knows nothing,
- * and the app opens the page once more.
+ * written to the browser: a tab that is closed or loaded again knows nothing.
+ *
+ * On a computer the page that asks for the app stays where it is. It makes a
+ * key, tells the app the key's digest in the link that opens it, and comes for
+ * its secret at the listener with the key itself: so it is let in in its own
+ * tab, whichever browser that is in. The tabs of one browser tell each other
+ * who is in, and one that is opened beside another comes in through it.
  */
 export const LOCAL_PORT = 47613;
 export const LOCAL_ORIGIN = `http://127.0.0.1:${LOCAL_PORT}`;
@@ -65,7 +70,23 @@ export function pairingIntent(invite?: string | null): string {
 }
 
 /** The same for the app on a computer, which its system knows by this address. */
-export const pairingLink = (invite?: string | null): string => `budlum-garden://pair${invite ? `?invite=${invite}` : ''}`;
+export const pairingLink = (invite?: string | null, page?: string): string => { const says = [...(invite ? [`invite=${invite}`] : []), ...(page ? [`page=${page}`] : [])].join('&'); return `budlum-garden://pair${says && `?${says}`}`; };
+
+/** Safari lets no page reach the app: there the app opens the page in a browser that does. */
+export const reachesApp = (agent = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean => !(/Safari\//.test(agent) && !/Chrom(?:e|ium)\/|CriOS\/|FxiOS\/|Android/.test(agent));
+
+/** 32 bytes in base64url. */
+const written = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+/** What this tab shows the app to get its secret, while it waits for it. */
+let key: string | null = null;
+/** A new key for this tab. What goes into the link is its digest: whoever sees the link cannot come with that. */
+export async function newKey(): Promise<string> { key = written(crypto.getRandomValues(new Uint8Array(32))); return written(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))); }
+export function dropKey() { key = null; }
+/** Whether the app has let this tab in. `old` is an app that does not know the question: it opens a tab of its own. */
+export async function come(): Promise<'in' | 'waits' | 'away' | 'old'> {
+  const mine = key; if (!mine) return 'waits'; let response: Response; try { response = await fetchLoopback(`${LOCAL_ORIGIN}/v1/come`, { method: 'GET', headers: { Authorization: `Page ${mine}` } }); } catch { return 'away'; }
+  if (response.status === 404) return 'old'; if (response.status !== 200) return 'waits'; const said = await response.json().catch(() => null) as { secret?: unknown } | null; if (key !== mine || typeof said?.secret !== 'string' || !SECRET.test(said.secret)) return 'waits'; secret = said.secret; key = null; return 'in';
+}
 
 /** The intent that brings the app to the front, where it asks what is still to be confirmed. */
 export const approvalIntent = () => `intent://yes#Intent;scheme=budlum-garden;package=${APP_PACKAGE};end`;
@@ -96,8 +117,27 @@ export function takeFragment(location: Location, history: History): Opened {
 }
 
 export function paired(): boolean { return secret !== null; }
+
+/* The tabs of this browser. What they say reaches no other site and no other browser, and is kept nowhere. */
+type Said = { /** Who is in? Not with this secret, which is none any more. */ asks?: string; not?: string | null; /** This one, and with this. */ to?: string; /** The app opened this tab. */ opened?: string; /** One that was waiting has taken its secret. */ took?: string; secret?: string };
+const TABS = 'budlum-garden'; const ANSWERS = 350; const me = () => crypto.randomUUID(); let tabs: BroadcastChannel | null = null; const ears = new Set<(said: Said) => void>();
+/** Listen to the other tabs. `waits` says whether this one waits for the app, and `given` that it does no more. */
+export function joinTabs(waits: () => boolean, given: () => void) {
+  if (tabs || typeof BroadcastChannel === 'undefined') return; tabs = new BroadcastChannel(TABS);
+  tabs.addEventListener('message', ({ data }: MessageEvent<Said>) => {
+    if (data.asks && secret && secret !== data.not) tabs?.postMessage({ to: data.asks, secret } satisfies Said);
+    if (data.opened && data.secret && SECRET.test(data.secret) && waits()) { secret = data.secret; key = null; tabs?.postMessage({ took: data.opened } satisfies Said); given(); }
+    ears.forEach((ear) => ear(data));
+  });
+}
+/** Says something to the others, and waits a moment for the one answer that is meant. */
+function hearTabs(says: Said, meant: (said: Said) => boolean): Promise<Said | null> { return new Promise((done) => { if (!tabs) { done(null); return; } const over = (said: Said | null) => { ears.delete(ear); clearTimeout(timer); done(said); }; const ear = (said: Said) => { if (meant(said)) over(said); }; const timer = setTimeout(() => over(null), ANSWERS); ears.add(ear); tabs.postMessage(says); }); }
+/** Comes in through another tab, if one is in. */
+export async function throughTab(): Promise<boolean> { const id = me(); const had = secret; const said = await hearTabs({ asks: id, not: had }, (one) => one.to === id && typeof one.secret === 'string' && SECRET.test(one.secret)); if (!said?.secret || secret !== had) return secret !== null && secret !== had; secret = said.secret; return true; }
+/** The app has opened this tab while another one waits for it: that one takes over. */
+export async function handOver(): Promise<boolean> { if (!secret) return false; const id = me(); return await hearTabs({ opened: id, secret }, (one) => one.took === id) !== null; }
 /** Nothing the app gave stays in the page either. */
-export function forget() { secret = null; for (const path of [...shown.keys()]) letGo(path); }
+export function forget() { secret = null; key = null; for (const path of [...shown.keys()]) letGo(path); }
 
 export class LocalError extends Error {
   readonly code: string;
@@ -275,7 +315,7 @@ export function events(onEvent: (event: Event) => void, onEnd: () => void, onHer
  * and what is late is not waited for. The secret goes first here as well.
  */
 export function lively_(onBytes: (bytes: Uint8Array<ArrayBuffer>) => void, onOpen: () => void, onEnd: () => void): { send: (bytes: Uint8Array<ArrayBuffer>) => boolean; waits: () => number; close: () => void } {
-  if (!secret || typeof WebSocket === 'undefined') return { send: () => false, waits: () => 0, close: () => undefined }; const mine = secret; const socket = new WebSocket(LOCAL_LIVE); socket.binaryType = 'arraybuffer'; let over = false; let there = false;
+  /* No app yet, or none any more: this way is over before it began, and whoever holds it tries again. */ if (!secret || typeof WebSocket === 'undefined') { const timer = setTimeout(onEnd); return { send: () => false, waits: () => 0, close: () => clearTimeout(timer) }; } const mine = secret; const socket = new WebSocket(LOCAL_LIVE); socket.binaryType = 'arraybuffer'; let over = false; let there = false;
   socket.addEventListener('open', () => { socket.send(JSON.stringify({ secret: mine })); there = true; onOpen(); }); socket.addEventListener('message', (message) => { if (message.data instanceof ArrayBuffer) onBytes(new Uint8Array(message.data)); }); socket.addEventListener('close', () => { there = false; if (!over) onEnd(); });
   return { send: (bytes) => { if (!there || socket.readyState !== WebSocket.OPEN) return false; socket.send(bytes); return true; }, waits: () => socket.bufferedAmount, close: () => { over = true; socket.close(); } };
 }

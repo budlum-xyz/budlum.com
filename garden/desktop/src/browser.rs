@@ -6,26 +6,38 @@
 //! another browser that is installed, and where there is none the app says
 //! what is missing.
 
-/// What a page may be opened with: a chat of the user's, or an invite. Both
-/// are only names to the page, and nothing else goes into the address.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum With {
+/// What a link asks for: an invite the page is to open with, and the digest of
+/// the page that pressed it, which stays where it is. Both are only names, and
+/// nothing else goes into the address.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct With {
     /// An invite somebody pressed on.
-    Invite(String),
+    pub invite: Option<String>,
+    /// The page that waits in its own tab, in whichever browser it is.
+    pub page: Option<String>,
 }
 
 impl With {
-    /// The invite of `budlum-garden://pair?invite=...`, if it is one.
-    pub fn invite(text: &str) -> Option<Self> {
+    /// What `budlum-garden://pair?invite=...&page=...` says, as far as it is
+    /// whole.
+    pub fn of(link: &url::Url) -> Self {
         let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-        let fits = (14..=16384).contains(&text.len()) && text.chars().all(plain);
-        fits.then(|| Self::Invite(text.to_string()))
+        let said = |of: &str| {
+            let found = link.query_pairs().find(|(name, _)| name == of);
+            found.map(|(_, text)| text.into_owned())
+        };
+        Self {
+            invite: said("invite")
+                .filter(|text| (14..=16384).contains(&text.len()) && text.chars().all(plain)),
+            page: said("page").filter(|text| text.len() == 43 && text.chars().all(plain)),
+        }
     }
 
     fn part(&self) -> String {
-        match self {
-            Self::Invite(invite) => format!("&invite={invite}"),
-        }
+        self.invite
+            .as_ref()
+            .map(|invite| format!("&invite={invite}"))
+            .unwrap_or_default()
     }
 }
 
@@ -167,13 +179,27 @@ mod tests {
     }
 
     #[test]
-    fn garden_desktop_takes_only_an_invite_from_a_link() {
+    fn garden_desktop_takes_only_names_from_a_link() {
+        let of = |query: &str| {
+            let link = url::Url::parse(&format!("budlum-garden://pair{query}"));
+            link.map(|link| With::of(&link)).unwrap_or_default()
+        };
         assert_eq!(
-            With::invite("7KQ2-M9XF-3TPA").map(|w| w.part()),
-            Some("&invite=7KQ2-M9XF-3TPA".to_string())
+            of("?invite=7KQ2-M9XF-3TPA").part(),
+            "&invite=7KQ2-M9XF-3TPA"
         );
-        assert_eq!(With::invite("7KQ2-M9XF-3TPA&paired=x"), None);
-        assert_eq!(With::invite("short"), None);
-        assert_eq!(With::invite(&"a".repeat(16385)), None);
+        assert_eq!(of("?invite=7KQ2-M9XF-3TPA%26paired=x"), With::default());
+        assert_eq!(of("?invite=short"), With::default());
+        assert_eq!(
+            of(&format!("?invite={}", "a".repeat(16385))),
+            With::default()
+        );
+        assert_eq!(of(""), With::default());
+        // The page that waits is a digest, and stands in no address.
+        let digest = "Zm9v".repeat(10) + "Zm8";
+        let both = of(&format!("?invite=7KQ2-M9XF-3TPA&page={digest}"));
+        assert_eq!(both.page.as_deref(), Some(&*digest));
+        assert_eq!(both.part(), "&invite=7KQ2-M9XF-3TPA");
+        assert_eq!(of("?page=another").page, None);
     }
 }

@@ -110,14 +110,14 @@ flowchart LR
   end
   others["Devices of<br/>the other members"]
   app -- "starts" --> native
-  app -- "opens, paired" --> page
+  app -- "lets in" --> page
   page -- "calls" --> door
   door --> node
   door --> wallet
   node <-- "end to end encrypted" --> others
 ```
 
-**Pairing.** The page opens the app: with an intent named for its package on Android, with a `budlum-garden://` link on a computer. The app answers by opening the page with a one-time secret in the address fragment, which no server receives and which the page removes at once. From then on the page talks only to `127.0.0.1:47613`. Chrome asks before a public page may reach the device's own address; the page never tries before a tap, and says what to do when the answer was no.
+**Pairing.** The page opens the app: with an intent named for its package on Android, with a `budlum-garden://` link on a computer. A phone's app answers by opening the page with a secret in the address fragment, which no server receives and which the page removes at once. On a computer the page stays in its own tab, whichever browser that is in: it makes a key, the link carries the key's digest, and once the app has let that in the page fetches its secret with the key. Several tabs may be in at the same time, and the tabs of one browser let each other in. From then on the page talks only to `127.0.0.1:47613`. Chrome asks before a public page may reach the device's own address; the page never tries before a tap, and says what to do when the answer was no.
 
 **Finding each other.** Away from a shared Wi-Fi, devices meet in the open network that libp2p programs share, under a name only the garden's members can work out and that changes every three hours. They make their way through both routers, over IPv6 where both have it, or over relays, encrypted from end to end. Relays lend a little to each circuit, so what is large goes over several of them by turns, and over a friend who is reachable by both. The friend passes on what it cannot read and keeps none of it.
 

@@ -62,16 +62,18 @@ test('whoever wants no movement has a ground that lies still', async ({ page, is
 });
 
 test('the pointer is the drawing of the brand, in its two colours, and gives way when it presses', async ({ page, isMobile }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('./'); const pointer = page.locator('.pointer'); const root = page.locator('html'); await expect(pointer).toBeHidden();
-  if (isMobile) { await page.touchscreen.tap(100, 200); await expect(pointer).toBeHidden(); await expect(root).not.toHaveClass(/has-pointer/); return; }
-  await page.mouse.move(300, 300); await page.mouse.move(420, 260); await expect(pointer).toHaveCSS('translate', '420px 260px'); await expect(root).toHaveClass(/has-pointer/); await expect(page.locator('body')).toHaveCSS('cursor', 'none'); await expect(pointer).toHaveAttribute('data-kind', 'point');
-  const colours = () => pointer.locator('.pointer-body').evaluate((one) => { const { fill, stroke } = getComputedStyle(one); return [fill, stroke]; }); const [fill, line] = await colours(); expect(fill).not.toBe(line); expect(fill).not.toBe('none');
-  // Its tip is where it touches, and nothing under it is kept from being pressed.
-  const tip = await pointer.locator('.pointer-body').boundingBox(); expect(Math.abs((tip?.x ?? 0) - 420)).toBeLessThan(5); expect(Math.abs((tip?.y ?? 0) - 260)).toBeLessThan(5); expect(await page.evaluate(() => document.elementFromPoint(424, 264)?.closest('.pointer') === null)).toBe(true);
-  await page.locator('.top-flower').hover(); await expect(pointer).toHaveAttribute('data-kind', 'press'); const wide = () => pointer.locator('svg').first().evaluate((one) => new DOMMatrix(getComputedStyle(one).transform).a);
-  await page.mouse.down(); await expect.poll(wide).toBeCloseTo(0.82, 2); await page.mouse.up(); await expect.poll(wide).toBe(1); await expect(page.locator('.top')).toHaveClass(/is-open/);
+  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('./'); const pointer = page.locator('.pointer'); const root = page.locator('html');
+  if (isMobile) { await page.touchscreen.tap(100, 200); await expect(root).not.toHaveClass(/has-pointer/); return; }
+  // It is the system's own that wears it: wherever that is seen there is one, a question of the browser's over the page as well.
+  const worn = async (of = 'body') => { const said = decodeURIComponent(await page.locator(of).first().evaluate((one) => getComputedStyle(one).cursor)); return { said, first: said.split('</svg>')[0] }; }; const colours = async () => { const { first } = await worn(); return [/stroke="([^"]+)"/.exec(first)?.[1], /fill="(rgb[^"]+)"/.exec(first)?.[1]]; };
+  await page.mouse.move(300, 300); await page.mouse.move(420, 260); await expect(root).toHaveClass(/has-pointer/); await expect(pointer).toHaveAttribute('data-kind', 'point'); expect((await worn()).said).toMatch(/^url\("data:image\/svg.*\) 2 2, default$/s); const [line, fill] = await colours(); expect(fill).toMatch(/^rgb/); expect(fill).not.toBe(line);
+  for (const one of ['a', 'button', '.ground', 'main']) expect((await worn(one)).said).not.toContain('none,'); expect(await page.evaluate(() => [...document.querySelectorAll('*')].filter((one) => getComputedStyle(one).cursor === 'none').length)).toBe(0);
+  await page.locator('.top-flower').hover(); await expect(pointer).toHaveAttribute('data-kind', 'press'); await expect.poll(async () => (await worn('.top-flower')).said).toMatch(/, pointer$/); await expect.poll(async () => (await worn('.top-flower')).first).not.toContain('scale(');
+  await page.mouse.down(); await expect.poll(async () => (await worn('.top-flower')).first).toMatch(/scale\(0\.8[28]\)/); await page.mouse.up(); await expect.poll(async () => (await worn('.top-flower')).first).not.toContain('scale('); await expect(page.locator('.top')).toHaveClass(/is-open/);
   // On every ground it has two colours.
   for (let i = 0; i < 3; i++) { await page.locator(".choose-cube[data-of='ground']").click(); await page.waitForTimeout(450); const [body, rim] = await colours(); expect(body).not.toBe(rim); }
+  // Whoever looks away for a question of the browser's has it still.
+  await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(200); expect((await worn()).said).toContain('data:image/svg');
   await page.goto('docs/'); await page.locator('.docs-find input').hover(); await expect(pointer).toHaveAttribute('data-kind', 'text');
 });
 
