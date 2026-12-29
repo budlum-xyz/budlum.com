@@ -187,7 +187,7 @@ export class Leg {
     for (let step = 0; step < ROUNDS; step++) {
       p = [0, 0, 0]; for (let i = 0; i < n; i++) { ways[i] = carried(round(bent((i + 0.5) / n), turn), parts[i]); p = add(p, ways[i]); } const now = long(p);
       // First without a bow, until it goes where it should. What it is too long by is divided between the two, and never begins at once; and only a deep bow has to be looked for.
-      if (step === WAYS) { const short = Math.max(0, 1 - want / now); const soft = short * (1 - Math.exp(-short / EASES)); const into = (squash * soft) / (1 + 2.2 * squash * soft); less = 1 - (1 - soft) / (1 - into); full = now; goal = full * (1 - less); sure = smooth(0.04, 0.2, less); } else if (step > WAYS) less += (0.7 * sure * (now - goal)) / full;
+      if (step === WAYS) { const short = Math.max(0, 1 - want / now); const soft = short * (1 - Math.exp(-((short / EASES) ** 3))); const into = (squash * soft) / (1 + 2.2 * squash * soft); less = 1 - (1 - soft) / (1 - into); full = now; goal = full * (1 - less); sure = smooth(0, 0.3, less); } else if (step > WAYS) less += (0.6 * sure * (now - goal)) / full;
       if (step < ROUNDS - 1) { if (step >= WAYS) { const y = clamp(less, 0, 0.8); bow = 2 * Math.sqrt(y + y * y * 0.25 + y * y * y * 0.14); } sway = add(sway, between(unit(p), to)); }
     }
     this.bow = bow; const give = want / (long(p) || 1); this.give = give; const rest = sub(end, times(p, give)); let q: V3 = at[0];
