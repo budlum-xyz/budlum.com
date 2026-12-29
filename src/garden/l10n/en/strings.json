@@ -1,5 +1,6 @@
 {
   "entry.lead": "With your friends, on your own devices only",
+  "entry.plays": "Connect to Garden, and the game of your friends opens",
   "entry.invited": "You are invited",
   "entry.sending": "From device to device",
   "becomes.word": "Bring them. And the gloves.",
@@ -167,6 +168,7 @@
   "chat.plays": "{name} is in the game",
   "chat.played": "{name} was in the game",
   "chat.join": "Go in as well",
+  "chat.writes": "{name} is writing",
   "chat.text": "Text",
   "call.sound": "Call",
   "call.picture": "Video",
@@ -390,9 +392,9 @@
   "land.chat": "What everybody says",
   "land.old": "Your friends are seen here once the Garden app is up to date.",
   "land.lubo": "Lubo",
-  "land.bordo": "Burgundy",
-  "land.green": "Green",
-  "land.white": "White",
+  "land.bordo": "Ebysa",
+  "land.green": "Stella",
+  "land.white": "Black Book",
   "land.choose": "Choose",
   "land.who": "Who walks",
   "land.sees": "From where you see",
@@ -407,5 +409,10 @@
   "land.tap": "TAP",
   "land.missing": "This place needs WebGL 2, and this browser does not have it.",
   "land.lost": "This place could not be loaded.",
-  "land.long": "The garden of your group, under a star of stone. Walk with W A S D or the arrow keys, run with Shift, jump with Space and once more in the air to fly, hold it to glide, drag to look around and up. Whoever of the group is here has their name over them; stand beside somebody to write to them."
+  "land.which": "Whose game do you want into",
+  "land.life": "Life",
+  "land.card": "Hold a card",
+  "land.throws": "CARD",
+  "land.free": "GET FREE",
+  "land.long": "The garden of your group, under a star of stone. Walk with W A S D or the arrow keys, run with Shift, jump with Space and once more in the air, drag to look around and up. Hold E for a card and press to throw it; tap E to strike, and to pull yourself free. As Lubo, hold a cube of the floor to draw it out. Whoever of the group is here has their name over them; stand beside somebody to write to them, and press them to open or close the chat."
 }

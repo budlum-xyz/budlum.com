@@ -1,0 +1,55 @@
+/**
+ * The rules of those who play against each other, as numbers and nothing else.
+ * Everybody keeps their own life: whoever is hit says so, and nobody says it
+ * for them. A life has ten cubes, and a cube four petals: a petal is the
+ * smallest thing one can lose. Each of the four is strong in one thing and has
+ * something that holds them back.
+ */
+import type { V3 } from './math.ts';
+import type { Blow, BlowKind, Duel, Raised, Stuck } from './state.ts';
+
+export type Kin = 'lubo' | 'bordo' | 'green' | 'white';
+/** A whole life, in petals; and what each blow costs: a card one cube, and the rest what whoever strikes is able to. */
+export const WHOLE = 40; export const COSTS: Record<BlowKind, number> = { card: 4, strike: 1, pen: 2, fist: 4, claw: 1, rope: 8 };
+/** What flowers give back: to whoever strokes one, and to whoever lies among them. */
+export const STROKES = 2; export const RESTS = 4;
+/** How somebody strikes who stands close. */
+export const CLOSE: Record<Kin, 'strike' | 'pen' | 'fist'> = { lubo: 'fist', bordo: 'strike', green: 'pen', white: 'strike' };
+/** How near one has to be for that, and how much further whoever is struck may have gone meanwhile; and how far each of the strong things reaches. */
+export const REACH = 40; export const LATE = 14; export const STRONG = { rope: [26, 150], fan: 210, claw: 280 } as const;
+/** So long Ebysa's arm needs until it can become a rope again; so long whatever holds somebody holds them at the most; and so often they have to pull at it. */
+export const ROPES = 30; export const HOLDS = 10; export const TUGS = 5;
+/** After so many moves the floor wants something back from Lubo. A blow with his large hand counts for two. */
+export const MOVES = 4;
+/** So long after only one is left standing everybody begins anew. */
+export const ANEW = 20; /** How long a card stays in a cover. */ export const STAYS = 30;
+/** Where the four cards of Stella go, in degrees from where she looks. */
+export const FAN = [0, -10, 10, -20] as const;
+
+type Said = Blow & { t: number }; type Card = Stuck & { t: number };
+export class Duelist {
+  life = WHOLE; round = 0; readonly stuck: Card[] = []; private blows: Said[] = []; private n = 0; private moves = 0; private struck = 0; private ropes = -1e9;
+  get lost(): boolean { return this.life <= 0; }
+  /** Say what was done, so that the others see it. */
+  say(t: number, kind: BlowKind, to: string | null, from: V3, at: V3, bend = 0): number { this.n = (this.n + 1) & 255; this.blows.push({ n: this.n, kind, ago: 0, to, from, at, bend, t }); return this.n; }
+  /** Lubo did something that takes strength. Says whether the floor holds him for it. */
+  moved(many = 1): boolean { this.moves += many; if (this.moves < MOVES) return false; this.moves = 0; return true; }
+  ropeFree(t: number) { return t - this.ropes >= ROPES; }
+  roped(t: number) { this.ropes = t; }
+  /** Somebody was hit: what comes of it. The black book goes down on its knees at every second blow. */
+  hurt(petals: number, kin: Kin): 'lost' | 'kneels' | 'hit' | null { if (this.lost) return null; this.life = Math.max(0, this.life - petals); if (this.lost) return 'lost'; if (kin === 'white') { this.struck += 1; if (this.struck % 2 === 0) return 'kneels'; } return 'hit'; }
+  /** Says whether it did them any good. */
+  heal(petals: number): boolean { if (this.lost || this.life >= WHOLE) return false; this.life = Math.min(WHOLE, this.life + petals); return true; }
+  sticks(t: number, card: Omit<Stuck, 'ago'>) { this.stuck.push({ ...card, ago: 0, t }); if (this.stuck.length > 8) this.stuck.shift(); }
+  anew(round: number) { this.life = WHOLE; this.round = round & 255; this.stuck.length = 0; this.moves = 0; this.struck = 0; }
+  /** What the others have to know now. */
+  told(t: number, carries: number, tries: number, raised: readonly Raised[]): Duel { while (this.stuck.length && t - this.stuck[0].t > STAYS) this.stuck.shift(); this.blows = this.blows.filter((one) => t - one.t < 4); return { life: this.life, round: this.round, carries, tries, raised, blows: this.blows.map(({ t: at, ...one }) => ({ ...one, ago: t - at })), stuck: this.stuck.map(({ t: at, ...one }) => ({ ...one, ago: t - at })) }; }
+}
+/** Which of two games is the later one: they are counted round. */
+export const later = (a: number, b: number) => { const d = (a - b) & 255; return d > 0 && d < 128; };
+/** Whether the game is over: at least two play it, and at most one of them still stands. */
+export const over = (lives: readonly number[]) => lives.length > 1 && lives.filter((life) => life > 0).length <= 1;
+/** When Ebysa sees somebody next who is not there, so many seconds from now; and how long. */
+const AFTER = [12, 18, 6, 40, 36, 24, 9, 30] as const; export const ASTRAY = 4; export const nextAstray = (luck: number) => AFTER[Math.floor(luck * AFTER.length) % AFTER.length];
+/** Whoever is further than this is too far for Stella's eyes. So often it becomes dark for her then, and so long. */
+export const TOO_FAR = 190; export const DIMS = 10; export const DIM = 3.2;

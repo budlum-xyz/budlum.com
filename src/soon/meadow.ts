@@ -114,6 +114,9 @@ export class Meadow {
     const clear = (qx: number, qz: number) => { const [ex, ez] = [qx - px, qz - pz]; const k = clamp(((by[0] - px) * ex + (by[1] - pz) * ez) / (ex * ex + ez * ez || 1)); return Math.hypot(by[0] - px - ex * k, by[1] - pz - ez * k) > 9; };
     for (const turn of [0, 0.5, -0.5, 1, -1, 1.5, -1.5]) { const a = Math.atan2(dx, dz) + turn; const [qx, qz] = near && !turn ? [x, z] : [px + Math.sin(a) * wide, pz + Math.cos(a) * wide]; if (!clear(qx, qz) || !this.free(qx, qz, held, CELL * 0.9)) continue; const land = this.go(held, t, qx, qz, { high: 2.8 + wide * 0.1, yaw: Math.atan2(by[0] - qx, by[1] - qz) }); held.goes = land + 0.2; return false; } held.goes = t + 0.5; return false;
   }
+  /** How high the floor is under one of them now. */ over: (x: number, z: number) => number = () => 0;
+  /** How many of them somebody walks through there. */
+  thick(x: number, z: number): number { return this.minds.reduce((n, one) => n + (!one.leaving && Math.hypot(one.rig.x.end - x, one.rig.z.end - z) < 11 ? 1 : 0), 0); }
   /** Whether a cube is free for the one that comes. */
   room(x: number, z: number, one: Mind): boolean { return this.free(x, z, one, CELL * 0.9); }
   /** It is glad about it. */
@@ -191,7 +194,7 @@ export class Meadow {
     for (const mind of this.minds) {
       const { rig, phase, see, push } = mind; const s = rig.s.end; const [x, z] = [rig.x.at(t), rig.z.at(t)]; if (mind !== this.held && !seen(x, 170 * s + 4, z, 330 * s)) { if (tidy) rig.tidy(t); continue; } const part = mind.sees.now(t); const breath = still ? 0 : 1; const w = t * 1.85 + phase; const hop = rig.busy(t) && t < rig.until ? 0.25 : 1; const side = clamp(see[1].v * 0.012, -9, 9) * part; const press = clamp(Math.hypot(push[0].x, push[1].x) / 60, 0, 0.4);
       /* One air goes over all of them, slowly, from one side to the other. */ const air = breath * (0.62 + 0.38 * Math.sin(t * 0.31 + x * 0.004)) * Math.sin(x * 0.019 + z * 0.012 - t * 0.95);
-      const pose = rig.pose(t, { rx: (see[0].x - rig.rx.at(t)) * part * hop, ry: (see[1].x - rig.ry.at(t)) * part * hop, side: 1.3 * breath * Math.sin(w) + 2.4 * air * Math.cos(rig.yaw.at(t)) + (see[1].x / 48) * 4.5 * part * hop + push[0].x, fore: 0.8 * breath * Math.sin(w * 0.7 + 2) + 2.4 * air * Math.sin(rig.yaw.at(t)) + push[1].x, leaf: 2 * breath * Math.sin(w - 0.5) + 3 * air + side, shut: Math.min(0.8, press + mind.sleepy.x * (mind.leaving ? 0 : 1)) }); const heave = mind.roams ? 0 : stir.heave(x, z); pose.lift += heave; pose.near = Math.hypot(x - eye[0], z - eye[1]) < LIT; if (mind === this.held) this.head = headOf(pose); bed.add(pose, mind.tint, shade, shine);
+      const pose = rig.pose(t, { rx: (see[0].x - rig.rx.at(t)) * part * hop, ry: (see[1].x - rig.ry.at(t)) * part * hop, side: 1.3 * breath * Math.sin(w) + 2.4 * air * Math.cos(rig.yaw.at(t)) + (see[1].x / 48) * 4.5 * part * hop + push[0].x, fore: 0.8 * breath * Math.sin(w * 0.7 + 2) + 2.4 * air * Math.sin(rig.yaw.at(t)) + push[1].x, leaf: 2 * breath * Math.sin(w - 0.5) + 3 * air + side, shut: Math.min(0.8, press + mind.sleepy.x * (mind.leaving ? 0 : 1)) }); const heave = mind.roams ? 0 : stir.heave(x, z); pose.lift += heave + this.over(x, z); pose.near = Math.hypot(x - eye[0], z - eye[1]) < LIT; if (mind === this.held) this.head = headOf(pose); bed.add(pose, mind.tint, shade, shine);
     }
   }
 }

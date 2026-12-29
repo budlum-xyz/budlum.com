@@ -28,8 +28,8 @@ export const BED: readonly Plot[] = (() => { const out: Plot[] = []; for (let z 
 /** Only a few flowers stand in a garden, each with ground of its own round it: small ones at the edge, the largest in the middle. */
 export type Place = { x: number; z: number; deep: number; /** 0 at the edge, 1 half way, 2 in the middle. */ row: 0 | 1 | 2; dice: number };
 /** So far apart they stand at the least, in cubes. They stand as they came up, and not in rows. */
-const APART = 2.2;
-export const PLACES: readonly Place[] = BED.filter(({ deep }) => deep > 1).sort((a, b) => noted(a.x, a.z, 57) - noted(b.x, b.z, 57)).reduce<Plot[]>((all, one) => (all.every((two) => Math.hypot(one.x - two.x, one.z - two.z) >= APART) ? [...all, one] : all), []).map(({ x, z, deep }) => ({ x, z, deep, row: deep < 3 ? 0 : deep < 4 ? 1 : 2, dice: noted(x, z, 21) }));
+const APART = 3.2;
+export const PLACES: readonly Place[] = BED.filter(({ deep }) => deep > 1).sort((a, b) => noted(a.x, a.z, 103) - noted(b.x, b.z, 103)).reduce<Plot[]>((all, one) => (all.every((two) => Math.hypot(one.x - two.x, one.z - two.z) >= APART) ? [...all, one] : all), []).map(({ x, z, deep }) => ({ x, z, deep, row: deep < 3 ? 0 : deep < 4 ? 1 : 2, dice: noted(x, z, 21) }));
 
 /** Which garden a place belongs to, or would if it were in one. */
 export const bedOf = (x: number, z: number): [number, number] => [Math.floor(x / SPAN), Math.floor(z / SPAN)];

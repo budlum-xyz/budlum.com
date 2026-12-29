@@ -62,6 +62,13 @@ export class Town {
       if (best) { const [pu, pv, push] = best; const [wx, wz] = [one.along[0] * pu + one.ahead[0] * pv, one.along[1] * pu + one.ahead[1] * pv]; return { x: x + wx * push, z: z + wz * push, wall: one, u, from: [wx, wz] }; }
     } return null;
   }
+  /** How high the floor is there for somebody whose feet are at `y`: the upper side of the cubes that are under them, wherever nothing stands on those. */
+  floor(x: number, z: number, y: number, step = 5, room = 3.4): number {
+    let high = 0; for (const one of this.round(x, z, 10)) { const [dx, dz] = [x - one.x, z - one.z]; const u = dx * one.along[0] + dz * one.along[1] + one.wide; const v = dx * one.ahead[0] + dz * one.ahead[1]; if (Math.abs(v) > one.deep / 2 + room || u < -room || u > one.wide * 2 + room) continue; const solid = (c: number, r: number) => c >= 0 && c < one.cols && r >= 0 && r < one.rows && one.grid[r * one.cols + c] > 0;
+      for (let c = Math.floor((u - room) / one.size); c <= Math.floor((u + room) / one.size); c++) for (let r = Math.min(one.rows - 1, Math.floor((y + step) / one.size) - 1); r >= 0; r--) { if (!solid(c, r) || solid(c, r + 1)) continue; high = Math.max(high, (r + 1) * one.size); break; } } return high;
+  }
+  /** Whether something small is in a wall there. */
+  inside(x: number, y: number, z: number): boolean { return this.hit(x, z, y - 1, 0.2, 0.5) !== null; }
   /** How much of the way from one place to another is free, from nothing to one: for an eye that stands behind somebody. */
   free(a: V3, b: V3): number { const far = Math.hypot(b[0] - a[0], b[2] - a[2]); if (!this.round(a[0], a[2], far + 40).some((one) => Math.hypot(one.x - a[0], one.z - a[2]) < one.wide + one.deep + far + 40)) return 1; const steps = Math.max(14, Math.ceil(far / 5)); for (let i = 1; i <= steps; i++) { const k = i / steps; if (this.hit(a[0] + (b[0] - a[0]) * k, a[2] + (b[2] - a[2]) * k, a[1] + (b[1] - a[1]) * k - 4, 5, 8)) return Math.max(0.02, (i - 1.2) / steps); } return 1; }
 }

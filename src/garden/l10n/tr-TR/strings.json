@@ -1,5 +1,6 @@
 {
   "entry.lead": "Arkadaşlarınla, yalnız kendi cihazlarınızda",
+  "entry.plays": "Garden'a bağlan, arkadaşlarının oyunu açılsın",
   "entry.invited": "Davetlisin",
   "entry.sending": "Cihazdan cihaza",
   "becomes.word": "Getir. Eldivenleri de.",
@@ -167,6 +168,7 @@
   "chat.plays": "{name} oyunda",
   "chat.played": "{name} oyundaydı",
   "chat.join": "Sen de gir",
+  "chat.writes": "{name} yazıyor",
   "chat.text": "Yazı",
   "call.sound": "Ara",
   "call.picture": "Görüntülü",
@@ -390,9 +392,9 @@
   "land.chat": "Genel sohbet",
   "land.old": "Garden uygulaması güncellenince arkadaşların burada görünür.",
   "land.lubo": "Lubo",
-  "land.bordo": "Bordo",
-  "land.green": "Yeşil",
-  "land.white": "Beyaz",
+  "land.bordo": "Ebysa",
+  "land.green": "Stella",
+  "land.white": "Siyah Kitap",
   "land.choose": "Seç",
   "land.who": "Kim yürüyor",
   "land.sees": "Nereden bakılıyor",
@@ -407,5 +409,10 @@
   "land.tap": "DOKUN",
   "land.missing": "Burası WebGL 2 istiyor ve bu tarayıcıda yok.",
   "land.lost": "Burası yüklenemedi.",
-  "land.long": "Grubunun taş bir yıldızın altındaki bahçesi. W A S D ya da ok tuşlarıyla yürü, Shift ile koş, Boşluk ile zıpla, havada bir daha basınca uç, basılı tutunca süzül, sürükleyip etrafa ve yukarı bak. Gruptan burada olanların adı üstlerinde yazar; yazmak için yanlarında dur."
+  "land.which": "Hangi grubun oyununa gireceksin",
+  "land.life": "Can",
+  "land.card": "Kart tut",
+  "land.throws": "KART",
+  "land.free": "KURTUL",
+  "land.long": "Grubunun taş bir yıldızın altındaki bahçesi. W A S D ya da ok tuşlarıyla yürü, Shift ile koş, Boşluk ile zıpla, havada bir kez daha zıpla, sürükleyip etrafa ve yukarı bak. E'ye basılı tutunca elinde kart olur, tıkladığın yere atarsın; E'ye kısa basınca vurursun, seni tutan şeyden de E ile kurtulursun. Lubo'yken zemindeki bir küpe basılı tutup onu yukarı çekersin. Gruptan burada olanların adı üstlerinde yazar; yazmak için yanlarında dur, sohbeti açıp kapatmak için üzerlerine tıkla."
 }

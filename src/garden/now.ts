@@ -28,24 +28,27 @@ export const MISSED = 7;
 type Bytes = Uint8Array<ArrayBuffer>;
 type Ear = (body: Bytes, garden: string) => void;
 const ears = new Map<number, Set<Ear>>(); const opened = new Set<() => void>();
-let way: ReturnType<typeof lively_> | null = null; let holders = 0; let again: number | undefined; let there = false; let waiting = 250;
+type Way = ReturnType<typeof lively_>; let way: Way | null = null; /** One that is not open yet. */ let coming: Way | null = null; let holders = 0; let again: number | undefined; let there = false; let waiting = 250;
 
 /** Sixty-four hexadecimal digits, or sixteen, as bytes; and back. */
 export const bytesOf = (hex: string, long: number): Bytes => { const plain = hex.replace(/^0x/, '').padStart(long * 2, '0'); return Uint8Array.from({ length: long }, (_, i) => parseInt(plain.slice(i * 2, i * 2 + 2), 16)); };
 export const hexOf = (bytes: Uint8Array) => { let text = '0x'; for (const byte of bytes) text += byte.toString(16).padStart(2, '0'); return text; };
 
-/** Open it, where somebody holds it and it is not open: called as well when the app is known to have it. */
-export function wakeNow() {
-  window.clearTimeout(again); if (way || !holders || !isLively()) return;
-  way = lively_((bytes) => { if (bytes.length < 9) return; const body = bytes.subarray(9); const garden = hexOf(bytes.subarray(1, 9)); for (const ear of [...(ears.get(bytes[0]) ?? [])]) ear(body, garden); },
-    () => { there = true; waiting = 250; for (const on of [...opened]) on(); },
-    () => { way = null; there = false; again = window.setTimeout(wakeNow, waiting); waiting = Math.min(4000, waiting * 2); });
+const hears = (bytes: Bytes) => { if (bytes.length < 9) return; const body = bytes.subarray(9); const garden = hexOf(bytes.subarray(1, 9)); for (const ear of [...(ears.get(bytes[0]) ?? [])]) ear(body, garden); };
+/** One way. It is the one that is spoken on from when it opens: whichever was there before goes a moment later, so that nobody is out of the game meanwhile. */
+function opens() {
+  const before = way; const mine: Way = lively_((bytes) => { if (way === mine || (!way && coming === mine)) hears(bytes); }, () => { if (coming === mine) coming = null; way = mine; there = true; waiting = 250; if (before) window.setTimeout(() => before.close(), 900); for (const on of [...opened]) on(); },
+    () => { if (coming === mine) { coming = null; if (way) return; } else if (way !== mine) return; way = null; there = false; window.clearTimeout(again); again = window.setTimeout(wakeNow, waiting); waiting = Math.min(4000, waiting * 2); }); coming = mine;
 }
+/** Open it, where somebody holds it and it is not open: called as well when the app is known to have it. */
+export function wakeNow() { window.clearTimeout(again); if (way || coming || !holders || !isLively()) return; opens(); }
+/** Open another one in its place: whoever is not heard over this one may be heard over that. */
+export function freshNow() { if (!holders || !isLively() || coming) return; if (way && there) opens(); else wakeNow(); }
 
 /** Hold the way open until the answer is called. `on` is called whenever it has opened: what was said before is forgotten there. */
 export function holdNow(on?: () => void): () => void {
   let held = true; holders += 1; if (on) { opened.add(on); if (there) on(); } wakeNow();
-  return () => { if (!held) return; held = false; if (on) opened.delete(on); holders -= 1; if (holders) return; window.clearTimeout(again); way?.close(); way = null; there = false; };
+  return () => { if (!held) return; held = false; if (on) opened.delete(on); holders -= 1; if (holders) return; window.clearTimeout(again); coming?.close(); way?.close(); coming = null; way = null; there = false; };
 }
 export function hearNow(kind: number, ear: Ear): () => void { const all = ears.get(kind) ?? new Set<Ear>(); ears.set(kind, all); all.add(ear); return () => { all.delete(ear); }; }
 /** Say it. False when the way is not open: then it is gone, or goes another way. */

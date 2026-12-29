@@ -275,7 +275,7 @@ export function events(onEvent: (event: Event) => void, onEnd: () => void, onHer
  * and what is late is not waited for. The secret goes first here as well.
  */
 export function lively_(onBytes: (bytes: Uint8Array<ArrayBuffer>) => void, onOpen: () => void, onEnd: () => void): { send: (bytes: Uint8Array<ArrayBuffer>) => boolean; waits: () => number; close: () => void } {
-  if (!secret || typeof WebSocket === 'undefined') return { send: () => false, waits: () => 0, close: () => undefined }; const mine = secret; const socket = new WebSocket(LOCAL_LIVE); socket.binaryType = 'arraybuffer'; let over = false; let there = false;
+  /* No app yet, or none any more: this way is over before it began, and whoever holds it tries again. */ if (!secret || typeof WebSocket === 'undefined') { const timer = setTimeout(onEnd); return { send: () => false, waits: () => 0, close: () => clearTimeout(timer) }; } const mine = secret; const socket = new WebSocket(LOCAL_LIVE); socket.binaryType = 'arraybuffer'; let over = false; let there = false;
   socket.addEventListener('open', () => { socket.send(JSON.stringify({ secret: mine })); there = true; onOpen(); }); socket.addEventListener('message', (message) => { if (message.data instanceof ArrayBuffer) onBytes(new Uint8Array(message.data)); }); socket.addEventListener('close', () => { there = false; if (!over) onEnd(); });
   return { send: (bytes) => { if (!there || socket.readyState !== WebSocket.OPEN) return false; socket.send(bytes); return true; }, waits: () => socket.bufferedAmount, close: () => { over = true; socket.close(); } };
 }
