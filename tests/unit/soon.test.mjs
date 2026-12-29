@@ -130,6 +130,10 @@ test('whoever becomes another in the air goes on as fast and as high', () => {
   const walker = walkerOf('lubo'); go(walker, 1.4, (t) => ({ x: 0, z: RUN, leap: t > 1 && t < 1.02 })); assert.ok(walker.air); const other = walkerOf('white'); other.follow(walker); assert.deepEqual([other.x, other.y, other.z, other.speed, other.air], [walker.x, walker.y, walker.z, walker.speed, true]); let landed = 0; go(other, 2, { x: 0, z: 0 }, () => { landed += other.landed ? 1 : 0; }); assert.equal(landed, 1);
 });
 
+test('whoever becomes another while they go goes on with the same step', () => {
+  for (const speed of [WALK, RUN, DASH]) for (const n of [125, 131, 140]) { const walker = walkerOf('lubo'); for (let i = 0; i < n; i++) walker.step(1 / 60, { x: 0, z: speed }); const other = walkerOf('bordo'); other.follow(walker); const was = other.phase; assert.equal(was, walker.phase); other.step(1 / 60, { x: 0, z: speed }); const on = (other.phase - was + 1) % 1; assert.ok(on > 0 && on < 0.08, `${speed.toFixed(0)} after ${n}: ${was.toFixed(3)} and then ${other.phase.toFixed(3)}`); }
+});
+
 test('whoever takes over in the air hangs there as the one before did, from the first picture on', () => {
   const walker = walkerOf('lubo'); go(walker, 1.3, (t) => ({ x: 0, z: RUN, leap: t > 1 && t < 1.02 })); assert.ok(walker.air); const other = walkerOf('lubo'); const stands = Float32Array.from(other.bones); other.follow(walker); const far = (a, b) => a.reduce((most, v, i) => Math.max(most, Math.abs(v - b[i])), 0); assert.ok(far(stands, walker.bones) > 3); assert.ok(far(other.bones, walker.bones) < 0.6, `${far(other.bones, walker.bones)}`);
 });
@@ -280,12 +284,16 @@ test('nobody flies: whoever jumps jumps once more in the air, with a clap of the
 /** Where a joint of a limb is in the world. They are counted from where it leaves the book, and the last one is its hand or its ankle. */
 const jointOf = (walker, key, k) => world(walker, put(limbs(walker)[key][k], walker.build.lines[key].at[k])); const lastOf = (walker, key) => walker.build.lines[key].at.length - 1;
 
-test('on the floor nothing leaps from one picture to the next: no hand, no knee and no foot goes much further at once than just before and just after', () => {
+/** How far something leaps that is at four places one after another: how much further it goes in the middle than just before and just after, or how far there and back again. */
+const leapOf = (four) => { const [a, b, c] = [1, 2, 3].map((k) => four[k].map((v, i) => v - four[k - 1][i])); const [x, y, z] = [a, b, c].map((v) => Math.hypot(...v)); const back = -a.reduce((all, v, i) => all + v * b[i], 0) / (x * y || 1); return Math.max(y - Math.max(x, z), 2 * back * Math.min(x, y)); };
+
+test('on the floor nothing leaps from one picture to the next: no hand, no knee and no foot goes much further at once than just before and just after, or there and back', () => {
+  assert.ok(leapOf([[0], [0], [6], [6]]) > 5 && leapOf([[0], [6], [0], [0]]) > 5); assert.ok(leapOf([-1, 0, 1, 2].map((i) => [10 * Math.cos(i / 5)])) < 0.5);
   for (const name of NAMES) {
     let had = []; let way_ = '';
     everything(name, (walker, way, t) => {
       if (['fall', 'trip', 'jumps', 'flies'].includes(way)) return; if (way !== way_) { had = []; way_ = way; } had.push(['armB', 'armS', 'legL', 'legR'].flatMap((key) => { const n = lastOf(walker, key); return [jointOf(walker, key, Math.round(n / 2)), jointOf(walker, key, n)]; })); if (had.length > 4) had.shift(); if (had.length < 4) return;
-      had[0].forEach((_, i) => { const [before, now, after] = [1, 2, 3].map((k) => Math.hypot(...had[k][i].map((v, a) => v - had[k - 1][i][a]))); assert.ok(now - Math.max(before, after) < 2.4, `${name} ${way} ${t.toFixed(2)}: ${i} goes ${now.toFixed(1)} at once, and ${before.toFixed(1)} and ${after.toFixed(1)} beside it`); });
+      had[0].forEach((_, i) => { const far = leapOf(had.map((all) => all[i])); assert.ok(far < 2.4, `${name} ${way} ${t.toFixed(2)}: ${i} leaps ${far.toFixed(1)}`); });
     });
   }
 });
@@ -295,6 +303,9 @@ test('whatever time it is, an act says of everything where it is', () => {
 test('the black book falls on both its knees, and whoever sits has their hands on the floor, where they stay', () => {
   const white = walkerOf('white'); go(white, 0.5, { x: 0, z: 0 }); white.do('kneel'); go(white, 2.4, { x: 0, z: 0 }, (t) => { if (t < 0.7) return; for (const key of ['legL', 'legR']) { const low = Math.min(...[2, 3, 4, 5].map((k) => jointOf(white, key, k)[1])); assert.ok(low < 7.5, `${key} is ${low.toFixed(1)} above the floor at ${t.toFixed(2)}`); } });
   for (const name of NAMES) { const walker = walkerOf(name); go(walker, 0.5, { x: 0, z: 0 }); walker.do('sit'); const lay = {}; go(walker, 9, { x: 0, z: 0 }, (t) => { if (t < 1.6) return; for (const key of ['armB', 'armS']) { const p = jointOf(walker, key, lastOf(walker, key)); lay[key] ??= p; assert.ok(p[1] > 1 && p[1] < 4, `${name}: ${key} is ${p[1].toFixed(1)} above the floor at ${t.toFixed(2)}`); const far = Math.hypot(...p.map((v, a) => v - lay[key][a])); assert.ok(far < 1.6, `${name}: ${key} has gone ${far.toFixed(1)} at ${t.toFixed(2)}`); } }); }
+});
+test('whoever reads looks down at the page, and goes on to the next line', () => {
+  for (const name of NAMES) { const walker = walkerOf(name); go(walker, 0.5, { x: 0, z: 0 }); walker.do('read'); const k = FACES[name].eyes.findIndex(Boolean); const eye = FACES[name].eyes[k]; const lines = []; go(walker, 2, { x: 0, z: 0 }, (t) => { if ([0.85, 1.4, 1.95].some((at) => Math.abs(t - at) < 0.005)) lines.push((walker.face.pupils[k * 2 + 1] - eye.pupil[1]) / FACES[name].roam[1]); }); assert.equal(lines.length, 3); assert.ok(lines[0] < -0.1 && lines[1] < lines[0] - 0.1 && lines[2] < lines[1] - 0.1 && lines[2] > -1, `${name}: ${lines.map((v) => v.toFixed(2))}`); }
 });
 test('a lid takes a moment to shut and longer to open, and Lubo opens an eye before it winks with it', () => {
   for (const name of ['bordo', 'green', 'white']) { const face = new Face(FACES[name]); face.settle(); const k = FACES[name].eyes.findIndex(Boolean) * 4; const rest = face.lids[k]; const until = (blink, there) => { let n = 0; do { face.step(1 / 120, 'calm', blink); n++; } while (!there((face.lids[k] - rest) / (1 - rest)) && n < 120); return n; }; const shuts = until(1, (u) => u > 0.5); for (let i = 0; i < 60; i++) face.step(1 / 120, 'calm', 1); const opens = until(0, (u) => u < 0.5); assert.ok(shuts > 1 && shuts < 12 && opens > 1.5 * shuts && opens < 30, `${name}: ${shuts} and ${opens}`); }
