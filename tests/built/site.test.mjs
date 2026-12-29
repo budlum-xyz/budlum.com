@@ -60,14 +60,32 @@ test('every page has one ground and nothing drawn by hand in its place', async (
 
 test('every picture is there, and every one that is there is used', async () => {
   const names = await readdir(dist + 'assets'); const code = (await Promise.all(names.filter((name) => /\.(js|css)$/.test(name)).map((name) => text('assets/' + name)))).join('\n') + (await Promise.all(['index.html', 'garden/index.html', 'docs/index.html'].map(text))).join('\n');
-  const pictures = names.filter((name) => /\.(webp|svg|png|jpg)$/.test(name) && name !== 'budlum-com-social.jpg'); assert.ok(pictures.length > 15);
+  const pictures = names.filter((name) => /\.(webp|avif|svg|png|jpg)$/.test(name) && name !== 'budlum-com-social.jpg'); assert.ok(pictures.length > 15);
   // Some are named by their ground, their part and their width: `hero-` with `-rest-` and `-1536`, `land-` with its layer.
-  for (const name of pictures) assert.ok(code.includes(name) || /^hero-(art|white)(-rest)?-(1536|3072)\.webp$/.test(name) || (/^land-(whole|soil|stone|grass|small)\.webp$/.test(name) && code.includes('land-')), `${name} is used by nothing`);
-  for (const [, name] of code.matchAll(/\/assets\/([a-z0-9-]+\.(?:webp|svg|png))/g)) assert.ok(names.includes(name), `${name} is not there`);
+  for (const name of pictures) assert.ok(code.includes(name) || /^hero-(art|white)(-rest)?-(1536|3072)\.webp$/.test(name) || /^hero-(art|white)-(1536|2048|3072)\.avif$/.test(name) || (/^land-(whole|soil|stone|grass|small)\.webp$/.test(name) && code.includes('land-')), `${name} is used by nothing`);
+  for (const [, name] of code.matchAll(/\/assets\/([a-z0-9-]+\.(?:webp|avif|svg|png))/g)) assert.ok(names.includes(name), `${name} is not there`);
   for (const ground of ['art', 'white']) for (const part of ['', '-rest']) for (const wide of ['1536', '3072']) assert.ok(names.includes(`hero-${ground}${part}-${wide}.webp`));
+  // The new file of a picture is much lighter than the old one of the same width: that is what it is there for.
+  for (const ground of ['art', 'white']) for (const wide of ['1536', '3072']) { const [now, before] = await Promise.all(['avif', 'webp'].map(async (kind) => (await readFile(`${dist}assets/hero-${ground}-${wide}.${kind}`)).length)); assert.ok(now < before * 0.8, `hero-${ground}-${wide}: ${now} and ${before} bytes`); }
   // The one beside a link: of the size such a picture has, and light enough for a messenger to show it.
   const beside = await readFile(dist + 'assets/budlum-com-social.jpg'); let at = 2; while (beside[at + 1] < 0xc0 || beside[at + 1] > 0xc3) at += 2 + beside.readUInt16BE(at + 2);
   assert.deepEqual([beside.readUInt16BE(at + 7), beside.readUInt16BE(at + 5)], [1200, 630]); assert.ok(beside.length < 300_000, `${beside.length} bytes`);
+});
+
+test('a page names its own files before it waits for a script, and brings nothing of the others', async () => {
+  const names = { 'index.html': 'Home', 'docs/index.html': 'Docs', 'garden/index.html': 'GardenPage', 'g/index.html': 'GardenPage', 'scan/index.html': 'Scan', '404.html': 'NotFound' }; const files = await readdir(dist + 'assets'); const weight = {};
+  for (const [page, name] of Object.entries(names)) {
+    const html = await text(page); const waits = html.indexOf('<script src="/assets/look.js"'); assert.ok(waits > 0, page); const all = (pattern) => [...html.matchAll(pattern)].map((found) => found[1]);
+    const scripts = [...new Set([...all(/<link rel="modulepreload"[^>]* href="\/assets\/([^"]+)"/g), ...all(/<script type="module"[^>]* src="\/assets\/([^"]+)"/g)])]; const styles = all(/<link rel="stylesheet"[^>]* href="\/assets\/([^"]+)"/g);
+    for (const other of new Set(Object.values(names))) assert.equal(scripts.some((file) => file.startsWith(`${other}-`)), other === name, `${page} and the script of ${other}`);
+    if (!/^(GardenPage|Scan)$/.test(name)) assert.ok(![...scripts, ...styles].some((file) => /^garden/i.test(file)), `${page} carries the garden`);
+    // The styles come in this order, those of every page first, and all of them are named before anything is waited for.
+    assert.ok(styles[0].startsWith('index-')); for (const file of styles) { const at = html.indexOf(`<link rel="preload" as="style" crossorigin href="/assets/${file}"`); assert.ok(at > 0 && at < waits, `${page}: ${file}`); }
+    const letters = all(/<link rel="preload" as="font"[^>]* href="\/([^"]+)"/g); assert.equal(letters.length, 2, page); for (const file of letters) await access(dist + file);
+    for (const file of [...scripts, ...styles]) assert.ok(files.includes(file), `${page}: ${file} is not there`);
+    weight[name] = (await Promise.all([...scripts, ...styles].map(async (file) => (await readFile(`${dist}assets/${file}`)).length))).reduce((sum, one) => sum + one, 0);
+  }
+  for (const name of ['Home', 'Docs', 'NotFound']) assert.ok(weight[name] < 420_000, `${name}: ${weight[name]} bytes`);
 });
 
 test('every built page carries a content security policy before any script or style', async () => {

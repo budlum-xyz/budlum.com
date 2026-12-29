@@ -98,6 +98,8 @@ export function read(hash: string): Tab[] {
 export const write = (tabs: readonly Tab[]) => `#/${tabs.map(({ kind, rest, by, under }) => `${under ? '+' : ''}${by}.${kind}${rest ? `=${encodeURIComponent(rest)}` : ''}`).join('/')}`;
 
 const now = () => read(window.location.hash);
+/** Another address for where the page is, and no step on the way back. A browser hears that only so often: where it is refused the tabs stay as they are. */
+const says = (tabs: readonly Tab[]) => { try { window.history.replaceState(window.history.state, '', write(tabs)); } catch { return; } window.dispatchEvent(new HashChangeEvent('hashchange')); };
 const go = (tabs: readonly Tab[]) => { const hash = write(tabs); if (hash !== (window.location.hash || '#/')) window.location.hash = hash; };
 /** Whether the page has room for two columns now. */
 const two = () => !plan(document.documentElement.clientWidth || window.innerWidth, window.innerHeight).one;
@@ -106,7 +108,7 @@ export const close = (...gone: Named[]) => go(inFront(now(), (tabs) => { const l
 /** The former names of those that have another one now. */
 const former = new Map<string, string>(); export const formerOf = (name: string): string => former.get(name) ?? '';
 /** It is the same tab under another name: a chat has one of its own from its first word on. Nobody sees anything of it, and as nobody went anywhere the way back does not lead through it. */
-export function renamed(tab: Named, rest: string) { former.set(nameOf({ kind: tab.kind, rest }), nameOf(tab)); window.history.replaceState(window.history.state, '', write(inFront(now(), became(tab, tab.kind, rest)))); window.dispatchEvent(new HashChangeEvent('hashchange')); }
+export function renamed(tab: Named, rest: string) { former.set(nameOf({ kind: tab.kind, rest }), nameOf(tab)); says(inFront(now(), became(tab, tab.kind, rest))); }
 /** One takes the place of another: whom to write to is chosen, a group is founded. */
 export const instead = (gone: Named, kind: Kind, rest = '') => go(inFront(now(), became(gone, kind, rest)));
 const became = (gone: Named, kind: Kind, rest: string) => (tabs: readonly Tab[]): Tab[] => { const old = tabs.find((tab) => same(tab, gone)); return old ? listed(columnsOf(tabs).map((one) => one.filter((tab) => tab === old || !same(tab, { kind, rest })).map((tab) => (tab === old ? { ...tab, kind, rest } : tab)))) : tabs.some((tab) => same(tab, { kind, rest })) ? [...tabs] : opened(tabs, { kind, rest }); };
@@ -117,9 +119,9 @@ export const takeOut = (moved: Named, side: 'l' | 'r') => go(inFront(now(), (tab
 export const enterLand = (garden: string) => { const { page } = halves(now()); go([...page, { kind: 'land', rest: garden, by: 'd' }]); };
 export const leaveLand = () => go(halves(now()).page);
 /** The address names the game of a group this user is not in: what is seen is the page, and so is what the address says. */
-export function forgetLand() { window.history.replaceState(window.history.state, '', write(halves(now()).page)); window.dispatchEvent(new HashChangeEvent('hashchange')); }
+export const forgetLand = () => says(halves(now()).page);
 /** One comes by itself: somebody calls. It is no step of this user's, so the way back does not lead through it. */
-export function forward(kind: Kind, rest = '') { const tabs = now(); if (tabs.at(-1)?.kind === kind) return; window.history.replaceState(window.history.state, '', write(inFront(tabs, (some) => opened(some, { kind, rest })))); window.dispatchEvent(new HashChangeEvent('hashchange')); }
+export function forward(kind: Kind, rest = '') { const tabs = now(); if (tabs.at(-1)?.kind !== kind) says(inFront(tabs, (some) => opened(some, { kind, rest }))); }
 
 export function useTabs(): Tab[] {
   const [tabs, setTabs] = useState<Tab[]>(() => (typeof window === 'undefined' ? [] : now()));

@@ -22,7 +22,7 @@ const seen = (piece: Piece, { size: [W, H], art }: Pieces): CSSProperties => { c
 const REACH = 86; const LEAST = 2.3; const MORE = 5.6;
 
 export function Stones({ picture }: { picture: RefObject<HTMLElement | null> }) {
-  const [pieces, setPieces] = useState<Pieces | null>(null); const place = useRef<HTMLDivElement>(null);
+  const [pieces, setPieces] = useState<Pieces | null>(null); const place = useRef<HTMLDivElement>(null); /** The picture, once it is laid out in pieces. */ const laid = useRef<HTMLImageElement | null>(null);
   // Off the black his picture is another one, with the same stones at the same places.
   const name = useLook().ground === 'dark' ? 'art' : 'white';
   useEffect(() => {
@@ -31,11 +31,13 @@ export function Stones({ picture }: { picture: RefObject<HTMLElement | null> }) 
       if (event.pointerType !== 'mouse') return; scene.removeEventListener('pointermove', come);
       void (async () => {
         const { STONES, PICTURE } = await import('../lib/stones'); const whole = picture.current?.querySelector<HTMLImageElement>(`.hero-picture.is-${name}`); if (!whole) return;
-        await whole.decode(); const art = whole.currentSrc; const rest = new Image(); rest.src = asset(`hero-${name}-rest-${art.includes('1536') ? 1536 : 3072}.webp`); await rest.decode();
-        if (!gone) setPieces({ stones: STONES, size: PICTURE, art, rest: rest.src });
+        const lay = async () => { await whole.decode(); const art = whole.currentSrc; const rest = new Image(); rest.src = asset(`hero-${name}-rest-${art.includes('1536') ? 1536 : 3072}.webp`); await rest.decode(); if (!gone) setPieces({ stones: STONES, size: PICTURE, art, rest: rest.src }); };
+        await lay(); if (gone) return; laid.current = whole;
+        // On a page that has grown since, the browser takes a wider picture: the pieces are cut out of that one then.
+        whole.onload = () => void lay().catch(() => undefined);
       })().catch(() => { /* The whole picture stays, and lies still. */ });
     };
-    scene.addEventListener('pointermove', come, { passive: true }); return () => { gone = true; scene.removeEventListener('pointermove', come); setPieces(null); };
+    scene.addEventListener('pointermove', come, { passive: true }); return () => { gone = true; if (laid.current) laid.current.onload = null; laid.current = null; scene.removeEventListener('pointermove', come); setPieces(null); };
   }, [picture, name]);
 
   useEffect(() => {

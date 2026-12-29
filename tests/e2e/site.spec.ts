@@ -22,7 +22,24 @@ test('the first page is his picture, his words and a way to each part', async ({
   expect(errors).toEqual([]);
 });
 
+for (const [look, own, other] of [['dark', 'art', 'white'], ['light', 'white', 'art'], ['colored-276', 'white', 'art']]) {
+  test(`the first page asks for the picture of its ground alone, once, and for the other one with the colours: ${look}`, async ({ page }) => {
+    const asked: string[] = []; page.on('request', (request) => { const found = /hero-((?:art|white)-\d+\.\w+)$/.exec(request.url()); if (found) asked.push(found[1]); });
+    await page.goto(look === 'dark' ? './' : `./?look=${look}`); await expect(page.locator(`.hero-picture.is-${own}`)).toBeVisible(); await expect.poll(() => page.locator(`.hero-picture.is-${own}`).evaluate((one) => one instanceof HTMLImageElement && one.complete && one.naturalWidth > 0)).toBe(true);
+    await page.waitForTimeout(300); expect(asked).toEqual([expect.stringMatching(new RegExp(`^${own}-\\d+\\.avif$`))]);
+    // Whoever opens the menu may want another ground: its picture is there by then.
+    await flower(page).click(); await expect.poll(() => page.locator(`.hero-picture.is-${other}`).evaluate((one) => one instanceof HTMLImageElement && one.complete && one.naturalWidth > 0)).toBe(true); expect(asked.slice(1)).toEqual([expect.stringMatching(new RegExp(`^${other}-\\d+\\.avif$`))]);
+  });
+}
+
+test('the stones take their colour only once they are there', async ({ page }) => {
+  let come = () => {}; const held = new Promise<void>((done) => { come = done; }); await page.route(/hero-white-\d+\.\w+$/, async (route) => { await held; await route.continue(); });
+  const colour = page.waitForResponse(/hero-stones\.webp$/); await page.goto('./?look=colored', { waitUntil: 'commit' }); await colour; const tint = page.locator('.hero-tint').first(); await page.waitForTimeout(400);
+  await expect(tint).toBeAttached(); await expect(tint).toBeHidden(); come(); await expect(tint).toBeVisible();
+});
+
 test('his name stands exactly in the middle, on every page and at every width', async ({ page }) => {
+  test.slow(); // Forty-four pages are opened.
   for (const width of [320, 360, 390, 430, 600, 768, 1024, 1366, 1440, 1920, 2560]) {
     await page.setViewportSize({ width, height: 900 });
     for (const route of routes) { await page.goto(route); const [middle, wide] = await page.locator('.top-name .logo').evaluate((one) => { const box = one.getBoundingClientRect(); return [box.left + box.width / 2, document.documentElement.clientWidth]; }); expect(Math.abs(middle - wide / 2), `${route} at ${width}`).toBeLessThan(0.6); }
@@ -171,6 +188,11 @@ test('no page is wider than the screen, in either language, with its menu or wit
     } }
 });
 
+test('no page has anything to complain of in the browser', async ({ page }) => {
+  const said: string[] = []; page.on('console', (message) => { if (['error', 'warning'].includes(message.type()) && !/47613|status of 404/.test(message.text() + message.location().url)) said.push(message.text()); }); page.on('pageerror', (error) => said.push(error.message));
+  for (const route of ['./', './?look=light', 'docs/', 'scan/', 'garden/', 'g/', 'not-a-page']) { await page.goto(route); await expect(page.locator('main')).toBeAttached(); await page.waitForTimeout(500); expect(said, route).toEqual([]); }
+});
+
 test('metadata and hydration remain correct on direct page loads', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', (error) => errors.push(error.message)); page.on('console', (message) => { if (message.type() === 'error' && /hydration|did not match|Minified React/i.test(message.text())) errors.push(message.text()); });
   for (const [route, canonical] of [['./', 'https://budlum.com/'], ['docs/', 'https://budlum.com/docs/'], ['garden/', 'https://budlum.com/garden/']]) { await page.goto(route); await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', canonical); await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', canonical); await flower(page).click(); await expect(menu(page)).toBeVisible(); }
@@ -241,6 +263,12 @@ test('the stones give way to the mouse and lie down again', async ({ page, isMob
     const moved = () => page.locator('.stone').evaluateAll((all) => all.filter((one) => one instanceof HTMLElement && one.style.transform !== '').length);
     const stone = await page.locator('.stone').nth(20).boundingBox(); if (!stone) throw new Error('no stone'); await page.mouse.move(stone.x - 6, stone.y + stone.height / 2, { steps: 4 }); await expect.poll(moved).toBeGreaterThan(0); await page.mouse.move(720, 8); await expect.poll(moved, { timeout: 20_000 }).toBe(0);
   }
+});
+
+test('on a page that has grown the stones are cut out of the wider picture', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'a finger scrolls the page'); await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.setViewportSize({ width: 1000, height: 800 }); await page.goto('./'); await page.mouse.move(500, 300); await page.mouse.move(520, 320); await expect(page.locator('.stone')).toHaveCount(73);
+  const wide = () => page.locator('.stone > span').first().evaluate((one) => Number(/-(\d+)\.\w+"?\)$/.exec(getComputedStyle(one).backgroundImage)?.[1])); const before = await wide(); expect(before).toBeLessThan(3072);
+  await page.setViewportSize({ width: 2560, height: 1200 }); await expect.poll(wide).toBeGreaterThan(before); await expect(page.locator('.stone')).toHaveCount(73); expect(await page.locator('.stones-rest').getAttribute('src')).toContain('-3072.');
 });
 
 test('whoever wants no movement gets the picture as it is', async ({ page, isMobile }) => {

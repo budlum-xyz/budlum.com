@@ -858,6 +858,8 @@ test('garden_call_that_was_let_in_is_not_ended_by_what_was_asked_before', async 
   await page.route('**/v1/call', async (route) => { if (route.request().postDataJSON()?.method !== 'call.next') { await route.continue(); return; } const first = !held; held = true; if (first) await late; const response = await route.fetch(); const { result, ...rest } = await response.json() as { result: { frames: { from: string }[] } }; await route.fulfill({ response, json: { ...rest, result: { frames: first ? [{ from: milo, word: 'bye' }] : result.frames.map((frame) => ({ ...frame, from: theo })) } } }).catch(() => undefined); });
   await control({ event: { type: 'ring', garden: chain, session: `0x${'ef'.repeat(32)}`, from: milo, with: [rosa, milo, theo], video: false } }); const call = tab(page, 'call'); await expect(call.getByRole('alert')).toContainText('Milo'); await expect.poll(() => held).toBe(true);
   await call.getByRole('button', { name: 'Answer', exact: true }).click(); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/); come(); await page.waitForTimeout(700); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/);
+  // The page goes on asking until it is closed: an answer that is on its way then is nobody's any more.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('garden_call_is_flowers_that_talk', async ({ page }) => {
