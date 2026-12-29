@@ -13,6 +13,11 @@ test('the cubes fit every window, as wide as they are high', () => {
   assert.deepEqual([cells(1920, 1080).columns, cells(1920, 1080).rows, cells(390, 845).columns, cells(390, 845).rows], [64, 36, 18, 39], 'as the design has them');
 });
 
+test('a page that was opened where nobody sees it has cubes as well, before it has a size', () => {
+  for (const [width, height] of [[0, 0], [390, 0], [0, 800], [NaN, NaN]]) { const { columns, rows, cell, row } = cells(width, height); for (const n of [columns, rows, cell, row]) assert.ok(Number.isFinite(n) && n > 0, `${width} by ${height}`); assert.ok(columns * rows < 6000); }
+  assert.deepEqual([cells(390, 0).phone, cells(390, 0).width, cells(390, 0).height], [true, 390, 0], 'and it is known that this is not its size');
+});
+
 test('every cube holds his four petals, and they are the same from every side', () => {
   assert.equal((PETALS.match(/M/g) ?? []).length, 1, 'one figure'); const ends = [...PETALS.matchAll(/(-?[\d.]+) (-?[\d.]+)(?=[MCLZ]|$)/g)].map(([, x, y]) => [Number(x), Number(y)]);
   const key = (all) => [...new Set(all.map(([x, y]) => `${x} ${y}`))].sort().join('|'); assert.ok(ends.length > 20); assert.equal(key(ends.map(([x, y]) => [CUBE - y, x])), key(ends)); assert.equal(key(ends.map(([x, y]) => [CUBE - x, y])), key(ends));

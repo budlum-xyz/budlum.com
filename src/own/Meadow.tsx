@@ -26,9 +26,9 @@ export const HEAD = 0.27;
 const whole = (width: number, height: number, count: number): Scene => { const wide = Math.min(width, height / (HEAD + 860 / 1080)); const x = (width - wide) / 2; const y = wide * HEAD; return { land: { x, y, wide }, stands: onLand(count, wide).map((one) => ({ ...one, x: one.x + x, y: one.y + y })) }; };
 
 export function Meadow({ people, scene = whole, className = '', label, small = 11, grows = false, shadow = true, voices, onPick, plays = true, rings = false, act, cue, rest = 40 }: Props) {
-  const place = useRef<HTMLCanvasElement>(null); const { ground, ink, hue } = useLook(); const now = useRef({ people, scene, small, voices, onPick, plays, rings, act, rest, flowers: null as Flowers | null, began: 0, opened: [] as number[], land: {} as Land }); const wake = useRef<(changed?: boolean) => void>(() => undefined); Object.assign(now.current, { people, scene, small, voices, onPick, plays, rings, act, rest });
+  const place = useRef<HTMLCanvasElement>(null); const { ground, ink, hue } = useLook(); const now = useRef({ people, scene, small, voices, onPick, plays, rings, act, rest, flowers: null as Flowers | null, began: 0, opened: [] as number[], land: {} as Land }); const wake = useRef<(changed?: boolean) => void>(() => undefined); /** Puts the colours on that the page has now. */ const dress = useRef<() => void>(() => undefined); Object.assign(now.current, { people, scene, small, voices, onPick, plays, rings, act, rest });
   useEffect(() => {
-    const canvas = place.current; if (!canvas) return; const state = now.current; const quiet = calm(); let frame = 0; let width = 0; let height = 0; let seen = false; let here = true; let last = 0; let drawn = 0; let touched = seconds(); let pointer: Pointer | null = null; let layout: Scene = { stands: [] }; let laid = false; let rang = 0; let left = false; const colours = flowerColours(canvas.parentElement ?? undefined); let noise: CanvasPattern | null = null;
+    const canvas = place.current; if (!canvas) return; const state = now.current; const quiet = calm(); let frame = 0; let width = 0; let height = 0; let seen = false; let here = true; let last = 0; let drawn = 0; let touched = seconds(); let pointer: Pointer | null = null; let layout: Scene = { stands: [] }; let laid = false; let rang = 0; let left = false; let colours = flowerColours(canvas.parentElement ?? undefined); let noise: CanvasPattern | null = null;
     const paint = (t: number) => {
       const brush = fit(canvas, width, height); const flowers = state.flowers; if (!brush || !flowers) return; noise ??= grain(brush); brush.clearRect(0, 0, width, height); const { land } = layout; const count = Math.min(MOST, state.small);
       if (land) { while (state.opened.length < count) state.opened.push(t - state.began > LAID + 1.4 ? t + (state.opened.length % 5) * 0.12 : -9); state.opened.length = count; paintLand(brush, state.land, land.x, land.y, land.wide, t - state.began, count, state.opened.map((at) => t - at)); }
@@ -46,8 +46,8 @@ export function Meadow({ people, scene = whole, className = '', label, small = 1
       if (!width) return; laid = true; const t = seconds(); layout = state.scene(width, height, state.people.length); const comes = !state.flowers;
       if (!state.flowers) { state.flowers = new Flowers(shadow); state.began = grows && !quiet ? t : t - 99; state.flowers.set(state.people, layout.stands, t, { grown: !grows || quiet, first: layout.land ? LAID + 0.08 : 0.1 }); } else state.flowers.set(state.people, layout.stands, t, { grown: quiet || moved }); if (comes && state.act && !quiet) state.act((id) => state.flowers?.find(id), t);
     };
-    wake.current = (changed = false) => { touched = seconds(); if (changed) lay(); go(); };
-    // Each size is laid out once, as soon as it is seen. Whoever stood there before, in other colours or in another size, stands there at once.
+    wake.current = (changed = false) => { touched = seconds(); if (changed) lay(); go(); }; dress.current = () => { colours = flowerColours(canvas.parentElement ?? undefined); go(); };
+    // Each size is laid out once, as soon as it is seen. Whoever stood there before, in another size, stands there at once.
     const anew = () => { if (seen && !laid) lay(state.flowers !== null); go(); };
     const sized = new ResizeObserver(([entry]) => { const { width: w, height: h } = entry.contentRect; if (!w || !h || (w === width && h === height)) return; width = w; height = h; laid = false; anew(); }); sized.observe(canvas);
     // Several looks may be told of at once: the last one is how it is.
@@ -58,8 +58,10 @@ export function Meadow({ people, scene = whole, className = '', label, small = 1
     const press = (event: MouseEvent) => { const p = at(event); const t = seconds(); const id = state.flowers?.hit(p.x, p.y, t); if (!id) return; if (!quiet) { const rig = state.flowers?.find(id); if (rig && rig.until < t) { if (rig.amount > 0.5) rig.laugh(t); else rig.leaf(t, 0.2, 8, -8, 's').leaf(t + 0.2, 0.3, 0, 0, 's'); } touched = t; go(); } if (state.onPick) { event.stopPropagation(); state.onPick(id); } };
     const shown = () => { here = document.visibilityState !== 'hidden'; touched = seconds(); go(); }; const alive = () => { touched = seconds(); go(); };
     const followed = follow(move); window.addEventListener('pointerdown', alive, { passive: true }); window.addEventListener('scroll', alive, { passive: true, capture: true }); document.addEventListener('visibilitychange', shown); canvas.addEventListener('click', press); void last;
-    return () => { left = true; cancelAnimationFrame(frame); sized.disconnect(); watched.disconnect(); followed(); window.removeEventListener('pointerdown', alive); window.removeEventListener('scroll', alive, { capture: true }); document.removeEventListener('visibilitychange', shown); canvas.removeEventListener('click', press); wake.current = () => undefined; };
-  }, [ground, ink, hue, grows, shadow]);
+    return () => { left = true; cancelAnimationFrame(frame); sized.disconnect(); watched.disconnect(); followed(); window.removeEventListener('pointerdown', alive); window.removeEventListener('scroll', alive, { capture: true }); document.removeEventListener('visibilitychange', shown); canvas.removeEventListener('click', press); wake.current = () => undefined; dress.current = () => undefined; };
+  }, [grows, shadow]);
+  // In other colours everybody goes on with what they do.
+  const worn = useRef(''); useEffect(() => { const look = `${ground} ${ink} ${hue}`; if (worn.current && worn.current !== look) dress.current(); worn.current = look; }, [ground, ink, hue]);
   const who = people.map((one) => `${one.id} ${one.here} ${one.kind.n}${one.kind.tint}`).join();
   useEffect(() => { wake.current(true); }, [who, scene]); useEffect(() => { wake.current(); }, [small, voices !== undefined, rings]);
   // Told once more when its cue changes; the first time is when they come.

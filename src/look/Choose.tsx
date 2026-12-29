@@ -16,10 +16,10 @@ export const degreesOf = (hue: number) => between(0, hue);
 export const hueAt = (degrees: number) => snap(between(1, degrees));
 
 export function Ring({ hue, label, goes = false, onHue }: { hue: number; label: string; /** It is on its way out. */ goes?: boolean; onHue: (hue: number) => void }) {
-  const place = useRef<HTMLDivElement>(null); const held = useRef(false);
+  const place = useRef<HTMLDivElement>(null); /** Which pointer has it. A release that is heard nowhere, over a menu of the browser, is seen by its buttons. */ const held = useRef<number | null>(null); const over = (event: { pointerId: number }) => { if (held.current === event.pointerId) held.current = null; };
   const take = (event: { clientX: number; clientY: number }) => { const box = place.current?.getBoundingClientRect(); if (!box) return; const next = hueAt((Math.atan2(event.clientX - box.left - box.width / 2, box.top + box.height / 2 - event.clientY) * 180) / Math.PI); if (next !== hue) onHue(next); };
   return <div ref={place} className={`ring${goes ? ' is-going' : ''}`} inert={goes} data-figma="ring" role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={360 - STEP} aria-valuenow={hue}
-    onPointerDown={(event) => { held.current = true; event.currentTarget.setPointerCapture(event.pointerId); take(event); }} onPointerMove={(event) => { if (held.current) take(event); }} onPointerUp={() => { held.current = false; }} onPointerCancel={() => { held.current = false; }}
+    onPointerDown={(event) => { if (event.button !== 0) return; held.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); take(event); }} onPointerMove={(event) => { if (held.current !== event.pointerId) return; if (event.buttons & 1) take(event); else over(event); }} onPointerUp={over} onPointerCancel={over} onLostPointerCapture={over}
     onKeyDown={(event) => { const step = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? STEP : event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -STEP : 0; if (step) { event.preventDefault(); onHue(snap(hue + step)); } }}>
     <span className="ring-colours" /><span className="ring-way" style={{ '--turn': `${degreesOf(hue)}deg` } as CSSProperties}><Bloom on={false} /></span></div>;
 }

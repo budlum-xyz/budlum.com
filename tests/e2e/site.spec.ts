@@ -174,6 +174,8 @@ test('no page is wider than the screen, in either language, with its menu or wit
 test('metadata and hydration remain correct on direct page loads', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', (error) => errors.push(error.message)); page.on('console', (message) => { if (message.type() === 'error' && /hydration|did not match|Minified React/i.test(message.text())) errors.push(message.text()); });
   for (const [route, canonical] of [['./', 'https://budlum.com/'], ['docs/', 'https://budlum.com/docs/'], ['garden/', 'https://budlum.com/garden/']]) { await page.goto(route); await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', canonical); await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', canonical); await flower(page).click(); await expect(menu(page)).toBeVisible(); }
+  // On the smallest phones there is less on a page than was written: it is taken over as it is, and laid out for them after that.
+  for (const size of [{ width: 375, height: 553 }, { width: 320, height: 480 }]) { await page.setViewportSize(size); for (const route of ['./', 'docs/', 'scan/', 'garden/', 'not-a-page']) { await page.goto(route); await expect(page.locator('html')).toHaveAttribute('style', /--rows/); await page.waitForTimeout(200); } }
   expect(errors).toEqual([]);
 });
 

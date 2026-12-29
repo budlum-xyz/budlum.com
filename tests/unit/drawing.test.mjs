@@ -8,6 +8,7 @@ import { pointer } from '../../src/own/pointer.ts';
 import { numberOf } from '../../src/own/shapes.ts';
 import { BLOOM, SIGNS } from '../../src/own/signs.ts';
 import { curve, Track } from '../../src/own/time.ts';
+import { chance } from '../../src/soon/math.ts';
 
 /** Every end and handle of a path that is written with absolute commands. */
 const points = (d) => {
@@ -64,6 +65,21 @@ test('a flower looks where the pointer is, in every direction, and further the f
 
 test('a hop leaves the ground and comes down where it was meant to', () => {
   for (const [dx, dy] of [[60, 0], [-60, 0], [0, 40], [0, -40], [50, -30]]) { const rig = new Rig(kindOf(0), stand); const land = rig.hop(0, dx, dy); let highest = 0; for (let t = 0; t < land; t += 0.01) highest = Math.max(highest, rig.pose(t).lift); assert.ok(highest > 60, `${highest}`); const end = rig.pose(land + 1); assert.equal(end.lift, 0); assert.deepEqual([rig.x.at(land + 1), rig.y.at(land + 1)], [stand.x + dx, stand.y + dy]); assert.deepEqual([end.wide, end.high, end.lean].map((v) => Math.round(v * 1000)), [1000, 1000, 0]); }
+});
+
+test('nobody jumps: a head turns on from where it is, whatever comes in between, and whoever was not seen for a while breathes on', () => {
+  /** Two thirds of a minute at sixty pictures a second, with a pointer that goes about and is gone again, or with rests of minutes in which nobody looks. Returns the most that anything turned between two pictures. */
+  const story = (seed, rests) => {
+    const next = chance(seed); const flowers = new Flowers(true); let t = 100; flowers.set(people(5), onLand(5, 400), t, { grown: true }); let pointer = null; let aims = [200, 100]; let was = null; let due = t + 9; const most = { head: 0, breath: 0 };
+    for (let i = 0; i < 2400; i++) {
+      t += 1 / 60; let rested = false; if (rests && t > due && !flowers.busy(t - 1 / 60)) { t += 60 + next() * 300; due = t + 12; rested = true; }
+      if (!rests && t % 6 < 4) { if (i % 40 === 0) aims = [next() * 400, next() * 200]; const [x, y] = pointer ? [pointer.x + (aims[0] - pointer.x) * 0.16, pointer.y + (aims[1] - pointer.y) * 0.16] : aims; const fast = pointer ? Math.hypot(x - pointer.x, y - pointer.y) / Math.max(0.008, t - pointer.at) : 0; pointer = { x, y, speed: pointer ? pointer.speed * 0.6 + fast * 0.4 : 0, at: t }; }
+      flowers.step(t, { pointer, plays: true }); const now = new Map(flowers.poses(t).map(({ id, pose }) => [id, pose]));
+      if (was) for (const [id, pose] of now) { const had = was.get(id); most.head = Math.max(most.head, Math.abs(pose.rx - had.rx), Math.abs(pose.ry - had.ry)); if (rested) most.breath = Math.max(most.breath, Math.abs(pose.lean - had.lean), Math.abs(pose.leaves[0].turn - had.leaves[0].turn)); } was = now;
+    }
+    return most;
+  };
+  for (let seed = 0; seed < 24; seed++) { const { head } = story(seed, false); assert.ok(head < 28, `story ${seed}: a head turns ${head.toFixed(1)} degrees at once`); const { head: later, breath } = story(seed + 100, true); assert.ok(later < 28, `story ${seed + 100}: ${later.toFixed(1)} degrees`); assert.ok(breath < 0.7, `story ${seed + 100}: after a rest it stands ${breath.toFixed(2)} degrees further`); }
 });
 
 test('two who stand beside each other talk, and one speaks at a time', () => {

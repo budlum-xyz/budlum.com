@@ -5,7 +5,7 @@
  * for every stone, over what is left without them. A stone is moved while it
  * has somewhere to go, and nothing is computed when all of them lie still.
  */
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { useLook } from '../look/look';
 import { asset } from '../metadata';
 import { calm } from '../own/paint';
@@ -61,6 +61,6 @@ export function Stones({ picture }: { picture: RefObject<HTMLElement | null> }) 
     return () => { cancelAnimationFrame(frame); window.removeEventListener('pointermove', move); document.documentElement.removeEventListener('pointerleave', rest); };
   }, [pieces]);
 
-  if (!pieces) return null;
-  return <><img className="stones-rest" src={pieces.rest} alt="" width="3072" height="2565" /><span className="hero-tint is-rest" style={{ '--rest': `url("${pieces.rest}")` } as CSSProperties} /><div ref={place} className="stones">{pieces.stones.map((piece) => <span key={`${piece[0]} ${piece[1]}`} className="stone" style={lying(piece, pieces.size)}><span style={seen(piece, pieces)} /></span>)}</div></>;
+  // They are laid out once: while the ring is turned only their colour changes.
+  return useMemo(() => pieces && <><img className="stones-rest" src={pieces.rest} alt="" width="3072" height="2565" /><span className="hero-tint is-rest" style={{ '--rest': `url("${pieces.rest}")` } as CSSProperties} /><div ref={place} className="stones">{pieces.stones.map((piece) => <span key={`${piece[0]} ${piece[1]}`} className="stone" style={lying(piece, pieces.size)}><span style={seen(piece, pieces)} /></span>)}</div></>, [pieces]);
 }

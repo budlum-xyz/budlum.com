@@ -13,7 +13,7 @@
  * Nothing comes under a tab by itself. The next one that waits is there again
  * when all of a column is closed.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { cells, type Cells } from '../own/cells.ts';
 
 export const KINDS = ['wallet', 'search', 'mix', 'lists', 'list', 'pick', 'words', 'write', 'me', 'edit', 'settings', 'keys', 'restore', 'space', 'blocks', 'chats', 'group', 'about', 'invite', 'begin', 'found', 'join', 'chat', 'person', 'call', 'picture', 'land'] as const;
@@ -153,8 +153,9 @@ export function widened(plan: Plan, ratio: number, alone: boolean): Plan {
   if (plan.one || alone) { const large = Math.max(plan.wide, Math.min(wish, most)); return { ...plan, large, right: Math.max(first, plan.one ? Math.round((columns - large) / 2) : Math.min(plan.right, columns - 2 - large)) }; }
   const least = most - 2 - plan.wide >= plan.wide * 1.5 ? plan.wide : Math.min(plan.wide, Math.ceil(LEAST / cell)); const large = Math.max(plan.wide, Math.min(wish, most - 2 - least)); const beside = Math.max(least, Math.min(plan.wide, most - 2 - large)); const left = Math.max(first, Math.round((columns - large - beside - 2) / 2)); return { ...plan, large, beside, left, right: left + beside + 2 };
 }
+const sized = (heard: () => void) => { window.addEventListener('resize', heard); return () => window.removeEventListener('resize', heard); };
+/** While a page that was written before wakes up it has the size it was written for: what is there is taken over as it is, and laid out for this window right after. */
 export function usePlan(): Plan {
-  const [size, setSize] = useState(() => (typeof window === 'undefined' ? [1920, 1080] : [document.documentElement.clientWidth || window.innerWidth, window.innerHeight]));
-  useEffect(() => { const sized = () => setSize((before) => { const next = [document.documentElement.clientWidth || window.innerWidth, window.innerHeight]; return next[0] === before[0] && next[1] === before[1] ? before : next; }); sized(); window.addEventListener('resize', sized); return () => window.removeEventListener('resize', sized); }, []);
-  return useMemo(() => plan(size[0], size[1]), [size]);
+  const size = useSyncExternalStore(sized, () => `${document.documentElement.clientWidth || window.innerWidth} ${window.innerHeight}`, () => '1920 1080');
+  return useMemo(() => { const [width, height] = size.split(' ').map(Number); return plan(width, height); }, [size]);
 }

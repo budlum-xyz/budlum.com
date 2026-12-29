@@ -6,6 +6,8 @@
  */
 export type Cells = { width: number; height: number; columns: number; rows: number; /** One of them: how wide and how high. */ cell: number; row: number; phone: boolean };
 export function cells(width: number, height: number): Cells {
+  // A page that was opened where nobody sees it has no size yet. It is laid out as if somebody did, and anew when it has one.
+  if (!(width > 0 && height > 0)) return { ...cells(width > 0 ? width : 1440, height > 0 ? height : 900), width, height };
   const phone = width < 700; const columns = phone ? 18 : 2 * Math.max(16, Math.round(width / Math.min(34, Math.max(21.3, width / 64)) / 2)); const cell = width / columns; const rows = Math.max(12, Math.round(height / cell));
   return { width, height, columns, rows, cell, row: height / rows, phone };
 }

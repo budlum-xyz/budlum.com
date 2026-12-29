@@ -5,7 +5,7 @@
  * shows it. It lies over everything, a dialog as well. A finger has none, and
  * where the page cannot draw it the system's own pointer wears the drawing.
  */
-import { colourOf } from './colour.ts';
+import { coloursOf } from './colour.ts';
 import { cursor, LINE, ROUND, TALL, WIDE, WORD, type Kind } from './pointer.ts';
 
 /** How long it needs to give way, in milliseconds: a press that is shorter is seen as well. */
@@ -21,11 +21,14 @@ export function kindOver(target: EventTarget | null): Kind {
   if (!(target instanceof Element)) return 'point'; const found = target.closest<HTMLElement>(`${PRESS}, ${TEXT}, [data-cursor]`); if (!found) { const place = target.getRootNode(); return place instanceof ShadowRoot ? kindOver(place.host) : 'point'; } if (isKind(found.dataset.cursor)) return found.dataset.cursor;
   return found.matches(TEXT) ? 'text' : found.matches(':disabled, [aria-disabled="true"]') ? 'point' : 'press';
 }
-/** The system's own pointer wears the drawing, in the colours that are on now. Returns what takes it off again. */
-export function wearCursors(root: HTMLElement = document.documentElement): () => void {
-  const solve = (name: string) => { const [r, g, b] = colourOf(name).match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0]; return `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`; }; const [body, rim, press, write, under] = ['pointer', 'pointer-line', 'press-2', 'ink', 'ground'].map(solve);
-  const all: [Kind, string, string, string][] = [['point', body, rim, 'default'], ['press', body, rim, 'pointer'], ['text', write, under, 'text'], ['tall', write, under, 'ns-resize'], ['wide', write, under, 'ew-resize']]; for (const [kind, ink, line, other] of all) root.style.setProperty(`--cursor-${kind}`, cursor(kind, ink, line, press, other)); return () => { for (const [kind] of all) root.style.removeProperty(`--cursor-${kind}`); };
+/** The system's own pointer wears the drawing, in the colours that are on now. */
+export function wearCursors(root: HTMLElement = document.documentElement): void {
+  const solve = (colour: string) => { const [r, g, b] = colour.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0]; return `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`; }; const [body, rim, press, write, under] = coloursOf(['pointer', 'pointer-line', 'press-2', 'ink', 'ground']).map(solve);
+  const all: [Kind, string, string, string][] = [['point', body, rim, 'default'], ['press', body, rim, 'pointer'], ['text', write, under, 'text'], ['tall', write, under, 'ns-resize'], ['wide', write, under, 'ew-resize']];
+  for (const [kind, ink, line, other] of all) { const [name, is] = [`--cursor-${kind}`, cursor(kind, ink, line, press, other)]; /* What is said on the root is reckoned for the whole page. */ if (root.style.getPropertyValue(name) !== is) root.style.setProperty(name, is); }
 }
+/** And it is the system's own again. */
+export function dropCursors(root: HTMLElement = document.documentElement): void { for (const kind of ['point', 'press', 'text', 'tall', 'wide'] satisfies Kind[]) root.style.removeProperty(`--cursor-${kind}`); }
 /** What it is made of: the sign, turned over, and the lines for what is written and what is drawn. */
 export const POINTER = `<svg viewBox="-16 -14 100 100" width="32" height="32"><path class="pointer-body" d="${WORD}${ROUND}" fill-rule="evenodd"/><path class="pointer-round" d="${ROUND}"/></svg>${([['text', LINE], ['tall', TALL], ['wide', WIDE]] as const).map(([kind, d]) => `<svg class="pointer-line is-${kind}" viewBox="0 0 30 32" width="30" height="32"><path d="${d}"/><path d="${d}"/></svg>`).join('')}`;
 
