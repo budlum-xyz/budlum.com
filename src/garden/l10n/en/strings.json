@@ -23,6 +23,8 @@
   "way.joinWithApp": "Join",
   "way.openApp": "Open the app",
   "way.connecting": "Connecting",
+  "way.waits": "Waiting for the app",
+  "way.waitsHow": "Turn its switch on, and this tab connects by itself",
   "way.asking": "Your browser will ask for permission",
   "way.continue": "Continue",
   "way.blocked": "Your browser does not allow it",
@@ -413,6 +415,7 @@
   "land.life": "Life",
   "land.card": "Hold a card",
   "land.throws": "CARD",
+  "land.talk": "CHAT",
   "land.free": "GET FREE",
-  "land.long": "The garden of your group, under a star of stone. Walk with W A S D or the arrow keys, run with Shift, jump with Space and once more in the air, drag to look around and up. Hold E for a card and press to throw it; tap E to strike, and to pull yourself free. As Lubo, hold a cube of the floor to draw it out. Whoever of the group is here has their name over them; stand beside somebody to write to them, and press them to open or close the chat."
+  "land.long": "The garden of your group, under a star of stone. Walk with W A S D or the arrow keys, run with Shift, jump with Space and once more in the air, drag to look around and up. Hold E for a card and press to throw it; tap E to strike, and five times to pull yourself free. Hold it for four seconds and let go for what only you can do. As Lubo, hold a cube of the floor to draw it out. Whoever of the group is here has their name over them; Q opens the chat with whoever is nearest, and Enter sends."
 }

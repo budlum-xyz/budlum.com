@@ -134,7 +134,7 @@ export function answer(g, method, params, tell = () => {}) {
   const speak = (one, session, more) => { const place = placeOf(one, session); const other = one.talk === place ? null : place.with[0]; place.messages.push({ id: `${g.rosa.address.slice(2)}-${place.messages.length + 100}`, sender: g.rosa.address, mine: true, at: NOW + place.messages.length * 1000, kind: 'text', text: '', type: '', bytes: 0, object: null, away: false, to: null, waiting: other ? !other.here : false, ...more }); told(one, session); return {}; };
   switch (method) {
     case 'status': { const now = phone().find((one) => one.chain === g.current); return {
-      version: g.version ?? '1.3.0', address: g.rosa.address, testnet: testnet(), settings: { ...g.settings }, wide: { around: 42, relays: 2, reachable: false }, current: now?.chain ?? null,
+      version: g.version ?? '1.3.1', address: g.rosa.address, testnet: testnet(), settings: { ...g.settings }, wide: { around: 42, relays: 2, reachable: false }, current: now?.chain ?? null,
       gardens: phone().map((one) => { const on = runs(g, one); const spoken = one.talk.messages.at(-1); return { chain_id: one.chain, name: one.name, serve: one.serve, runs: on, state: on ? one.state : null, members: one.people.length, here: on ? here(one) : null, people: one.people.slice(0, 24).map((who) => ({ address: who.address, here: on && who.here })), news: one.chats.filter((chat) => chat.unread && !chat.muted_until).length, said: spoken ? { ...last(one.talk.messages), from: spoken.mine ? null : bare(one.people.find((who) => who.address === spoken.sender) ?? g.theo) } : null, unread: one.unread, muted_until: one.muted_until, posts: one.posts.length }; }),
       garden: now ? { state: now.state, height: 34, here: here(now) - 1, members: now.people.length, join_refused: null, me: bare(g.rosa) } : null, paused: g.paused ?? null, trouble: null,
     }; }
@@ -230,13 +230,14 @@ async function serve() {
     const send = (status, body, type = 'application/json') => { response.writeHead(status, { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Private-Network': 'true', Vary: 'Origin', 'Content-Type': type, 'Cache-Control': 'no-store' }); response.end(Buffer.isBuffer(body) ? body : body === undefined ? undefined : JSON.stringify(body)); };
     const body = await read(request);
     if (path === '/asked') { send(200, asked); return; }
+    if (path === '/uploads') { send(200, [...g.uploads.values()].map(([, bytes]) => bytes.toString('base64'))); return; }
     if (path === '/session') { send(200, { chain: g.chain, second: g.second, chat: g.chat, all: g.all, milo: g.milo.address, rosa: g.rosa.address, theo: g.theo.address, ines: g.ines.address, lena: g.lena.address }); return; }
     if (path === '/control') {
       const next = JSON.parse(body.toString() || '{}');
       if (next.reset) { g = next.turkish ? inTurkish(garden()) : garden(); mode = 'ready'; asked = []; walkers = []; writing = null; looks = false; for (const page of pages) page.close(); }
       if (next.mode) mode = next.mode;
       if (next.closed) { for (const one of g.gardens) one.open = false; g.current = null; }
-      if (next.version) g.version = next.version;
+      if (next.version) g.version = next.version; if (next.lets) g.lets = next.lets;
       if (next.crowd) { const more = Array.from({ length: next.crowd }, (_, i) => person(`Somebody ${i + 1}`, '', false, i % 3 ? {} : { here: false, way: null })); g.gardens[0].people.push(...more); tell({ type: 'members' }); tell({ type: 'status' }); }
       if (next.extreme) extreme(g);
       if (next.older) { const [one] = g.gardens; const all = Array.from({ length: next.older }, (_, i) => ({ id: 1000 - i, object: hex(`post ${1000 - i}`), author: g.theo, mine: false, at: NOW - (2000 + i) * minute, title: '', text: `Older ${i + 1}`, media: [], lists: [6], marks: { sum: 0, count: 0, mine: 0, given: false }, words: 0 })); one.posts.push(...all); one.lists[0].posts.push(...all.map((post) => post.id)); tell({ type: 'posts', garden: one.chain }); }
@@ -261,7 +262,9 @@ async function serve() {
     if (mode === 'gone') { request.socket.destroy(); return; }
     if (!allowed(origin) || request.headers.host !== `127.0.0.1:${PORT}`) { response.writeHead(403).end(); return; }
     if (request.method === 'OPTIONS') { send(204); return; }
-    if (path === '/v1/hello') { send(200, { app: 'budlum-garden', version: g.version ?? '1.3.0' }); return; }
+    if (path === '/v1/hello') { send(200, { app: 'budlum-garden', version: g.version ?? '1.3.1' }); return; }
+    // A page that asked for the app comes for its secret: it is let in once it is told so here, and one from before knows no such question.
+    if (path === '/v1/come') { if (g.lets === 'old') { send(404, {}); return; } const key = /^Page ([A-Za-z0-9_-]{43})$/.exec(request.headers.authorization ?? '')?.[1]; if (!key || !g.lets) { send(204); return; } g.lets = null; send(200, { secret: SECRET }); return; }
     // A film's element shows its pass and no secret.
     const [bare, pass] = request.url.split('?pass='); if (pass) { const found = g.objects.get(decodeURIComponent(bare.replace(/^\/v1\/(?:object|chat)\//, ''))); if (pass !== hex(`pass ${bare}`)) send(401, {}); else if (found) send(200, found[1], found[0]); else send(404, {}); return; }
     if (request.headers.authorization !== `Bearer ${SECRET}`) { send(401, {}); return; }

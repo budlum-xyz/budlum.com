@@ -23,6 +23,8 @@
   "way.joinWithApp": "Katıl",
   "way.openApp": "Uygulamayı aç",
   "way.connecting": "Bağlanıyor",
+  "way.waits": "Uygulama bekleniyor",
+  "way.waitsHow": "Uygulamanın anahtarını aç, bu sekme kendiliğinden bağlansın",
   "way.asking": "Tarayıcın izin isteyecek",
   "way.continue": "Devam",
   "way.blocked": "Tarayıcın izin vermiyor",
@@ -413,6 +415,7 @@
   "land.life": "Can",
   "land.card": "Kart tut",
   "land.throws": "KART",
+  "land.talk": "SOHBET",
   "land.free": "KURTUL",
-  "land.long": "Grubunun taş bir yıldızın altındaki bahçesi. W A S D ya da ok tuşlarıyla yürü, Shift ile koş, Boşluk ile zıpla, havada bir kez daha zıpla, sürükleyip etrafa ve yukarı bak. E'ye basılı tutunca elinde kart olur, tıkladığın yere atarsın; E'ye kısa basınca vurursun, seni tutan şeyden de E ile kurtulursun. Lubo'yken zemindeki bir küpe basılı tutup onu yukarı çekersin. Gruptan burada olanların adı üstlerinde yazar; yazmak için yanlarında dur, sohbeti açıp kapatmak için üzerlerine tıkla."
+  "land.long": "Grubunun taş bir yıldızın altındaki bahçesi. W A S D ya da ok tuşlarıyla yürü, Shift ile koş, Boşluk ile zıpla, havada bir kez daha zıpla, sürükleyip etrafa ve yukarı bak. E'ye basılı tutunca elinde kart olur, tıkladığın yere atarsın; E'ye kısa basınca vurursun, seni tutan şeyden E'ye arka arkaya beş kez basarak kurtulursun. E'yi dört saniye basılı tutup bırakınca yalnız senin yapabildiğin şeyi yaparsın. Lubo'yken zemindeki bir küpe basılı tutup onu yukarı çekersin. Gruptan burada olanların adı üstlerinde yazar; Q en yakınındakiyle sohbeti açar, Enter gönderir."
 }

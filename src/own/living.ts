@@ -109,7 +109,9 @@ export const aim = (dx: number, dy: number, s: number): [number, number] => { co
 export type Somebody = { id: string; kind: Kind; here: boolean };
 /** A pointer over the flowers: where it is, how fast it goes and when it moved last. */
 export type Pointer = { x: number; y: number; speed: number; at: number };
-type Mind = { who: Somebody; rig: Rig; stand: Stand; born: number; leaving: boolean; phase: number; see: [Spring, Spring]; held: number; sees: Track; blinks: number; plays: number; stroked: number; voice: number; /** When it does something of its own next, and which way it has turned its head from what somebody reads. */ idles: number; away: number };
+type Mind = { who: Somebody; rig: Rig; stand: Stand; born: number; leaving: boolean; phase: number; see: [Spring, Spring]; held: number; sees: Track; blinks: number; plays: number; stroked: number; voice: number; /** When it does something of its own next, and which way it has turned its head from what somebody reads. */ idles: number; away: number; /** How much of what it looks at moves its head: little while it hops or laughs. */ minds: Track };
+/** How fast they breathe, and how much time at most goes by for them between two pictures, in seconds. */
+const BREATH = 1.85; const LONGEST = 0.1;
 
 /** Everybody who stands somewhere, and what they do there. */
 export class Flowers {
@@ -132,7 +134,7 @@ export class Flowers {
       }
       const rig = new Rig(who.kind, stand, this.shadow); const born = t + first + late++ * 0.21;
       if (grown) { if (!who.here) { rig.open(t - 9, 0, { st: 0, d: 0.01 }); rig.rx.set(58); rig.ry.set(0); rig.heart.set(0.8); } } else rig.gone().grow(born, stand, who.here ? 1 : 0);
-      this.minds.push({ who, rig, stand, born: grown ? t - 9 : born, leaving: false, phase: this.next() * 6.283, see: [new Spring(stand.rx), new Spring(stand.ry)], held: 0, sees: new Track(0), blinks: t + 2 + this.next() * 6, plays: t + 1.5, stroked: 0, voice: 0, idles: t + 5 + this.next() * 6, away: 0 });
+      this.minds.push({ who, rig, stand, born: grown ? t - 9 : born, leaving: false, phase: this.next() * 6.283, see: [new Spring(stand.rx), new Spring(stand.ry)], held: 0, sees: new Track(0), blinks: t + 2 + this.next() * 6, plays: t + 1.5, stroked: 0, voice: 0, idles: t + 5 + this.next() * 6, away: 0, minds: new Track(1) });
     });
     this.quiet = Math.max(this.quiet, t + first + late * 0.21 + 1.6);
   }
@@ -146,9 +148,11 @@ export class Flowers {
     if (this.next() < 0.4) { one.rig.laugh(b + 0.1); two.rig.laugh(b + 0.26); } const end = b + 1; for (const mind of [one, two]) mind.rig.look(end, 0.5, mind.stand.rx, mind.stand.ry, 's'); this.talks = end + 0.5; this.pairs = [one, two]; this.quiet = end + 1.4 + this.next() * 3;
   }
   private hush(t: number) { if (!this.pairs || t > this.talks) { this.pairs = null; return; } for (const mind of this.pairs) if (!mind.leaving && mind.who.here) mind.rig.settle(t, mind.stand); this.pairs = null; this.talks = 0; }
+  /** Nobody saw them for so long: they go on where they were. They breathe on from the same breath, and what each of them had in mind is as far off as it was, so that not all of them blink at once. */
+  private rested(by: number) { for (const mind of this.minds) { mind.phase -= by * BREATH; mind.blinks += by; mind.idles += by; mind.plays += by; } this.quiet += by; }
   /** What happens between the last picture and this one. */
   step(t: number, { pointer = null, voices, plays = true, away = 0 }: { pointer?: Pointer | null; voices?: readonly number[]; plays?: boolean; /** Somebody looks for something on this side of it, -1 or 1: it looks the other way. */ away?: number } = {}) {
-    const dt = this.last ? Math.min(0.1, t - this.last) : 0.016; this.last = t; const near = pointer && !away && t - pointer.at < 3.2 ? pointer : null;
+    const since = this.last ? t - this.last : 0.016; const dt = Math.min(LONGEST, since); if (since > LONGEST) this.rested(since - LONGEST); this.last = t; const near = pointer && !away && t - pointer.at < 3.2 ? pointer : null;
     if (near) this.hush(t); else if (!voices && t > this.quiet && t > this.talks) this.converse(t);
     // Only one of them jumps after the pointer: the one it comes nearest to.
     let nearest: Mind | null = null; if (near && plays) { let best = 260; for (const mind of this.minds) { if (!this.awake(mind, t)) continue; const s = mind.rig.s.at(t); const d = Math.hypot(near.x - mind.rig.x.at(t) - mind.rig.bend.at(t) * s, near.y - mind.rig.y.at(t) + mind.rig.stem.at(t) * s) / s; if (d < best) { best = d; nearest = mind; } } }
@@ -174,7 +178,8 @@ export class Flowers {
         }
       } else if (mind.stroked) { mind.stroked = 0; rig.open(t, 1, { st: 0.012, d: 0.4 }); }
       if (awake && voices && !near && loud >= 0 && loud !== i && (voices[loud] ?? 0) > 0.12 && this.minds[loud]) { const other = this.minds[loud]; const [rx, ry] = aim(other.stand.x - stand.x, (other.stand.y - stand.y) * 0.5, s); see[0].aim = clamp(rx, -6, 26); see[1].aim = clamp(ry, -36, 36); looks = true; }
-      if (looks !== mind.sees.end > 0.5) { mind.sees.to(t, looks ? 0.25 : 0.7, looks ? 1 : 0, 's'); if (looks) { see[0].x = rig.rx.now(t); see[1].x = rig.ry.now(t); see[0].v = 0; see[1].v = 0; } }
+      if (looks !== mind.sees.end > 0.5) { if (looks && mind.sees.at(t) < 0.01) { see[0].x = rig.rx.now(t); see[1].x = rig.ry.now(t); see[0].v = 0; see[1].v = 0; } mind.sees.to(t, looks ? 0.25 : 0.7, looks ? 1 : 0, 's'); }
+      const minds = rig.busy(t) && t < rig.until ? 0.25 : 1; if (minds !== mind.minds.end) mind.minds.to(t, 0.2, minds, 's');
       see[0].step(dt); see[1].step(dt); const said = voices?.[i] ?? 0; mind.voice += (said - mind.voice) * Math.min(1, dt * 22);
       if (awake && t > mind.blinks) { mind.blinks = t + 3.5 + this.next() * 6; if (rig.until < t && !mind.stroked && !(voices && said > 0.1)) rig.blink(t); }
       if (mind.leaving && t > rig.until) mind.born = Infinity;
@@ -184,7 +189,7 @@ export class Flowers {
   /** Everybody as they are, those at the back first. */
   poses(t: number, calm = false): { id: string; pose: Pose; x: number; y: number; s: number }[] {
     return this.minds.map((mind) => {
-      const { rig, phase, see, who } = mind; const part = calm ? 0 : mind.sees.now(t); const breath = calm ? 0 : who.here ? 1 : 0.4; const w = t * 1.85 + phase; const x = rig.x.now(t); const hop = rig.busy(t) && t < rig.until ? 0.25 : 1; const side = clamp(see[1].v * 0.012, -9, 9) * part;
+      const { rig, phase, see, who } = mind; const part = calm ? 0 : mind.sees.now(t); const breath = calm ? 0 : who.here ? 1 : 0.4; const w = t * BREATH + phase; const x = rig.x.now(t); const hop = mind.minds.now(t); const side = clamp(see[1].v * 0.012, -9, 9) * part;
       const pose = rig.pose(t, { rx: (see[0].x - rig.rx.at(t)) * part * hop, ry: (see[1].x - rig.ry.at(t)) * part * hop, lean: 1.3 * breath * Math.sin(w) + (see[1].x / 48) * 4.5 * part * hop, leaf: 2 * breath * Math.sin(w - 0.5) + side, voice: calm ? 0 : mind.voice });
       return { id: who.id, pose, x, y: rig.y.now(t), s: rig.s.now(t) };
     }).sort((a, b) => a.y - b.y);

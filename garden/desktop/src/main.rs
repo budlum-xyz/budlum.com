@@ -274,7 +274,8 @@ async fn page(app: AppHandle) -> Result<(), String> {
 }
 
 /// Open the user's page. While the switch is off the window shows where it
-/// is, and the way leads on from there.
+/// is, and the way leads on from there. A page that asked for the app itself
+/// is let in where it is: no browser opens another one for it.
 fn open(app: &AppHandle, desk: &Desk, with: Option<&With>) -> Result<(), String> {
     if desk.opening.load(Ordering::SeqCst) || !desk.is_on() {
         *held(&desk.back) = Some(with.cloned());
@@ -282,6 +283,9 @@ fn open(app: &AppHandle, desk: &Desk, with: Option<&With>) -> Result<(), String>
         return Ok(());
     }
     let garden = desk.there().ok_or("failed")?;
+    if let Some(page) = with.and_then(|with| with.page.as_deref()) {
+        return garden.let_in(page).map_err(|_| "failed".to_string());
+    }
     let paired = garden.pair().map_err(|_| "failed".to_string())?;
     browser::open(&paired, with).map_err(|wrong| {
         let _ = app.emit("wrong", wrong.key());
@@ -389,9 +393,10 @@ fn closed(app: &AppHandle) {
     }
 }
 
-/// `budlum-garden://pair` opens the page, with the invite it carries, and
-/// `budlum-garden://yes` shows what waits for the user. Any site can press
-/// these: neither gives anything away or says yes.
+/// `budlum-garden://pair` opens the page, with the invite it carries, or lets
+/// in the one that names itself, and `budlum-garden://yes` shows what waits for
+/// the user. Any site can press these: neither gives anything away or says yes.
+/// Whoever is let in still has to come from budlum.com, with the key.
 fn link(app: &AppHandle, link: &url::Url) {
     if link.scheme() != "budlum-garden" {
         return;
@@ -400,13 +405,10 @@ fn link(app: &AppHandle, link: &url::Url) {
         show(app);
         return;
     }
-    let with = link
-        .query_pairs()
-        .find(|(name, _)| name == "invite")
-        .and_then(|(_, invite)| With::invite(&invite));
+    let with = With::of(link);
     let app = app.clone();
     std::thread::spawn(move || {
-        let _ = open(&app, &app.state::<Desk>(), with.as_ref());
+        let _ = open(&app, &app.state::<Desk>(), Some(&with));
     });
 }
 

@@ -72,7 +72,7 @@ const TURKISH_WORDS = [
 /** English words that begin with a word of the list above. */
 const ENGLISH_COLLISIONS = ['satire', 'satires', 'satirical', 'satirically', 'satirist', 'satirists', 'satirize', 'satirized', 'icing', 'hanging', 'hangings'];
 const DASHES = /[\u2010-\u2015\u2212\u2e3a\u2e3b\ufe58\ufe63\uff0d]/;
-const BINARY = /\.(icns|png|jpe?g|webp|gif|ico|woff2?|ttf|otf|pdf|zip|gz|apk|deb|rpm|exe|dmg|bqv3|tiff?|mp4|zdict)$/i;
+const BINARY = /\.(icns|png|jpe?g|webp|avif|gif|ico|woff2?|ttf|otf|pdf|zip|gz|apk|deb|rpm|exe|dmg|bqv3|tiff?|mp4|zdict)$/i;
 /** The Garden acceptance tests, each in the layer that proves it. */
 const ACCEPTANCE = {
   web: [
@@ -83,7 +83,7 @@ const ACCEPTANCE = {
     'garden_tabs_fit_at_every_width', 'garden_text_is_small_and_in_the_brand_s_face', 'garden_words_are_readable_at_every_place_of_the_ring', 'garden_drawing_is_one_drawing',
     'garden_group_is_his_land_with_a_flower_for_everybody', 'garden_whole_group_is_spoken_to_at_once', 'garden_phone_validates_where_its_user_says', 'garden_is_a_validator_of_the_testnet',
     'garden_bud_is_sent_in_one_line_and_confirmed_on_the_phone', 'garden_chats_are_pinned_muted_named_and_blocked', 'garden_share_goes_into_the_garden_and_back_out', 'garden_screens_show_every_state',
-    'garden_a_group_has_its_game_and_whoever_goes_in_is_seen', 'garden_whoever_stands_beside_somebody_writes_to_them_and_gives_them_coins', 'garden_a_tab_is_carried_under_another_and_the_page_goes_on_below',
+    'garden_a_group_has_its_game_and_whoever_goes_in_is_seen', 'garden_a_key_opens_the_chat_with_whoever_is_nearest_and_one_gives_them_coins', 'garden_a_tab_is_carried_under_another_and_the_page_goes_on_below',
   ],
   ffi: [
     'garden_wallet_is_created_without_password', 'garden_switch_off_serves_nothing', 'garden_first_switch_joins_testnet_as_mobile',

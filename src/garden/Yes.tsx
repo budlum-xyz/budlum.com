@@ -15,29 +15,29 @@ import { useWords } from './words';
 const PATIENCE = 300_000; const AGAIN = 1200;
 
 export function useConfirmed(): { asking: string | null; confirmed: <T>(method: string, params: Record<string, unknown>, what: string) => Promise<T>; stop: () => void } {
-  const [asking, setAsking] = useState<string | null>(null); const over = useRef(false); const wake = useRef<() => void>(() => undefined);
+  const [asking, setAsking] = useState<string | null>(null); /** Which question is waited for: another one, or none, ends it. */ const turn = useRef(0); const wake = useRef<() => void>(() => undefined);
   useEvents((event) => { if (event.type === 'answered') wake.current(); });
   useEffect(() => {
     // Whoever comes back from the app finds what they confirmed.
     const back = () => { if (document.visibilityState === 'visible') wake.current(); };
-    document.addEventListener('visibilitychange', back); return () => { document.removeEventListener('visibilitychange', back); over.current = true; wake.current(); };
+    document.addEventListener('visibilitychange', back); return () => { document.removeEventListener('visibilitychange', back); turn.current += 1; wake.current(); };
   }, []);
   const confirmed = useCallback(async <T,>(method: string, params: Record<string, unknown>, what: string): Promise<T> => {
-    const until = Date.now() + PATIENCE; over.current = false; const cancelled = () => new LocalError('cancelled', 'Not asked for any longer.');
+    const until = Date.now() + PATIENCE; const mine = ++turn.current; wake.current(); const over = () => turn.current !== mine; const cancelled = () => new LocalError('cancelled', 'Not asked for any longer.');
     try {
       for (;;) {
         try { return await call<T>(method, params); } catch (reason) {
           if (reason instanceof LocalError && reason.code === 'auth_refused') throw cancelled();
           if (!(reason instanceof LocalError) || reason.code !== 'auth_required') throw reason;
-          if (over.current) throw cancelled();
+          if (over()) throw cancelled();
           if (Date.now() > until) throw reason;
           setAsking(what); await new Promise<void>((resolve) => { const timer = window.setTimeout(resolve, AGAIN); wake.current = () => { window.clearTimeout(timer); resolve(); }; });
-          if (over.current) throw cancelled();
+          if (over()) throw cancelled();
         }
       }
-    } finally { setAsking(null); }
+    } finally { if (!over()) setAsking(null); }
   }, []);
-  return { asking, confirmed, stop: () => { over.current = true; void call('confirm.stop').catch(() => undefined); wake.current(); } };
+  return { asking, confirmed, stop: () => { turn.current += 1; setAsking(null); void call('confirm.stop').catch(() => undefined); wake.current(); } };
 }
 
 /** The page waits, and can stop waiting. On the phone itself the app is one touch away. */

@@ -1,4 +1,5 @@
 import { expect as sure, test, type Page } from '@playwright/test';
+import { plan } from '../../src/garden/tabs';
 
 /** The world is painted by a graphics card, and here there is none: it is small and slow, and where there is no WebGL 2 at all the page says so. */
 test.use({ viewport: { width: 400, height: 300 }, deviceScaleFactor: 1 }); test.describe.configure({ timeout: 120_000 }); const expect = sure.configure({ timeout: 25_000 });
@@ -22,8 +23,26 @@ test('the sparkle opens the four, the views and the colours, and closes them aga
   await page.getByRole('button', { name: 'The ring of colours' }).click(); const ring = page.getByRole('slider'); await ring.focus(); await page.keyboard.press('ArrowRight'); await expect(place(page)).toHaveAttribute('data-hue', '108'); await page.keyboard.press('Escape'); await expect(open).toHaveAttribute('aria-expanded', 'false'); await expect(page.getByRole('slider')).toHaveCount(0);
 });
 
+test('the bar of a phone and the page behind the world go along with another floor and another sky', async ({ page }) => {
+  if (!(await arrive(page))) return; const round = () => page.evaluate(() => [document.querySelector('meta[name="theme-color"]')?.getAttribute('content') ?? '', document.documentElement.style.background]); const [bar, back] = await round(); await page.getByRole('button', { name: 'Choose' }).click();
+  await page.getByRole('button', { name: 'Another floor' }).click(); await expect(place(page)).toHaveAttribute('data-floor', 'colored'); expect((await round())[0]).not.toBe(bar); await page.getByRole('button', { name: 'Another sky' }).click(); await expect(place(page)).toHaveAttribute('data-sky', 'colored'); expect((await round())[1]).not.toBe(back);
+});
+
+test('nobody walks on because of a key that came up while a Mac had its command key down', async ({ page }) => {
+  if (!(await arrive(page))) return; await page.keyboard.down('KeyW'); await expect(place(page)).toHaveAttribute('data-gait', 'walks'); await page.keyboard.down('Meta'); /* A Mac says nothing about the other key now. */ await page.keyboard.up('Meta'); await expect(place(page)).toHaveAttribute('data-gait', 'stands');
+});
+
+test('a card that forgets everything gets the world again', async ({ page }) => {
+  if (!(await arrive(page))) return; const card = (what: 'loseContext' | 'restoreContext') => page.evaluate((name) => { const all = window as unknown as { card?: WEBGL_lose_context | null }; all.card ??= (document.querySelector('canvas.world') as HTMLCanvasElement).getContext('webgl2')?.getExtension('WEBGL_lose_context'); all.card?.[name](); }, what);
+  await card('loseContext'); await page.waitForTimeout(300); await card('restoreContext'); const at = await place(page).getAttribute('data-at'); await page.keyboard.down('KeyW'); await expect(place(page)).not.toHaveAttribute('data-at', at ?? ''); await page.keyboard.up('KeyW'); await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
 test('the book leads to one\'s friends, and what one wants there goes along', async ({ page }) => {
   if (!(await arrive(page))) return; const book = page.getByRole('button', { name: 'Chats' }); await expect(book).toHaveAttribute('aria-expanded', 'false'); await book.click(); await expect(book).toHaveAttribute('aria-expanded', 'true'); await expect(page.getByText('Chat with your friends')).toBeVisible(); const way = page.getByRole('link', { name: 'Connect to Garden' }); await expect(way).toHaveAttribute('href', '../garden/#invite=budlum-com-plays'); await page.keyboard.press('Escape'); await expect(book).toHaveAttribute('aria-expanded', 'false'); await book.click(); await way.click(); await expect(page).toHaveURL(/\/garden\/#invite=budlum-com-plays$/); await expect(page.getByText('the game of your friends opens')).toBeVisible();
+});
+
+test('the book stands on the left in the middle, where it stands in the game of a group', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'a phone has it above'); await page.setViewportSize({ width: 1440, height: 900 }); await page.goto('soon/'); const box = await page.locator('.door-book').boundingBox(); const { cell, row, keys } = plan(1440, 900); expect(Math.abs((box?.x ?? 0) - keys.d[0] * cell)).toBeLessThan(2); expect(Math.abs((box?.y ?? 0) - keys.d[1] * row)).toBeLessThan(2); expect((box?.y ?? 0) / 900).toBeGreaterThan(0.4); expect((box?.y ?? 0) / 900).toBeLessThan(0.65);
 });
 
 test('E is a card in the hand, and a press throws it', async ({ page }) => {

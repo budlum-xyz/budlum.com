@@ -132,11 +132,12 @@ export class Arm {
    * The same silicone, somewhere else than it was drawn. `flows` is how much of
    * it is still in this arm: what is missing goes back into the layer, its hand
    * first. `swells` is how much of the other one has come out here: it runs down
-   * the arm as a thickening, and gathers in the hand.
+   * the arm as a thickening, and gathers in the hand. Where the arm leaves the
+   * book it is as thick as ever: nothing in the middle shows that it came through.
    */
   pour(bones: Float32Array, base: M34, d: Bend, give: number, flows: number, swells: number) {
     const { line } = this; const n = line.parts.length; const first = this.side > 0 ? BONE.armS : BONE.armB; const left = clamp(flows); const longer = 1 + 0.34 * smooth(0.25, 1, swells); const all = this.points(d, give * Math.max(0.04, left) * longer);
-    for (let i = 1; i <= n; i++) { const u = i / n; const runs = Math.exp(-(((u - swells * 1.25) / 0.2) ** 2)) * smooth(0, 0.12, swells) * smooth(1, 0.72, swells); const thick = Math.max(0.05, smooth(-0.1, 0.55, left - u * 0.55 + 0.1)) * (1 + 0.55 * runs + 1.05 * smooth(0.5, 1, swells) * smooth(0.25, 0.8, u)); write(bones, first + i - 1, base, all[i], this.at(u, this.a[i], this.b[i], d, this.turn), line.at[i], wayAt(line, i), give * mix(0.3, 1, left) * Math.max(1, thick), thick / Math.sqrt(give)); }
+    for (let i = 1; i <= n; i++) { const u = i / n; const runs = Math.exp(-(((u - swells * 1.25) / 0.2) ** 2)) * smooth(0, 0.12, swells) * smooth(1, 0.72, swells) * smooth(0.12, 0.42, u); const thick = Math.max(0.05, smooth(-0.1, 0.55, left - u * 0.55 + 0.1)) * (1 + 0.55 * runs + 1.05 * smooth(0.5, 1, swells) * smooth(0.25, 0.8, u)); write(bones, first + i - 1, base, all[i], this.at(u, this.a[i], this.b[i], d, this.turn), line.at[i], wayAt(line, i), give * mix(0.3, 1, left) * Math.max(1, thick), thick / Math.sqrt(give)); }
   }
   /** Drawn out into a rope that goes through these places, one for each joint, which stand in the measure the bones are in: as thin as `thin` says, and its hand at the end. */
   rope(bones: Float32Array, through: readonly V3[], thin: number) {

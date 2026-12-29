@@ -62,5 +62,7 @@ export function keepDrawn(plan: Plan, frames_: Frames, side: Side, over: boolean
   for (const one of [other, side]) { const frame = frames_[one]; if (!frame) continue; turn += 1; for (const tab of of[one]) drawn.set(nameOf(tab), { ...frame, side: one, columns: plan.columns, n: turn, over: over && one === side }); } keep({ drawn });
 }
 export function keepHigh(tab: Named, rows: number | null) { const high = new Map(kept.high); if (rows === null) high.delete(nameOf(tab)); else high.set(nameOf(tab), rows); keep({ high }); }
+/** One that has another name now is as large as somebody made it. */
+export function goesBy(was: Named, now: Named) { const [from, to] = [nameOf(was), nameOf(now)]; const [drawn, high] = [new Map(kept.drawn), new Map(kept.high)]; const [wide, tall] = [drawn.get(from), high.get(from)]; if (!wide && tall === undefined) return; if (wide) { drawn.delete(from); drawn.set(to, wide); } if (tall !== undefined) { high.delete(from); high.set(to, tall); } keep({ drawn, high }); }
 /** As the page has them by itself. */
 export function letBe(tabs: readonly Named[]) { const drawn = new Map(kept.drawn); for (const tab of tabs) drawn.delete(nameOf(tab)); keep({ drawn }); }

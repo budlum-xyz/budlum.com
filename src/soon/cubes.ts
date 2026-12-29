@@ -33,14 +33,16 @@ export class Cubes {
     if (t < from) return null; const u = t - from; const way = (at: number, long: number, a: number, b: number, e: Curve) => a + (b - a) * curve(e, clamp((u - at) / long));
     const alpha = u < 0.36 + hold ? way(0, 0.12, 0, part, 'o') : way(0.36 + hold, 0.7, part, 0, 's'); const size = u < 0.5 + hold ? way(0, 0.36, 0.2, 1, 'b') : way(0.5 + hold, 0.56, 1, 0.3, 'io'); return [alpha, size, flower * Math.min(smooth(0.14, 0.95, u), 1 - smooth(hold + 0.36, hold + 1.05, u))];
   }
+  /** One number, and whether it is another one than before: only then the card has to hear of it. */
+  private write(i: number, value: number) { if (this.now[i] === value) return; this.now[i] = value; this.fresh = true; }
   read(t: number) {
-    const before = this.shown; this.shown = new Set(); const { now } = this;
+    const before = this.shown; this.shown = new Set();
     for (const [key, all] of this.lit) {
       if (all.some((one) => t > one.to)) { const left = all.filter((one) => t <= one.to); if (!left.length) { this.lit.delete(key); continue; } this.lit.set(key, left); }
       let dark = 1; let sum = 0; let sizes = 0; let flower = 0; let kind = -1; for (const one of this.lit.get(key) ?? []) { const seen = this.light(one, t); if (!seen) continue; const alpha = clamp(seen[0]); dark *= 1 - alpha; sum += alpha; sizes += alpha * seen[1]; if (seen[2] >= flower) { flower = seen[2]; kind = one.kind; } } if (!sum) continue;
-      const { c, r } = all[0]; const i = ((((r % KEPT) + KEPT) % KEPT) * KEPT + (((c % KEPT) + KEPT) % KEPT)) * 4; now[i] = Math.round((1 - dark) * 255); now[i + 1] = Math.round(clamp(sizes / sum / 1.275) * 255); now[i + 2] = Math.round(clamp(flower) * 255); now[i + 3] = kind + 1; this.shown.add(i); before.delete(i);
+      const { c, r } = all[0]; const i = ((((r % KEPT) + KEPT) % KEPT) * KEPT + (((c % KEPT) + KEPT) % KEPT)) * 4; this.write(i, Math.round((1 - dark) * 255)); this.write(i + 1, Math.round(clamp(sizes / sum / 1.275) * 255)); this.write(i + 2, Math.round(clamp(flower) * 255)); this.write(i + 3, kind + 1); this.shown.add(i); before.delete(i);
     }
-    for (const i of before) now.fill(0, i, i + 4); this.fresh = this.fresh || before.size > 0 || this.shown.size > 0;
+    for (const i of before) { this.now.fill(0, i, i + 4); this.fresh = true; }
   }
 }
 
@@ -113,7 +115,7 @@ const BLUR = `in vec2 at; out vec4 colour; uniform sampler2D from; uniform vec2 
 /** Something written on the floor: where it begins, how wide and how long it is, which word of the sheet, how much of it is there, and how far it is pressed. */
 export type Word = { x: number; z: number; wide: number; long: number; which: number; there: number; pressed: number };
 export type Guest = { x: number; z: number; /** How far round them the floor is in flower. */ ring: number; /** How much of them is on the floor. */ on: number };
-const WORDS = 10;
+const WORDS = 12;
 export class Ground {
   readonly cubes = new Cubes(); private readonly gl: GL; private readonly floor: Program; private readonly spots: Program; private readonly words: Program; private readonly blur: Program; readonly petals: WebGLTexture; readonly lines: WebGLTexture; private readonly lit: WebGLTexture; private readonly rest: WebGLTexture; private readonly none: WebGLVertexArrayObject; private readonly round: WebGLVertexArrayObject; private readonly roundOf: WebGLBuffer; private readonly wordForm: WebGLVertexArrayObject; private readonly wordOf: WebGLBuffer; private readonly letters: WebGLTexture;
   /** The shadow of whoever walks: painted from where the light is, and then made soft. */ readonly cast: Easel; private readonly soft: Easel; castAt: [x: number, z: number, size: number, strength: number] = [0, 0, 1, 0]; /** The brand's four colours on this floor, each as its petal, its foot and its line. */ kinds: readonly number[] = [];

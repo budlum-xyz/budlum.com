@@ -40,6 +40,15 @@ test('where something stands the cubes are missing, whole ones', async ({ page }
   }
 });
 
+test('the open menu takes away the cubes it stands on, and those between its parts stay', async ({ page, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  // On a phone the map of the docs lies there as well.
+  for (const route of ['./', 'garden/', 'not-a-page', ...(isMobile ? [] : ['docs/'])]) {
+    await page.goto(route); await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(700); await page.locator('.top-flower').click(); await page.waitForTimeout(900); const [[left, top, right, bottom]] = await standing(page, '.menu-cubes'); const [[, below]] = await standing(page, '.menu-more'); expect(Math.round(bottom - top)).toBe(1); expect(Math.round(below - bottom), 'a row of the ground lies between them').toBe(1);
+    for (let c = Math.round(left); c < Math.round(right); c++) { expect((await painted(page, c + 0.1, Math.round(top) + 0.1, 0.8, 0.8))[0], `${route}: under the cubes, ${c}`).toBe(0); expect((await painted(page, c + 0.1, Math.round(bottom) + 0.1, 0.8, 0.8))[0], `${route}: between them, ${c}`).toBeGreaterThan(0); }
+  }
+});
+
 test('a cube opens under the mouse and closes behind it, and a finger leaves it quiet', async ({ page, isMobile }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('docs/'); await page.waitForTimeout(400); const { cell, row } = await measure(page); const [c, r] = isMobile ? [9, 4] : [6, 26];
   const before = (await painted(page, c, r))[1]; expect(before, 'there is a cube').toBeGreaterThan(0);
@@ -53,16 +62,18 @@ test('whoever wants no movement has a ground that lies still', async ({ page, is
 });
 
 test('the pointer is the drawing of the brand, in its two colours, and gives way when it presses', async ({ page, isMobile }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('./'); const pointer = page.locator('.pointer'); const root = page.locator('html'); await expect(pointer).toBeHidden();
-  if (isMobile) { await page.touchscreen.tap(100, 200); await expect(pointer).toBeHidden(); await expect(root).not.toHaveClass(/has-pointer/); return; }
-  await page.mouse.move(300, 300); await page.mouse.move(420, 260); await expect(pointer).toHaveCSS('translate', '420px 260px'); await expect(root).toHaveClass(/has-pointer/); await expect(page.locator('body')).toHaveCSS('cursor', 'none'); await expect(pointer).toHaveAttribute('data-kind', 'point');
-  const colours = () => pointer.locator('.pointer-body').evaluate((one) => { const { fill, stroke } = getComputedStyle(one); return [fill, stroke]; }); const [fill, line] = await colours(); expect(fill).not.toBe(line); expect(fill).not.toBe('none');
-  // Its tip is where it touches, and nothing under it is kept from being pressed.
-  const tip = await pointer.locator('.pointer-body').boundingBox(); expect(Math.abs((tip?.x ?? 0) - 420)).toBeLessThan(5); expect(Math.abs((tip?.y ?? 0) - 260)).toBeLessThan(5); expect(await page.evaluate(() => document.elementFromPoint(424, 264)?.closest('.pointer') === null)).toBe(true);
-  await page.locator('.top-flower').hover(); await expect(pointer).toHaveAttribute('data-kind', 'press'); const wide = () => pointer.locator('svg').first().evaluate((one) => new DOMMatrix(getComputedStyle(one).transform).a);
-  await page.mouse.down(); await expect.poll(wide).toBeCloseTo(0.82, 2); await page.mouse.up(); await expect.poll(wide).toBe(1); await expect(page.locator('.top')).toHaveClass(/is-open/);
+  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('./'); const pointer = page.locator('.pointer'); const root = page.locator('html');
+  if (isMobile) { await page.touchscreen.tap(100, 200); await expect(root).not.toHaveClass(/has-pointer/); return; }
+  // It is the system's own that wears it: wherever that is seen there is one, a question of the browser's over the page as well.
+  const worn = async (of = 'body') => { const said = decodeURIComponent(await page.locator(of).first().evaluate((one) => getComputedStyle(one).cursor)); return { said, first: said.split('</svg>')[0] }; }; const colours = async () => { const { first } = await worn(); return [/stroke="([^"]+)"/.exec(first)?.[1], /fill="(rgb[^"]+)"/.exec(first)?.[1]]; };
+  await page.mouse.move(300, 300); await page.mouse.move(420, 260); await expect(root).toHaveClass(/has-pointer/); await expect(pointer).toHaveAttribute('data-kind', 'point'); expect((await worn()).said).toMatch(/^url\("data:image\/svg.*\) 2 2, default$/s); const [line, fill] = await colours(); expect(fill).toMatch(/^rgb/); expect(fill).not.toBe(line);
+  for (const one of ['a', 'button', '.ground', 'main']) expect((await worn(one)).said).not.toContain('none,'); expect(await page.evaluate(() => [...document.querySelectorAll('*')].filter((one) => getComputedStyle(one).cursor === 'none').length)).toBe(0);
+  await page.locator('.top-flower').hover(); await expect(pointer).toHaveAttribute('data-kind', 'press'); await expect.poll(async () => (await worn('.top-flower')).said).toMatch(/, pointer$/); await expect.poll(async () => (await worn('.top-flower')).first).not.toContain('scale(');
+  await page.mouse.down(); await expect.poll(async () => (await worn('.top-flower')).first).toMatch(/scale\(0\.8[28]\)/); await page.mouse.up(); await expect.poll(async () => (await worn('.top-flower')).first).not.toContain('scale('); await expect(page.locator('.top')).toHaveClass(/is-open/);
   // On every ground it has two colours.
   for (let i = 0; i < 3; i++) { await page.locator(".choose-cube[data-of='ground']").click(); await page.waitForTimeout(450); const [body, rim] = await colours(); expect(body).not.toBe(rim); }
+  // Whoever looks away for a question of the browser's has it still.
+  await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(200); expect((await worn()).said).toContain('data:image/svg');
   await page.goto('docs/'); await page.locator('.docs-find input').hover(); await expect(pointer).toHaveAttribute('data-kind', 'text');
 });
 
@@ -70,4 +81,50 @@ test('the ground breathes round a mouse that is held down, and rests when it is 
   test.skip(isMobile, 'a finger scrolls'); await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('garden/'); const pointer = page.locator('.pointer'); const lit = () => page.locator('.ground canvas').first().evaluate((one) => { const canvas = one as HTMLCanvasElement; const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, Math.min(canvas.height, 1000)).data ?? []; let sum = 0; for (let i = 3; i < data.length; i += 4) sum += data[i]; return sum; });
   const at = [720, 90] as const; await page.mouse.move(at[0] - 5, at[1]); await page.mouse.move(...at); await page.waitForTimeout(1500); const calm = await lit(); await page.mouse.down(); await expect(pointer).toHaveClass(/is-held/); await page.waitForTimeout(900); expect(await lit()).toBeGreaterThan(calm);
   await page.mouse.up(); await expect(pointer).not.toHaveClass(/is-held/); await expect.poll(async () => Math.abs((await lit()) - calm) / calm, { timeout: 8000 }).toBeLessThan(0.02);
+});
+
+/** Counts what is painted on the ground, and does not hear a release while `deaf` is set: as when it happens over another window, or over a menu of the browser. */
+const watched = (page: Page) => page.addInitScript(() => {
+  const all = { strokes: 0, deaf: false }; Object.assign(window, { watched: all }); for (const name of ['pointerup', 'lostpointercapture']) window.addEventListener(name, (event) => { if (all.deaf) event.stopImmediatePropagation(); }, true);
+  for (const name of ['fillRect', 'drawImage', 'fill'] as const) { const was = CanvasRenderingContext2D.prototype[name] as (...all: unknown[]) => void; Object.assign(CanvasRenderingContext2D.prototype, { [name](this: CanvasRenderingContext2D, ...said: unknown[]) { if (this.canvas.closest('.ground')) all.strokes += 1; was.apply(this, said); } }); }
+});
+type Watched = Window & { watched: { strokes: number; deaf: boolean } };
+const strokes = (page: Page) => page.evaluate(() => (window as unknown as Watched).watched.strokes);
+/** The mouse is let go, and nobody hears it. */
+const slips = async (page: Page) => { await page.evaluate(() => { (window as unknown as Watched).watched.deaf = true; }); await page.mouse.up(); await page.evaluate(() => { (window as unknown as Watched).watched.deaf = false; }); };
+const rests = (page: Page) => expect.poll(async () => { const from = await strokes(page); await page.waitForTimeout(500); return await strokes(page) - from; }, { timeout: 15_000 }).toBe(0);
+
+test('another colour is painted row by row, and not each cube for itself', async ({ page }) => {
+  await watched(page); await page.goto('./'); await page.locator('.top-flower').click(); await page.getByRole('button', { name: 'Colour ring', exact: true }).click(); const ring = page.getByRole('slider', { name: 'Colour' }); await expect(ring).toBeFocused(); await rests(page);
+  const { columns, rows } = await measure(page); const looks = () => page.locator('.ground canvas').evaluate((one) => { const canvas = one as HTMLCanvasElement; const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? []; let sum = 0; for (let i = 3; i < data.length; i += 4) sum += data[i]; return sum; });
+  await page.getByRole('button', { name: 'Colour of the ground', exact: true }).click(); await rests(page); const from = await strokes(page); const before = await looks(); await ring.press('ArrowRight'); await expect.poll(() => strokes(page)).toBeGreaterThan(from); await rests(page); const cost = await strokes(page) - from; expect(cost, `${cost} strokes for ${columns * rows} cubes`).toBeLessThan(columns * rows); expect(await looks(), 'as much of it is painted as before').toBe(before);
+});
+
+test('whoever lets go where the page does not hear of it has let go', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'a finger scrolls'); await page.emulateMedia({ reducedMotion: 'no-preference' }); await watched(page); await page.goto('docs/'); await page.waitForTimeout(400); const { cell, row } = await measure(page); await page.mouse.move(5.5 * cell, 26 * row); await page.mouse.move(6.5 * cell, 26.5 * row); const before = await strokes(page); await page.mouse.down(); await page.waitForTimeout(700); expect(await strokes(page), 'the ground breathes under it').toBeGreaterThan(before); await slips(page);
+  await page.mouse.move(6.6 * cell, 26.6 * row); await rests(page);
+  // And the ring stays where it was turned to.
+  await page.locator('.top-flower').click(); await page.getByRole('button', { name: 'Colour ring', exact: true }).click(); const ring = page.getByRole('slider', { name: 'Colour' }); await page.waitForTimeout(600); const box = await ring.boundingBox(); if (!box) throw new Error('no ring'); const at = (degrees: number) => [box.x + box.width * (0.5 + 0.42 * Math.sin(degrees * Math.PI / 180)), box.y + box.height * (0.5 - 0.42 * Math.cos(degrees * Math.PI / 180))] as const;
+  await page.mouse.move(...at(90)); await page.mouse.down(); await page.mouse.move(...at(150), { steps: 3 }); const turned = await ring.getAttribute('aria-valuenow'); expect(turned).not.toBe('96'); await slips(page); await page.mouse.move(...at(240), { steps: 3 }); await page.mouse.move(...at(300), { steps: 3 }); await expect(ring).toHaveAttribute('aria-valuenow', turned ?? '');
+  // Another button does not turn it at all.
+  await page.mouse.down({ button: 'right' }); await page.mouse.move(...at(200), { steps: 3 }); await page.mouse.up({ button: 'right' }); await expect(ring).toHaveAttribute('aria-valuenow', turned ?? '');
+});
+
+test('the bars of a phone come and go, and nothing on the page moves for them', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'a window of a computer has none'); await watched(page);
+  for (const route of ['./', 'docs/', 'scan/', 'not-a-page']) {
+    await page.goto(route); await page.evaluate(() => document.fonts.ready); await rests(page); const where = () => page.locator('header a, header button, main h1, main p, main section, .hero, .slip, .cross, .to-scan').evaluateAll((all) => all.map((one) => `${one.className} ${Math.round(one.getBoundingClientRect().top + scrollY)}`)); const before = await where(); expect(before.length).toBeGreaterThan(4); const { rows } = await measure(page); const from = await strokes(page);
+    // The window becomes higher, and what is as high as the smallest window stays as it is.
+    await page.evaluate(() => { Object.defineProperty(window, 'innerHeight', { value: innerHeight + 74, configurable: true }); window.dispatchEvent(new Event('resize')); }); await page.waitForTimeout(400); expect(await where(), route).toEqual(before); expect((await measure(page)).rows).toBe(rows); expect(await strokes(page), 'the ground is not painted anew').toBe(from);
+  }
+});
+
+test('a page that was opened where nobody sees it is there when somebody looks', async ({ page }) => {
+  // A tab in the background, or a frame that is hidden: the window has no height yet.
+  await page.addInitScript(() => { Object.defineProperty(window, 'innerHeight', { value: 0, configurable: true }); }); const wrong: string[] = []; page.on('pageerror', (error) => wrong.push(error.message)); const high = page.viewportSize()?.height ?? 0;
+  for (const route of ['./', 'docs/', 'scan/', 'garden/', 'not-a-page']) {
+    await page.goto(route); await page.waitForTimeout(250); await expect(page.locator('main')).toBeAttached(); await page.evaluate((value) => { Object.defineProperty(window, 'innerHeight', { value, configurable: true }); window.dispatchEvent(new Event('resize')); }, high);
+    await expect.poll(async () => { const { cell, row, rows } = await measure(page); return Math.abs(row * rows - high) < 0.6 && Math.abs(row / cell - 1) < 0.06; }, { message: route }).toBe(true); await expect(page.locator('.top-name')).toBeVisible();
+  }
+  expect(wrong).toEqual([]);
 });

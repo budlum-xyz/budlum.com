@@ -1640,6 +1640,28 @@ fn empty_inner() -> Inner {
 }
 
 impl GardenApp {
+    /// Let in the page that asked for the app and stays where it is: `digest`
+    /// is that of the key it will show. For a computer alone, where the link
+    /// comes from the user's browser; on a phone any app can send one.
+    ///
+    /// # Errors
+    ///
+    /// When the switch is off or it is no digest.
+    pub fn let_in(&self, digest: &str) -> Result<(), GardenError> {
+        let start = |detail: &str| GardenError::Start {
+            detail: detail.into(),
+        };
+        if !self.is_on() {
+            return Err(start("the switch is off"));
+        }
+        let mut session = self.shared.session.blocking_lock();
+        if session.let_in(digest, std::time::Instant::now()) {
+            Ok(())
+        } else {
+            Err(start("not the digest of a page"))
+        }
+    }
+
     /// The wallet, the listener and the nodes, as far as they are not there.
     fn open(&self, inner: &mut Inner) -> Result<(), GardenError> {
         inner.keys()?;
@@ -1901,8 +1923,8 @@ impl GardenApp {
         inner.device.switch_on && inner.device.start_on_boot
     }
 
-    /// Pair the page: a new one-time secret, returned only inside the
-    /// fragment of the page's address. A new pairing ends the old one.
+    /// Pair a page: a new secret of its own, returned only inside the
+    /// fragment of the page's address. The pages that are in stay in.
     ///
     /// # Errors
     ///
@@ -2149,11 +2171,14 @@ mod tests {
         // Off: nothing listens.
         assert!(std::net::TcpStream::connect(("127.0.0.1", listener::PORT)).is_err());
         assert!(app.pair().is_err(), "no pairing while off");
+        let digest = "A".repeat(43);
+        assert!(app.let_in(&digest).is_err(), "nobody is let in while off");
         assert!(app.switch_on().is_ok());
         assert!(app.is_on());
         assert!(std::net::TcpStream::connect(("127.0.0.1", listener::PORT)).is_ok());
         let paired = app.pair().unwrap_or_default();
         assert!(paired.starts_with(PAIRED_URL));
+        assert!(app.let_in(&digest).is_ok() && app.let_in("a page").is_err());
         app.switch_off();
         std::thread::sleep(std::time::Duration::from_millis(300));
         assert!(!app.is_on());

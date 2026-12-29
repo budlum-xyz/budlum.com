@@ -13,8 +13,8 @@
  * Nothing comes under a tab by itself. The next one that waits is there again
  * when all of a column is closed.
  */
-import { useEffect, useMemo, useState } from 'react';
-import { cells, type Cells } from '../own/cells.ts';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { bookRow, cells, type Cells } from '../own/cells.ts';
 
 export const KINDS = ['wallet', 'search', 'mix', 'lists', 'list', 'pick', 'words', 'write', 'me', 'edit', 'settings', 'keys', 'restore', 'space', 'blocks', 'chats', 'group', 'about', 'invite', 'begin', 'found', 'join', 'chat', 'person', 'call', 'picture', 'land'] as const;
 export type Kind = (typeof KINDS)[number];
@@ -98,13 +98,20 @@ export function read(hash: string): Tab[] {
 export const write = (tabs: readonly Tab[]) => `#/${tabs.map(({ kind, rest, by, under }) => `${under ? '+' : ''}${by}.${kind}${rest ? `=${encodeURIComponent(rest)}` : ''}`).join('/')}`;
 
 const now = () => read(window.location.hash);
+/** Another address for where the page is, and no step on the way back. A browser hears that only so often: where it is refused the tabs stay as they are. */
+const says = (tabs: readonly Tab[]) => { try { window.history.replaceState(window.history.state, '', write(tabs)); } catch { return; } window.dispatchEvent(new HashChangeEvent('hashchange')); };
 const go = (tabs: readonly Tab[]) => { const hash = write(tabs); if (hash !== (window.location.hash || '#/')) window.location.hash = hash; };
 /** Whether the page has room for two columns now. */
 const two = () => !plan(document.documentElement.clientWidth || window.innerWidth, window.innerHeight).one;
 export const open = (kind: Kind, rest = '', from: Named | null = null, by?: Owner) => go(inFront(now(), (tabs) => opened(tabs, { kind, rest, by }, from)));
 export const close = (...gone: Named[]) => go(inFront(now(), (tabs) => { const left = closed(tabs, ...gone); return two() ? stays(tabs, left) : left; }));
+/** The former names of those that have another one now. */
+const former = new Map<string, string>(); export const formerOf = (name: string): string => former.get(name) ?? '';
+/** It is the same tab under another name: a chat has one of its own from its first word on. Nobody sees anything of it, and as nobody went anywhere the way back does not lead through it. */
+export function renamed(tab: Named, rest: string) { former.set(nameOf({ kind: tab.kind, rest }), nameOf(tab)); says(inFront(now(), became(tab, tab.kind, rest))); }
 /** One takes the place of another: whom to write to is chosen, a group is founded. */
-export const instead = (gone: Named, kind: Kind, rest = '') => go(inFront(now(), (tabs) => { const old = tabs.find((tab) => same(tab, gone)); return old ? listed(columnsOf(tabs).map((one) => one.filter((tab) => tab === old || !same(tab, { kind, rest })).map((tab) => (tab === old ? { ...tab, kind, rest } : tab)))) : tabs.some((tab) => same(tab, { kind, rest })) ? [...tabs] : opened(tabs, { kind, rest }); }));
+export const instead = (gone: Named, kind: Kind, rest = '') => go(inFront(now(), became(gone, kind, rest)));
+const became = (gone: Named, kind: Kind, rest: string) => (tabs: readonly Tab[]): Tab[] => { const old = tabs.find((tab) => same(tab, gone)); return old ? listed(columnsOf(tabs).map((one) => one.filter((tab) => tab === old || !same(tab, { kind, rest })).map((tab) => (tab === old ? { ...tab, kind, rest } : tab)))) : tabs.some((tab) => same(tab, { kind, rest })) ? [...tabs] : opened(tabs, { kind, rest }); };
 export const press = (by: Owner) => go(inFront(now(), (tabs) => { const next = pressed(tabs, by); return two() && tabs.some((tab) => tab.by === by) ? stays(tabs, next) : next; }));
 export const putDown = (moved: Named, onto: Named, at: number) => go(inFront(now(), (tabs) => put(tabs, moved, onto, at)));
 export const takeOut = (moved: Named, side: 'l' | 'r') => go(inFront(now(), (tabs) => apart(tabs, moved, side)));
@@ -112,9 +119,9 @@ export const takeOut = (moved: Named, side: 'l' | 'r') => go(inFront(now(), (tab
 export const enterLand = (garden: string) => { const { page } = halves(now()); go([...page, { kind: 'land', rest: garden, by: 'd' }]); };
 export const leaveLand = () => go(halves(now()).page);
 /** The address names the game of a group this user is not in: what is seen is the page, and so is what the address says. */
-export function forgetLand() { window.history.replaceState(window.history.state, '', write(halves(now()).page)); window.dispatchEvent(new HashChangeEvent('hashchange')); }
+export const forgetLand = () => says(halves(now()).page);
 /** One comes by itself: somebody calls. It is no step of this user's, so the way back does not lead through it. */
-export function forward(kind: Kind, rest = '') { const tabs = now(); if (tabs.at(-1)?.kind === kind) return; window.history.replaceState(window.history.state, '', write(inFront(tabs, (some) => opened(some, { kind, rest })))); window.dispatchEvent(new HashChangeEvent('hashchange')); }
+export function forward(kind: Kind, rest = '') { const tabs = now(); if (tabs.at(-1)?.kind !== kind) says(inFront(tabs, (some) => opened(some, { kind, rest }))); }
 
 export function useTabs(): Tab[] {
   const [tabs, setTabs] = useState<Tab[]>(() => (typeof window === 'undefined' ? [] : now()));
@@ -132,7 +139,7 @@ const WISH = 540; const LEAST = 356;
 export function plan(width: number, height: number): Plan {
   const size = cells(width, height); const { columns, rows, cell, phone } = size;
   if (phone) return { ...size, one: true, wide: columns - 2, beside: columns - 2, large: columns - 2, left: 1, right: 1, top: 4, tall: rows - 8, middle: 1, high: 4, keys: { s: [1, 1], q: [columns - 3, 1], b: [columns / 2 - 4, rows - 3], u: [columns / 2 - 1, rows - 3], d: [columns / 2 + 2, rows - 3] } };
-  const top = rows < 28 ? 2 : 3; const tall = rows - top - 1; const low = Math.max(12, rows - Math.round(rows * 0.39) - 8); const keys = { s: [2, 2], q: [2, 5], b: [2, Math.min(rows - 9, low)], u: [2, Math.min(rows - 6, low + 3)], d: [2, Math.min(rows - 3, low + 6)] } as const;
+  const top = rows < 28 ? 2 : 3; const tall = rows - top - 1; const low = Math.max(12, rows - Math.round(rows * 0.39) - 8); const keys = { s: [2, 2], q: [2, 5], b: [2, Math.min(rows - 9, low)], u: [2, Math.min(rows - 6, low + 3)], d: [2, bookRow(rows)] } as const;
   const wish = Math.round(WISH / cell); const wide = Math.min(wish, Math.floor((columns - 11) / 2)); const two = wide * cell >= LEAST; const high = Math.round(rows * 0.222); if (!two) { const one = Math.min(wish, columns - 9); const middle = Math.max(7, Math.round((columns - one) / 2)); return { ...size, one: true, wide: one, beside: one, large: one, left: middle, right: middle, top, tall, middle, high, keys }; }
   const left = Math.max(7, Math.round((columns - 2 * wide - 2) / 2)); return { ...size, one: false, wide, beside: wide, large: wide, left, right: left + wide + 2, top, tall, middle: Math.round((columns - wide) / 2), high, keys };
 }
@@ -148,8 +155,9 @@ export function widened(plan: Plan, ratio: number, alone: boolean): Plan {
   if (plan.one || alone) { const large = Math.max(plan.wide, Math.min(wish, most)); return { ...plan, large, right: Math.max(first, plan.one ? Math.round((columns - large) / 2) : Math.min(plan.right, columns - 2 - large)) }; }
   const least = most - 2 - plan.wide >= plan.wide * 1.5 ? plan.wide : Math.min(plan.wide, Math.ceil(LEAST / cell)); const large = Math.max(plan.wide, Math.min(wish, most - 2 - least)); const beside = Math.max(least, Math.min(plan.wide, most - 2 - large)); const left = Math.max(first, Math.round((columns - large - beside - 2) / 2)); return { ...plan, large, beside, left, right: left + beside + 2 };
 }
+const sized = (heard: () => void) => { window.addEventListener('resize', heard); return () => window.removeEventListener('resize', heard); };
+/** While a page that was written before wakes up it has the size it was written for: what is there is taken over as it is, and laid out for this window right after. */
 export function usePlan(): Plan {
-  const [size, setSize] = useState(() => (typeof window === 'undefined' ? [1920, 1080] : [document.documentElement.clientWidth || window.innerWidth, window.innerHeight]));
-  useEffect(() => { const sized = () => setSize((before) => { const next = [document.documentElement.clientWidth || window.innerWidth, window.innerHeight]; return next[0] === before[0] && next[1] === before[1] ? before : next; }); sized(); window.addEventListener('resize', sized); return () => window.removeEventListener('resize', sized); }, []);
-  return useMemo(() => plan(size[0], size[1]), [size]);
+  const size = useSyncExternalStore(sized, () => `${document.documentElement.clientWidth || window.innerWidth} ${window.innerHeight}`, () => '1920 1080');
+  return useMemo(() => { const [width, height] = size.split(' ').map(Number); return plan(width, height); }, [size]);
 }

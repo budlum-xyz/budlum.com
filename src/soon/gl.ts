@@ -3,12 +3,19 @@ export type GL = WebGL2RenderingContext;
 export type M44Like = Float32Array;
 export type Program = { use: () => void; at: (name: string) => WebGLUniformLocation | null };
 
+/** What was begun, and nobody has asked yet whether it came out well. To ask is to wait for it: so all of them are begun first, and the card makes them side by side. */
+const begun = new WeakMap<GL, { made: WebGLProgram; ask: () => void }[]>();
 export function program(gl: GL, vertex: string, fragment: string): Program {
   const made = gl.createProgram(); const shaders = ([[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const).map(([kind, source]) => { const one = gl.createShader(kind); if (!one) throw new Error('No shader.'); gl.shaderSource(one, `#version 300 es\nprecision highp float; precision highp int; precision highp sampler2D;\n${source}`); gl.compileShader(one); gl.attachShader(made, one); return one; });
-  gl.linkProgram(made);
-  if (!gl.getProgramParameter(made, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(shaders.map((one) => gl.getShaderInfoLog(one)).join('\n') + gl.getProgramInfoLog(made));
-  shaders.forEach((one) => gl.deleteShader(one)); const places = new Map<string, WebGLUniformLocation | null>();
+  gl.linkProgram(made); const all = begun.get(gl) ?? []; begun.set(gl, all);
+  all.push({ made, ask: () => { if (!gl.getProgramParameter(made, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(shaders.map((one) => gl.getShaderInfoLog(one)).join('\n') + gl.getProgramInfoLog(made)); shaders.forEach((one) => gl.deleteShader(one)); } }); const places = new Map<string, WebGLUniformLocation | null>();
   return { use: () => gl.useProgram(made), at: (name) => { let place = places.get(name); if (place === undefined) { place = gl.getUniformLocation(made, name); places.set(name, place); } return place; } };
+}
+
+/** Every program that was begun is there, and came out well. Where the card says how far it is nobody stands still meanwhile. */
+export async function whole(gl: GL): Promise<void> {
+  const all = begun.get(gl) ?? []; begun.delete(gl); const says = gl.getExtension('KHR_parallel_shader_compile');
+  for (const { made, ask } of all) { while (says && !gl.isContextLost() && !gl.getProgramParameter(made, says.COMPLETION_STATUS_KHR)) await new Promise((done) => { setTimeout(done, 4); }); ask(); }
 }
 
 export type Part = { at: number; size: number; type?: number; /** Whole numbers that mean a part of one. */ part?: boolean; /** Whole numbers that stay so. */ whole?: boolean; step?: number; from?: number; /** Once for each of many. */ each?: boolean };

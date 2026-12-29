@@ -16,9 +16,9 @@ export const STROKES = 2; export const RESTS = 4;
 /** How somebody strikes who stands close. */
 export const CLOSE: Record<Kin, 'strike' | 'pen' | 'fist'> = { lubo: 'fist', bordo: 'strike', green: 'pen', white: 'strike' };
 /** How near one has to be for that, and how much further whoever is struck may have gone meanwhile; and how far each of the strong things reaches. */
-export const REACH = 40; export const LATE = 14; export const STRONG = { rope: [26, 150], fan: 210, claw: 280 } as const;
-/** So long Ebysa's arm needs until it can become a rope again; so long whatever holds somebody holds them at the most; and so often they have to pull at it. */
-export const ROPES = 30; export const HOLDS = 10; export const TUGS = 5;
+export const REACH = 40; export const LATE = 14; export const STRONG = { rope: [26, 210], fan: 290, claw: 380 } as const;
+/** So long Ebysa's arm needs until it can become a rope again; so often somebody has to pull at what holds them, one after another: whoever waits longer than this between two of them begins anew. Nothing else lets them go. */
+export const ROPES = 30; export const TUGS = 5; export const SOON = 1.2;
 /** After so many moves the floor wants something back from Lubo. A blow with his large hand counts for two. */
 export const MOVES = 4;
 /** So long after only one is left standing everybody begins anew. */
