@@ -1,0 +1,58 @@
+/**
+ * Who is writing right now. It is worth something only now, so it goes from
+ * device to device on the way the game has: whoever is in the game says it
+ * beside where they are, and whoever is not says only this.
+ *
+ * Everybody of a group who is here hears it. So of a chat of two it says no
+ * more than eight bytes that only those two can tell apart: the others see
+ * that somebody writes, and neither where nor to whom.
+ */
+import { useEffect, useState } from 'react';
+import { read } from '../soon/state.ts';
+import { isLively } from './local';
+import { hearNow, hexOf, holdNow, LAND, LEFT, sayNow } from './now.ts';
+
+/** The first byte of what says only this. Where somebody is begins with another one. */
+export const WRITES = 2; const PLACE = 8;
+/** Nobody writes any more so long after their last letter; so often it is said meanwhile; and so long nothing has to be heard until it is over. */
+const RESTS = 3500; const AGAIN = 1200; const OVER = 4500;
+
+type Bytes = Uint8Array<ArrayBuffer>;
+const EVERYBODY: Bytes = new Uint8Array(PLACE).fill(1);
+/** Where somebody writes, as it is said: to everybody, or in a chat, whose name nobody learns from it. */
+export async function placeOf(garden: string, session: string | null): Promise<Bytes> { if (!session) return EVERYBODY; const said = new TextEncoder().encode(`writes ${garden} ${session.replace(/^0x/, '')}`); return new Uint8Array(await crypto.subtle.digest('SHA-256', said)).slice(0, PLACE); }
+/** What of a frame says it, if anything does: `alone` when they say nothing else, and are in no game. */
+export function placeIn(state: Uint8Array): { place: string | null; alone: boolean } | null { if (state[0] === WRITES) return state.length === 1 + PLACE ? { place: hexOf(state.subarray(1)), alone: true } : null; const game = read(state); return game && { place: game.writes ?? null, alone: false }; }
+
+/* What this user writes. */
+let own: { garden: string; session: string | null; place: Bytes | null; until: number } | null = null; let playing: string | null = null; let timer = 0;
+/** This page is in the game of a group now, or in none: there the game says it. */
+export function writesFrom(garden: string | null) { playing = garden; }
+/** Where this user writes now, for the game. */
+export const writesNow = (garden: string): Uint8Array | null => (own && own.garden === garden && own.until > Date.now() ? own.place : null);
+function tell() { window.clearTimeout(timer); if (!own) return; const { garden, place, until } = own; if (until <= Date.now()) { ends(garden); return; } if (place && playing !== garden) sayNow(LAND, garden, Uint8Array.of(WRITES), place); timer = window.setTimeout(tell, AGAIN); }
+function ends(garden: string) { if (own?.garden !== garden) return; const said = own.place !== null; own = null; window.clearTimeout(timer); if (said && playing !== garden) sayNow(LEFT, garden); }
+/** A letter was written there, or nothing is left of what was. */
+export function writes(garden: string, session: string | null, some: boolean) {
+  if (!isLively()) return; if (!some) { if (own?.session === session) ends(garden); return; } const until = Date.now() + RESTS;
+  if (own && own.garden === garden && own.session === session) { own.until = until; return; } if (own) ends(own.garden); const mine = { garden, session, place: null as Bytes | null, until }; own = mine; void placeOf(garden, session).then((place) => { if (own !== mine) return; mine.place = place; tell(); }, () => undefined);
+}
+
+/* What the others write. */
+type Writer = { place: string | null; alone: boolean; at: number }; const others = new Map<string, Map<string, Writer>>(); const watchers = new Set<() => void>(); const changed = () => watchers.forEach((watch) => watch());
+function hears(garden: string, member: string, state: Uint8Array) { const said = placeIn(state); if (!said) return; const all = others.get(garden) ?? new Map<string, Writer>(); others.set(garden, all); const had = all.get(member); all.set(member, { ...said, at: Date.now() }); if (had?.place !== said.place || had.alone !== said.alone) changed(); }
+/** What somebody wrote is there: they write no more until they are heard to. */
+export function wrote(garden: string, member: string) { const one = others.get(garden)?.get(member); if (one?.place) { one.place = null; changed(); } }
+let ears: (() => void)[] | null = null; let held = 0;
+/** Listen as long as somebody wants to know. */
+function listens(): () => void {
+  held += 1; ears ??= [holdNow(), hearNow(LAND, (body, garden) => { if (body.length > 33) hears(garden, hexOf(body.subarray(0, 32)), body.subarray(32)); }), hearNow(LEFT, (body, garden) => { if (body.length >= 32 && others.get(garden)?.delete(hexOf(body.subarray(0, 32)))) changed(); })];
+  return () => { held -= 1; if (held) return; ears?.forEach((over) => over()); ears = null; others.clear(); };
+}
+/** Whoever writes in this chat now, and whoever is heard of only because they write: those are in no game. */
+export function useWriting(garden: string, session: string | null, wants = true): { here: readonly string[]; alone: ReadonlySet<string> } {
+  const [place, setPlace] = useState<string | null>(null); const [, setTurn] = useState(0); const listening = wants && isLively();
+  useEffect(() => { let here = true; setPlace(null); if (listening) void placeOf(garden, session).then((found) => { if (here) setPlace(hexOf(found)); }, () => undefined); return () => { here = false; }; }, [garden, session, listening]);
+  useEffect(() => { if (!listening) return; const again = () => setTurn((n) => n + 1); const over = listens(); watchers.add(again); const clock = window.setInterval(() => { const now = Date.now(); let late = false; for (const one of others.get(garden)?.values() ?? []) if (one.place && now - one.at > OVER) { one.place = null; late = true; } if (late) again(); }, 1000); return () => { watchers.delete(again); window.clearInterval(clock); over(); }; }, [garden, listening]);
+  const all = [...(others.get(garden) ?? [])]; return { here: place ? all.filter(([, one]) => one.place === place).map(([member]) => member) : [], alone: new Set(all.filter(([, one]) => one.alone).map(([member]) => member)) };
+}

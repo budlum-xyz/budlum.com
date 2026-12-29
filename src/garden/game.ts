@@ -20,5 +20,5 @@ const AGAIN = 45_000; const said = new Map<string, number>();
 export function play(garden: string, words: string, session: string | null = null) {
   const now = Date.now(); const place = session ?? garden; if (now - (said.get(place) ?? 0) > AGAIN) { said.set(place, now); void call('chat.send', { garden, ...(session ? { session } : { group: true }), text: gameWords(words) }).catch(() => { said.delete(place); }); } enterLand(garden);
 }
-/** Who of a group is in its game now. An app from before the game knows of nobody. */
-export function usePlaying(garden: string): ReadonlySet<string> { const { data } = use<{ people: string[] }>(isLively() && garden ? 'land.who' : null, { garden }, (event) => event.type === 'land'); return new Set(data?.people ?? []); }
+/** Who of a group is in its game now, without those who are only heard of for something else. An app from before the game knows of nobody. */
+export function usePlaying(garden: string, but: ReadonlySet<string> = new Set()): ReadonlySet<string> { const { data } = use<{ people: string[] }>(isLively() && garden ? 'land.who' : null, { garden }, (event) => event.type === 'land'); return new Set((data?.people ?? []).filter((one) => !but.has(one))); }
