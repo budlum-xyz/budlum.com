@@ -196,6 +196,22 @@ test('the site is English for whoever comes, and Turkish for whoever asks, from 
   } finally { await context.close(); }
 });
 
+test('an address that was sent to somebody brings its look and its language to every page after it', async ({ page }) => {
+  const ways = () => page.locator('a[href]').evaluateAll((all) => [...new Set(all.filter((one): one is HTMLAnchorElement => one instanceof HTMLAnchorElement && one.origin === location.origin && !one.hasAttribute('download') && !one.getAttribute('href')?.startsWith('#')).map(({ search }) => search))]);
+  for (const [from, more] of [['./', '?look=light'], ['./', '?lang=tr'], ['./docs/', '?look=dark-276&lang=tr'], ['./scan/', '?look=light&lang=tr'], ['./garden/', '?lang=tr'], ['./nothing/', '?look=colored-w&lang=tr']]) { await page.goto(from + more); await expect.poll(ways, { message: from + more }).toEqual([more]); }
+  // And so they are still there two pages further on.
+  await page.goto('./?look=light&lang=tr'); await expect.poll(ways).toEqual(['?look=light&lang=tr']); await docs(page).click(); await expect(page).toHaveURL(/\/docs\/\?look=light&lang=tr$/); await expect.poll(ways).toEqual(['?look=light&lang=tr']); await page.locator('.top-key, .top-name').first().click();
+  await expect(page).toHaveURL(/\/\?look=light&lang=tr$/); await expect(page.locator('html')).toHaveAttribute('data-ground', 'light'); await expect(page.locator('html')).toHaveAttribute('lang', 'tr-TR');
+});
+
+test('the bar of a phone has the colour of the ground from the first picture on', async ({ browser, baseURL }) => {
+  for (const [colorScheme, from] of [['dark', './'], ['dark', './?look=light'], ['dark', './?look=colored'], ['dark', './docs/?look=colored-276'], ['light', './garden/'], ['dark', './garden/']] as const) {
+    // Before the page itself has begun: its own script is not let in.
+    const context = await browser.newContext({ baseURL, colorScheme }); try { const page = await context.newPage(); await page.route(/\/assets\/index-.*\.js$/, (route) => route.abort()); await page.goto(from);
+      const [bar, ground] = await page.evaluate(() => [document.querySelector('meta[name="theme-color"]')?.getAttribute('content') ?? '', 'var(--ground)'].map((colour) => { const probe = document.createElement('i'); probe.style.color = colour; document.body.append(probe); const said = getComputedStyle(probe).color; probe.remove(); return said; })); expect(bar, from).toBe(ground); } finally { await context.close(); }
+  }
+});
+
 test('three cubes turn the ground, the writing and the colour, and the next page has them', async ({ page }) => {
   await page.goto('./'); const html = page.locator('html'); await expect(html).toHaveAttribute('data-ground', 'dark'); await flower(page).click();
   const [ground, ink] = ['Colour of the ground', 'Colour of the writing'].map((name) => page.getByRole('button', { name, exact: true })); const hue = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--hue') || '96');

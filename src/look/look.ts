@@ -10,6 +10,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { calm } from '../own/paint.ts';
+import { inAddress, toAddress } from './address.ts';
 
 export type Ground = 'light' | 'dark' | 'colored';
 /** The brand's own green on its ring, and the two that have no place there. */
@@ -62,19 +63,20 @@ export function putOn(next: Partial<Look>, keep = false): Look {
   const before = look; chosen = true; look = { ...look, ...next };
   // From one ground, or one writing, to the next the page goes over; the ring turns it as one turns it.
   if ((before.ground !== look.ground || before.ink !== look.ink) && navigator.userActivation?.isActive && 'startViewTransition' in document && !calm()) { const goes = document.startViewTransition(() => wear(look)); for (const end of [goes.ready, goes.updateCallbackDone, goes.finished]) end.catch(() => undefined); } else wear(look);
-  if (!keep) return look;
-  const address = new URL(window.location.href); address.searchParams.set('look', writeLook(look));
-  window.history.replaceState(window.history.state, '', address); return look;
+  if (keep) toAddress('look', writeLook(look)); return look;
 }
-export function useLook(): Look {
-  return useSyncExternalStore((watch) => { watchers.add(watch); return () => { watchers.delete(watch); }; }, () => look, () => FIRST);
-}
-/** Addresses of the site that take the chosen look and language along; those of others stay as they are. */
+const watch = (told: () => void) => { watchers.add(told); return () => { watchers.delete(told); }; };
+export function useLook(): Look { return useSyncExternalStore(watch, () => look, () => FIRST); }
+/**
+ * Addresses of the site that take the chosen look and language along; those of
+ * others stay as they are. Until the page is taken over they are what was
+ * written when the site was built: one that is another then is never put right.
+ */
 export function useHref(): (href: string) => string {
-  const now = useLook();
+  const now = useLook(); const there = useSyncExternalStore(watch, () => true, () => false); const spoken = useSyncExternalStore(watch, () => inAddress('lang'), () => null);
   return (href) => {
-    if (/^[a-z]+:/i.test(href)) return href; const [path, hash] = href.split('#'); const more = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search); const keep = new URLSearchParams();
-    if (chosen) keep.set('look', writeLook(now)); const spoken = more.get('lang'); if (spoken) keep.set('lang', spoken); const said = keep.toString();
+    if (!there || /^[a-z]+:/i.test(href)) return href; const [path, hash] = href.split('#'); const keep = new URLSearchParams();
+    if (chosen) keep.set('look', writeLook(now)); if (spoken) keep.set('lang', spoken); const said = keep.toString();
     return `${path}${said ? `?${said}` : ''}${hash ? `#${hash}` : ''}`;
   };
 }
