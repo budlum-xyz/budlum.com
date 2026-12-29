@@ -717,8 +717,9 @@ pub struct Life {
     lanes: Arc<Lanes>,
     pages: Pages,
     knocked: AtomicU8,
-    /// How much of [`ROOM`] is taken.
-    taken: AtomicU64,
+    /// How much of [`ROOM`] is taken. Whoever plays into it holds it, so that
+    /// two do not take the same.
+    taken: Mutex<u64>,
     /// The calls whose symbols a page looks at.
     looks: Mutex<BTreeSet<String>>,
     /// The last blocks, each as it was read once.
@@ -753,7 +754,7 @@ impl Life {
             lanes: Lanes::begin(keep, Box::new(Ear(life.clone()))),
             pages,
             knocked: AtomicU8::new(0),
-            taken: AtomicU64::new(0),
+            taken: Mutex::default(),
             looks: Mutex::default(),
             soil,
             garden,
@@ -1605,9 +1606,9 @@ impl Life {
         if let Ok(raw) = crate::film::play(video) {
             return Some(raw);
         }
-        let room = ROOM.saturating_sub(self.taken.load(Ordering::Acquire));
-        let raw = crate::film::play_within(video, room).ok()?;
-        self.taken.fetch_add(raw.len() as u64, Ordering::AcqRel);
+        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        let raw = crate::film::play_within(video, ROOM.saturating_sub(*taken)).ok()?;
+        *taken += raw.len() as u64;
         Some(raw)
     }
 

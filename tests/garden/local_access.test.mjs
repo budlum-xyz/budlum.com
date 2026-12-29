@@ -61,6 +61,9 @@ test('garden_what_has_just_come_is_not_let_go_of_for_its_size', async () => {
     // The first one asked for is the oldest when it comes, and together they are too much.
     answers.get('/large')(200 * mib); assert.equal(await large, 'blob:/large'); await new Promise((soon) => { setTimeout(soon, 0); }); assert.deepEqual(gone, []);
     const next = content('/next'); answers.get('/next')(mib); await next; await new Promise((soon) => { setTimeout(soon, 0); }); assert.deepEqual(gone, ['blob:/large']);
+    // One that is still on its way is not let go of for what the others weigh: it would come as an address that is over.
+    const slow = content('/slow'); for (const path of ['/one', '/two']) { const one = content(path); answers.get(path)(200 * mib); await one; }
+    answers.get('/slow')(mib); assert.equal(await slow, 'blob:/slow'); await new Promise((soon) => { setTimeout(soon, 0); }); assert.deepEqual(gone, ['blob:/large', 'blob:/later', 'blob:/next', 'blob:/one']);
   } finally { forget(); Object.assign(URL, { createObjectURL: make, revokeObjectURL: revoke }); globalThis.fetch = originalFetch; }
 });
 

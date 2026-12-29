@@ -26,13 +26,13 @@ Nothing of this touches a node that is in no garden.
 ---
  src/chain/chain_actor.rs        |  49 ++++-
  src/garden/mod.rs               |   2 +
- src/garden/pulse.rs             | 325 ++++++++++++++++++++++++++++++++
+ src/garden/pulse.rs             | 331 ++++++++++++++++++++++++++++++++
  src/network/custody_duty.rs     |   2 +
  src/network/gateway_delivery.rs |  11 +-
  src/network/node.rs             | 182 +++++++++++++++---
  src/network/party.rs            |  35 +++-
  src/node_entry.rs               |   9 +-
- 8 files changed, 581 insertions(+), 34 deletions(-)
+ 8 files changed, 587 insertions(+), 34 deletions(-)
  create mode 100644 src/garden/pulse.rs
 
 diff --git a/src/chain/chain_actor.rs b/src/chain/chain_actor.rs
@@ -158,10 +158,10 @@ index d178e91..5ad4e70 100644
  use crate::core::chain_config::Network;
 diff --git a/src/garden/pulse.rs b/src/garden/pulse.rs
 new file mode 100644
-index 0000000..637ce5d
+index 0000000..555b5ac
 --- /dev/null
 +++ b/src/garden/pulse.rs
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,331 @@
 +//! A phone that has nothing to do does nothing.
 +//!
 +//! A node looks after itself in beats: four times a second whether there is a
@@ -387,8 +387,9 @@ index 0000000..637ce5d
 +    if ago + left < pace {
 +        return pace - ago;
 +    }
-+    // The minute it was due in is over: it does not wait for another one.
-+    if ago >= MINUTE.max(pace) {
++    // A full minute began since it came, and it is due: it does not wait for
++    // another one, also when it was given up just as that one began.
++    if ago >= pace && ago > MINUTE.saturating_sub(left) {
 +        return Duration::ZERO;
 +    }
 +    left
@@ -415,6 +416,11 @@ index 0000000..637ce5d
 +        assert_eq!(rest(s(1), Duration::from_millis(250), s(40)), s(40));
 +        // It was missed: at once.
 +        assert_eq!(rest(s(61), Duration::from_millis(250), s(40)), s(0));
++        // Something else came in the moment it was due, and it was given up.
++        assert_eq!(rest(s(20), Duration::from_millis(250), s(60)), s(0));
++        assert_eq!(rest(s(21), Duration::from_millis(250), s(59)), s(0));
++        // It has come in this minute.
++        assert_eq!(rest(s(1), Duration::from_millis(250), s(59)), s(59));
 +        // Every five minutes stays every five minutes, and with the minute.
 +        assert_eq!(rest(s(100), s(300), s(10)), s(200));
 +        assert_eq!(rest(s(290), s(300), s(20)), s(20));

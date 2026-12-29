@@ -37,7 +37,7 @@ phones do so in the same moment, so the one whose name comes first looks first.
  2 files changed, 395 insertions(+), 30 deletions(-)
 
 diff --git a/src/garden/pulse.rs b/src/garden/pulse.rs
-index 637ce5d..29c9adf 100644
+index 555b5ac..8895262 100644
 --- a/src/garden/pulse.rs
 +++ b/src/garden/pulse.rs
 @@ -16,13 +16,15 @@
