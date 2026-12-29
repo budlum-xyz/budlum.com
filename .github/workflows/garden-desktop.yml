@@ -51,8 +51,10 @@ jobs:
             runner: windows-latest
             targets: x86_64-pc-windows-msvc
             target: ''
+          # One app for both kinds of Mac, built on Intel: of the machines with
+          # Apple silicon there was none for hours, more than once.
           - name: macOS (Apple silicon and Intel)
-            runner: macos-latest
+            runner: macos-15-intel
             targets: aarch64-apple-darwin, x86_64-apple-darwin
             target: universal-apple-darwin
           # The oldest system that has what the window is drawn with: what is
