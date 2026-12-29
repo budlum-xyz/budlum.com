@@ -22,6 +22,20 @@ test('the sparkle opens the four, the views and the colours, and closes them aga
   await page.getByRole('button', { name: 'The ring of colours' }).click(); const ring = page.getByRole('slider'); await ring.focus(); await page.keyboard.press('ArrowRight'); await expect(place(page)).toHaveAttribute('data-hue', '108'); await page.keyboard.press('Escape'); await expect(open).toHaveAttribute('aria-expanded', 'false'); await expect(page.getByRole('slider')).toHaveCount(0);
 });
 
+test('the bar of a phone and the page behind the world go along with another floor and another sky', async ({ page }) => {
+  if (!(await arrive(page))) return; const round = () => page.evaluate(() => [document.querySelector('meta[name="theme-color"]')?.getAttribute('content') ?? '', document.documentElement.style.background]); const [bar, back] = await round(); await page.getByRole('button', { name: 'Choose' }).click();
+  await page.getByRole('button', { name: 'Another floor' }).click(); await expect(place(page)).toHaveAttribute('data-floor', 'colored'); expect((await round())[0]).not.toBe(bar); await page.getByRole('button', { name: 'Another sky' }).click(); await expect(place(page)).toHaveAttribute('data-sky', 'colored'); expect((await round())[1]).not.toBe(back);
+});
+
+test('nobody walks on because of a key that came up while a Mac had its command key down', async ({ page }) => {
+  if (!(await arrive(page))) return; await page.keyboard.down('KeyW'); await expect(place(page)).toHaveAttribute('data-gait', 'walks'); await page.keyboard.down('Meta'); /* A Mac says nothing about the other key now. */ await page.keyboard.up('Meta'); await expect(place(page)).toHaveAttribute('data-gait', 'stands');
+});
+
+test('a card that forgets everything gets the world again', async ({ page }) => {
+  if (!(await arrive(page))) return; const card = (what: 'loseContext' | 'restoreContext') => page.evaluate((name) => { const all = window as unknown as { card?: WEBGL_lose_context | null }; all.card ??= (document.querySelector('canvas.world') as HTMLCanvasElement).getContext('webgl2')?.getExtension('WEBGL_lose_context'); all.card?.[name](); }, what);
+  await card('loseContext'); await page.waitForTimeout(300); await card('restoreContext'); const at = await place(page).getAttribute('data-at'); await page.keyboard.down('KeyW'); await expect(place(page)).not.toHaveAttribute('data-at', at ?? ''); await page.keyboard.up('KeyW'); await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
 test('who drags looks round and up into the sky, and nothing is kept for the next time', async ({ page }) => {
   if (!(await arrive(page))) return; const up = async () => Number(await place(page).getAttribute('data-up')); await expect.poll(up).toBeLessThan(10); await page.mouse.move(150, 60); await page.mouse.down(); await page.mouse.move(150, 160, { steps: 3 }); await page.mouse.move(150, 280, { steps: 3 }); await page.mouse.up(); await expect.poll(up).toBeGreaterThan(20);
   expect(await page.evaluate(() => [document.cookie, Object.keys(window.localStorage).length, Object.keys(window.sessionStorage).length])).toEqual(['', 0, 0]); await page.reload(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 25_000 }); await expect.poll(up).toBeLessThan(10);

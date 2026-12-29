@@ -23,7 +23,7 @@ import { FACES } from './face.ts';
 import { Easels, Figure, type Air, type Moment } from './figure.ts';
 import { Flowerbed, tintsOf } from './flowers.ts';
 import { DASH, MANNERS, RUN, Streak, WALK, Walker, type Want } from './gait.ts';
-import { picture } from './gl.ts';
+import { picture, whole } from './gl.ts';
 import { Hands } from './hands.ts';
 import { Keys } from './keys.ts';
 import { Stir, type Light } from './light.ts';
@@ -32,8 +32,10 @@ import { css, floorOf, following, hex, inkOf, kindsOf, lookOf, main, over, skyOf
 import { all, around, chance, clamp, ease, flat, joined, mix, moved, put, scaled, seen, smooth, TAU, turnY, RAD, type M44, type V3 } from './math.ts';
 import { Meadow } from './meadow.ts';
 import { fills, light, Menu, pad } from './menu.ts';
+import { closed, opened, sent } from './picture.ts';
 import { away, CELL, TIP } from './plan.ts';
 import { SIGNS } from './shapes.ts';
+import { Sharp } from './sharp.ts';
 import { Signs } from './signs.ts';
 import { MOON, Sky } from './sky.ts';
 import { curve } from './time.ts';
@@ -43,6 +45,8 @@ const WHO = [
   { key: 'lubo', label: 'Lubo', wide: 8, url: { shape: luboShape, small: luboSmall, big: luboBig } }, { key: 'bordo', label: 'Burgundy', wide: 12, url: { shape: bordoShape, small: bordoSmall, big: bordoBig } },
   { key: 'green', label: 'Green', wide: 14, url: { shape: greenShape, small: greenSmall, big: greenBig } }, { key: 'white', label: 'White', wide: 10, url: { shape: whiteShape, small: whiteSmall, big: whiteBig } },
 ] as const;
+/** What the world is made of, and whether every point of it is to be as strong as it can be seen. */
+const ART: readonly (readonly [url: string, thin?: boolean])[] = [[petalsUrl], [linesUrl], [petalUrl], [smallUrl], [signsUrl, true], [starUrl, true], [stonesUrl, true], [paintedUrl], [valleyUrl, true], [meteorUrl], [eyesUrl], [shadeUrl]];
 /** The light comes from the star: a shadow lies on the other side, so much further for everything that is higher. */
 const SLANT = [0.07, -0.6] as const; /** How far one sees. */ const REACH = 620; /** How wide somebody is. */ const ROOM = 10;
 /** When one looks down from the star, and when somebody falls out of it. */
@@ -81,19 +85,19 @@ if (gl) return begin(gl); say(words('This place needs WebGL 2, and this browser 
 
 function begin(gl: WebGL2RenderingContext): World {
   /* What was chosen, and what moves. All of it is here and nowhere else. */
-  let look: Look = lookOf(guests ? guests.look : new URLSearchParams(location.search).get('look')); let who = guests?.who ?? 0; let wish = who; let before = toneOf(look); let goal = before; let tone = before; let taken: Tone | null = null; let turned = -9; let wave = false; let ring: [number, number, number] = [0, 0, 1e6]; let t = 0; let last = 0; let frame = 0; let sharp = 1; let slow = 0; let asked = 0; let bright = 0;
+  let look: Look = lookOf(guests ? guests.look : new URLSearchParams(location.search).get('look')); let who = guests?.who ?? 0; let wish = who; let before = toneOf(look); let goal = before; let tone = before; let taken: Tone | null = null; let turned = -9; let wave = false; let ring: [number, number, number] = [0, 0, 1e6]; let t = 0; let last = 0; let frame = 0; let bright = 0; const sharp = new Sharp();
   const touch = !matchMedia('(any-pointer: fine)').matches; const eyes = new Eyes(); const stir = new Stir(); const keys = new Keys(touch, words('TAP')); let resting = false; const [homeX, homeZ] = guests ? place(guests.me) : [0, 0]; /** What has to happen a little later: a coin leaves a hand, somebody leans towards it. */ let soon_: { at: number; act: () => void }[] = []; let facing: { to: () => readonly [number, number]; until: number } | null = null; const streak = new Streak(); const luck = chance(Math.floor(Math.random() * 1e9)); const mood = new Mood(luck); const care = new Care(); let walker: Walker | null = null; let spin = -9; let next: number | null = null; let landed = -1; let from: [number, number] = [0, 0]; let went = 0; let peek: [number, number] | null = null; let greets = 0; let danced = 0; const figures: (Figure | undefined)[] = []; const idle: (Walker | undefined)[] = []; let menuAt = -9; let over_ = -1; let bloomed = 0; let struck = -9; let dark = 0; /** What comes down to the ground: when, where, and when the next one does. */ let falls: { t: number; x: number; z: number } | null = null; let nextFall = 42;
 
   const { pad: petals, knob } = pad(); petals.dataset.on = look.sky; const menu = new Menu(WHO, { who: (i) => choose(i), view: (view) => { if (walker) eyes.go(view, walker); tell(); }, floor: () => change({ floor: following(look.floor) }, true), sky: () => { change({ sky: following(look.sky) }, false); if (!calm.matches) stage?.sky.wave(t, 1); }, hue: (hue) => change({ hue }, false), open: (open) => { menuAt = t; petals.classList.toggle('is-away', open && innerWidth < 700); if (open) void Promise.all(WHO.map((_, i) => fetchOne(i))).catch(() => undefined); } }, words, signal);
   menu.people.forEach((one, i) => { one.addEventListener('pointerenter', (event) => { if (event.pointerType === 'mouse' && over_ !== i) { over_ = i; if (!calm.matches && i !== (next ?? who)) idle[i]?.do(i % 2 ? 'wink' : 'hello'); } }); one.addEventListener('pointerleave', () => { over_ = -1; }); });
-  const page = (guests ? root : document.documentElement).style; page.setProperty('--hue', `${look.hue}`); page.background = css(tone.sky.top); /* The page has the colours of its sky before there is one. */
+  const page = (guests ? root : document.documentElement).style; /** What is round the world has its colours as well, and before there is one: the page, which is seen where somebody pulls at it, and the bar of a phone. */ const dress = () => { page.setProperty('--hue', `${look.hue}`); page.background = css(goal.sky.top); if (!guests) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', css(goal.floor.ground)); }; dress();
   const { waits, fill } = fills(); root.setAttribute('aria-busy', 'true'); waits.dataset.on = look.sky; root.replaceChildren(canvas, light(), waits, petals, menu.root); menu.over.forEach((one) => { one.dataset.on = look.sky; }); (root.querySelector('.light') as SVGElement).dataset.on = look.sky; requestAnimationFrame(() => fill(1)); const hands = new Hands(canvas, petals, knob, signal); addEventListener('pointermove', (event) => { if (event.pointerType === 'mouse') peek = [event.clientX, event.clientY]; }, { signal });
   const company: Company | null = guests ? new guests.Company(guests, (i, was) => { const one = figures[i]; if (!one) { void fetchOne(i).catch(() => undefined); return null; } const made = new Walker(one.head, MANNERS[WHO[i].key], 23 + i, FACES[WHO[i].key]); if (was) made.follow(was); return made; }) : null; if (company) canvas.after(company.layer);
   const tell = () => { menu.tell(next ?? who, eyes.view, look); Object.assign(root.dataset, { who: WHO[next ?? who].key, view: eyes.view, floor: look.floor, sky: look.sky, hue: `${look.hue}` }); };
 
   /* The world, as the graphics card has it. It is made again if the card forgets it. */
-  const narrow = Math.min(innerWidth, innerHeight) < 600; const wide_ = narrow ? 480 : 620; const town = new Town(!guests && innerWidth / innerHeight < 0.8); /* In a shared garden everything stands at the same place for everybody. */ let stage: ReturnType<typeof build> | null = null; let art: HTMLImageElement[] | null = null; let pointed = ''; let meadow: Meadow | null = null;
-  function build([cube, line, petal, small, signs, star, stones, painted, valley, meteor, kit, shade]: HTMLImageElement[]) {
+  const narrow = Math.min(innerWidth, innerHeight) < 600; const wide_ = narrow ? 480 : 620; const town = new Town(!guests && innerWidth / innerHeight < 0.8); /* In a shared garden everything stands at the same place for everybody. */ let stage: ReturnType<typeof build> | null = null; const art: Blob[] = []; let pointed = ''; let meadow: Meadow | null = null;
+  function build([cube, line, petal, small, signs, star, stones, painted, valley, meteor, kit, shade]: TexImageSource[]) {
     const [petals_, lines, stars] = [picture(gl, cube, { repeat: true, fine: true }), picture(gl, line, { repeat: true, fine: true }), picture(gl, small, { least: 5 })];
     return { /* Only where there is somebody to give them to. */ coins: guests ? new guests.Coins(gl) : null as Coins | null, easels: new Easels(gl, kit), ground: new Ground(gl, petals_, lines, keys.letters(gl)), towers: new Towers(gl, petals_, lines), sky: new Sky(gl, { small: stars, star, stones, painted, valley, meteor, shade, petals: petals_, lines }), bed: new Flowerbed(gl, picture(gl, petal)), signs: new Signs(gl, picture(gl, signs, { thin: true }), stars) };
   }
@@ -108,12 +112,12 @@ function begin(gl: WebGL2RenderingContext): World {
   function choose(i: number) { if (i === wish) return; wish = i; guests?.chose(i); if (i === who) { next = null; tell(); return; } void fetchOne(i).then((one) => { if (wish !== i) return; if (!one || !walker) { wish = next ?? who; return; } next = i; tell(); void one.sharpen(); if (!calm.matches) idle[i]?.do('find'); }, () => { if (wish === i) wish = next ?? who; }); }
   /** Somebody jumps, and while they turn in the air they become another. */
   function swap() { if (next === null || !walker || !figures[next]) return; const was = walker; const made = new Walker((figures[next] as Figure).head, MANNERS[WHO[next].key], 3 + next, FACES[WHO[next].key]); made.follow(was); walker = made; who = next; next = null; greets = t; stage?.signs.burst(t, walker.x, walker.y + 26, walker.z, 14, 34, 0.8, 1.3); }
-  function change(more: Partial<Look>, by: boolean) { look = { ...look, ...more }; before = { ...tone, floor: by && t - turned < 1.2 && wave ? goal.floor : tone.floor }; goal = toneOf(look); turned = t; wave = by; if (walker) ring = [walker.x, walker.z, 0]; if (more.hue !== undefined) page.setProperty('--hue', `${look.hue}`); guests?.looks(look.floor, look.hue); tell(); }
+  function change(more: Partial<Look>, by: boolean) { look = { ...look, ...more }; before = { ...tone, floor: by && t - turned < 1.2 && wave ? goal.floor : tone.floor }; goal = toneOf(look); turned = t; wave = by; if (walker) ring = [walker.x, walker.z, 0]; dress(); guests?.looks(look.floor, look.hue); tell(); }
   /** The colours as they are now. A floor turns over cube by cube, a sky comes from behind the star, and everything else goes over evenly. */
   function mixTone() { const u = clamp((t - turned) / (wave ? 1.15 : 0.8)); if (u >= 1) { tone = goal; before = goal; ring = [0, 0, 1e6]; return; } const k = curve('s', wave ? clamp(u * 1.5) : u); const all_ = amid(before, goal, k); tone = wave ? { ...all_, floor: goal.floor, hue: goal.hue } : all_; ring = wave ? [ring[0], ring[1], 4 + 1500 * u * u * u + 160 * u] : [0, 0, 1e6]; }
 
   /* What is where, for one picture. */
-  function resize() { const most = Math.min(devicePixelRatio || 1, 2) * sharp; const [w, h] = [Math.max(1, Math.round(innerWidth * most)), Math.max(1, Math.round(innerHeight * most))]; if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } }
+  function resize() { const most = Math.min(devicePixelRatio || 1, 2) * sharp.now; const [w, h] = [Math.max(1, Math.round(innerWidth * most)), Math.max(1, Math.round(innerHeight * most))]; if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } }
   const moment = (one: Walker, rootAt: Moment['root']): Moment => ({ bones: one.bones, root: rootAt, opens: one.opens, pages: one.pages, flutters: one.flutters, press: one.press.x, slips: one.slips, hair: [one.hair[0].x, one.hair[1].x, one.hair[2].x], face: one.face });
   /** The four in the corner, each in a place of its own over the world. */
   function people(density: number) {
@@ -147,9 +151,7 @@ function begin(gl: WebGL2RenderingContext): World {
   }
   let lastWatch: { across: V3; upward: V3; ahead: V3; eye: V3 } | null = null;
 
-  function step(now: number) { if (signal.aborted) return; frame = requestAnimationFrame(step); const since = last ? (now - last) / 1000 : 0.016; last = now; tick(Math.min(since, 0.05)); watchTime(since); }
-  /** Where pictures take too long they become a little less sharp. */
-  function watchTime(since: number) { if (t < 3 || since > 0.4) return; slow = mix(slow, since, 0.04); if (slow > 0.024 && sharp > 0.5 && t > asked) { sharp *= 0.86; asked = t + 1.6; slow = 0.016; } }
+  function step(now: number) { if (signal.aborted) return; frame = requestAnimationFrame(step); const since = last ? (now - last) / 1000 : 0; last = now; tick(Math.min(since || 0.016, 0.05)); if (since) sharp.step(since); }
 
   function tick(dt: number) {
     if (!stage || !walker || !meadow || !figures[who]) return; t += dt; const { ground, sky, bed, signs, towers, coins } = stage; resize(); const density = canvas.width / innerWidth; const aspect = canvas.width / canvas.height; const still = calm.matches; meadow.calm = still; const hand = hands.read(); for (const [x, y] of hand.taps) tapped(x, y); if (eyes.view === 'front') hand.ahead = -hand.ahead; /* Forwards is where they look: here that is towards whoever watches them. */ mixTone();
@@ -215,14 +217,15 @@ function begin(gl: WebGL2RenderingContext): World {
 
   /** Something this place is made of did not come. */
   const lost = (why: unknown) => { console.error(why); cancelAnimationFrame(frame); stage = null; say(words('This place could not be loaded.'), words('Try again')); };
-  const image = async (url: string) => { const one = new Image(); one.src = url; await one.decode(); return one; };
   async function open() {
-    const [images] = await Promise.all([art ?? Promise.all([petalsUrl, linesUrl, petalUrl, smallUrl, signsUrl, starUrl, stonesUrl, paintedUrl, valleyUrl, meteorUrl, eyesUrl, shadeUrl].map(image)).then((all_) => { fill(2); return all_; }), document.fonts.load('56px Budlum').catch(() => [])]); if (signal.aborted) return; art = images; stage = build(images); figures.length = 0; coming.length = 0; taken = null; const own = stage; fill(3); const figure = await fetchOne(who); if (!figure || own !== stage) return; void figure.sharpen(); if (next !== null) void fetchOne(next).catch(() => { next = null; wish = who; tell(); }); if (menu.open) void Promise.all(WHO.map((_, i) => fetchOne(i))).catch(() => undefined); for (const i of new Set(company?.list.map((one) => one.who))) if (i >= 0) void fetchOne(i).catch(() => undefined); meadow ??= new Meadow(stage.ground.cubes, stir, wide_, (x, z) => town.taken(x, z), narrow ? 300 : 470, narrow ? 5 : 7); meadow.lie(stage.ground.cubes, t);
+    const [images] = await Promise.all([Promise.all(ART.map(async ([url, thin], i) => opened(gl, art[i] ??= await sent(url), thin))).then((all_) => { fill(2); return all_; }), document.fonts.load('56px Budlum').catch(() => [])]); if (signal.aborted || gl.isContextLost()) { images.forEach(closed); return; } stage = build(images); images.forEach(closed); figures.length = 0; coming.length = 0; taken = null; const own = stage; fill(3); const [figure] = await Promise.all([fetchOne(who), whole(gl)]); if (!figure || own !== stage) return; void figure.sharpen(); if (next !== null) void fetchOne(next).catch(() => { next = null; wish = who; tell(); }); if (menu.open) void Promise.all(WHO.map((_, i) => fetchOne(i))).catch(() => undefined); for (const i of new Set(company?.list.map((one) => one.who))) if (i >= 0) void fetchOne(i).catch(() => undefined); meadow ??= new Meadow(stage.ground.cubes, stir, wide_, (x, z) => town.taken(x, z), narrow ? 300 : 470, narrow ? 5 : 7); meadow.lie(stage.ground.cubes, t);
     const first = !walker; if (!walker) { walker = new Walker(figure.head, MANNERS[WHO[who].key], 3, FACES[WHO[who].key]); walker.place(homeX, homeZ, Math.PI); eyes.settle(walker, innerWidth / innerHeight); if (!calm.matches) eyes.arrive(); else t = FALL; } tell(); fill(4); if (first && !calm.matches) await new Promise((done) => { setTimeout(done, 420); }); if (own !== stage) return;
-    root.classList.add('is-there'); root.removeAttribute('aria-busy'); setTimeout(() => waits.remove(), 700); root.dataset.state ??= 'comes'; if (!guests) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', css(tone.floor.ground)); last = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(step);
+    root.classList.add('is-there'); root.removeAttribute('aria-busy'); setTimeout(() => waits.remove(), 700); root.dataset.state ??= 'comes'; last = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(step);
   }
-  canvas.addEventListener('webglcontextlost', (event) => { if (signal.aborted) return; event.preventDefault(); cancelAnimationFrame(frame); stage = null; }); canvas.addEventListener('webglcontextrestored', () => { if (!signal.aborted) void open().catch(lost); }); document.addEventListener('visibilitychange', () => { cancelAnimationFrame(frame); last = 0; if (document.hidden && walker && landed >= 0) company?.tell(t, walker, who, false, true); if (!document.hidden && stage) frame = requestAnimationFrame(step); }, { signal });
-  signal.addEventListener('abort', () => { cancelAnimationFrame(frame); stage = null; company?.end(); });
+  /** A card that has forgotten everything mostly comes back by itself. Where it does not, nobody is left before a picture that stands still. */
+  let gone: ReturnType<typeof setTimeout> | undefined; const guard = () => { clearTimeout(gone); if (!document.hidden && gl.isContextLost()) gone = setTimeout(() => { if (!signal.aborted && gl.isContextLost()) lost(new Error('The card did not come back.')); }, 8000); };
+  canvas.addEventListener('webglcontextlost', (event) => { if (signal.aborted) return; event.preventDefault(); cancelAnimationFrame(frame); stage = null; guard(); }); canvas.addEventListener('webglcontextrestored', () => { clearTimeout(gone); if (!signal.aborted && canvas.isConnected) void open().catch(lost); }); document.addEventListener('visibilitychange', () => { guard(); cancelAnimationFrame(frame); last = 0; if (document.hidden && walker && landed >= 0) company?.tell(t, walker, who, false, true); if (!document.hidden && stage) frame = requestAnimationFrame(step); }, { signal });
+  signal.addEventListener('abort', () => { cancelAnimationFrame(frame); clearTimeout(gone); stage = null; company?.end(); });
   void open().catch((why) => { if (!signal.aborted) lost(why); });
   return {
     hear: (id, state) => company?.hear(id, state, t), left: (id) => company?.left(id), follow: (id) => { if (company) company.follows = id; }, beside: (id) => company?.beside(id) ?? false, rests: (on) => { resting = on; hands.rests(resting); },

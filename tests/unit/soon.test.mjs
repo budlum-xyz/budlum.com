@@ -23,6 +23,7 @@ import { away, BED, bedOf, CELL, middle, PERIOD, PLACES, placed, REST, SPAN, spa
 import { HEART, LEAF, PETAL } from '../../src/soon/shapes.ts';
 import { MOON } from '../../src/soon/sky.ts';
 import { coinsOf, read as heard, shortOf, write as said } from '../../src/soon/state.ts';
+import { Sharp, STEPS } from '../../src/soon/sharp.ts';
 import { Spring, Track } from '../../src/soon/time.ts';
 import { Town } from '../../src/soon/towers.ts';
 
@@ -185,6 +186,18 @@ test('the crosses in the cubes open where somebody steps, flower where a flower 
   const cubes = new Cubes(); const at = (c, r) => [...cubes.now.subarray((r * 128 + c) * 4, (r * 128 + c) * 4 + 4)]; cubes.step(CELL * 3.5, CELL * 2.5, 0); cubes.read(0.3); assert.ok(at(3, 2)[0] > 200); assert.equal(at(4, 2)[0], 0); cubes.read(3); assert.deepEqual(at(3, 2), [0, 0, 0, 0]);
   cubes.keep(CELL * 5.5, CELL * 5.5, 4, 3); cubes.read(5.5); assert.deepEqual(at(5, 5).slice(2), [255, 4]); cubes.step(CELL * 5.5, CELL * 5.5, 6); cubes.read(60); assert.equal(at(5, 5)[2], 255, 'it flowers as long as somebody stands on it'); cubes.leave(CELL * 5.5, CELL * 5.5, 61); cubes.read(64); assert.deepEqual(at(5, 5), [0, 0, 0, 0]);
   const wave = new Cubes(); wave.wave(0.5, 0.5, 0, 6); const open = (t) => { wave.read(t); let n = 0; for (let i = 0; i < wave.now.length; i += 4) n += wave.now[i] ? 1 : 0; return n; }; assert.ok(open(0.05) < open(0.3)); assert.equal(open(3), 0);
+});
+
+test('the card hears of the cubes only when one of them is another than before', () => {
+  const cubes = new Cubes(); cubes.keep(CELL * 2.5, CELL * 2.5, 0, 1); cubes.read(0.2); assert.equal(cubes.fresh, true); cubes.read(5); cubes.fresh = false; for (let t = 5; t < 7; t += 1 / 60) cubes.read(t); assert.equal(cubes.fresh, false, 'a flower stands there and nothing changes'); cubes.step(CELL * 9.5, CELL * 2.5, 7); cubes.read(7.1); assert.equal(cubes.fresh, true); cubes.read(12); cubes.fresh = false; cubes.read(12.1); assert.equal(cubes.fresh, false);
+});
+
+test('pictures have fewer points only where that helps, and all of them again where there is time again', () => {
+  const live = (takes, seconds) => { const sharp = new Sharp(); let t = 0; let low = 1; let changes = 0; let last = 1; while (t < seconds) { const since = takes(sharp.now, t); t += since; sharp.step(since); low = Math.min(low, sharp.now); if (sharp.now !== last) { changes += 1; last = sharp.now; } } return { now: sharp.now, low, changes }; }; const shown = (needs) => Math.ceil((needs - 0.0001) * 60) / 60;
+  assert.deepEqual(live(() => 1 / 60, 60), { now: 1, low: 1, changes: 0 }); assert.deepEqual(live((_, t) => (Math.floor(t / 2) === Math.floor((t + 1 / 60) / 2) ? 1 / 60 : 0.3), 120), { now: 1, low: 1, changes: 0 }, 'one long picture now and then is no reason');
+  const saves = live(() => 1 / 30, 600); assert.equal(saves.now, 1, 'a phone that saves its power shows thirty a second either way'); assert.equal(saves.changes, 2, 'and it is tried once'); assert.equal(live((_, t) => (t > 5 && t < 10 ? 0.05 : 1 / 60), 30).now, 1);
+  const busy = live((sharp, t) => shown((t > 5 && t < 15 ? 0.045 : 0.009) * sharp * sharp), 60); assert.ok(busy.low < 0.6, 'a card with too much to do gets less'); assert.equal(busy.now, 1, 'and all of it again afterwards');
+  const slow = live((sharp) => shown(0.03 * sharp * sharp), 600); assert.ok(slow.now > 0.6 && slow.now < 0.8, `${slow.now}`); assert.ok(slow.changes < 20, `${slow.changes} changes in ten minutes`); assert.equal(live((sharp) => 0.1 + 0.5 * sharp * sharp, 30).now, STEPS.at(-1), 'also where a picture takes half a second');
 });
 
 test('the keys are words that lie on the floor, and go when somebody knows them', () => {
