@@ -21,7 +21,7 @@ export const tintsOf = (floor: Ground, hue: number): number[] => TINTS.flatMap((
 const SHARED = `uniform mat4 view; uniform vec3 eye; layout(location=1) in vec4 aX; layout(location=2) in vec4 aY; layout(location=3) in vec4 aZ; layout(location=4) in vec4 aMore; out vec3 where; out float light;
 vec3 put(vec3 p) { vec4 q = vec4(p, 1.); return vec3(dot(aX, q), dot(aY, q), dot(aZ, q)); } vec3 turn(vec3 n) { return normalize(vec3(dot(aX.xyz, n), dot(aY.xyz, n), dot(aZ.xyz, n))); }
 void end(vec3 at, vec3 n) { vec3 l = normalize(vec3(.32, .84, .44)); vec3 to = normalize(eye - at); if (dot(n, to) < 0.) n = -n; light = .5 + .5 * dot(n, l); where = at; gl_Position = view * vec4(at, 1.); }`;
-/** `self` is how much of its own light a flower has, wherever it stands: at night nearly all of it. */
+/** `self` is how much of its own light a flower has, wherever it stands. */
 const AIR = `in vec3 where; in float light; out vec4 colour; uniform vec3 eye; uniform float self;
 ${LIGHT}
 vec4 lit(vec3 c, vec3 dark) { c = mix(dark, c, smoothstep(.0, .5, light)) * mix(seenAt(where.xz), 1., self); return vec4(aired(c, where - eye), 1.); }`;

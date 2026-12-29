@@ -17,7 +17,7 @@ import { away, bedOf, CELL, middle, PLACES, placed, second, SPAN, TIP } from './
 import { Spring, Track } from './time.ts';
 
 /** Whoever walks there: the place, the height of the eyes, how fast and which way, and how long they have stood still. */
-export type Guest = { x: number; z: number; y: number; eye: number; /** Where the eye is that sees all of it, and from which side of them; nothing if it is their own. */ seen: number | null; far: number; eyeAt: readonly [number, number]; /** Which way somebody looks at the world, and whether at the sky. */ ahead: number; sky: number; speed: number; way: readonly [number, number]; rest: number; /** How dark it is. */ night: number };
+export type Guest = { x: number; z: number; y: number; eye: number; /** Where the eye is that sees all of it, and from which side of them; nothing if it is their own. */ seen: number | null; far: number; eyeAt: readonly [number, number]; /** Which way somebody looks at the world, and whether at the sky. */ ahead: number; sky: number; speed: number; way: readonly [number, number]; rest: number; };
 type Bed = Planted & { /** Where each of its flowers stands: three numbers for each. */ at: Float32Array; /** Places where something else stands. */ never: Uint32Array };
 export type Mind = { bed: Bed | null; place: number; rig: Rig; tint: number; born: number; curious: number; phase: number; see: [Spring, Spring]; push: [Spring, Spring]; sees: Track; held: number; blinks: number; /** When it may do something of its own again, and when it may go somewhere. */ plays: number; goes: number; /** It has come along; and which place round them is its own. */ roams: boolean; slot: number; leaving: boolean; /** Its cube, once it stands on it, and when it came down there. */ on: [number, number] | null; lands: number; sleepy: Spring };
 /** So far away one goes home again after it has come up. */
@@ -142,20 +142,20 @@ export class Meadow {
   }
   step(t: number, dt: number, guest: Guest) {
     if (t < this.born) return; if (t > this.looked) { this.looked = t + 0.1; this.fill(t, guest); } if (!this.calm && t > this.quiet && t > this.talks && guest.speed < 60) this.converse(t, guest); if (t > this.talks) this.pair = null;
-    const walks = guest.speed > 7; if (!this.calm && t > this.called && t > this.born + 3.5 && guest.y < 30 && ((walks && guest.speed < 50) || guest.rest > 0.5) && guest.night < 0.6) this.call(t, guest, walks);
+    const walks = guest.speed > 7; if (!this.calm && t > this.called && t > this.born + 3.5 && guest.y < 30 && ((walks && guest.speed < 50) || guest.rest > 0.5)) this.call(t, guest, walks);
     const { along } = this; const runs = guest.speed > 50; const [vx, vz] = guest.speed > 1 ? [guest.way[0] / guest.speed, guest.way[1] / guest.speed] : [0, 0]; const [sx, sz] = guest.seen === null ? [0, 0] : [Math.sin(guest.seen), Math.cos(guest.seen)]; const lane = guest.far;
     // The side they gather on is the one away from whoever watches; while somebody walks it is the way they go.
     const to = walks ? Math.atan2(guest.way[0], guest.way[1]) : guest.seen === null ? guest.ahead : guest.seen + Math.PI; this.yaw = around(this.yaw + around(to - this.yaw) * ease(walks ? 3.4 : 2.2, dt)); const [gx, gz] = [guest.x + guest.way[0] * 0.62, guest.z + guest.way[1] * 0.62];
     this.turnOf = (this.turnOf + 1) % 3; let n = 0; for (const mind of this.minds) {
       const { rig, see, push, roams } = mind; n += 1; const x = rig.x.at(t); const z = rig.z.at(t); const s = rig.s.end; const [dx, dz] = [guest.x - x, guest.z - z]; const d = Math.hypot(dx, dz); const awake = !mind.leaving;
       // Far away nobody touches them and they look at nobody. What they do of their own they do there as well.
-      if (d > LOOKS + 40 && !roams) { push[0].step(dt, 0); push[1].step(dt, 0); mind.sleepy.step(dt, guest.night * (0.34 + 0.4 * mind.curious)); if (mind.sees.end > 0.5) mind.sees.to(t, 0.8, 0, 's'); if (n % 3 === this.turnOf && awake && !this.calm && !(this.pair && this.pair.includes(mind))) this.alone(mind, t, guest); continue; }
+      if (d > LOOKS + 40 && !roams) { push[0].step(dt, 0); push[1].step(dt, 0); mind.sleepy.step(dt, 0); if (mind.sees.end > 0.5) mind.sees.to(t, 0.8, 0, 's'); if (n % 3 === this.turnOf && awake && !this.calm && !(this.pair && this.pair.includes(mind))) this.alone(mind, t, guest); continue; }
       const tall = rig.stem.end * s; const inTalk = this.pair !== null && this.pair.includes(mind); const free = rig.until < t; const own = mind === this.held;
       // Whoever walks through them takes the flowers along a little, and they spring back.
       const room = 17; const touch = guest.y < tall ? clamp(1.25 * (1 - d / room)) : 0; const part = touch * 56; const yaw = rig.yaw.at(t); const [ax, az] = d > 0.01 ? [-dx / d, -dz / d] : [0, 0]; let [px, pz] = [part * (ax * 0.7 + vx * 0.5), part * (az * 0.7 + vz * 0.5)];
       // Whoever is between somebody and those who watch them bows aside, and lets them see.
       if (guest.seen !== null) { const on = -dx * sx - dz * sz; const side = -dx * sz + dz * sx; if (on > 6 && on < lane + 14) { const wide = mix(19, 7, clamp(on / lane)); const bow = 58 * smooth(wide * 1.3, wide * 0.5, Math.abs(side)) * smooth(6, 24, on) * smooth(0.35, 0.8, tall / 11 * mix(0.6, 1.6, on / lane)) * (side < 0 ? -1 : 1); px += bow * sz; pz -= bow * sx; } }
-      const most = own ? 1 : Math.min(1, 72 / (Math.hypot(px, pz) || 1)); if (own) [px, pz] = this.bows; push[0].step(dt, (px * Math.cos(yaw) - pz * Math.sin(yaw)) * most); push[1].step(dt, (px * Math.sin(yaw) + pz * Math.cos(yaw)) * most); mind.sleepy.step(dt, guest.night * (0.34 + 0.4 * mind.curious));
+      const most = own ? 1 : Math.min(1, 72 / (Math.hypot(px, pz) || 1)); if (own) [px, pz] = this.bows; push[0].step(dt, (px * Math.cos(yaw) - pz * Math.sin(yaw)) * most); push[1].step(dt, (px * Math.sin(yaw) + pz * Math.cos(yaw)) * most); mind.sleepy.step(dt, 0);
       // As in the garden, they show their face to whoever looks at them: half way between the one who walks and the eye. When somebody looks at the sky, they look there too.
       const looks = awake && !inTalk && d < LOOKS && t > mind.born + 1.6; const [lx, lz] = own ? [Math.sin(this.faces) * d, Math.cos(this.faces) * d] : [mix(dx, guest.eyeAt[0] - x, 0.4), mix(dz, guest.eyeAt[1] - z, 0.4)];
       if (looks) {
@@ -163,7 +163,7 @@ export class Meadow {
         // It turns round when it can no longer see them.
         if (Math.abs(ry) > (own ? 24 : 60) && free && t > mind.held && guest.sky < 0.5) { const back = Math.atan2(lx, lz) + (this.next() - 0.5) * 0.4; if (this.calm) rig.face(t, 0.4, back); else rig.turn(t, back); mind.held = t + 0.5 + this.next() * 0.9; }
         // The eyes of a cat: they hold a place, and are at the next one at once.
-        const up = own ? 0 : Math.max(guest.sky, guest.night * 0.8) * (mind.curious > 0.18 ? 1 : 0); const [tx, ty] = [mix(clamp(rx + 4, -26, 48), 52, up), mix(clamp(ry, -56, 56), clamp(around(guest.ahead - rig.yaw.end) / RAD, -56, 56), up)]; if (t > mind.held && Math.abs(tx - see[0].aim) + Math.abs(ty - see[1].aim) > 5) { see[0].aim = tx; see[1].aim = ty; mind.held = t + 0.07 + this.next() * 0.09 + up * this.next() * 0.5; }
+        const up = own ? 0 : guest.sky * (mind.curious > 0.18 ? 1 : 0); const [tx, ty] = [mix(clamp(rx + 4, -26, 48), 52, up), mix(clamp(ry, -56, 56), clamp(around(guest.ahead - rig.yaw.end) / RAD, -56, 56), up)]; if (t > mind.held && Math.abs(tx - see[0].aim) + Math.abs(ty - see[1].aim) > 5) { see[0].aim = tx; see[1].aim = ty; mind.held = t + 0.07 + this.next() * 0.09 + up * this.next() * 0.5; }
       }
       if (looks !== mind.sees.end > 0.5) { mind.sees.to(t, looks ? 0.35 : 0.5, looks ? 1 : 0, 's'); if (looks) { see[0].x = rig.rx.at(t); see[1].x = rig.ry.at(t); see[0].v = 0; see[1].v = 0; } } see[0].step(dt); see[1].step(dt);
       if (!awake || !free || inTalk || own || this.calm) continue;
@@ -185,7 +185,7 @@ export class Meadow {
   /** What one does of its own, now and then, as in the garden: it stands where it stands. */
   private alone(mind: Mind, t: number, guest: Guest) {
     const { rig } = mind; if (rig.until > t || t < mind.born + 1.6) return; if (t > mind.blinks) { mind.blinks = t + 3.5 + this.next() * 6; rig.blink(t); return; }
-    if (t < mind.plays || guest.night > 0.5) return; mind.plays = t + 6 + this.next() * 9; const d = Math.hypot(rig.x.end - guest.x, rig.z.end - guest.z); const q = this.next(); if (d < 60 && guest.rest > 0.4 && q < 0.4) { if (q < 0.16) rig.wave(t); else if (q < 0.28) rig.nod(t, 2); else rig.talk(t, t + 0.9 + this.next(), Math.floor(q * 1e5)); return; }
+    if (t < mind.plays) return; mind.plays = t + 6 + this.next() * 9; const d = Math.hypot(rig.x.end - guest.x, rig.z.end - guest.z); const q = this.next(); if (d < 60 && guest.rest > 0.4 && q < 0.4) { if (q < 0.16) rig.wave(t); else if (q < 0.28) rig.nod(t, 2); else rig.talk(t, t + 0.9 + this.next(), Math.floor(q * 1e5)); return; }
     const which = Math.floor(this.next() * 5); if (which === 0) rig.stretch(t); else if (which === 1) rig.peers(t); else if (which === 2) rig.sways(t); else if (which === 3) rig.shakes(t); else rig.wave(t);
   }
   /** Hands everybody to the painter as they are now. */

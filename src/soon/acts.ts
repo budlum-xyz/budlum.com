@@ -170,21 +170,21 @@ export const LETS_GO = 0.38; export const LEANS = 0.5;
 export type ActName = keyof typeof ACTS;
 
 /** Where somebody is and what goes on round them. Every look and every act has something here that it is for. */
-export type Scene = { t: number; rest: number; /** How many flowers stand close, and how many have come along; and whether there is one they could stroke. */ close: number; along: number; flower: boolean; /** A wall they could lean against, and whether the floor behind them is free. */ lean: boolean; floor: boolean; /** Something falls through the sky, how dark it is, and whether somebody looks up. */ falls: boolean; night: number; sky: boolean; /** What stands near, and whether Bud is glad. */ wall: 'budlum' | 'bud' | 'heart' | null; glad: boolean; /** How long they had been running. */ ran: number; /** Nobody looks at them from outside. */ alone: boolean; /** How much of their life is gone, from nothing to one: flowers do them good. */ hurt?: number };
+export type Scene = { t: number; rest: number; /** How many flowers stand close, and how many have come along; and whether there is one they could stroke. */ close: number; along: number; flower: boolean; /** A wall they could lean against, and whether the floor behind them is free. */ lean: boolean; floor: boolean; /** Something falls through the sky, and whether somebody looks up. */ falls: boolean; sky: boolean; /** What stands near, and whether Bud is glad. */ wall: 'budlum' | 'bud' | 'heart' | null; glad: boolean; /** How long they had been running. */ ran: number; /** Nobody looks at them from outside. */ alone: boolean; /** How much of their life is gone, from nothing to one: flowers do them good. */ hurt?: number };
 const WALLS: Record<'budlum' | 'bud' | 'heart', readonly ActName[]> = { budlum: ['wonder', 'read', 'write'], bud: ['hello', 'laugh', 'wink'], heart: ['love', 'dance'] };
 const TOGETHER: readonly ActName[] = ['pet', 'love', 'laugh', 'dance', 'hello', 'wink']; const OWN: readonly ActName[] = ['think', 'read', 'wonder', 'wink', 'write', 'yawn'];
 /** What they feel like. */
 export class Mood {
-  private next = 2.4; private last: ActName | null = null; private met = 0; private turn = 0; private wall: string | null = null; private dark = false; /** When they may stroke one again before anything else, lean against a wall, and sit down. */ private strokes = 0; private leans = 0; private sits = 0; private lies = 0; /** When they take out their cards again. */ private deals = 0; private readonly luck: () => number;
+  private next = 2.4; private last: ActName | null = null; private met = 0; private turn = 0; private wall: string | null = null; /** When they may stroke one again before anything else, lean against a wall, and sit down. */ private strokes = 0; private leans = 0; private sits = 0; private lies = 0; /** When they take out their cards again. */ private deals = 0; private readonly luck: () => number;
   constructor(luck: () => number) { this.luck = luck; }
   /** Somebody walks on: the next thing begins from the beginning. */
   reset() { this.next = 1.3 + this.luck() * 1.1; this.turn = 0; }
   /** Whatever they did took as long as it took: so long they do nothing else. */
   waits(rest: number, long: number) { this.next = Math.max(this.next, rest + long); }
   /** What comes over them now, if anything does. */
-  step({ t, rest, close, along, flower, lean, floor, falls, night, sky, wall, glad, ran, alone, hurt = 0 }: Scene): ActName | null {
-    if (night < 0.1) this.dark = false; if (rest < 0.12) { this.met = Math.min(this.met, along); if (!wall) this.wall = null; return null; } const say = (one: ActName, after: number): ActName => { this.last = one; this.next = rest + ACTS_LONG[one] + after; return one; };
-    if (ran > 3.5 && rest < 0.5) return say('pant', 0.8); if (rest < 0.5) return null; if (sky) return say('gaze', 0); if (night > 0.45 && !this.dark) { this.dark = true; return say('awe', 1.5); } if (falls) return say('wonder', 2);
+  step({ t, rest, close, along, flower, lean, floor, falls, sky, wall, glad, ran, alone, hurt = 0 }: Scene): ActName | null {
+    if (rest < 0.12) { this.met = Math.min(this.met, along); if (!wall) this.wall = null; return null; } const say = (one: ActName, after: number): ActName => { this.last = one; this.next = rest + ACTS_LONG[one] + after; return one; };
+    if (ran > 3.5 && rest < 0.5) return say('pant', 0.8); if (rest < 0.5) return null; if (sky) return say('gaze', 0); if (falls) return say('awe', 1.5);
     if (wall && this.wall !== wall && rest > 0.6) { this.wall = wall; const all = WALLS[wall]; return say(glad ? 'laugh' : all[Math.floor(this.luck() * all.length)], 2); }
     if (along > this.met + 1 && rest > 1.1) { this.met = along; return say(this.luck() < 0.5 ? 'hello' : 'love', 2.4); } if (rest < this.next || alone) return null; this.turn += 1; if (this.turn > 8 && rest > 42) return say('sleep', 0);
     // Whoever has a flower beside them strokes it, before anything else comes to their mind.
@@ -196,7 +196,7 @@ export class Mood {
     if (t > this.deals) { this.deals = t + 19 + this.luck() * 9; return say('cards', 1.2); } if (floor && rest > 13 && t > this.sits) { this.sits = t + 46 + this.luck() * 30; return say('sit', 2); }
     const from = close >= 4 && this.luck() < 0.72 ? TOGETHER : OWN; for (let k = 0; k < 6; k++) { const one = from[Math.floor(this.luck() * from.length)]; if (one === this.last || (one === 'pet' && !flower) || (one === 'yawn' && rest < 16) || (one === 'hello' && rest > 14)) continue; return say(one, 1.8 + this.luck() * 3); } return null;
   }
-  /** How somebody looks while they are on their way: at flowers with love, into the dark with wide eyes. */
-  look({ close, night, wall }: Pick<Scene, 'close' | 'night' | 'wall'>, inside: number): MienName | null { return night > 0.5 ? 'wonder' : inside > 0.5 ? 'love' : wall ? 'joy' : close >= 5 ? 'joy' : null; }
+  /** How somebody looks while they are on their way: at flowers with love. */
+  look({ close, wall }: Pick<Scene, 'close' | 'wall'>, inside: number): MienName | null { return inside > 0.5 ? 'love' : wall ? 'joy' : close >= 5 ? 'joy' : null; }
 }
 const ACTS_LONG: Record<ActName, number> = Object.fromEntries(Object.entries(ACTS).map(([name, act]) => [name, act.long])) as Record<ActName, number>;

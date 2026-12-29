@@ -5,18 +5,19 @@
  * All of it is in memory: nothing here is written to the browser.
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { call, events, forget, hello, isOffline, letGo, setLively, setRenewed, LIVELY, RENEWED, LocalError, loopbackPermissionState, objectPath, paired, type Event } from './local';
+import { call, come, dropKey, events, forget, handOver, hello, isOffline, joinTabs, letGo, newKey, pairingLink, setLively, setRenewed, LIVELY, RENEWED, LocalError, loopbackPermissionState, objectPath, paired, throughTab, type Event } from './local';
 import { wakeNow } from './now';
 import { NEEDS, newer } from './release';
 import type { Status } from './types';
 
 /**
- * outside: no app opened this page. asking: one did, and the browser will ask
+ * outside: no app knows this page. waiting: it asked for the app, and stays
+ * here until that has let it in. asking: one did, and the browser will ask
  * the user first. blocked: the browser was told no. connecting: on the way.
  * closed: the app opened the page and does not answer now. old: it is a version
  * this page does not know how to talk to. inside: connected.
  */
-export type Phase = 'outside' | 'asking' | 'blocked' | 'connecting' | 'closed' | 'old' | 'inside';
+export type Phase = 'outside' | 'waiting' | 'asking' | 'blocked' | 'connecting' | 'closed' | 'old' | 'inside';
 export type Session = { phase: Phase; status: Status | null; live: boolean };
 
 let state: Session = { phase: 'outside', status: null, live: false };
@@ -97,16 +98,33 @@ async function refresh(): Promise<void> {
     const status = await askFor<Status>('status', '{}');
     set({ phase: 'inside', status, live: true });
   } catch (error) {
-    // The app paired another page, or was switched off: this one is out.
-    if (error instanceof LocalError && error.code === 'unpaired') leave();
+    // The app was switched off, or has let in many others since: this one is out, unless another tab is in.
+    if (error instanceof LocalError && error.code === 'unpaired') { if (await throughTab()) await refresh(); else leave(); }
     else if (isOffline(error)) set({ live: false, phase: state.phase === 'inside' ? 'inside' : 'closed' });
   }
 }
 export const refreshStatus = refresh;
 
-function leave() { rest(); missed = false; forget(); answers.clear(); onWay.clear(); set({ phase: 'outside', status: null, live: false }); }
+function leave() { turn += 1; rest(); missed = false; forget(); answers.clear(); onWay.clear(); set({ phase: 'outside', status: null, live: false }); }
 /** Forget the app: the page is what it was before the app opened it. */
 export const leaveApp = leave;
+
+/** How long this tab waits for the app, and how often it looks whether it is let in. */
+const PATIENCE = 300_000; const LOOKS = 700; let turn = 0; const pause = (long: number) => new Promise((done) => { window.setTimeout(done, long); });
+/**
+ * Ask for the app on this computer. Its system opens it, and this tab stays as
+ * it is and goes in from here: nothing opens beside it, and in no other
+ * browser. An app from before that opens a tab, which hands over to this one.
+ */
+export async function knock(invite: string | null): Promise<void> {
+  const mine = ++turn; const page = await newKey(); if (mine !== turn) return; set({ phase: 'waiting', live: false }); window.location.assign(pairingLink(invite, page)); const until = Date.now() + PATIENCE; let old = false;
+  while (mine === turn && state.phase === 'waiting') {
+    await pause(LOOKS); if (mine !== turn || state.phase !== 'waiting') return; if (Date.now() > until) { dropKey(); set({ phase: 'outside' }); return; } if (old) continue;
+    // The browser asks one thing after the other: whether the app may be opened, and whether this page may reach it.
+    const permission = await loopbackPermissionState(); if (permission === 'denied') { set({ phase: 'blocked' }); return; } if (permission !== 'granted' && !document.hasFocus()) continue;
+    const said = await come(); if (mine !== turn) return; if (said === 'old') old = true; if (said === 'in') { await enter(); return; }
+  }
+}
 
 /** Go in. The first request is what makes the browser ask the user. */
 export async function enter(): Promise<void> {
@@ -125,7 +143,8 @@ export async function enter(): Promise<void> {
 }
 
 /** What the page can do by itself when it opens: nothing that would make the browser ask. */
-export async function begin(): Promise<void> {
+export async function begin(/** The app opened this tab for nothing else than to connect. */ plain = true): Promise<void> {
+  joinTabs(() => state.phase === 'waiting', () => { turn += 1; void look(); });
   document.addEventListener('visibilitychange', () => {
     if (!paired()) return;
     if (document.visibilityState === 'hidden') { if (!keep) rest(); }
@@ -133,6 +152,8 @@ export async function begin(): Promise<void> {
     // Whoever comes back may have opened the app, or fetched a newer one, or told the browser yes.
     else if (state.phase !== 'connecting') void look();
   });
+  // Another tab asked for it: that one goes on, and this one closes where its browser lets it.
+  if (paired() && plain && await handOver()) { window.close(); await pause(120); } else if (!paired()) await throughTab();
   await look();
 }
 /** Go in, where the browser asks nobody. */

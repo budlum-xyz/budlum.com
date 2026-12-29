@@ -8,6 +8,7 @@
 import en from '../garden/l10n/en/soon.json';
 import tr from '../garden/l10n/tr-TR/soon.json';
 import { PLAYS } from '../garden/plays.ts';
+import { bookRow, cells } from '../own/cells.ts';
 import { duo } from './menu.ts';
 
 export function door(place: HTMLElement, world: HTMLElement, language = navigator.language) {
@@ -17,6 +18,8 @@ export function door(place: HTMLElement, world: HTMLElement, language = navigato
   const show = (open: boolean) => { made.classList.toggle('is-open', open); book.setAttribute('aria-expanded', `${open}`); inside.inert = !open; };
   book.addEventListener('click', (event) => { show(book.getAttribute('aria-expanded') !== 'true'); if (event.detail > 0) book.blur(); }); addEventListener('keydown', (event) => { if (event.key === 'Escape' && !inside.inert && !event.defaultPrevented) { show(false); if (inside.contains(document.activeElement)) book.focus(); } });
   made.append(book, inside); place.append(made);
+  // Where it stands in the game of a group: on the left, in the middle.
+  const lies = () => { const { cell, row, rows } = cells(innerWidth, innerHeight); made.style.setProperty('--c', `${cell}px`); made.style.setProperty('--r', `${row}px`); made.style.setProperty('--y', `${bookRow(rows)}`); }; lies(); addEventListener('resize', lies);
   // It is written with what can be seen on the floor it stands over, or on the sky where a phone has it.
   const stands = () => { made.dataset.on = (matchMedia('(max-width: 699px)').matches ? world.dataset.sky : world.dataset.floor) ?? 'dark'; }; stands(); new MutationObserver(stands).observe(world, { attributes: true, attributeFilter: ['data-floor', 'data-sky'] });
 }
