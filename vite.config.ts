@@ -48,7 +48,10 @@ function docsWords(): Plugin {
   };
 }
 
-export default defineConfig(({ isPreview }) => {
+/** What stands on every page: one script beside that of the page, and not a small one for each of them. */
+const EVERY = ['components/Header.tsx', 'own/Ground.tsx', 'own/Pointers.tsx', 'own/Sign.tsx', 'own/land.ts', 'own/place.ts'].map((name) => `src/${name}`);
+
+export default defineConfig(({ isPreview, isSsrBuild }) => {
   const path = (process.env.PAGES_BASE_PATH || '').replace(/^\/+|\/+$/g, '');
   return {
     base: path ? `/${path}/` : '/',
@@ -63,6 +66,7 @@ export default defineConfig(({ isPreview }) => {
       host: '0.0.0.0', port: 8787, strictPort: true,
       allowedHosts: ['.e2b.app', 'localhost', '127.0.0.1'],
     },
-    build: { sourcemap: false },
+    // The list of what belongs to which page is read by scripts/prerender.mjs, and not published.
+    build: { sourcemap: false, manifest: true, rollupOptions: isSsrBuild ? {} : { output: { manualChunks: { every: EVERY } } } },
   };
 });

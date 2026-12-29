@@ -11,6 +11,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { LANGUAGES, translate, type Key } from '../garden/l10n';
 import { find, most, plain, plan, SPARK, subjectOf, SUBJECTS, type Found, type Kind, type Speech, type Spot } from '../lib/docs';
 import { useSite } from '../lib/site';
+import { goTo } from '../look/address';
 import { useHref } from '../look/look';
 import { pageHref, site } from '../metadata';
 import { calm, seconds } from '../own/paint';
@@ -106,7 +107,7 @@ export function DocsMap() {
   /** As soon as it is there to be focused. */
   const focus = (id: string, left = 40) => { requestAnimationFrame(() => { const one = box.current?.querySelector<HTMLElement>(`[data-spot="${id}"]`); if (one?.getClientRects().length) one.focus({ preventScroll: true }); else if (left) focus(id, left - 1); }); };
   /** The address has it too, so that a heading can be sent to somebody and the way back of the browser closes it. */
-  const go = (id: string | null) => { const { pathname, search } = window.location; if (id !== asked()) window.history.pushState(null, '', `${pathname}${search}${id ? `#${id}` : ''}`); setText(''); setOpen(id); };
+  const go = (id: string | null) => { const { pathname, search } = window.location; if (id !== asked()) goTo(`${pathname}${search}${id ? `#${id}` : ''}`); setText(''); setOpen(id); };
   const touch = (id: string | null) => (event: MouseEvent) => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); const was = open; go(id); focus(id ?? was ?? ''); };
   const back = () => { const was = open; go(null); if (was) focus(was); };
   const escape = useRef(() => undefined as void); escape.current = () => { if (text) setText(''); else back(); };

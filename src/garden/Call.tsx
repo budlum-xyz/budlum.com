@@ -53,12 +53,16 @@ function useStillRings(ring: Ring | null) {
     return () => { window.clearInterval(timer); window.clearTimeout(late); };
   }, [waits, garden, session, from]);
 }
+const quiet: Talk['state'] = { state: 'ringing', why: null, muted: false, picture: null, quiet: [], since: 0 };
+const useTalk = (talk: Talk | null) => useSyncExternalStore((watch) => talk?.watch(watch) ?? (() => undefined), () => talk?.state ?? quiet, () => quiet);
 /** Who rings is let in here, whichever tab is open; and a call whose tab is gone is over. */
 export function Calls({ tabs }: { tabs: readonly OneTab[] }) {
   const mine = useRing(); const me = useMe(); self = me ?? ''; const stood = useRef(false); const stands = tabs.some((tab) => tab.kind === 'call'); const on = mine !== null; useStillRings(mine);
   useEvents((event) => { if (event.type === 'ring' && event.session && event.from) rung(event.garden ?? '', { session: event.session, from: event.from, with: event.with ?? [event.from], video: event.video === true }, me); });
   useEffect(() => { if (stands) { stood.current = true; if (!now) close(TAB); } else if (stood.current) { stood.current = false; if (now) hang(); } }, [stands]);
   useEffect(() => { if (!on) return; keepListening(true); return () => keepListening(false); }, [on]);
+  // It is said why it ended, and then the tab is gone, also where it waits behind others and nobody sees it.
+  const talk = mine?.talk ?? null; const { state, why } = useTalk(talk); useEffect(() => { if (state !== 'over') return; const wait = window.setTimeout(() => { if (now?.talk === talk) { set(null); close(TAB); } }, why === null || why === 'bye' ? 900 : 2400); return () => window.clearTimeout(wait); }, [state, why, talk]);
   return null;
 }
 
@@ -76,14 +80,11 @@ function speakers(count: number, small: boolean, phone: boolean, rings: boolean)
     }); return { stands };
   };
 }
-const quiet: Talk['state'] = { state: 'ringing', why: null, muted: false, picture: null, quiet: [], since: 0 };
 export function OneCall() {
   const { t } = useWords(); const reason = useReason(); const here = useHere(); const mine = useRing(); const garden = mine?.garden ?? ''; const members = useMembers(garden); const line = useGarden(garden); const me = useMe() ?? ''; const talk = mine?.talk ?? null; const [coded, setCoded] = useState(false);
-  const state = useSyncExternalStore((watch) => talk?.watch(watch) ?? (() => undefined), () => talk?.state ?? quiet, () => quiet); const [, tick] = useState(0); const talking = state.state === 'talking';
+  const state = useTalk(talk); const [, tick] = useState(0); const talking = state.state === 'talking';
   useEffect(() => { if (!talking) return; const timer = window.setInterval(() => tick((n) => n + 1), 1000); return () => window.clearInterval(timer); }, [talking]);
   useEffect(() => { talk?.look(coded); return () => talk?.look(false); }, [talk, coded]);
-  // It is said why it ended, and then the tab is gone.
-  useEffect(() => { if (state.state !== 'over') return; const wait = window.setTimeout(() => { if (now?.talk === talk) { set(null); close(TAB); } }, state.why === null || state.why === 'bye' ? 900 : 2400); return () => window.clearTimeout(wait); }, [state.state, state.why, talk]);
   const rings = mine !== null && mine.session !== undefined && !talk; const others = talk ? [...talk.others] : []; const pictured = others.filter(([, other]) => other.pictured); const screens = pictured.filter(([, other]) => other.screen); const faces = pictured.filter(([, other]) => !other.screen); const shares = screens.length > 0; const shown = screens[0] ?? faces[0]; const over = state.state === 'over'; const here_ = mine ? (rings ? [mine.from ?? mine.with[0]] : talking ? mine.with : []) : []; const crowd = mine?.group ? here_.filter((id) => rings || talk?.others.has(id)) : here_; const standing = over ? [] : rings ? crowd : [...crowd, me];
   const scene = useMemo(() => speakers(Math.max(standing.length, rings ? 1 : mine?.group ? standing.length : 2), shown !== undefined, here.plan.phone, rings), [standing.length, shown !== undefined, rings, mine?.group, here.plan.phone]);
   if (!mine) return <Tab name={t('tab.call')} title={null}><span /></Tab>;

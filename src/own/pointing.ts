@@ -5,7 +5,7 @@
  * without one. It gives way when it presses, as in the films of the design
  * file: it wears a few drawings one after another then. A finger has none.
  */
-import { colourOf } from './colour.ts';
+import { coloursOf } from './colour.ts';
 import { drawn, pointer, restOf, type Gives, type Kind } from './pointer.ts';
 
 /** How long it needs to give way, in milliseconds: a press that is shorter is seen as well. */
@@ -43,7 +43,7 @@ export function point(one: HTMLElement): { wear: () => void; end: () => void } {
   const press = (event: PointerEvent) => { over(event); if (event.pointerType === 'touch') return; window.clearTimeout(wait); since = performance.now(); down = true; one.classList.add('is-down'); if (kind !== 'point' && kind !== 'press') return; play(kind, DOWN.slice(0, -1).map(smaller), smaller(DOWN[2])); window.clearTimeout(held); held = window.setTimeout(() => { one.classList.add('is-held'); window.clearTimeout(timer); if (!calm.matches) breathe(0); }, HOLDS); };
   const lift = () => { down = false; one.classList.remove('is-down'); if (kind === 'point' || kind === 'press') play(kind, [smaller(DOWN[1]), smaller(DOWN[0])], undefined); else { window.clearTimeout(timer); put(kind); } }; const up = () => { window.clearTimeout(held); one.classList.remove('is-held'); if (!down) return; window.clearTimeout(wait); wait = window.setTimeout(lift, Math.max(0, GIVES - (performance.now() - since))); };
   const wear = () => {
-    const solve = (name: string) => { const [r, g, b] = colourOf(name, one).match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0]; return `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`; }; const [body, rim, main, write, under] = ['pointer', 'pointer-line', 'press-2', 'ink', 'ground'].map(solve); colours = { body, rim, press: main, write, under }; made.clear(); worn = '';
+    const solve = (colour: string) => { const [r, g, b] = colour.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0]; return `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`; }; const [body, rim, main, write, under] = coloursOf(['pointer', 'pointer-line', 'press-2', 'ink', 'ground'], one).map(solve); colours = { body, rim, press: main, write, under }; made.clear(); worn = '';
     const all: [Kind, Gives | undefined][] = [['point', undefined], ['press', undefined], ['text', undefined], ['tall', undefined], ['wide', undefined], ...FILLS.map((gives): [Kind, Gives] => ['press', gives]), ...DOWN.flatMap((size): [Kind, Gives][] => [['point', { ...restOf('point'), size }], ['press', { ...restOf('press'), size }]]), ...BREATHES.flatMap((gives): [Kind, Gives][] => [['point', gives], ['press', gives]])];
     one.querySelectorAll('i').forEach((old) => { old.remove(); }); one.append(...all.map(([of, gives]) => { const ready = document.createElement('i'); ready.style.cursor = `${image(of, gives)}, auto`; return ready; })); if (root.classList.contains('has-pointer')) put(kind); if (pictured) for (const [of, gives] of all) void taken(of, gives);
   };

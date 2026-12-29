@@ -19,7 +19,7 @@ import { useRoll } from './roll.ts';
 import { Everything } from './Trouble';
 import { TabPlace, type Box, type Edge, type Slot } from './Tab';
 import { useLooked } from './session';
-import { close, columnsOf, nameOf, open, parts, putDown, same, takeOut, type Kind, type Plan, type Tab } from './tabs';
+import { close, columnsOf, formerOf, nameOf, open, parts, putDown, same, takeOut, type Kind, type Plan, type Tab } from './tabs';
 
 /** So many wait as they are; those before them begin anew. */
 const KEPT = 5;
@@ -41,7 +41,7 @@ export function Nest({ tabs, plan, moves, writes, onMove, show }: Props) {
   const stands = new Map<string, Stands>(); let end = 0; const middle = !plan.one && columns.length === 1 && right.length === 1 && ALONE.has(right[0].kind);
   for (const [some, side] of [[left, 'l'], [right, 'r']] as const) {
     const frame = middle ? { column: plan.middle, wide: plan.wide } : stood[side]; if (!some || !frame) continue; let row = middle ? plan.high : plan.top; const wider = !plan.phone && !middle && some.length <= MOST_WIDE;
-    for (const tab of some) { const name = nameOf(tab); const set = plan.phone ? null : high.get(name) ?? null; stands.set(name, { slot: middle ? 'm' : side, box: { column: frame.column, row, wide: frame.wide, tall: set ?? plan.tall - (middle ? plan.high - plan.top : 0), set, edges: { l: wider, r: wider, low: !plan.phone && !middle } } }); row += (rows.get(name) ?? GUESS) + BETWEEN; } end = Math.max(end, row - BETWEEN);
+    for (const tab of some) { const name = nameOf(tab); const set = plan.phone ? null : high.get(name) ?? null; stands.set(name, { slot: middle ? 'm' : side, box: { column: frame.column, row, wide: frame.wide, tall: set ?? plan.tall - (middle ? plan.high - plan.top : 0), set, edges: { l: wider, r: wider, low: !plan.phone && !middle } } }); row += (rows.get(name) ?? rows.get(formerOf(name)) ?? GUESS) + BETWEEN; } end = Math.max(end, row - BETWEEN);
   }
   const roll = useRoll(nest, plan.phone ? 0 : Math.max(0, end + 1 - plan.rows), plan, onMove); const seen = tabs.filter((tab) => stands.has(nameOf(tab)));
   // Whatever closes stays for a moment, to leave.
@@ -51,10 +51,10 @@ export function Nest({ tabs, plan, moves, writes, onMove, show }: Props) {
   // One of them is looked at: the new one, or whichever was touched since.
   const [touched, setTouched] = useState<string | null>(null); useEffect(() => setTouched(null), [key]); const looked = seen.find((tab) => nameOf(tab) === touched) ?? seen.at(-1); useLooked(looked ? parts(looked.rest)[0] : '');
   useLayoutEffect(() => {
-    const place = nest.current; if (!place) return; const was = before.current; const quiet = calm(); const others = [...was.values()].some(({ slot }) => slot !== 'off'); const known = new Set(tabs.map(nameOf));
+    const place = nest.current; if (!place) return; const was = before.current; const quiet = calm(); const others = [...was.values()].some(({ slot }) => slot !== 'off'); const known = new Set(tabs.map(nameOf)); const renamed = new Set(tabs.map((tab) => formerOf(nameOf(tab))));
     for (const one of place.querySelectorAll<HTMLElement>(':scope > [data-tab]')) {
-      const name = one.dataset.tab ?? ''; const to = known.has(name) ? stands.get(name)?.slot ?? 'off' : undefined; const had = was.get(name); const from = had?.slot; const panel = one.firstElementChild as HTMLElement | null; if (!panel) continue; const play = (steps: Keyframe[], duration: number, easing: string, delay = 0, over?: () => void) => { if (quiet) { over?.(); return; } const run = panel.animate(steps, { duration, easing, delay, fill: 'both' }); run.onfinish = () => { run.cancel(); over?.(); }; };
-      if (to === undefined) { if (one.dataset.leaves === undefined) { one.dataset.leaves = ''; play([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: from === 'l' ? 'translateX(-28px)' : 'translateX(30px)' }], 200, OUT, 0, () => { if (one.dataset.leaves !== undefined) one.hidden = true; }); } continue; }
+      const name = one.dataset.tab ?? ''; const to = known.has(name) ? stands.get(name)?.slot ?? 'off' : undefined; /* One that has another name now stands where it stood. */ const had = was.get(name) ?? was.get(formerOf(name)); const from = had?.slot; const panel = one.firstElementChild as HTMLElement | null; if (!panel) continue; const play = (steps: Keyframe[], duration: number, easing: string, delay = 0, over?: () => void) => { if (quiet) { over?.(); return; } const run = panel.animate(steps, { duration, easing, delay, fill: 'both' }); run.onfinish = () => { run.cancel(); over?.(); }; };
+      if (to === undefined) { if (renamed.has(name)) { one.dataset.leaves = ''; one.hidden = true; } else if (one.dataset.leaves === undefined) { one.dataset.leaves = ''; play([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: from === 'l' ? 'translateX(-28px)' : 'translateX(30px)' }], 200, OUT, 0, () => { if (one.dataset.leaves !== undefined) one.hidden = true; }); } continue; }
       if (one.dataset.leaves !== undefined) delete one.dataset.leaves;
       if (to === 'off') { if (from === 'off') continue; if (from) play([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(-34px)' }], 180, OUT, 0, () => { if ((before.current.get(name)?.slot ?? 'off') === 'off') one.hidden = true; }); else one.hidden = true; continue; }
       one.hidden = false; const now = stands.get(name)?.box; if (!now) continue;

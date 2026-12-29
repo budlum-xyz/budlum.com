@@ -7,9 +7,10 @@
  */
 import { partOf, places, PARTS, type Drawn, type Face } from './face.ts';
 import type { Build } from './gait.ts';
-import { dress, form, numbers, picture, program, show, type GL, type M44Like, type Program } from './gl.ts';
+import { form, numbers, picture, program, show, type GL, type M44Like, type Program } from './gl.ts';
 import { BONES, soften, type Lines } from './limb.ts';
 import type { M34 } from './math.ts';
+import { closed, opened, sent } from './picture.ts';
 
 type Head = Build & { v: number; i: number; mid: [number, number, number]; half: number };
 /** What a file holds: how the figure is built, and lists of numbers, each written as the way from the one before. */
@@ -30,7 +31,6 @@ async function open(url: string): Promise<Shape> {
   // A server may have unpacked it already.
   if (packed[0] !== 0x1f || packed[1] !== 0x8b) return read(packed.buffer); return read(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
 }
-async function image(url: string): Promise<HTMLImageElement> { const one = new Image(); one.decoding = 'async'; one.src = url; await one.decode(); return one; }
 
 const VERTEX = `layout(location=0) in vec3 aPlace; layout(location=1) in vec3 aNormal; layout(location=2) in vec2 aOn; layout(location=3) in uvec4 aBone; layout(location=4) in vec4 aInk;
 uniform vec4 bones[${BONES * 3}]; uniform mat4 view; uniform vec4 root[3]; uniform vec4 mid; uniform vec4 book; uniform vec4 open; uniform vec4 leaf[2]; uniform vec4 layer; uniform vec2 slip; uniform vec4 hair; uniform vec2 hairAt; uniform vec4 pen; uniform vec3 eye; uniform float sole, bare, front; uniform vec4 spot[7];
@@ -128,9 +128,9 @@ export class Figure {
     this.mesh = form(gl, [[numbers(gl, place), [{ at: 0, size: 3, type: gl.SHORT, part: true }]], [numbers(gl, normal), [{ at: 1, size: 3, type: gl.BYTE, part: true }]], [numbers(gl, on), [{ at: 2, size: 2, type: gl.UNSIGNED_SHORT, part: true }]], [numbers(gl, bone), [{ at: 3, size: 4, type: I, whole: true }]], [numbers(gl, ink), [{ at: 4, size: 4, type: I, part: true }]]], order);
     this.art = picture(gl, small, { least: 2 });
   }
-  static async load(easels: Easels, url: { shape: string; small: string; big: string }, face: Drawn): Promise<Figure> { const [shape, small] = await Promise.all([open(url.shape), image(url.small)]); return new Figure(easels, shape, small, url.big, face); }
+  static async load(easels: Easels, url: { shape: string; small: string; big: string }, face: Drawn): Promise<Figure> { const [shape, small] = await Promise.all([open(url.shape), sent(url.small).then((one) => opened(easels.gl, one))]); const made = new Figure(easels, shape, small, url.big, face); closed(small); return made; }
   /** The large picture, for the one who goes about. */
-  async sharpen() { if (this.large) return; this.large = true; try { const one = await image(this.big); const { gl } = this; if (gl.isContextLost()) return; const made = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, made); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, one); dress(gl, { least: 3, fine: true }); gl.deleteTexture(this.art); this.art = made; } catch { this.large = false; } }
+  async sharpen() { if (this.large) return; this.large = true; try { const { gl } = this; const one = await opened(gl, await sent(this.big)); if (gl.isContextLost()) { closed(one); return; } const made = picture(gl, one, { least: 3, fine: true }); closed(one); gl.deleteTexture(this.art); this.art = made; } catch { this.large = false; } }
 
   /** `bare` paints the limbs without the book: what one sees of oneself. `cast` is the plain shape, for a shadow. */
   paint(view: M44Like, eye: readonly number[], m: Moment, air: Air, pixel: number, { cast = false, bare = false, there = 1, line = 1 }: { cast?: boolean; bare?: boolean; there?: number; line?: number } = {}) {

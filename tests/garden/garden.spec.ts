@@ -5,54 +5,15 @@
  */
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import { NEEDS } from '../../src/garden/release';
 import { plan } from '../../src/garden/tabs';
 import { CODE, INVITE, NOBODYS, NOW, SECRET } from './fake-node.mjs';
+import { APP, asked, control, key, more, open, pair, phone, post, root, said, seen, stand, tab, uploads, withApp, type Phone } from './page';
+import { PHOTOGRAPH, WRITTEN } from './photographs';
 
-const APP = 'http://127.0.0.1:47613';
-const root = fileURLToPath(new URL('../../', import.meta.url));
-let app: ChildProcess;
-
-test.use({ locale: 'en-GB', colorScheme: 'dark' });
-test.beforeAll(async () => {
-  app = spawn(process.execPath, [fileURLToPath(new URL('./fake-node.mjs', import.meta.url))], { stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise<void>((resolve) => app.stdout?.once('data', () => resolve()));
-});
-test.afterAll(() => { app?.kill(); });
-const control = (change: object) => fetch(`${APP}/control`, { method: 'POST', body: JSON.stringify(change) });
-const asked = async () => await (await fetch(`${APP}/asked`)).json() as string[];
-type Phone = { chain: string; second: string; chat: string; milo: string; rosa: string; theo: string; ines: string; lena: string };
-const phone = async () => await (await fetch(`${APP}/session`)).json() as Phone;
-test.beforeEach(async () => { await control({ reset: true }); });
-
-/** Open the page the way the app opens it. The browser may want a word from the user first. */
-async function pair(page: Page, more = '') {
-  await page.goto(`garden/#paired=${SECRET}${more}`);
-  const inside = page.locator('.garden.is-inside'); const ask = page.getByRole('button', { name: 'Continue', exact: true });
-  await expect(inside.or(ask).first()).toBeVisible();
-  if (await ask.isVisible()) await ask.click();
-  await expect(inside).toBeVisible();
-}
-const open = (page: Page, path: string) => page.evaluate((to) => { location.hash = `/${to}`; }, path);
-/** The tab of a kind that is seen: whatever lies behind it is there and hidden. */
-const tab = (page: Page, kind: string) => page.locator(`.tab.is-${kind}:not([data-slot='off'])`);
-const seen = (page: Page) => page.locator(".tab:not([data-slot='off'])");
-const post = (page: Page, text: string | RegExp) => tab(page, 'mix').locator('.post').filter({ hasText: text });
-/** The three dots of a post. */
-const more = (of: Locator) => of.getByRole('button', { name: 'What to do with this post' });
-/** One of the five buttons: what is new is said after its name. */
-const key = (page: Page, name: string) => page.locator('.rail').getByRole('button', { name: new RegExp(`^${name}(,|$)`) });
-const said = (place: Locator, text: string) => place.locator('.said').filter({ hasText: text });
-/** The cubes of the colours, pressed until the page stands on `ground` and is written on with `ink`. */
-async function stand(page: Page, ground: string, ink: string) {
-  const html = page.locator('html'); const settings = tab(page, 'settings');
-  for (const [of, wanted] of [['ground', ground], ['ink', ink], ['ground', ground]] as const) for (let i = 0; i < 3 && await html.getAttribute(`data-${of}`) !== wanted; i++) { const before = await html.getAttribute(`data-${of}`) ?? ''; await settings.locator(`.choose-cube[data-of='${of}']`).click(); await expect(html).not.toHaveAttribute(`data-${of}`, before); }
-  await expect(html).toHaveAttribute('data-ground', ground); await expect(html).toHaveAttribute('data-ink', ink);
-}
+withApp();
 
 /** Every tab, by its address, and something that is only in it. */
 const tabs = ({ chain, second, chat, milo }: Phone): [path: string, kind: string, text: string][] => [
@@ -405,6 +366,19 @@ test('garden_newer_app_is_told_of_among_the_chats', async ({ page, isMobile }) =
   newest = '9.9.9'; await open(page, 'chats'); await expect(line).toContainText('9.9.9 is ready'); await expect(chats.locator('.row').last()).toContainText('Budlum'); await expect(line.getByRole('link')).toHaveAttribute('href', `/garden/budlum-garden-9.9.9${isMobile ? '.apk' : '-windows-x64.exe'}`); await expect(line.getByRole('link')).toHaveAttribute('download', '');
 });
 
+test('garden_nothing_is_handed_over_with_its_place', async ({ page }) => {
+  await pair(page); await open(page, 'write'); const write = tab(page, 'write'); const files = write.locator('input[type="file"]'); const share_ = write.getByRole('button', { name: 'Share', exact: true });
+  const says = (words: string) => Buffer.concat([Buffer.from([0xff, 0xe1, 0, words.length + 2]), Buffer.from(words, 'latin1')]); const box = (kind: string, inside: string) => { const out = Buffer.alloc(8 + inside.length); out.writeUInt32BE(out.length); out.write(kind + inside, 4, 'latin1'); return out; };
+  // A photograph this browser shows, whose first tags are broken; one from a phone that it cannot show; and a film.
+  const phone_s = Buffer.from(WRITTEN); for (let at = phone_s.indexOf('avif'); at >= 0; at = phone_s.indexOf('avif', at + 4)) phone_s.write('heic', at); const film = Buffer.concat([box('ftyp', 'isom'), box('mdat', 'pictures'), box('moov', box('udta', box('\xa9xyz', 'GPS 41.0082N').toString('latin1')).toString('latin1'))]);
+  await files.setInputFiles([{ name: 'path.jpg', mimeType: 'image/jpeg', buffer: Buffer.concat([PHOTOGRAPH.subarray(0, 2), says('Exif'), says('Exif\0\0GPS 41.0082N'), PHOTOGRAPH.subarray(2), film]) }, { name: 'bed.heic', mimeType: 'image/heic', buffer: phone_s }, { name: 'bees.mp4', mimeType: 'video/mp4', buffer: film }]);
+  await expect(write.locator('.chosen li')).toHaveCount(3); await expect(share_).toBeEnabled(); const came = await uploads(); expect(came).toHaveLength(3); for (const one of came) { expect(one.includes('GPS')).toBe(false); expect(one.includes('41.0082')).toBe(false); }
+  expect(came.some((one) => one.equals(PHOTOGRAPH))).toBe(true); expect(came.some((one) => one.length === phone_s.length)).toBe(true); expect(came.some((one) => one.length === film.length && one.includes('pictures'))).toBe(true);
+  // What says that it is a picture and cannot be read by anybody stays here, and the page says so.
+  await files.setInputFiles({ name: 'broken.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('no picture at all, and GPS 41.0082N') }); await expect(write.locator('.chosen li').last()).toContainText('The file could not be prepared'); await expect(share_).toBeDisabled(); expect(await uploads()).toHaveLength(3);
+  await write.getByRole('button', { name: /broken\.jpg/ }).click(); await expect(share_).toBeEnabled();
+});
+
 test('garden_share_goes_into_the_garden_and_back_out', async ({ page }) => {
   await pair(page); await key(page, 'Blender').click(); const mix = tab(page, 'mix');
   // The sparkle opens two signs beside each other, a page and a pencil, and is a cross as long as they are there.
@@ -694,6 +668,13 @@ test('garden_a_tab_is_carried_under_another_and_the_page_goes_on_below', async (
   await page.mouse.wheel(0, -2000); await page.waitForTimeout(700); await key(page, 'Wallet').click(); await expect(tab(page, 'wallet')).toBeVisible(); expect(await page.evaluate(() => location.hash)).toBe(`#/d.group=${chain}/+d.chats/s.wallet`); await expect(group).toHaveAttribute('data-slot', 'l');
 });
 
+test('garden_another_colour_leaves_the_ground_where_the_page_was_moved_to', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'a phone has room for one'); await pair(page); const { chain } = await phone(); await open(page, `d.group=${chain}/+d.chats/s.settings`); await expect(tab(page, 'chats')).toBeVisible(); await tab(page, 'settings').getByRole('button', { name: 'Colour ring', exact: true }).click(); await tab(page, 'settings').getByRole('slider', { name: 'Colour', exact: true }).focus();
+  const top = (await middle(tab(page, 'group'))).top; await page.mouse.move(1425, 60); await page.mouse.wheel(0, 700); await expect.poll(async () => top - (await middle(tab(page, 'group'))).top).toBeGreaterThan(60); await page.waitForTimeout(900);
+  /** How much of each cube is painted: the open ones are in flower, and their colour does not count. */
+  const flowers = () => page.locator('.ground canvas').first().evaluate((one) => { const canvas = one as HTMLCanvasElement; const style = getComputedStyle(document.documentElement); const [columns, rows] = ['--columns', '--rows'].map((name) => parseFloat(style.getPropertyValue(name))); const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height); const out: number[] = Array.from({ length: columns * rows }, () => 0); for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) out[Math.floor((y / canvas.height) * rows) * columns + Math.floor((x / canvas.width) * columns)] += data[(y * canvas.width + x) * 4 + 3]; return out.map((sum) => Math.round(sum / 2000)); });
+  const before = await flowers(); expect(new Set(before).size, 'some of them are open').toBeGreaterThan(3); const hue = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--hue')); const was = await hue(); await page.keyboard.press('ArrowRight'); await expect.poll(hue).not.toBe(was); await page.waitForTimeout(300); expect(await flowers()).toEqual(before);
+});
 test('garden_an_edge_is_drawn_a_cube_at_a_time', async ({ page, isMobile }) => {
   test.skip(isMobile, 'a phone has room for one'); await pair(page); const { chain } = await phone(); await open(page, `chats/group=${chain}`); const group = tab(page, 'group'); await expect(group).toBeVisible(); await page.waitForTimeout(400); const { cell, row } = plan(1440, 1000); const before = await middle(group); const grip = group.locator('.grip.is-l'); await expect(grip).toHaveAttribute('data-cursor', 'wide');
   await carry(page, { x: before.left, y: before.y }, { x: before.left - cell * 4.2, y: before.y }, 20); await expect(page.locator('html')).toHaveAttribute('data-holds', 'wide'); await page.mouse.up(); await page.waitForTimeout(500); const wide = await middle(group); expect(Math.round((wide.width - before.width) / cell)).toBe(4); expect(wide.right).toBeCloseTo(before.right, 0);
@@ -917,6 +898,8 @@ test('garden_call_that_was_let_in_is_not_ended_by_what_was_asked_before', async 
   await page.route('**/v1/call', async (route) => { if (route.request().postDataJSON()?.method !== 'call.next') { await route.continue(); return; } const first = !held; held = true; if (first) await late; const response = await route.fetch(); const { result, ...rest } = await response.json() as { result: { frames: { from: string }[] } }; await route.fulfill({ response, json: { ...rest, result: { frames: first ? [{ from: milo, word: 'bye' }] : result.frames.map((frame) => ({ ...frame, from: theo })) } } }).catch(() => undefined); });
   await control({ event: { type: 'ring', garden: chain, session: `0x${'ef'.repeat(32)}`, from: milo, with: [rosa, milo, theo], video: false } }); const call = tab(page, 'call'); await expect(call.getByRole('alert')).toContainText('Milo'); await expect.poll(() => held).toBe(true);
   await call.getByRole('button', { name: 'Answer', exact: true }).click(); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/); come(); await page.waitForTimeout(700); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/);
+  // The page goes on asking until it is closed: an answer that is on its way then is nobody's any more.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('garden_call_is_flowers_that_talk', async ({ page }) => {

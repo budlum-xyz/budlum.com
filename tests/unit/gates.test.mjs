@@ -115,3 +115,7 @@ test('gate new_dependencies rejects a package that adds an install script, and p
   assert.equal(good.status, 0, good.stdout);
   assert.match(good.stdout, /changed node_modules\/a 1\.0\.1/);
 });
+
+test('a picture is no text, whatever letters its bytes would be', () => {
+  const letters = Buffer.from('\u0130\u011f\u015f\u2014', 'utf8'); for (const gate of ['tree_is_english', 'no_unicode_dashes']) for (const [name, status] of [['a.avif', 0], ['a.webp', 0], ['a.txt', 1]]) assert.equal(run(repository({ [name]: letters }), gate).status, status, `${gate}: ${name}`);
+});

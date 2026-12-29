@@ -27,9 +27,10 @@ export function Line({ sign, face, label, value, on, go = false, warns = false, 
   return <div className={`line${warns ? ' is-warning' : ''}`}>{onClick ? <button type="button" className="line-main" {...(on === undefined ? {} : { role: 'switch', 'aria-checked': on })} disabled={disabled} onClick={onClick}>{inside}</button> : <span className="line-main">{inside}</span>}{end}</div>;
 }
 /** Something that cannot be undone is pressed twice: the second time its own name asks for it. */
-export function Twice({ label, sure, note, sign, onYes }: { label: string; sure: string; note?: string; sign?: SignName; onYes: () => void }) {
-  const [asked, setAsked] = useState(false); useEffect(() => { if (!asked) return; const timer = window.setTimeout(() => setAsked(false), 6000); return () => window.clearTimeout(timer); }, [asked]);
-  return <div className="line is-warning"><button type="button" className="line-main" onClick={() => { if (asked) onYes(); else setAsked(true); }}>{sign && <Sign name={sign} size={21} />}<span className="line-label">{asked ? sure : label}</span></button>{asked && note && <p className="note" role="status">{note}</p>}</div>;
+export function Twice({ label, sure, note, sign, onYes }: { label: string; sure: string; note?: string; sign?: SignName; /** Until this is over it cannot be pressed again. */ onYes: () => unknown }) {
+  const [asked, setAsked] = useState(false); const [goes, setGoes] = useState(false); const here = useRef(true); useEffect(() => { here.current = true; return () => { here.current = false; }; }, []); useEffect(() => { if (!asked || goes) return; const timer = window.setTimeout(() => setAsked(false), 6000); return () => window.clearTimeout(timer); }, [asked, goes]);
+  const yes = async () => { setGoes(true); try { await onYes(); } finally { if (here.current) setGoes(false); } };
+  return <div className="line is-warning"><button type="button" className="line-main" aria-busy={goes || undefined} onClick={() => { if (goes) return; if (asked) void yes(); else setAsked(true); }}>{sign && <Sign name={sign} size={21} />}<span className="line-label">{asked ? sure : label}</span>{goes && <Thinks size={17} />}</button>{asked && note && <p className="note" role="status">{note}</p>}</div>;
 }
 /** A place to write in. */
 export function Field({ label, value, onChange, sign, type = 'text', placeholder, max, focus = false, mode, end, onEnter, className = '' }: { label: string; value: string; onChange: (value: string) => void; sign?: SignName; type?: string; placeholder?: string; max?: number; focus?: boolean; mode?: 'decimal' | 'search' | 'url'; end?: ReactNode; onEnter?: () => void; className?: string }) {

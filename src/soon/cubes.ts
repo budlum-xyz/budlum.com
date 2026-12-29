@@ -33,14 +33,16 @@ export class Cubes {
     if (t < from) return null; const u = t - from; const way = (at: number, long: number, a: number, b: number, e: Curve) => a + (b - a) * curve(e, clamp((u - at) / long));
     const alpha = u < 0.36 + hold ? way(0, 0.12, 0, part, 'o') : way(0.36 + hold, 0.7, part, 0, 's'); const size = u < 0.5 + hold ? way(0, 0.36, 0.2, 1, 'b') : way(0.5 + hold, 0.56, 1, 0.3, 'io'); return [alpha, size, flower * Math.min(smooth(0.14, 0.95, u), 1 - smooth(hold + 0.36, hold + 1.05, u))];
   }
+  /** One number, and whether it is another one than before: only then the card has to hear of it. */
+  private write(i: number, value: number) { if (this.now[i] === value) return; this.now[i] = value; this.fresh = true; }
   read(t: number) {
-    const before = this.shown; this.shown = new Set(); const { now } = this;
+    const before = this.shown; this.shown = new Set();
     for (const [key, all] of this.lit) {
       if (all.some((one) => t > one.to)) { const left = all.filter((one) => t <= one.to); if (!left.length) { this.lit.delete(key); continue; } this.lit.set(key, left); }
       let dark = 1; let sum = 0; let sizes = 0; let flower = 0; let kind = -1; for (const one of this.lit.get(key) ?? []) { const seen = this.light(one, t); if (!seen) continue; const alpha = clamp(seen[0]); dark *= 1 - alpha; sum += alpha; sizes += alpha * seen[1]; if (seen[2] >= flower) { flower = seen[2]; kind = one.kind; } } if (!sum) continue;
-      const { c, r } = all[0]; const i = ((((r % KEPT) + KEPT) % KEPT) * KEPT + (((c % KEPT) + KEPT) % KEPT)) * 4; now[i] = Math.round((1 - dark) * 255); now[i + 1] = Math.round(clamp(sizes / sum / 1.275) * 255); now[i + 2] = Math.round(clamp(flower) * 255); now[i + 3] = kind + 1; this.shown.add(i); before.delete(i);
+      const { c, r } = all[0]; const i = ((((r % KEPT) + KEPT) % KEPT) * KEPT + (((c % KEPT) + KEPT) % KEPT)) * 4; this.write(i, Math.round((1 - dark) * 255)); this.write(i + 1, Math.round(clamp(sizes / sum / 1.275) * 255)); this.write(i + 2, Math.round(clamp(flower) * 255)); this.write(i + 3, kind + 1); this.shown.add(i); before.delete(i);
     }
-    for (const i of before) now.fill(0, i, i + 4); this.fresh = this.fresh || before.size > 0 || this.shown.size > 0;
+    for (const i of before) { this.now.fill(0, i, i + 4); this.fresh = true; }
   }
 }
 

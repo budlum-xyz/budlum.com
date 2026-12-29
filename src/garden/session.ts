@@ -93,14 +93,17 @@ function askFor<T>(method: string, params: string, joins = false): Promise<T> {
   const over = () => { if (onWay.get(key) === mine) onWay.delete(key); }; now.then(over, over); return now;
 }
 
+let later = 0; let longer = 500;
 async function refresh(): Promise<void> {
   try {
     const status = await askFor<Status>('status', '{}');
-    set({ phase: 'inside', status, live: true });
+    longer = 500; set({ phase: 'inside', status, live: true });
   } catch (error) {
     // The app was switched off, or has let in many others since: this one is out, unless another tab is in.
     if (error instanceof LocalError && error.code === 'unpaired') { if (await throughTab()) await refresh(); else leave(); }
     else if (isOffline(error)) set({ live: false, phase: state.phase === 'inside' ? 'inside' : 'closed' });
+    // It is there and has no answer now: it is asked again a little later, and every time it has none after a longer while.
+    else if (paired() && !later) { later = window.setTimeout(() => { later = 0; void refresh(); }, longer); longer = Math.min(longer * 2, 8000); }
   }
 }
 export const refreshStatus = refresh;
@@ -178,6 +181,9 @@ export function useLooked(garden: string) {
 /** What was answered last, so a column opened again shows it at once. */
 const answers = new Map<string, unknown>();
 export function forgetAnswers() { answers.clear(); }
+
+/** What a tab will show is asked for before it is there, so that it shows it at once. */
+export async function foresee(method: string, params: Record<string, unknown>): Promise<void> { const what = JSON.stringify(params); try { answers.set(`${method} ${what}`, await askFor(method, what)); } catch { /* It asks for it itself. */ } }
 
 /** What nothing changes that the app would tell of. */
 const never = () => false; const wants = (event: Event, on: (event: Event) => boolean) => (event.type === ANEW ? on !== never : on(event));
