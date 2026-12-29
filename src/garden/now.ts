@@ -37,7 +37,7 @@ export const hexOf = (bytes: Uint8Array) => { let text = '0x'; for (const byte o
 const hears = (bytes: Bytes) => { if (bytes.length < 9) return; const body = bytes.subarray(9); const garden = hexOf(bytes.subarray(1, 9)); for (const ear of [...(ears.get(bytes[0]) ?? [])]) ear(body, garden); };
 /** One way. It is the one that is spoken on from when it opens: whichever was there before goes a moment later, so that nobody is out of the game meanwhile. */
 function opens() {
-  const before = way; const mine: Way = lively_(hears, () => { if (coming === mine) coming = null; way = mine; there = true; waiting = 250; if (before) window.setTimeout(() => before.close(), 900); for (const on of [...opened]) on(); },
+  const before = way; const mine: Way = lively_((bytes) => { if (way === mine || (!way && coming === mine)) hears(bytes); }, () => { if (coming === mine) coming = null; way = mine; there = true; waiting = 250; if (before) window.setTimeout(() => before.close(), 900); for (const on of [...opened]) on(); },
     () => { if (coming === mine) { coming = null; if (way) return; } else if (way !== mine) return; way = null; there = false; window.clearTimeout(again); again = window.setTimeout(wakeNow, waiting); waiting = Math.min(4000, waiting * 2); }); coming = mine;
 }
 /** Open it, where somebody holds it and it is not open: called as well when the app is known to have it. */

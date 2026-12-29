@@ -50,7 +50,7 @@ export function laid(at: V3, side: V3, up: V3): M34 { const n = cross(side, up);
 export function turned(at: V3, side: V3, up: V3, a: number): M34 { const [c, s] = [Math.cos(a), Math.sin(a)]; return laid(at, add(times(side, c), times(up, s)), add(times(up, c), times(side, -s))); }
 
 /** How fast one flies, and how far its way bends for each step of it. */
-const FAST = 235; const BENDS = 0.34; const SPINS = 25;
+const FAST = 235; const BENDS = 0.34; const SPINS = 25; const MOST = 500;
 export type Flight = { /** Whose it is, and the how manieth thing that somebody did. */ of: string; n: number; face: number; from: V3; at: V3; bend: number; t: number; long: number; /** Where it was a moment ago. */ was: V3; /** Where it is stuck, and since when; and how it lies there. */ stuck: { t: number; m: M34 } | null; /** It is over: somebody has it. */ gone: boolean };
 /** Where one is after a part of its way. Beyond the place it was meant for it flies on, and falls. */
 export function along({ from, at, bend }: Pick<Flight, 'from' | 'at' | 'bend'>, u: number): V3 {
@@ -70,7 +70,7 @@ export class Throws {
   /** Everything goes on. `stops` says whether there is something at a place, and `meets` whether somebody is in the way from one place to another: then the card is theirs. */
   step(t: number, stops: (p: V3) => boolean, meets: (one: Flight, a: V3, b: V3) => boolean, lands: (p: V3) => void) {
     for (let i = this.list.length - 1; i >= 0; i--) {
-      const one = this.list[i]; if (one.gone || (one.stuck && t - one.stuck.t > STAYS) || t - one.t > STAYS + 8) { this.list.splice(i, 1); continue; } if (one.stuck || t < one.t) continue; const u = (t - one.t) / one.long; const p = along(one, u); const far = Math.hypot(p[0] - one.was[0], p[1] - one.was[1], p[2] - one.was[2]); const steps = Math.max(1, Math.ceil(far / 3)); let a = one.was;
+      const one = this.list[i]; if (one.gone || (one.stuck && t - one.stuck.t > STAYS) || t - one.t > STAYS + 8) { this.list.splice(i, 1); continue; } if (one.stuck || t < one.t) continue; const u = (t - one.t) / one.long; const p = along(one, u); const far = Math.hypot(p[0] - one.was[0], p[1] - one.was[1], p[2] - one.was[2]); /* However late a picture comes, a card is looked at so often and not more: one that is further than that by then is nobody's. */ const steps = Math.max(1, Math.ceil(far / 3)); if (steps > MOST) { one.gone = true; continue; } let a = one.was;
       for (let k = 1; k <= steps; k++) { const b: V3 = [mix(one.was[0], p[0], k / steps), mix(one.was[1], p[1], k / steps), mix(one.was[2], p[2], k / steps)]; if (meets(one, a, b)) { one.gone = true; break; } if (b[1] <= 0.4 || stops(b)) { /* Its edge is in it, and the rest looks out. */ const ahead = unit(sub(b, a)); const side = unit(cross(ahead, Math.abs(ahead[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0])); const at: V3 = b[1] <= 0.4 ? [b[0], 1.3, b[2]] : add(b, times(ahead, 0.2)); const down = b[1] <= 0.4 ? unit([ahead[0] * 0.8, -1, ahead[2] * 0.8]) : ahead; one.stuck = { t, m: turned(at, unit(cross(side, down)), times(down, -1), 0.6 + one.n) }; lands(b); break; } a = b; } one.was = p;
     }
   }

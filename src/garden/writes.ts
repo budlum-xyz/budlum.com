@@ -34,7 +34,7 @@ function tell() { window.clearTimeout(timer); if (!own) return; const { garden, 
 function ends(garden: string) { if (own?.garden !== garden) return; const said = own.place !== null; own = null; window.clearTimeout(timer); if (said && playing !== garden) sayNow(LEFT, garden); }
 /** A letter was written there, or nothing is left of what was. */
 export function writes(garden: string, session: string | null, some: boolean) {
-  if (!isLively()) return; if (!some) { if (own?.session === session) ends(garden); return; } const until = Date.now() + RESTS;
+  if (!isLively()) return; if (!some) { if (own?.garden === garden && own.session === session) ends(garden); return; } const until = Date.now() + RESTS;
   if (own && own.garden === garden && own.session === session) { own.until = until; return; } if (own) ends(own.garden); const mine = { garden, session, place: null as Bytes | null, until }; own = mine; void placeOf(garden, session).then((place) => { if (own !== mine) return; mine.place = place; tell(); }, () => undefined);
 }
 
@@ -53,6 +53,6 @@ function listens(): () => void {
 export function useWriting(garden: string, session: string | null, wants = true): { here: readonly string[]; alone: ReadonlySet<string> } {
   const [place, setPlace] = useState<string | null>(null); const [, setTurn] = useState(0); const listening = wants && isLively();
   useEffect(() => { let here = true; setPlace(null); if (listening) void placeOf(garden, session).then((found) => { if (here) setPlace(hexOf(found)); }, () => undefined); return () => { here = false; }; }, [garden, session, listening]);
-  useEffect(() => { if (!listening) return; const again = () => setTurn((n) => n + 1); const over = listens(); watchers.add(again); const clock = window.setInterval(() => { const now = Date.now(); let late = false; for (const one of others.get(garden)?.values() ?? []) if (one.place && now - one.at > OVER) { one.place = null; late = true; } if (late) again(); }, 1000); return () => { watchers.delete(again); window.clearInterval(clock); over(); }; }, [garden, listening]);
+  useEffect(() => { if (!listening) return; const again = () => setTurn((n) => n + 1); const over = listens(); watchers.add(again); const clock = window.setInterval(() => { const now = Date.now(); let late = false; for (const one of others.get(garden)?.values() ?? []) if (one.place && now - one.at > OVER) { one.place = null; late = true; } if (late) changed(); }, 1000); return () => { watchers.delete(again); window.clearInterval(clock); over(); }; }, [garden, listening]);
   const all = [...(others.get(garden) ?? [])]; return { here: place ? all.filter(([, one]) => one.place === place).map(([member]) => member) : [], alone: new Set(all.filter(([, one]) => one.alone).map(([member]) => member)) };
 }

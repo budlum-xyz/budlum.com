@@ -21,7 +21,7 @@ const isLanguage = (word: unknown): word is Language => LANGUAGES.includes(word 
 
 export function GardenApp() {
   const { phase, status } = useSession(); const { language: spoken, speak } = useSite();
-  const [opened, setOpened] = useState<{ invite: string | null; chat: string | null }>({ invite: null, chat: null }); /** Whoever comes from the world at /soon/ wants into a game. */ const plays = opened.invite === PLAYS; const invite = plays ? null : opened.invite;
+  const [opened, setOpened] = useState<{ invite: string | null; chat: string | null }>({ invite: null, chat: null }); /** Whoever comes from the world at /soon/ wants into a game. */ const [played, setPlayed] = useState(false); const came = opened.invite === PLAYS; const plays = came && !played; const invite = came ? null : opened.invite;
   const inside = phase === 'inside' && status !== null; const kept = status?.settings; const [theme, language_] = [kept?.theme, kept?.language];
   // budlum.xyz asked for the wallet: it goes there, and nothing of the garden is shown on the way.
   const [asks, setAsks] = useState<string | null>(null); const goesOn = inside && asks !== null;
@@ -41,7 +41,7 @@ export function GardenApp() {
     const found = take(takeFragment(window.location, window.history)); if (found.invite || found.chat) setOpened(found);
     void begin();
     // The app or an invite may open the page again in the tab it is in.
-    const again = () => { const next = take(takeFragment(window.location, window.history)); if (next.paired || next.invite) { setOpened(next); if (next.paired) void enter(); } };
+    const again = () => { const next = take(takeFragment(window.location, window.history)); if (next.paired || next.invite) { setPlayed(false); setOpened(next); if (next.paired) void enter(); } };
     window.addEventListener('hashchange', again); return () => window.removeEventListener('hashchange', again);
   }, []);
   useEffect(() => { document.documentElement.lang = language; }, [language]);
@@ -50,7 +50,7 @@ export function GardenApp() {
     language, setLanguage: (next: Language) => { setChosen(next); speak(next); void call('settings.set', { language: next }).then(refreshStatus).catch(() => undefined); },
   }), [language, speak]);
   return <WordsProvider language={language}><div className={`garden${inside && !goesOn ? ' is-inside' : ''}`}>
-    {inside && !goesOn ? <Inside {...looks} invite={invite} plays={plays} chat={opened.chat} onInvite={() => setOpened({ invite: null, chat: null })} />
+    {inside && !goesOn ? <Inside {...looks} invite={invite} plays={plays} chat={opened.chat} onInvite={() => { if (!plays) setOpened({ invite: null, chat: null }); }} onPlayed={() => setPlayed(true)} />
       : <Outside invite={invite} plays={plays} />}
   </div></WordsProvider>;
 }

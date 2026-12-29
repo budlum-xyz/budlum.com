@@ -26,7 +26,7 @@ import { useWords } from './words';
 
 /** The world is large, and most pages never lead into it. */
 const Land = lazy(() => import('./Land'));
-type Props = Looks & { /** They came to play, and are asked in which group. */ plays: boolean; invite: string | null; onInvite: () => void; chat: string | null };
+type Props = Looks & { /** They came to play, and are asked in which group. */ plays: boolean; invite: string | null; onInvite: () => void; onPlayed: () => void; chat: string | null };
 const BEGIN: readonly Tab[] = [{ kind: 'begin', rest: '', by: 'd' }]; const NONE: readonly Tab[] = [];
 
 /** What the whole page has to say: the phone is away, or it rests. */
@@ -35,7 +35,7 @@ function Notice({ plan, children }: { plan: Plan; children: string }) {
   return <p className="away" role="status" data-hole={writeHoles([hole])} style={{ left: `calc(var(--c) * ${hole[0]})`, top: `calc(var(--r) * ${hole[1]})`, width: `calc(var(--c) * ${hole[2]})`, height: `calc(var(--r) * ${hole[3]})` }}><Thinks size={17} /><span>{children}</span></p>;
 }
 export function Inside(props: Props) { return <Everybody><Stands {...props} /></Everybody>; }
-function Stands({ invite, plays, onInvite, chat, ...looks }: Props) {
+function Stands({ invite, plays, onInvite, onPlayed, chat, ...looks }: Props) {
   const { status, live } = useSession(); const { t } = useWords(); const page = usePlan(); const all = useTabs(); const { land, inside } = useMemo(() => halves(all), [all]); const game = land !== null && status?.gardens.some((line) => line.chain_id === land.rest) ? land.rest : null; const named = useMemo(() => (game ? inside : halves(all).page), [all, game, inside]); const ratio = useRatio(named.at(-1)); const alone = named.length < 2; const plan = useMemo(() => (ratio === null ? page : widened(page, ratio, alone)), [page, ratio, alone]); const { moves, writes, onMove } = useMoving(plan.phone); const news = useNews();
   // A notification of the app opened the page: at a chat of any garden, at what a whole group says, or while somebody rings.
   const opened = useRef(false);
@@ -52,9 +52,9 @@ function Stands({ invite, plays, onInvite, chat, ...looks }: Props) {
     switch (kind) {
       case 'wallet': return <Wallet />; case 'search': return <Search />; case 'mix': return <Mix />; case 'lists': return <Lists />; case 'list': return <OneList garden={garden} id={Number(what)} />; case 'pick': return <Pick garden={garden} id={Number(what)} />; case 'words': return <Words garden={garden} id={Number(what)} />; case 'write': return <Write />;
       case 'me': return <Me />; case 'edit': return <Edit />; case 'settings': return <Settings {...looks} />; case 'keys': return <Keys />; case 'restore': return <Restore />; case 'space': return <Space />; case 'blocks': return <Blocks garden={rest} />;
-      case 'chats': return <Chats chosen={chosen} onPlay={plays ? (garden) => { onInvite(); enterLand(garden); } : undefined} />; case 'group': return <Group garden={rest} />; case 'about': return <About garden={rest} />; case 'invite': return <Invite garden={rest} />; case 'begin': return <Begin />; case 'found': return <Found />; case 'join': return <Join invite={invite} onUsed={onInvite} />; case 'chat': return <OneChat garden={garden} session={what} />; case 'person': return <OnePerson garden={garden} address={what} />; case 'call': return <OneCall />; case 'picture': return <Picture rest={rest} />; case 'land': return null;
+      case 'chats': return <Chats chosen={chosen} onPlay={plays ? (garden) => { onPlayed(); enterLand(garden); } : undefined} />; case 'group': return <Group garden={rest} />; case 'about': return <About garden={rest} />; case 'invite': return <Invite garden={rest} />; case 'begin': return <Begin />; case 'found': return <Found />; case 'join': return <Join invite={invite} onUsed={onInvite} />; case 'chat': return <OneChat garden={garden} session={what} />; case 'person': return <OnePerson garden={garden} address={what} />; case 'call': return <OneCall />; case 'picture': return <Picture rest={rest} />; case 'land': return null;
     }
-  }, [looks.language, looks.putOn, invite, plays, onInvite, chosen]);
+  }, [looks.language, looks.putOn, invite, plays, onInvite, onPlayed, chosen]);
   if (game) return <div className={`inside is-playing${plan.phone ? ' is-phone' : ''}${writes ? ' is-writing' : ''}`}><Pointers /><Light /><Calls tabs={all} /><main id="main-content" tabIndex={-1}><h1 className="garden-sr">Garden</h1><Suspense fallback={<div className="play-waits"><Thinks size={26} /></div>}><Land garden={game} tabs={named} plan={page} writes={writes} show={show} /></Suspense></main>{notice && <p className="play-old" role="status">{notice}</p>}</div>;
   return <div className={`inside${plan.phone ? ' is-phone' : ''}${moves ? ' is-moving' : ''}${writes ? ' is-writing' : ''}`}><Ground /><Pointers /><Light />
     {status && <Own address={status.address} plan={plan} tabs={tabs} />}<Calls tabs={all} /><Rail tabs={tabs} plan={plan} news={news} away={moves || (plan.phone && writes)} named={bare} />
