@@ -22,7 +22,7 @@ export function light(): SVGElement {
   return draw('svg', { class: 'light', width: '0', height: '0', 'aria-hidden': 'true' }, draw('defs', {}, draw('linearGradient', { id: 'light-body', x1: `${0.5 - c}`, y1: `${0.5 - s}`, x2: `${0.5 + c}`, y2: `${0.5 + s}` }, ...[1, 2, 3].map((i) => draw('stop', { offset: `${(i - 1) / 2}`, class: `light-${i}` }))), soft('light-soft', [3, 3.4, 3.5], [-3, -4, 4]), soft('light-fine', [1.6, 2, 2], [-1.8, -2.4, 2.5])));
 }
 /** A sign as it is at rest, and the same as it is pressed; one goes over into the other. */
-function duo(name: SignName, as: SignName = name): HTMLElement {
+export function duo(name: SignName, as: SignName = name): HTMLElement {
   const parts = (one: SignName) => SIGNS[one] as { body?: readonly string[]; full?: string; rest?: string }; const [a, b] = [parts(name), parts(as)];
   const rest = draw('svg', { class: 'sign duo-rest', viewBox: '0 0 100 100' }, ...(a.body ?? []).map((d) => draw('path', { class: `sign-body${a.rest ? ' is-bare' : ''}`, d })), ...[a.rest, a.full].flatMap((d) => (d ? [draw('path', { class: 'sign-full', d, 'fill-rule': 'evenodd' })] : [])));
   const on = draw('svg', { class: 'sign duo-on', viewBox: '0 0 100 100' }, ...(b.body ?? []).map((d) => draw('path', { d, fill: 'url(#light-body)', filter: 'url(#light-soft)' })), ...(b.full ? [draw('path', { d: b.full, fill: 'url(#light-body)', 'fill-rule': 'evenodd', filter: 'url(#light-fine)' })] : [])); return tag('span', { class: `duo${as !== name ? ' is-turning' : ''}`, 'aria-hidden': 'true' }, rest, on);

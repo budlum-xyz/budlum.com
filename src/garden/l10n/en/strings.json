@@ -1,5 +1,6 @@
 {
   "entry.lead": "With your friends, on your own devices only",
+  "entry.plays": "Connect to Garden, and the game of your friends opens",
   "entry.invited": "You are invited",
   "entry.sending": "From device to device",
   "becomes.word": "Bring them. And the gloves.",
@@ -408,6 +409,7 @@
   "land.tap": "TAP",
   "land.missing": "This place needs WebGL 2, and this browser does not have it.",
   "land.lost": "This place could not be loaded.",
+  "land.which": "Whose game do you want into",
   "land.life": "Life",
   "land.card": "Hold a card",
   "land.throws": "CARD",

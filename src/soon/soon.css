@@ -3,9 +3,16 @@
 /* One page: the world, and a sparkle in its corner. */
 @font-face { font-family: 'Budlum'; src: url('../../public/fonts/Budlum-Regular.woff2') format('woff2'); font-display: block; }
 @property --hue { syntax: '<number>'; inherits: true; initial-value: 96; }
-:root { --hue: 96; color-scheme: dark; background: #060705; }
+/* What is read is set in the page's other face: the brand's own letters are for what is looked at. */
+:root { --text-face: 'Bricolage Grotesque', Arial, sans-serif; --hue: 96; color-scheme: dark; background: #060705; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
 /* The pointer is white here, as on the garden's dark page: whatever the floor is, its line is round it. */
 .pointer { --pointer: #fbfcfa; --pointer-line: hsl(calc(var(--hue) - .7) 14.3% 23.3%); --press-2: hsl(var(--hue) 18.6% 61%); --shade: rgb(0 0 0 / .4); }
 @media (prefers-reduced-motion: reduce) { .pointer > svg, .pointer-round { transition: none !important; } }
+/* The book on the left is the way to one's friends: it says so when it is opened, and leads there. */
+.door { position: fixed; z-index: 3; left: max(26px, env(safe-area-inset-left)); bottom: max(24px, env(safe-area-inset-bottom)); display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 4px; --s: 32px; color: #fbfcfa; font: 400 17px/24px var(--text-face); }
+.door-book { appearance: none; display: grid; place-items: center; width: 56px; height: 56px; margin: 0; padding: 0; border: 0; background: none; color: inherit; cursor: var(--hand, pointer); touch-action: manipulation; transition: transform .16s cubic-bezier(.23, 1, .32, 1); } .door-book:active { transform: scale(.94); }
+.door-inside { display: grid; gap: 8px; padding: 0 0 10px 10px; text-shadow: 0 0 1px rgb(6 7 5 / .9), 0 0 6px rgb(6 7 5 / .8), 0 0 18px rgb(6 7 5 / .7); opacity: 0; transform: translateY(12px) scale(.97); transform-origin: 0 100%; transition: opacity .14s linear, transform .26s cubic-bezier(.32, .72, 0, 1); } .door.is-open > .door-inside { opacity: 1; transform: none; } .door-inside[inert] { pointer-events: none; }
+.door-inside p { margin: 0; } .door-inside a { justify-self: start; padding: 11px 19px; border-radius: 13px; background: hsl(calc(var(--hue) - 1.4) 24.7% 83.3%); color: hsl(calc(var(--hue) - 11) 23.9% 13.9%); text-decoration: none; text-shadow: none; cursor: var(--hand, pointer); transition: transform .16s cubic-bezier(.23, 1, .32, 1); } .door-inside a:active { transform: scale(.97); } .door button:focus-visible, .door a:focus-visible { outline: 2px solid var(--focus, #fbfcfa); outline-offset: 3px; border-radius: 13px; }
+@media (max-width: 699px) { .door { left: max(12px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); bottom: auto; flex-direction: column; } .door-inside { padding: 2px 0 0 10px; transform: translateY(-10px) scale(.97); transform-origin: 0 0; } } @media (prefers-reduced-motion: reduce) { .door * { transition: none !important; } }

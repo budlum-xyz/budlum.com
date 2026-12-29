@@ -1,5 +1,6 @@
 {
   "entry.lead": "Arkadaşlarınla, yalnız kendi cihazlarınızda",
+  "entry.plays": "Garden'a bağlan, arkadaşlarının oyunu açılsın",
   "entry.invited": "Davetlisin",
   "entry.sending": "Cihazdan cihaza",
   "becomes.word": "Getir. Eldivenleri de.",
@@ -408,6 +409,7 @@
   "land.tap": "DOKUN",
   "land.missing": "Burası WebGL 2 istiyor ve bu tarayıcıda yok.",
   "land.lost": "Burası yüklenemedi.",
+  "land.which": "Hangi grubun oyununa gireceksin",
   "land.life": "Can",
   "land.card": "Kart tut",
   "land.throws": "KART",
