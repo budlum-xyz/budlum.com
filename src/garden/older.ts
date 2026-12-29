@@ -15,8 +15,15 @@ export function behind<T extends Placed>(first: readonly T[], before: readonly T
   return [...known.values()].sort(later);
 }
 
+type Page<T> = { posts: T[]; more: boolean };
+/** What was asked for `again` after `end`, and after it what came to the end of it meanwhile: there was `before`, and there is `now`. */
+export function grown<T extends Placed>(end: T, again: Page<T>, before: Page<T>, now: Page<T>): Page<T> {
+  if (!again.more || now.posts.length <= before.posts.length) return again;
+  const last = again.posts.at(-1) ?? end; return { posts: [...again.posts, ...now.posts.filter((one) => later(last, one) < 0)], more: now.more };
+}
+
 /** Ask for so many again that came after `end`, a page at a time. */
-export async function anew<T extends Placed>(end: T, many: number, ask: (after: number) => Promise<{ posts: T[]; more: boolean }>): Promise<{ posts: T[]; more: boolean }> {
+export async function anew<T extends Placed>(end: T, many: number, ask: (after: number) => Promise<Page<T>>): Promise<Page<T>> {
   const posts: T[] = []; let more = true;
   while (more && posts.length < many) { const next = await ask((posts.at(-1) ?? end).id); posts.push(...next.posts); more = next.more && next.posts.length > 0; }
   return { posts, more };

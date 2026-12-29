@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { approvalIntent, askedBy, call, forget, hello, landOf, loopbackPermissionState, pairingIntent, symbolsOf, takeFragment } from '../../src/garden/local.ts';
+import { approvalIntent, askedBy, call, content, forget, hello, landOf, loopbackPermissionState, pairingIntent, symbolsOf, takeFragment } from '../../src/garden/local.ts';
 import { linkOf } from '../../src/garden/link.ts';
 
 const releaseSource = await readFile(new URL('../../src/garden/release.ts', import.meta.url), 'utf8');
@@ -49,6 +49,19 @@ test('garden_fragment_is_read_once_and_leaves_no_secret_behind', () => {
   for (const none of ['#7KQF-3MZX', '#7KQF-3MZX-9TPI', '#7KQF3MZX9TPA', '#7KQF-3MZX-9TPA-7KQF']) assert.equal(open(none).invite, null, none);
   assert.match(pairingIntent(invite), new RegExp(`^intent://pair\\?invite=${invite}#Intent;scheme=budlum-garden;package=com\\.budlum\\.garden;`));
   forget();
+});
+
+test('garden_what_has_just_come_is_not_let_go_of_for_its_size', async () => {
+  const [originalFetch, make, revoke] = [globalThis.fetch, URL.createObjectURL, URL.revokeObjectURL]; const gone = []; const answers = new Map();
+  globalThis.fetch = (url) => new Promise((answer) => { answers.set(new URL(url).pathname, (size) => answer({ ok: true, blob: async () => ({ size, path: new URL(url).pathname }) })); });
+  takeFragment({ hash: `#paired=${'A'.repeat(43)}`, pathname: '/garden/', search: '' }, { replaceState: () => {} });
+  URL.createObjectURL = ({ path }) => `blob:${path}`; URL.revokeObjectURL = (url) => gone.push(url); const mib = 1024 * 1024;
+  try {
+    const [large, later] = [content('/large'), content('/later')]; answers.get('/later')(100 * mib); await later;
+    // The first one asked for is the oldest when it comes, and together they are too much.
+    answers.get('/large')(200 * mib); assert.equal(await large, 'blob:/large'); await new Promise((soon) => { setTimeout(soon, 0); }); assert.deepEqual(gone, []);
+    const next = content('/next'); answers.get('/next')(mib); await next; await new Promise((soon) => { setTimeout(soon, 0); }); assert.deepEqual(gone, ['blob:/large']);
+  } finally { forget(); Object.assign(URL, { createObjectURL: make, revokeObjectURL: revoke }); globalThis.fetch = originalFetch; }
 });
 
 test('garden_loopback_fetches_declare_loopback_target_space', async () => {

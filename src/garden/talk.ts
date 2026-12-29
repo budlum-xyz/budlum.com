@@ -51,7 +51,7 @@ const VOICE = 64_000;
 
 type Track = MediaStreamTrack;
 declare class MediaStreamTrackProcessor<T> { constructor(init: { track: Track }); readable: ReadableStream<T>; }
-type Frame = { from: string; media?: string; scene?: string; word?: 'ring' | 'here' | 'no' | 'mute' | 'unmute' | 'bye' };
+export type Frame = { from: string; media?: string; scene?: string; word?: 'ring' | 'here' | 'no' | 'mute' | 'unmute' | 'bye' };
 
 /** Whether this browser can code sound by itself. */
 export const canTalk = () => typeof window !== 'undefined' && 'AudioEncoder' in window && 'MediaStreamTrackProcessor' in window && !!navigator.mediaDevices;
@@ -302,7 +302,8 @@ export class Talk {
   private async ask() {
     while (!this.over) { const much = await this.pull(); const often = !this.lively || much ? PULL_MS : ASK_MS; await new Promise((wait) => { this.waits = window.setTimeout(wait, often); }); }
   }
-  private hears(from: string, word: NonNullable<Frame['word']>) {
+  /** Somebody of the call said something of it. */
+  hears(from: string, word: NonNullable<Frame['word']>) {
     if (word === 'here') { this.again = true; void this.talk(); }
     else if (word === 'no') { if (this.state.state === 'ringing') void this.end('no'); }
     else if (word === 'bye') { this.others.get(from)?.end(); this.others.delete(from); if (this.others.size === 0) void this.end('bye'); else this.set({}); }

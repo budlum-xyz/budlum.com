@@ -29,10 +29,10 @@ Nothing of this touches a node that is in no garden.
  src/garden/pulse.rs             | 325 ++++++++++++++++++++++++++++++++
  src/network/custody_duty.rs     |   2 +
  src/network/gateway_delivery.rs |  11 +-
- src/network/node.rs             | 171 ++++++++++++++---
+ src/network/node.rs             | 182 +++++++++++++++---
  src/network/party.rs            |  35 +++-
  src/node_entry.rs               |   9 +-
- 8 files changed, 570 insertions(+), 34 deletions(-)
+ 8 files changed, 581 insertions(+), 34 deletions(-)
  create mode 100644 src/garden/pulse.rs
 
 diff --git a/src/chain/chain_actor.rs b/src/chain/chain_actor.rs
@@ -531,7 +531,7 @@ index 19d7228..a1049a7 100644
          tick.tick().await;
          for push in chain.bud_take_deliveries().await {
 diff --git a/src/network/node.rs b/src/network/node.rs
-index f217d83..e67945d 100644
+index 1d17f1a..29958d3 100644
 --- a/src/network/node.rs
 +++ b/src/network/node.rs
 @@ -1,3 +1,4 @@
@@ -539,7 +539,7 @@ index f217d83..e67945d 100644
  use crate::network::protocol::NetworkMessage;
  use libp2p::{
      futures::StreamExt,
-@@ -608,6 +609,29 @@ fn budlum_topic_score_params() -> gossipsub::TopicScoreParams {
+@@ -614,6 +615,29 @@ fn budlum_topic_score_params() -> gossipsub::TopicScoreParams {
      }
  }
  
@@ -569,7 +569,7 @@ index f217d83..e67945d 100644
  /// First `max_chars` characters of a peer controlled string, for log lines.
  ///
  /// A byte slice such as `&s[..16]` panics when byte 16 is inside a multi byte
-@@ -1582,6 +1606,9 @@ impl Look {
+@@ -1588,6 +1612,9 @@ impl Look {
      /// few minutes ago.
      const NEAR: Duration = Duration::from_secs(30);
      const LAST: Duration = Duration::from_mins(5);
@@ -579,7 +579,7 @@ index f217d83..e67945d 100644
      /// The pause after a connection that ended as it began, a few times: the
      /// two meet anew when one of them was next door first.
      const AGAIN: Duration = Duration::from_millis(500);
-@@ -1651,6 +1678,9 @@ pub struct Node {
+@@ -1657,6 +1684,9 @@ pub struct Node {
      /// When one of them is looked for before the next tick.
      look_soon: Option<std::time::Instant>,
      stale_tip_ticks: u32,
@@ -589,7 +589,7 @@ index f217d83..e67945d 100644
      pub bootstrap_peers: Vec<String>,
      pub dns_seeds: Vec<String>,
      pub dns_seed_port: u16,
-@@ -2363,6 +2393,11 @@ impl Node {
+@@ -2375,6 +2405,11 @@ impl Node {
              DialError,
          };
          let now = std::time::Instant::now();
@@ -601,7 +601,7 @@ index f217d83..e67945d 100644
          let members = self.chain.garden_members().await;
          let members = members.iter().filter_map(|member| {
              crate::network::bud_protocol::ed25519_key_to_peer_id(&member.0).ok()
-@@ -2398,11 +2433,13 @@ impl Node {
+@@ -2410,11 +2445,13 @@ impl Node {
                  continue;
              }
              let look = self.member_looks.entry(peer).or_insert(Look::at(now));
@@ -617,7 +617,7 @@ index f217d83..e67945d 100644
              } else {
                  Look::NEAR
              };
-@@ -2430,7 +2467,7 @@ impl Node {
+@@ -2442,7 +2479,7 @@ impl Node {
              }
              *look = Look {
                  next: now + look.pause.min(longest),
@@ -626,7 +626,7 @@ index f217d83..e67945d 100644
                  near: !look.near,
                  brief: look.brief,
              };
-@@ -2732,11 +2769,22 @@ impl Node {
+@@ -2744,11 +2781,24 @@ impl Node {
              }
          }
          if !all_peers.is_empty() {
@@ -646,14 +646,16 @@ index f217d83..e67945d 100644
 +        if !all_peers.is_empty() {
 +            let hs = Self::handshake_message(&self.chain, false).await.to_bytes();
 +            for peer in all_peers {
-+                self.told.insert(peer, (tip, std::time::Instant::now()));
++                if self.garden.is_some() {
++                    self.told.insert(peer, (tip, std::time::Instant::now()));
++                }
 +                let sync = &mut self.swarm.behaviour_mut().sync;
 +                let _ = sync.send_request(&peer, hs.clone());
 +            }
          }
          if !sync_peers.is_empty() {
              let peer = sync_peers[self.sync_poll_cursor % sync_peers.len()];
-@@ -2766,6 +2814,33 @@ impl Node {
+@@ -2778,6 +2828,35 @@ impl Node {
          }
      }
  
@@ -669,8 +671,10 @@ index f217d83..e67945d 100644
 +    /// more. Nobody looks meanwhile, and as soon as somebody does all of them
 +    /// are due.
 +    fn to_be_told(&mut self, members: &mut Vec<PeerId>, tip: u64) {
-+        /// How long a member who was here is taken to be here.
-+        const HERE: Duration = Duration::from_secs(20);
++        /// How long a member who was here is taken to be here. It is less than
++        /// what goes on after something happened: whoever leaves with the last
++        /// word is asked for once more before everything rests.
++        const HERE: Duration = Duration::from_secs(12);
 +        const AT_REST: usize = 8;
 +        let rests = !self.chain.pulse().goes_on();
 +        let quarter = crate::garden::pulse::since_the_quarter();
@@ -687,7 +691,7 @@ index f217d83..e67945d 100644
      /// Queue a validated missing LDF certificate, even when all fetch slots are busy.
      fn request_ldf_certificate(&mut self, peer: PeerId, epoch: u64, height: u64, hash: String) {
          if height == 0
-@@ -3859,6 +3934,9 @@ impl Node {
+@@ -3871,6 +3950,9 @@ impl Node {
                  budlum_topic_score_params(),
              );
          }
@@ -697,7 +701,7 @@ index f217d83..e67945d 100644
          let score_thresholds = gossipsub::PeerScoreThresholds::default();
          gossipsub
              .with_peer_score(score_params, score_thresholds)
-@@ -3881,6 +3959,9 @@ impl Node {
+@@ -3893,6 +3975,9 @@ impl Node {
          if mobile_mode {
              kad_config.set_parallelism(std::num::NonZeroUsize::MIN);
              kad_config.set_publication_interval(Some(Duration::from_hours(24)));
@@ -707,7 +711,7 @@ index f217d83..e67945d 100644
          }
  
          let kademlia = Kademlia::with_config(key.public().to_peer_id(), kad_store, kad_config);
-@@ -3963,9 +4044,17 @@ impl Node {
+@@ -3975,9 +4060,17 @@ impl Node {
              dcutr: dcutr::Behaviour::new(key.public().to_peer_id()),
              autonat: autonat::Behaviour::new(
                  key.public().to_peer_id(),
@@ -728,7 +732,7 @@ index f217d83..e67945d 100644
                  },
              ),
              limits: libp2p::connection_limits::Behaviour::new(
-@@ -4160,6 +4249,7 @@ impl Node {
+@@ -4172,6 +4265,7 @@ impl Node {
              member_looks: HashMap::new(),
              look_soon: None,
              stale_tip_ticks: 0,
@@ -736,7 +740,7 @@ index f217d83..e67945d 100644
              bootstrap_peers: Vec::new(),
              dns_seeds: Vec::new(),
              dns_seed_port: 0,
-@@ -5018,9 +5108,17 @@ impl Node {
+@@ -5031,9 +5125,17 @@ impl Node {
          });
          if self.garden.is_some() {
              let introduction = crate::garden::introduction(chain_id);
@@ -755,7 +759,7 @@ index f217d83..e67945d 100644
              // All nodes of a phone may knock at once, and they have one name.
              let limits = behaviour.limits.limits_mut();
              *limits = limits
-@@ -5064,9 +5162,20 @@ impl Node {
+@@ -5077,9 +5179,20 @@ impl Node {
              }
          }
  
@@ -779,7 +783,7 @@ index f217d83..e67945d 100644
          discovery_interval.reset();
          // The vote beat. A checkpoint is `finality_checkpoint_interval` blocks
          // away (two on the devnet, about 2.4 s) and an aggregator holds one
-@@ -5074,16 +5183,16 @@ impl Node {
+@@ -5087,16 +5200,16 @@ impl Node {
          // 30 s beat the devnet mesh started 445 rounds and cast five votes,
          // and every round was displaced before a quorum could form. One
          // command round trip per beat is the cost.
@@ -804,7 +808,7 @@ index f217d83..e67945d 100644
          if let Some(ref profile) = self.mobile_profile {
              info!(
                  summary = %profile.summary(),
-@@ -6021,6 +6130,7 @@ impl Node {
+@@ -6037,6 +6150,7 @@ impl Node {
                              );
                          }
                          SwarmEvent::ConnectionEstablished { peer_id, connection_id, endpoint, .. } => {
@@ -812,15 +816,24 @@ index f217d83..e67945d 100644
                              self.named_dials.remove(&connection_id);
                              let far = endpoint.get_remote_address();
                              let now = std::time::Instant::now();
-@@ -6268,6 +6378,7 @@ impl Node {
+@@ -6282,8 +6396,16 @@ impl Node {
+                                 }
+                             }
                              if num_established > 0 {
++                                // A phone that is gone says no goodbye on any of
++                                // them. Whether the others lead anywhere is asked
++                                // at once, and not at the next quarter.
++                                if self.garden.is_some() {
++                                    self.told.remove(&peer_id);
++                                    self.chain.pulse().stir();
++                                }
                                  continue;
                              }
 +                            self.chain.pulse().stir();
                              if num_established == 0 {
                                  self.peer_connected_at.remove(&peer_id);
                                  self.cert_fetches.retain(|_, (p, _)| *p != peer_id);
-@@ -8037,6 +8148,10 @@ impl Node {
+@@ -8053,6 +8175,10 @@ impl Node {
                                                      continue;
                                                  };
                                                  self.sync_if_behind(peer, peer_best_height).await;
@@ -831,7 +844,7 @@ index f217d83..e67945d 100644
                                                  if ack {
                                                      self.tell_what_waits(peer).await;
                                                  } else {
-@@ -8744,7 +8859,7 @@ impl Node {
+@@ -8760,7 +8886,7 @@ impl Node {
                                          }
                                      }
                                  }
@@ -840,7 +853,7 @@ index f217d83..e67945d 100644
                                      let was_cert_fetch = self.cert_fetches.remove(&request_id).is_some();
                                      let removed_ldf = self.ldf_fetches.remove(&request_id);
                                      let was_ldf_fetch = removed_ldf.is_some();
-@@ -8766,6 +8881,16 @@ impl Node {
+@@ -8782,6 +8908,16 @@ impl Node {
                                          OutboundSyncKind::Handshake
                                      };
                                      warn!("Outbound sync failure to {}: {:?}", peer, error);
@@ -858,7 +871,7 @@ index f217d83..e67945d 100644
                                          let mut pm = self.peer_manager_lock();
                                          pm.report_unanswered_request(&peer);
 diff --git a/src/network/party.rs b/src/network/party.rs
-index 4a9e4f8..20d30f6 100644
+index d1e6bc1..e39c4da 100644
 --- a/src/network/party.rs
 +++ b/src/network/party.rs
 @@ -967,9 +967,16 @@ impl PartyService {
@@ -920,8 +933,8 @@ index 4a9e4f8..20d30f6 100644
 -            self.deliver().await;
 +            self.round().await;
              // What came and what went since the last one.
-             self.lock().store.kv().settle();
-         }
+             if let Some(settle) = self.settle() {
+                 let _ = tokio::task::spawn_blocking(settle).await;
 diff --git a/src/node_entry.rs b/src/node_entry.rs
 index 36673b7..b78aa65 100644
 --- a/src/node_entry.rs

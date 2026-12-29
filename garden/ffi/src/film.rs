@@ -187,7 +187,8 @@ pub fn is_later(head: &[u8]) -> bool {
     head.starts_with(ANY) && head.get(3).is_some_and(u8::is_ascii_digit) && !is_film(head)
 }
 
-/// Film a content.
+/// Film a message. One that is long and says next to nothing makes a video no
+/// phone would play ([`play`]): it goes as it is, and every app takes it so.
 ///
 /// # Errors
 ///
@@ -200,6 +201,9 @@ pub fn film(content: &[u8], hand: Hand) -> Result<Vec<u8>, Broken> {
         &mut out,
         hand,
     )?;
+    if content.len() as u64 > said_by(&out) && !content.starts_with(ANY) {
+        return Ok(content.to_vec());
+    }
     Ok(out)
 }
 
@@ -267,6 +271,16 @@ fn play_one(video: &[u8], most: u64) -> Result<Vec<u8>, Broken> {
 ///
 /// When a video does not play, or says something else than was filmed.
 pub fn play(video: &[u8]) -> Result<Vec<u8>, Broken> {
+    play_within(video, 0)
+}
+
+/// As [`play`], and one that says more than its length allows may take up to
+/// `room` bytes: an app from before wrote it.
+///
+/// # Errors
+///
+/// As [`play`].
+pub fn play_within(video: &[u8], room: u64) -> Result<Vec<u8>, Broken> {
     if is_later(video) {
         return Err(LATER.into());
     }
@@ -274,7 +288,8 @@ pub fn play(video: &[u8]) -> Result<Vec<u8>, Broken> {
         return Ok(video.to_vec());
     }
     let mut out = Vec::new();
-    play_to(&mut io::Cursor::new(video), &mut out, said_by(video))?;
+    let most = said_by(video).max(room.min(MESSAGE));
+    play_to(&mut io::Cursor::new(video), &mut out, most)?;
     Ok(out)
 }
 
@@ -670,11 +685,22 @@ mod tests {
             ),
             Err("a video that says too much".into())
         );
+        // An app before let such a message go, and it stands in the chat as
+        // long as there is room for it.
+        assert_eq!(play_within(&whole, PIECE as u64), Ok(vec![0; PIECE]));
+        assert!(play_within(&whole, PIECE as u64 - 1).is_err());
+        assert!(play_within(&several(18), u64::MAX).is_err());
         // What people do send is played, however often it says the same.
-        for content in [vec![0; LITTLE as usize], noise(200_000)] {
-            let video = film(&content, Hand::New).unwrap_or_default();
-            assert_eq!(play(&video).ok(), Some(content));
+        for hand in [Hand::New, Hand::Before] {
+            for long in [LITTLE as usize, PIECE, PIECE + 1] {
+                let content = [&b"{}\n"[..], &vec![0; long]].concat();
+                let video = film(&content, hand).unwrap_or_default();
+                assert_eq!(play(&video).ok(), Some(content));
+            }
         }
+        let content = noise(200_000);
+        let video = film(&content, Hand::New).unwrap_or_default();
+        assert_eq!(play(&video).ok(), Some(content));
     }
 
     /// Somebody in the group still has the machine before: they are written to

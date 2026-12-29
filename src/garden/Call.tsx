@@ -16,7 +16,7 @@ import { called, Face, flowerOf, GroupFace, useGarden, useMembers, useMe } from 
 import { keepListening, useEvents } from './session';
 import { Cut, Press, Tab, useHere } from './Tab';
 import { close, open, pair, type Tab as OneTab } from './tabs';
-import { canShare, canTalk, Talk } from './talk';
+import { canShare, canTalk, Talk, type Frame } from './talk';
 import type { Party, Ringing } from './types';
 import { useReason, useWords } from './words';
 
@@ -48,8 +48,8 @@ function useStillRings(ring: Ring | null) {
   const { garden, session, from } = ring ?? {}; const waits = session !== undefined && !ring?.talk;
   useEffect(() => {
     if (!waits || !session) return; const there = new Set([from]);
-    const over = () => { if (now?.session !== session) return; if (now.talk) { void now.talk.end('bye'); return; } set(null); close(TAB); void call('call.end', { garden, session }).catch(() => undefined); };
-    const timer = window.setInterval(() => void call<{ frames: { from: string; word?: string }[] }>('call.next', { garden, session }).then(({ frames }) => { for (const { from: who, word } of frames) { if (word === 'here') there.add(who); if (word === 'bye' || word === 'no') { there.delete(who); if (!there.size) over(); } } }).catch(() => undefined), 1000); const late = window.setTimeout(over, RINGS);
+    const over = () => { if (now?.session !== session || now.talk) return; set(null); close(TAB); void call('call.end', { garden, session }).catch(() => undefined); };
+    const timer = window.setInterval(() => void call<{ frames: Frame[] }>('call.next', { garden, session }).then(({ frames }) => { for (const { from: who, word } of frames) { /* It was let in while this was asked: the call hears it itself. */ if (word && now?.session === session && now.talk) { now.talk.hears(who, word); continue; } if (word === 'here') there.add(who); if (word === 'bye' || word === 'no') { there.delete(who); if (!there.size) over(); } } }).catch(() => undefined), 1000); const late = window.setTimeout(over, RINGS);
     return () => { window.clearInterval(timer); window.clearTimeout(late); };
   }, [waits, garden, session, from]);
 }

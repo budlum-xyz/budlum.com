@@ -71,6 +71,10 @@ const SWEEP: Duration = Duration::from_secs(20 * 60);
 const LARGE: u64 = 512 * 1024;
 /// The most a message carried before that was so.
 const MOST_BEFORE: u64 = 64 << 20;
+/// So much of what says more than it weighs is kept of the chats. The apps
+/// before let such messages go, and they are to stand there still; but whoever
+/// sends one after the other must not fill this phone.
+const ROOM: u64 = 128 << 20;
 /// How long after its last frame a call is over, however it ended.
 const CALL_OVER: Duration = Duration::from_secs(100);
 
@@ -713,6 +717,8 @@ pub struct Life {
     lanes: Arc<Lanes>,
     pages: Pages,
     knocked: AtomicU8,
+    /// How much of [`ROOM`] is taken.
+    taken: AtomicU64,
     /// The calls whose symbols a page looks at.
     looks: Mutex<BTreeSet<String>>,
     /// The last blocks, each as it was read once.
@@ -747,6 +753,7 @@ impl Life {
             lanes: Lanes::begin(keep, Box::new(Ear(life.clone()))),
             pages,
             knocked: AtomicU8::new(0),
+            taken: AtomicU64::new(0),
             looks: Mutex::default(),
             soil,
             garden,
@@ -1581,7 +1588,7 @@ impl Life {
                     .get("content_hex")
                     .and_then(Value::as_str)
                     .and_then(|h| hex::decode(h).ok())
-                    .and_then(|video| crate::film::play(&video).ok())
+                    .and_then(|video| self.play(&video))
                     .and_then(|raw| read_message(&sender, first, &raw));
                 came.extend(read);
             }
@@ -1591,6 +1598,17 @@ impl Life {
         chat.messages
             .sort_by(|a, b| (a.at, &a.sender, a.seq).cmp(&(b.at, &b.sender, b.seq)));
         came
+    }
+
+    /// What a message says that came as this video.
+    fn play(&self, video: &[u8]) -> Option<Vec<u8>> {
+        if let Ok(raw) = crate::film::play(video) {
+            return Some(raw);
+        }
+        let room = ROOM.saturating_sub(self.taken.load(Ordering::Acquire));
+        let raw = crate::film::play_within(video, room).ok()?;
+        self.taken.fetch_add(raw.len() as u64, Ordering::AcqRel);
+        Some(raw)
     }
 
     /// The video a message came as, as the session keeps it.
@@ -1731,7 +1749,10 @@ impl Life {
             return false;
         }
         let Ok(invite) = GardenInvite::from_record(record.trim()) else {
-            let _ = std::fs::remove_file(&file);
+            // Another one may have come meanwhile.
+            if std::fs::read_to_string(&file).is_ok_and(|now| now == record) {
+                let _ = std::fs::remove_file(&file);
+            }
             return false;
         };
         let since = *self.lock().asking.get_or_insert_with(Instant::now);

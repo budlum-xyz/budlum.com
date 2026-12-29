@@ -707,9 +707,9 @@ impl Host {
         self.ask_first();
         let mut ticked = Instant::now();
         let mut hurried = ticked;
+        let mut minute = ticked + until_the_minute();
         loop {
-            let now = Instant::now();
-            let tick = ticked + self.until_tick(now).max(TICK);
+            let tick = self.next_tick(ticked, minute);
             let hurry = self.hurries().map(|pause| hurried + pause);
             let due = hurry.map_or(tick, |hurry| hurry.min(tick));
             tokio::select! {
@@ -732,6 +732,7 @@ impl Host {
                     self.tell_phones();
                     if tick <= hurried {
                         ticked = hurried;
+                        minute = ticked + until_the_minute();
                         self.on_tick();
                     }
                 }
@@ -765,20 +766,26 @@ impl Host {
             .map(|_| if goes_on { TICK_SOON } else { TICK_CIRCUIT })
     }
 
-    /// How long it is from the last tick until there is something for the next
-    /// one to do. While nothing goes on, everything that has no time of its own
-    /// comes once a minute with the rest of what this phone does.
-    fn until_tick(&self, ticked: Instant) -> Duration {
+    /// When there is something for the next tick to do, after the one at
+    /// `ticked`: see [`Self::rests_until`].
+    fn next_tick(&self, ticked: Instant, minute: Instant) -> Instant {
         let relays = &self.relays;
         let some = !relays.asked.is_empty()
             || (relays.held.len() < self.enough() && !relays.may.is_empty() && !self.cut)
             || self.doubt.is_some()
             || self.sessions.values().any(|k| k.ours && k.waiting);
-        if pulse::goes_on() || some {
-            return TICK;
-        }
+        let rests = !pulse::goes_on() && !some;
+        let next = rests.then(|| self.rests_until(ticked, minute));
+        next.unwrap_or(ticked).max(ticked + TICK)
+    }
+
+    /// While nothing goes on, everything that has no time of its own comes once
+    /// a minute with the rest of what this phone does: at `minute`, the first
+    /// one after the last tick.
+    fn rests_until(&self, ticked: Instant, minute: Instant) -> Instant {
+        let now = Instant::now();
         let asks = (self.ways.is_empty() || self.wants_relays())
-            .then(|| self.asked_first + self.ask_pause(ticked));
+            .then(|| self.asked_first + self.ask_pause(now));
         // The word that waits for the last of this phone's addresses.
         let moved = self.moved.map(|at| at + MOVED).filter(|at| *at > ticked);
         let networks = self.networks.values().flat_map(|network| {
@@ -792,8 +799,9 @@ impl Host {
             wants().then_some(next)
         });
         let all = asks.into_iter().chain(moved).chain(networks).chain(dials);
-        let first = all.min().map(|at| at.saturating_duration_since(ticked));
-        until_the_minute().min(first.unwrap_or(Duration::MAX))
+        // A phone that slept has slept through a part of the minute.
+        let minute = minute.min(now + until_the_minute());
+        all.fold(minute, Instant::min)
     }
 
     /// How long those this phone begins with are left alone.
@@ -1041,6 +1049,8 @@ impl Host {
         info!("Nobody is heard any more");
         let mut places: Vec<ListenerId> = self.relays.asked.drain().map(|(id, _)| id).collect();
         places.extend(self.relays.held.drain().map(|(_, (id, _))| id));
+        // The first that let this phone in again are where it is found.
+        self.relays.more.clear();
         for id in places {
             self.swarm.remove_listener(id);
         }
@@ -2050,8 +2060,10 @@ impl Host {
                     .get(&chain_id)
                     .and_then(|n| n.linked.get(&member))
                     .map(|l| l.peer);
-                // Nothing leads there, and the node hears so at once.
-                let peer = peer.filter(|peer| !self.is_away(peer));
+                // Nothing leads there, not even by way of a friend, and the node
+                // hears so at once.
+                let leads = |peer: &PeerId| !self.is_away(peer) || self.passer(peer).is_some();
+                let peer = peer.filter(leads);
                 let mut id = [0u8; 16];
                 if let (Some(peer), Ok(())) = (peer, getrandom::fill(&mut id)) {
                     self.begin(chain_id, peer, id, true, node);
@@ -3686,6 +3698,59 @@ mod tests {
         assert!(host.doubt.is_some() && !host.ways.is_empty());
     }
 
+    /// A phone that cannot be reached is one the node hears so of at once,
+    /// unless a friend passes on what is for it.
+    #[tokio::test]
+    async fn garden_friend_leads_to_whom_nothing_else_does() {
+        let mut host = host(quiet());
+        let mut order = garden(1, Vec::new());
+        if let Command::Meet(meet) = &mut order {
+            meet.most = usize::MAX;
+        }
+        host.on_order(order);
+        let (her, friend) = (PeerId::random(), PeerId::random());
+        host.link(1, her, [9; 32], None);
+        host.link(1, friend, [8; 32], None);
+        host.wanted.entry(her).or_default().fails = IN_VAIN;
+        for leads in [false, true] {
+            if leads {
+                let way = way(ConnectionId::new_unchecked(1), false);
+                host.ways.insert(friend, vec![way]);
+            }
+            host.on_inner(Inner::Knock {
+                chain_id: 1,
+                member: [9; 32],
+                node: node().await,
+            });
+            assert_eq!(host.sessions.len(), usize::from(leads));
+        }
+    }
+
+    /// What is heard in between does not bring the next tick forward, nor put
+    /// it off, however often it comes.
+    #[tokio::test]
+    async fn garden_what_has_no_time_of_its_own_comes_with_the_minute() {
+        let mut host = host(quiet());
+        let id = ConnectionId::new_unchecked(1);
+        host.ways.insert(PeerId::random(), vec![way(id, false)]);
+        for _ in 0..RELAYS {
+            let held = (ListenerId::next(), Multiaddr::empty());
+            host.relays.held.insert(PeerId::random(), held);
+        }
+        let now = Instant::now();
+        let Some(ticked) = now.checked_sub(Duration::from_secs(25)) else {
+            return;
+        };
+        let minute = now + Duration::from_millis(900);
+        for _ in 0..3 {
+            assert_eq!(host.rests_until(ticked, minute), minute);
+        }
+        // It moved, and has not said so: that is due until a tick was there.
+        host.moved = Some(ticked);
+        assert_eq!(host.rests_until(ticked, minute), ticked + MOVED);
+        assert_eq!(host.rests_until(now, minute), minute);
+    }
+
     #[tokio::test]
     async fn garden_phone_under_a_new_name_leaves_nothing_behind() {
         let (anew, rung) = (Anew::default(), Arc::new(AtomicU64::new(0)));
@@ -3783,6 +3848,7 @@ mod tests {
         }
         host.relays.held.insert(kept, (ListenerId::next(), at(1)));
         host.relays.good.push((kept, at(1)));
+        host.relays.more.insert(kept);
         let last: Vec<PeerId> = (0..RELAYS - 1).map(|_| PeerId::random()).collect();
         host.relays.may.push_back((other, at(2)));
         let more = last.iter().map(|peer| (*peer, at(3)));
@@ -3806,6 +3872,7 @@ mod tests {
         host.heard = long_ago;
         host.on_tick();
         assert!(host.cut && host.ways.is_empty() && host.relays.held.is_empty());
+        assert!(host.relays.more.is_empty());
         assert!(host.relays.asked.is_empty() && host.relays.may.len() == RELAYS + 1);
 
         // Somebody is there again: the relay that kept a place is asked before

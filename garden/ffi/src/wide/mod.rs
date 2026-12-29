@@ -36,7 +36,7 @@ mod streams;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use budlum_core::crypto::primitives::KeyPair;
@@ -214,13 +214,17 @@ impl Wide {
 
     /// Be met in this network from now on.
     pub fn meet(&self, meet: Meet) {
-        self.forget_said(meet.chain_id);
+        // Nobody else says in between who is here: the host would not know yet
+        // where that is, and would never hear it again.
+        let mut said = self.said();
+        said.remove(&meet.chain_id);
         let _ = self.commands.send(Command::Meet(Box::new(meet)));
     }
 
     /// Not in this one any more.
     pub fn leave(&self, chain_id: u64) {
-        self.forget_said(chain_id);
+        let mut said = self.said();
+        said.remove(&chain_id);
         let _ = self.commands.send(Command::Leave(chain_id));
     }
 
@@ -234,12 +238,11 @@ impl Wide {
     /// has the page open to see them.
     pub fn here(&self, chain_id: u64, members: BTreeSet<[u8; 32]>, missing: bool, watched: bool) {
         let now = (members.clone(), missing, watched);
-        let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut said = self.said();
         if said.get(&chain_id) == Some(&now) {
             return;
         }
         said.insert(chain_id, now);
-        drop(said);
         let _ = self.commands.send(Command::Here {
             chain_id,
             members,
@@ -248,9 +251,8 @@ impl Wide {
         });
     }
 
-    fn forget_said(&self, chain_id: u64) {
-        let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
-        said.remove(&chain_id);
+    fn said(&self) -> MutexGuard<'_, BTreeMap<u64, Said>> {
+        self.said.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// What is known at the moment.

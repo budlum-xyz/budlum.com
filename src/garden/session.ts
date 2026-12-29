@@ -120,6 +120,8 @@ export async function enter(): Promise<void> {
   }
   if (newer(NEEDS, app.version)) { set({ phase: 'old', live: false }); return; }
   setRenewed(!newer(RENEWED, app.version)); setLively(!newer(LIVELY, app.version)); wakeNow(); listen(); await refresh();
+  // Whoever looked away while it opened, and is back, hears it as well.
+  if (state.phase === 'inside' && !hangUp) listen();
 }
 
 /** What the page can do by itself when it opens: nothing that would make the browser ask. */

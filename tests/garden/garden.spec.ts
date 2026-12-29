@@ -498,6 +498,18 @@ test('garden_address_that_is_broken_does_not_keep_the_page_from_beginning', asyn
   const failed: string[] = []; page.on('pageerror', (error) => failed.push(error.message)); await page.goto('garden/#%E0%A4%A'); await expect(page.locator('.garden')).toBeVisible(); await page.waitForTimeout(300); expect(failed).toEqual([]);
 });
 
+test('garden_page_that_was_left_while_it_opened_hears_what_happens', async ({ page }) => {
+  // The first answer takes its time. Somebody looks elsewhere meanwhile, and comes back before it is there.
+  let come = () => {}; const answer = new Promise<void>((resolve) => { come = resolve; }); let waits = false; await page.route('**/v1/call', async (route) => { if (route.request().postDataJSON()?.method === 'status') { waits = true; await answer; } await route.continue(); });
+  await page.goto(`garden/#paired=${SECRET}`); const ask = page.getByRole('button', { name: 'Continue', exact: true }); await expect.poll(async () => { if (await ask.isVisible()) await ask.click(); return waits; }).toBe(true); await look(page, false); await look(page, true); come(); await expect(page.locator('.garden.is-inside')).toBeVisible(); await page.waitForTimeout(500);
+  await control({ message: 'I am at the gate' }); await expect(key(page, 'Dictionary')).toHaveAttribute('aria-label', 'Dictionary, 2 unread');
+});
+
+test('garden_post_that_was_taken_back_is_not_shown_from_before', async ({ page }) => {
+  await pair(page); const { chain } = await phone(); await open(page, `words=${chain}.3`); const words = tab(page, 'words'); await expect(words.locator('.post')).toHaveCount(1);
+  await fetch(`${APP}/v1/call`, { method: 'POST', headers: { Origin: 'http://127.0.0.1:8787', Authorization: `Bearer ${SECRET}` }, body: JSON.stringify({ method: 'post.remove', params: { id: 3 } }) }); await expect(words.locator('.post')).toHaveCount(0);
+});
+
 test('garden_older_posts_stay_when_something_new_is_shared', async ({ page }) => {
   await control({ older: 70 }); await pair(page); await key(page, 'Blender').click(); const all = tab(page, 'mix').locator('.post'); await expect(all).toHaveCount(31);
   // To the end of them, a page at a time.
@@ -857,6 +869,14 @@ test('garden_microphone_is_let_go_when_nobody_waits_for_it_any_more', async ({ p
 test('garden_call_that_nobody_waits_in_does_not_ring_on', async ({ page }) => {
   await pair(page); await page.waitForTimeout(500); await control({ ring: 'voice' }); const call = tab(page, 'call'); await expect(call.getByRole('alert')).toContainText('Milo'); await page.waitForTimeout(1500); await expect(call.getByRole('alert')).toBeVisible();
   await control({ gives: 'up' }); await expect(page.locator('.tab.is-call')).toHaveCount(0); await expect.poll(asked).toContain('call.end');
+});
+
+test('garden_call_that_was_let_in_is_not_ended_by_what_was_asked_before', async ({ page }) => {
+  // Two are asked to a call, and whoever called goes. What the page asked while it rang is answered only after somebody else is heard in it.
+  await control({ version: '1.2.1' }); await pair(page); const { chain, milo, rosa, theo } = await phone(); let come = () => {}; const late = new Promise<void>((resolve) => { come = resolve; }); let held = false;
+  await page.route('**/v1/call', async (route) => { if (route.request().postDataJSON()?.method !== 'call.next') { await route.continue(); return; } const first = !held; held = true; if (first) await late; const response = await route.fetch(); const { result, ...rest } = await response.json() as { result: { frames: { from: string }[] } }; await route.fulfill({ response, json: { ...rest, result: { frames: first ? [{ from: milo, word: 'bye' }] : result.frames.map((frame) => ({ ...frame, from: theo })) } } }).catch(() => undefined); });
+  await control({ event: { type: 'ring', garden: chain, session: `0x${'ef'.repeat(32)}`, from: milo, with: [rosa, milo, theo], video: false } }); const call = tab(page, 'call'); await expect(call.getByRole('alert')).toContainText('Milo'); await expect.poll(() => held).toBe(true);
+  await call.getByRole('button', { name: 'Answer', exact: true }).click(); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/); come(); await page.waitForTimeout(700); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/);
 });
 
 test('garden_call_is_flowers_that_talk', async ({ page }) => {

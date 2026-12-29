@@ -1,7 +1,7 @@
 /** What stands under the first page of a stream: nothing is lost between the two, and nothing that was taken back stays. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { anew, behind } from '../../src/garden/older.ts';
+import { anew, behind, grown } from '../../src/garden/older.ts';
 
 const posts = (from, to) => Array.from({ length: from - to + 1 }, (_, i) => ({ id: from - i, at: (from - i) * 10 })); const ids = (all) => all.map(({ id }) => id);
 
@@ -13,6 +13,14 @@ test('garden_a_new_post_moves_the_last_of_the_page_under_it', () => {
   const without = [...posts(30, 26), ...posts(24, 20)]; assert.deepEqual(ids(behind(without, first, older)), ids(posts(19, 11)));
   // Those of one moment stand in the order the app has them.
   assert.deepEqual(ids(behind([{ id: 9, at: 5 }], [{ id: 9, at: 5 }, { id: 7, at: 5 }], [{ id: 3, at: 5 }])), [7, 3]); assert.deepEqual(behind([], first, older), []);
+});
+
+test('garden_what_came_while_it_was_asked_again_stays', () => {
+  const end = { id: 41, at: 410 }; const before = { posts: posts(40, 31), more: true }; const now = { posts: posts(40, 11), more: false }; const again = { posts: posts(40, 31), more: true };
+  const all = grown(end, again, before, now); assert.deepEqual(ids(all.posts), ids(posts(40, 11))); assert.equal(all.more, false);
+  // Nothing came: what was asked for is all there is. And where the end was reached, nothing comes after it.
+  assert.equal(grown(end, again, before, before), again); const last = { posts: posts(40, 35), more: false }; assert.equal(grown(end, last, before, now), last);
+  assert.deepEqual(ids(grown(end, { posts: [], more: true }, { posts: [], more: true }, { posts: posts(40, 31), more: true }).posts), ids(posts(40, 31)));
 });
 
 test('garden_what_was_read_is_read_again_and_no_more', async () => {

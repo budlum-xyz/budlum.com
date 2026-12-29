@@ -439,8 +439,12 @@ fn join(ctx: &mut Ctx<'_>, params: &Value) -> Result<(Value, Effect), Refusal> {
     // Whoever still waits with an invite that ran out, or was used up, comes
     // in with this one.
     let joining = !known || dir.join(PENDING_JOIN).exists();
+    // Whoever reads one of them meanwhile finds all of it.
     let write = |name: &str, body: &[u8]| {
-        std::fs::write(dir.join(name), body).map_err(|e| refuse("storage", e))
+        let whole = dir.join(format!("{name}.tmp"));
+        std::fs::write(&whole, body)
+            .and_then(|()| std::fs::rename(whole, dir.join(name)))
+            .map_err(|e| refuse("storage", e))
     };
     // The addresses of the newest invite are the ones to try.
     write(

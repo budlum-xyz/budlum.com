@@ -174,9 +174,10 @@ export async function upload(file: Blob): Promise<{ upload: string; bytes: numbe
  */
 const shown = new Map<string, Promise<string>>(); const weighs = new Map<string, number>();
 const SHOWN = 160; const HELD = 256 * 1024 * 1024;
-function makeRoom() {
+/** Let go of the oldest, but not of what has only just come: whoever asked for it has not seen it yet. */
+function makeRoom(come: string) {
   let all = 0; for (const bytes of weighs.values()) all += bytes;
-  for (const oldest of [...shown.keys()].slice(0, -1)) { if (shown.size <= SHOWN && all <= HELD) return; all -= weighs.get(oldest) ?? 0; letGo(oldest); }
+  for (const oldest of [...shown.keys()].slice(0, -1)) { if (shown.size <= SHOWN && all <= HELD) return; if (oldest === come) continue; all -= weighs.get(oldest) ?? 0; letGo(oldest); }
 }
 export function content(path: string): Promise<string> {
   const known = shown.get(path);
@@ -189,10 +190,10 @@ export function content(path: string): Promise<string> {
       const body = await response.json().catch(() => null) as Answer<never>;
       throw new LocalError(body?.error?.code ?? 'away', 'It cannot be read now.');
     }
-    const blob = await response.blob(); if (shown.has(path)) { weighs.set(path, blob.size); makeRoom(); }
+    const blob = await response.blob(); if (shown.has(path)) { weighs.set(path, blob.size); makeRoom(path); }
     return URL.createObjectURL(blob);
   })();
-  shown.set(path, wanted); makeRoom();
+  shown.set(path, wanted); makeRoom(path);
   wanted.catch(() => { if (shown.get(path) === wanted) shown.delete(path); });
   return wanted;
 }

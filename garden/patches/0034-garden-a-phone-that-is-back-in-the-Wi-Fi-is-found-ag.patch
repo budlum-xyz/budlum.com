@@ -33,8 +33,8 @@ one look at once, and leave out the doors of the garden it was met in. Both
 phones do so in the same moment, so the one whose name comes first looks first.
 ---
  src/garden/pulse.rs |  56 ++++++-
- src/network/node.rs | 348 +++++++++++++++++++++++++++++++++++++++++---
- 2 files changed, 380 insertions(+), 24 deletions(-)
+ src/network/node.rs | 369 ++++++++++++++++++++++++++++++++++++++++----
+ 2 files changed, 395 insertions(+), 30 deletions(-)
 
 diff --git a/src/garden/pulse.rs b/src/garden/pulse.rs
 index 637ce5d..29c9adf 100644
@@ -116,10 +116,10 @@ index 637ce5d..29c9adf 100644
  /// Somebody looks at a garden now, or nobody does any more. While somebody
  /// does, the beats keep their own pace.
 diff --git a/src/network/node.rs b/src/network/node.rs
-index e67945d..6479707 100644
+index 29958d3..0fae62b 100644
 --- a/src/network/node.rs
 +++ b/src/network/node.rs
-@@ -1525,8 +1525,9 @@ struct Way {
+@@ -1531,8 +1531,9 @@ struct Way {
      /// Its other end is on this computer: the program around the node passes
      /// the peer on (`bud_adminDialPeer`).
      passed_on: bool,
@@ -131,17 +131,19 @@ index e67945d..6479707 100644
      /// The port of the other phone this node dialed. A connection that came in
      /// does not say which door it came out of.
      door: Option<u16>,
-@@ -1536,6 +1537,9 @@ struct Way {
+@@ -1542,6 +1543,11 @@ struct Way {
      here: Option<bool>,
      /// The other end was told what waits in this node's pool.
      told: bool,
 +    /// The doors of the node it leads to, as that one told them, until the
 +    /// other nodes of this phone have heard of it.
 +    news: Option<Vec<u16>>,
++    /// They have.
++    no_news: bool,
  }
  
  impl Way {
-@@ -1587,6 +1591,16 @@ fn door(address: &Multiaddr) -> Option<u16> {
+@@ -1593,6 +1599,16 @@ fn door(address: &Multiaddr) -> Option<u16> {
      })
  }
  
@@ -158,7 +160,7 @@ index e67945d..6479707 100644
  /// When a member of a Garden that is not connected is looked for next.
  struct Look {
      next: std::time::Instant,
-@@ -1598,6 +1612,8 @@ struct Look {
+@@ -1604,6 +1620,8 @@ struct Look {
      near: bool,
      /// How many of its connections ended as they began.
      brief: u8,
@@ -167,7 +169,7 @@ index e67945d..6479707 100644
  }
  
  impl Look {
-@@ -1612,6 +1628,8 @@ impl Look {
+@@ -1618,6 +1636,8 @@ impl Look {
      /// The pause after a connection that ended as it began, a few times: the
      /// two meet anew when one of them was next door first.
      const AGAIN: Duration = Duration::from_millis(500);
@@ -176,7 +178,7 @@ index e67945d..6479707 100644
      const AGAIN_AT_MOST: u8 = 10;
  
      const fn at(next: std::time::Instant) -> Self {
-@@ -1620,6 +1638,7 @@ impl Look {
+@@ -1626,6 +1646,7 @@ impl Look {
              pause: Self::FIRST,
              near: true,
              brief: 0,
@@ -184,7 +186,24 @@ index e67945d..6479707 100644
          }
      }
  }
-@@ -2470,16 +2489,37 @@ impl Node {
+@@ -1838,14 +1859,14 @@ pub struct Node {
+     bud_party_requests: HashMap<request_response::OutboundRequestId, PendingPartyRequest>,
+     /// The party service of a validator that keeps party sessions.
+     pub party: Option<Arc<crate::network::party::PartyService>>,
+-    /// Per-peer rate and custody stream limits for B.U.D. protocols.
+-    bud_peer_limiter: crate::bud::symbol_protocol::SymbolPeerLimiter,
+     /// Answers to parties that say something is here, and wait until it is on
+     /// the disk.
+     party_answers: (
+         mpsc::UnboundedSender<PartyAnswer>,
+         mpsc::UnboundedReceiver<PartyAnswer>,
+     ),
++    /// Per-peer rate and custody stream limits for B.U.D. protocols.
++    bud_peer_limiter: crate::bud::symbol_protocol::SymbolPeerLimiter,
+     /// Single-flight guard ensuring peer-supplied fork batches can keep at
+     /// most one `reorg_to_peer_suffix` task running at a time (CWE-407).
+     reorg_in_flight: Arc<std::sync::atomic::AtomicBool>,
+@@ -2482,16 +2503,40 @@ impl Node {
                  pause: (look.pause * 2).min(last),
                  near: !look.near,
                  brief: look.brief,
@@ -210,8 +229,11 @@ index e67945d..6479707 100644
 +            let stand = ways
 +                .iter_mut()
 +                .filter(|way| way.here == Some(true) && way.met.elapsed() > stands);
-+            for doors in stand.filter_map(|way| way.news.take()) {
-+                crate::garden::pulse::met(garden, *peer, &doors);
++            for way in stand {
++                if let Some(doors) = way.news.take() {
++                    way.no_news = true;
++                    crate::garden::pulse::met(garden, *peer, &doors);
++                }
 +            }
 +        }
      }
@@ -224,7 +246,7 @@ index e67945d..6479707 100644
          let ways = self.ways.values().flatten();
          let elsewhere = ways.filter(|way| way.here == Some(false));
          let over: Vec<ConnectionId> = elsewhere
-@@ -2555,6 +2595,68 @@ impl Node {
+@@ -2567,6 +2612,68 @@ impl Node {
          self.look_soon = Some(now);
      }
  
@@ -293,20 +315,20 @@ index e67945d..6479707 100644
      /// The other end of a connection said which garden it is in: this one
      /// (`here`) or another. `doors` are the ports its node listens at, as far
      /// as it told them.
-@@ -2576,7 +2678,11 @@ impl Node {
+@@ -2588,7 +2695,11 @@ impl Node {
              return;
          };
          let said_before = way.here.replace(here) == Some(here);
 -        let (dialed, through) = (way.dialed, way.door);
 +        let (dialed, through) = (way.dialed.clone(), way.door);
 +        // It says its doors again now and then, and that is no news later on.
-+        if here && !doors.is_empty() && way.since.elapsed() < Way::BRIEF {
++        if here && !doors.is_empty() && !way.no_news {
 +            way.news = Some(doors.to_vec());
 +        }
          for near in self.nearby.get_mut(&peer).into_iter().flatten() {
              let told = |port| through == Some(port) || doors.contains(&port);
              if door(&near.at).is_some_and(told) {
-@@ -2597,20 +2703,33 @@ impl Node {
+@@ -2609,20 +2720,33 @@ impl Node {
              return;
          }
          let alone = ways.len() == 1;
@@ -344,7 +366,7 @@ index e67945d..6479707 100644
              self.swarm.close_connection(connection);
          }
      }
-@@ -2622,18 +2741,23 @@ impl Node {
+@@ -2634,18 +2758,23 @@ impl Node {
      /// says as the first connection begins, and over whichever of them is ready
      /// for it. When one that began then led into another garden, or never said
      /// where, the peer may not have heard it, and would never hear it again.
@@ -374,7 +396,7 @@ index e67945d..6479707 100644
              }
              return false;
          };
-@@ -2645,6 +2769,14 @@ impl Node {
+@@ -2657,6 +2786,14 @@ impl Node {
              way.here = None;
          }
          self.look_at_once(peer);
@@ -389,7 +411,23 @@ index e67945d..6479707 100644
          true
      }
  
-@@ -5109,8 +5241,12 @@ impl Node {
+@@ -4319,6 +4456,7 @@ impl Node {
+             bud_custody_requests: HashMap::new(),
+             bud_party_requests: HashMap::new(),
+             party: None,
++            party_answers: mpsc::unbounded_channel(),
+             bud_peer_limiter: crate::bud::symbol_protocol::SymbolPeerLimiter::default(),
+             reorg_in_flight: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+             reorg_last_completed_at: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+@@ -4326,7 +4464,6 @@ impl Node {
+         })
+     }
+ 
+-            party_answers: mpsc::unbounded_channel(),
+     /// Declare that this node runs on a battery, and how full it is.
+     ///
+     /// The profile is the single description of what the device can spend;
+@@ -5126,8 +5263,12 @@ impl Node {
          if self.garden.is_some() {
              let introduction = crate::garden::introduction(chain_id);
              // Whatever changes about a node it says by itself.
@@ -403,7 +441,7 @@ index e67945d..6479707 100644
              let behaviour = self.swarm.behaviour_mut();
              behaviour.identify = identify::Behaviour::new(introduction);
              // A member who is here says so now and then, and one who is away is
-@@ -5165,6 +5301,7 @@ impl Node {
+@@ -5182,6 +5323,7 @@ impl Node {
          // In a Garden all of them rest while nothing happens, and come together:
          // see `garden::pulse`.
          let pulse = self.garden.is_some().then(|| self.chain.pulse().clone());
@@ -411,7 +449,7 @@ index e67945d..6479707 100644
          let beats = |period: Duration| Beat::new(tokio::time::interval(period), pulse.clone());
          let mut gc_interval = beats(Duration::from_mins(1));
          let mut sentry_reconnect_interval = beats(Duration::from_secs(5));
-@@ -5289,6 +5426,11 @@ impl Node {
+@@ -5306,6 +5448,11 @@ impl Node {
                  _ = sync_reconcile_interval.tick() => {
                      self.handle_sync_reconcile_tick().await;
                  }
@@ -423,7 +461,27 @@ index e67945d..6479707 100644
                  _ = finality_health_interval.tick() => {
                      // Every node checks its own view, validator or not,
                      // so the health tick runs on a beat of its own.
-@@ -6140,10 +6282,11 @@ impl Node {
+@@ -5852,6 +5999,9 @@ impl Node {
+                 _ = ban_persist_interval.tick() => {
+                     self.save_banned_peers_to_db();
+                 }
++                Some((channel, reply)) = self.party_answers.1.recv() => {
++                    let _ = self.swarm.behaviour_mut().bud_party.send_response(channel, reply);
++                }
+                 cmd = self.command_rx.recv() => {
+                     if let Some(cmd) = cmd {
+                         match cmd {
+@@ -5859,9 +6009,6 @@ impl Node {
+                                 let topic = gossipsub::IdentTopic::new(topic);
+                                 if let Err(e) = self.swarm.behaviour_mut().gossipsub.subscribe(&topic) {
+                                     warn!("Failed to subscribe: {e}");
+-                Some((channel, reply)) = self.party_answers.1.recv() => {
+-                    let _ = self.swarm.behaviour_mut().bud_party.send_response(channel, reply);
+-                }
+                                 } else {
+                                     info!("Subscribed to topic: {topic}");
+                                 }
+@@ -6160,10 +6307,12 @@ impl Node {
                                  since: now,
                                  met: ways.first().map_or(now, |way| way.met),
                                  passed_on: is_loopback(far),
@@ -433,10 +491,11 @@ index e67945d..6479707 100644
                                  here: None,
                                  told: false,
 +                                news: None,
++                                no_news: false,
                              });
                              // A party that comes back is tried at once, not
                              // after its backoff.
-@@ -7971,7 +8114,7 @@ impl Node {
+@@ -7998,7 +8147,7 @@ impl Node {
                                  }
                              }
                          }
@@ -445,7 +504,7 @@ index e67945d..6479707 100644
                              let identified = info.public_key.to_peer_id();
                              info!("Received identity from {identified:?}");
                              let theirs = crate::garden::introduced(&info.protocol_version);
-@@ -7984,6 +8127,11 @@ impl Node {
+@@ -8011,6 +8160,11 @@ impl Node {
                                      info!("Peer {identified} is in another garden at the end of this connection");
                                      continue;
                                  }
@@ -457,7 +516,7 @@ index e67945d..6479707 100644
                              }
                              let serves_hop = info
                                  .protocols
-@@ -10556,10 +10704,14 @@ mod nearest_way_tests {
+@@ -10594,10 +10748,15 @@ mod nearest_way_tests {
              since,
              met: since,
              passed_on,
@@ -470,10 +529,11 @@ index e67945d..6479707 100644
              here,
              told: false,
 +            news: None,
++            no_news: false,
          }
      }
  
-@@ -10657,6 +10809,34 @@ mod nearest_way_tests {
+@@ -10695,6 +10854,34 @@ mod nearest_way_tests {
          let pause = node.member_looks[&phone].next - Instant::now();
          assert!(pause > Duration::from_secs(50));
  
@@ -508,7 +568,7 @@ index e67945d..6479707 100644
          // It comes in, and the door it has now is the right one.
          node.ways.insert(phone, vec![way(4, false, None, None)]);
          node.introduced(phone, id(4), true, &[47630]);
-@@ -10667,6 +10847,127 @@ mod nearest_way_tests {
+@@ -10705,6 +10892,129 @@ mod nearest_way_tests {
          assert_eq!(left(&node), both(47630));
      }
  
@@ -584,11 +644,13 @@ index e67945d..6479707 100644
 +            for way in one.ways.get_mut(&phone).unwrap() {
 +                way.since -= Way::BRIEF * 2;
 +                way.met = way.since;
++                // Over a slow network it says so late, and it is news then.
++                way.news = way.news.take().filter(|_| goes_first);
 +            }
-+            // It says so again now and then, and that is no news.
++            // It says so again now and then, and that is none.
 +            for _ in 0..2 {
-+                one.tell_whom_it_met();
 +                one.introduced(phone, id(2), true, &[47630]);
++                one.tell_whom_it_met();
 +            }
 +            let mut told = Vec::new();
 +            let wait = Duration::from_millis(200);
@@ -636,7 +698,7 @@ index e67945d..6479707 100644
      /// What is said once to a peer is said as the first connection begins. The
      /// others are not kept when it may have been said next door, and the two
      /// meet anew.
-@@ -10691,10 +10992,13 @@ mod nearest_way_tests {
+@@ -10729,10 +11039,13 @@ mod nearest_way_tests {
          let mut late = way(1, false, None, Some(false));
          late.since += Duration::from_secs(5);
          assert_eq!(over(other(), late), (false, None));
