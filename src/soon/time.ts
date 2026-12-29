@@ -1,11 +1,12 @@
 /**
  * What moves is a number that goes somewhere. The curves are those of the
  * films in the design file, by the same letters, so that what is timed there
- * is timed here. Time is counted in seconds.
+ * is timed here; and one more, `f`, for what falls: as heavy things do, slowly
+ * first, and never faster than an eye can follow. Time is counted in seconds.
  */
-export type Curve = 'l' | 'o' | 'io' | 's' | 'd' | 'i' | 'b' | 'bb' | 'up' | 'dn';
+export type Curve = 'l' | 'o' | 'io' | 's' | 'd' | 'i' | 'b' | 'bb' | 'up' | 'dn' | 'f';
 const CURVES: Record<Exclude<Curve, 'l'>, readonly [number, number, number, number]> = {
-  o: [0.23, 1, 0.32, 1], io: [0.65, 0, 0.35, 1], s: [0.37, 0, 0.63, 1], d: [0.32, 0.72, 0, 1], i: [0.55, 0, 0.9, 0.45], b: [0.34, 1.45, 0.5, 1], bb: [0.3, 1.9, 0.5, 1], up: [0.2, 0.6, 0.4, 1], dn: [0.6, 0, 0.85, 0.45],
+  o: [0.23, 1, 0.32, 1], io: [0.65, 0, 0.35, 1], s: [0.37, 0, 0.63, 1], d: [0.32, 0.72, 0, 1], i: [0.55, 0, 0.9, 0.45], b: [0.34, 1.45, 0.5, 1], bb: [0.3, 1.9, 0.5, 1], up: [0.2, 0.6, 0.4, 1], dn: [0.6, 0, 0.85, 0.45], f: [0.36, 0, 0.7, 0.28],
 };
 /** Where a curve is at `u` of its time. Read once for every hundredth, and between them straight. */
 const known = new Map<Curve, Float32Array>(); const STEPS = 100;
