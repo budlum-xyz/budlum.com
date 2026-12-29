@@ -39,7 +39,7 @@ const CORE_F = `in float part; ${AIR} uniform vec4 own[5]; void main() { vec3 c 
 /** A stem is a round of points on a line that bends; the line round it is the same again, a little wider and turned inside out. */
 const STEM_V = `layout(location=0) in vec3 aPlace; ${SHARED} uniform float wide; void main() {
   vec3 a = aX.xyz, b = vec3(aX.w, aY.xy), c = vec3(aY.zw, aZ.x), d = aZ.yzw; float t = aPlace.z, u = 1. - t; vec3 at = u * u * u * a + 3. * u * u * t * b + 3. * u * t * t * c + t * t * t * d; vec3 way = normalize(3. * u * u * (b - a) + 6. * u * t * (c - b) + 3. * t * t * (d - c) + vec3(0., 1e-4, 0.));
-  vec3 side = vec3(cos(aMore.y), 0., -sin(aMore.y)); vec3 ahead = normalize(cross(side, way)); side = normalize(cross(way, ahead)); vec3 n = side * aPlace.x + ahead * aPlace.y; float r = aMore.x * mix(1., .82, t); end(at + n * (r + wide * aMore.z), n); }`;
+  vec3 side = vec3(cos(aMore.y), 0., -sin(aMore.y)); vec3 ahead = normalize(cross(side, way)); side = normalize(cross(way, ahead)); vec3 n = side * aPlace.x + ahead * aPlace.y; float r = aMore.x * mix(1., .82 + aMore.w, t); end(at + n * (r + wide * aMore.z), n); }`;
 const STEM_F = `${AIR} uniform vec4 own[5]; uniform float wide; void main() { vec3 c = wide > 0. ? own[1].rgb : own[0].rgb; colour = lit(c, wide > 0. ? c : c * .84); }`;
 const LEAF_V = `layout(location=0) in vec4 aPlace; ${SHARED} out float edge; out float down; void main() { edge = aPlace.z; down = aPlace.w; float l = -aPlace.x / 719.; float z = 719. * (l * .56 - l * l * .16) - (aPlace.y - ${(LEAF_BOX.top - LEAF_BOX.high * 0.24).toFixed(2)}) * .66; end(put(vec3(aPlace.xy, z)), turn(normalize(vec3(aMore.x * .5, .62, 1.)))); }`;
 const LEAF_F = `in float edge, down; ${AIR} uniform vec4 own[5]; void main() { float w = fwidth(edge); vec3 c = mix(own[2].rgb, own[0].rgb, down); c = mix(own[3].rgb, c, smoothstep(20. - w * .5, 20. + w * .5, edge)); colour = lit(c, c * .84); }`;
@@ -120,6 +120,22 @@ export class Flowerbed {
       }
     }
     if (o.shade > 0.01) { const r = 62 * s * (1 - Math.min(0.45, o.lift / (260 * s))); this.spots.set([o.x, o.base + 0.05, o.z, r, shade[0], shade[1], shade[2], shade[3] * 1.15 * o.shade], this.spotCount * 8); this.spotCount += 1; }
+  }
+  /**
+   * A vine: the stem of these flowers, as it is drawn, as long as it has to be,
+   * and their leaves along it. It goes through all of these places, as far as
+   * `grown` says, and is thinner towards its end.
+   */
+  vine(through: readonly V3[], wide: number, grown: number, seed: number) {
+    const n = through.length - 1; const to = n * Math.min(1, grown); if (to <= 0.02) return; const at = (i: number) => through[Math.min(n, Math.max(0, i))];
+    for (let i = 0; i < Math.ceil(to); i++) {
+      if (this.stems.full || this.leaves.full) return; const part = Math.min(1, to - i); const [a, d] = [at(i), at(i + 1)]; const [p, q] = [at(i - 1), at(i + 2)]; const b = a.map((v, k) => v + (d[k] - p[k]) / 6) as unknown as V3; const c = d.map((v, k) => v - (q[k] - a[k]) / 6) as unknown as V3;
+      /* Only a part of the last piece has come up yet. */ const mid = (x: V3, y: V3): V3 => [x[0] + (y[0] - x[0]) * part, x[1] + (y[1] - x[1]) * part, x[2] + (y[2] - x[2]) * part]; const [ab, bc, cd] = [mid(a, b), mid(b, c), mid(c, d)]; const [abc, bcd] = [mid(ab, bc), mid(bc, cd)]; const end = mid(abc, bcd); const way = [end[0] - a[0], end[1] - a[1], end[2] - a[2]]; const yaw = Math.atan2(way[0], way[2]); const r = wide * (1 - 0.45 * (i / n)) * Math.min(1, (to - i) * 1.4 + 0.2);
+      const o = this.stems.count * 16; [a, ab, abc, end].forEach((v, k) => this.stems.data.set(v, o + k * 3)); this.stems.data.set([r, yaw, 0.055, 0.12], o + 12); this.stems.count += 1;
+      const leaf = Math.min(1, Math.max(0, to - i - 1) * 0.8); if (leaf < 0.05 || (i + seed) % 2) continue; const long = Math.hypot(way[0], way[1], way[2]) || 1; const g = ((3.1 + ((i * 7 + seed * 3) % 5) * 0.42) / 719) * leaf; const turn = i * 2.4 + seed; const t = [way[0] / long, way[1] / long, way[2] / long]; const level = Math.hypot(t[0], t[2]) || 1; const side = [t[2] / level, 0, -t[0] / level]; const up = [t[1] * side[2] - t[2] * side[1], t[2] * side[0] - t[0] * side[2], t[0] * side[1] - t[1] * side[0]]; const [cs, sn] = [Math.cos(turn), Math.sin(turn)];
+      const out = [0, 1, 2].map((k) => (side[k] * cs + up[k] * sn) * 0.78 + t[k] * 0.62); const l = Math.hypot(...out); const x = out.map((v) => -v / l); const dot = x[0] * t[0] + x[1] * t[1] + x[2] * t[2]; const y_ = t.map((v, k) => v - x[k] * dot); const m = Math.hypot(...y_) || 1; const y = y_.map((v) => v / m); const z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+      const h = this.leaves.count * 16; for (let k = 0; k < 3; k++) this.leaves.data.set([x[k] * g, y[k] * g, z[k] * g, end[k]], h + k * 4); this.leaves.data[h + 12] = 1; this.leaves.count += 1;
+    }
   }
   /** The lights lie behind everybody, so they are painted before them. */
   shine(view: M44Like, eye: V3, right: V3, up: V3) { if (!this.haloCount) return; const { gl, halo } = this; halo.use(); gl.bindVertexArray(this.haloForm); gl.bindBuffer(gl.ARRAY_BUFFER, this.haloList); gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.halos, 0, this.haloCount * 8); gl.uniformMatrix4fv(halo.at('view'), false, view); gl.uniform3f(halo.at('right'), ...right); gl.uniform3f(halo.at('up'), ...up); gl.uniform3f(halo.at('eye'), ...eye); gl.enable(gl.BLEND); gl.depthMask(false); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.haloCount); gl.depthMask(true); gl.disable(gl.BLEND); }

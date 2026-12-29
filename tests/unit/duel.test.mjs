@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
+import { ACTS, LETS_FLY, SHOWS, DECK, juggled, plays } from '../../src/soon/acts.ts';
+import { Arena } from '../../src/soon/arena.ts';
+import { along, flight, STAYS, Throws } from '../../src/soon/cards.ts';
+import { Company } from '../../src/soon/company.ts';
+import { ANEW, ASTRAY, COSTS, Duelist, HOLDS, MOVES, over, REACH, RESTS, STROKES, TUGS, WHOLE } from '../../src/soon/duel.ts';
+import { FACES } from '../../src/soon/face.ts';
+import { read } from '../../src/soon/figure.ts';
+import { MANNERS, REACHES, Walker } from '../../src/soon/gait.ts';
+import { chance, unit, sub } from '../../src/soon/math.ts';
+import { CELL } from '../../src/soon/plan.ts';
+import { Raisings, STANDS } from '../../src/soon/raise.ts';
+import { BLOWS, MOST_RAISED, read as heard, write as said } from '../../src/soon/state.ts';
+
+const root = fileURLToPath(new URL('../../', import.meta.url)); const NAMES = ['lubo', 'bordo', 'green', 'white'];
+const heads = Object.fromEntries(NAMES.map((name) => { const raw = gunzipSync(readFileSync(`${root}src/soon/figures/${name}.gz`)); return [name, read(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)).head]; }));
+const walkerOf = (name) => new Walker(heads[name], MANNERS[name], 5, FACES[name]);
+const plain = { who: 1, air: false, held: false, x: 30, y: 0, z: 0, yaw: 0, speed: 0, leaps: 0, deeds: 0, act: null, gifts: [] };
+
+test('what the game says fits behind what was said before it, and an older page reads on as if it were not there', () => {
+  const blows = BLOWS.map((kind, i) => ({ n: 250 + i, kind, ago: 0.2 * i, to: i ? '0xabcdef0123456789' : null, from: [1, 20, -3], at: [100, 12, 40], bend: -0.5 })); const stuck = Array.from({ length: 8 }, (_, i) => ({ x: 0.1 * i, y: 0.5, turn: i * 0.5, behind: i % 2 === 0, ago: i * 3 })); const raised = Array.from({ length: MOST_RAISED }, (_, i) => ({ c: i - 30, r: 400 - i, high: 20 + (i % 20), ago: i }));
+  const bytes = said({ ...plain, gifts: [{ n: 3, to: '0xabcdef0123456789', coins: 20 }], duel: { life: 37, round: 4, carries: 2, tries: 3, blows, stuck, raised }, writes: '0x0102030405060708' }); assert.ok(bytes.length <= 1024, `${bytes.length} bytes go through the app`); const back = heard(bytes);
+  assert.equal(back.duel.life, 37); assert.equal(back.duel.round, 4); assert.equal(back.duel.carries, 2); assert.equal(back.duel.tries, 3); assert.equal(back.writes, '0x0102030405060708'); assert.equal(back.gifts.length, 1); assert.deepEqual(back.duel.blows.map((one) => one.kind), BLOWS); assert.equal(back.duel.stuck.length, 8); assert.equal(back.duel.raised.length, MOST_RAISED); assert.ok(Math.abs(back.duel.raised[5].high - 25) < 0.3); assert.equal(back.duel.raised[5].c, -25);
+  assert.ok(Math.abs(back.duel.blows[2].ago - 0.4) < 0.05); assert.ok(back.duel.blows[1].at.every((v, i) => Math.abs(v - [100, 12, 40][i]) < 0.5)); const old = heard(said(plain)); assert.ok(old && !old.duel && !old.writes); assert.ok(heard(bytes.subarray(0, bytes.length - 3)), 'what is cut off is no reason to see nobody');
+});
+
+test('a cube that was drawn out of the floor can be stood on, is in the way, and goes back after a minute', () => {
+  const all = new Raisings(); let t = 0; const goes = (seconds) => { for (let i = 0; i < seconds * 60; i++) { t += 1 / 60; all.step(t, 1 / 60); } }; all.draw(t, 2, 3, 99); goes(1); const [x, z] = [2.5 * CELL, 3.5 * CELL]; assert.ok(Math.abs(all.top(2, 3) - REACHES) < 0.5, 'never higher than two leaps lead');
+  assert.ok(Math.abs(all.floor(x, z, REACHES + 1) - REACHES) < 0.5); assert.equal(all.floor(x, z, 0), 0, 'nobody is on top of it from below'); const hit = all.hit(x + CELL / 2 + 3, z, 0, 8); assert.ok(hit && hit.x >= x + CELL / 2 + 7.9); assert.equal(all.hit(x + 3, z, REACHES, 8), null); assert.ok(all.inside(x, 10, z) && !all.inside(x + CELL, 10, z));
+  const eye = [x, 60, z - 100]; assert.deepEqual([all.seen(eye, unit(sub([x, 20, z], eye)), 500)?.c, all.seen(eye, unit(sub([x, 20, z], eye)), 500)?.r], [2, 3]); assert.equal(all.told(t).length, 1); goes(STANDS + 2); assert.equal(all.size, 0);
+  for (let i = 0; i < MOST_RAISED + 9; i++) { all.draw(t, i, 0, 20); goes(0.05); } goes(2); assert.ok(all.told(t).length <= MOST_RAISED);
+});
+
+test('a card flies in a bow to where it was thrown, stays there, and is gone after thirty seconds', () => {
+  const from = [0, 20, 0]; const at = [0, 1, 120]; const one = flight('0xaa', 3, from, at, 0.6, 0); const half = along(one, 0.5); assert.ok(Math.abs(half[0]) > 8, 'to one side'); assert.ok(along(one, 1).every((v, i) => Math.abs(v - at[i]) < 1e-6)); assert.ok(along(flight('0xaa', 4, from, at, -0.6, 0), 0.5)[0] * half[0] < 0, 'and to the other');
+  const throws = new Throws(); throws.add(one); throws.add(flight('0xaa', 3, from, at, 0.6, 0.1)); assert.equal(throws.many, 1, 'the same one is there once'); let lands = 0; let t = 0; const goes = (seconds, meets = () => false) => { for (let i = 0; i < seconds * 60; i++) { t += 1 / 60; throws.step(t, (p) => p[1] < 0, meets, () => { lands += 1; }); } }; goes(3); assert.equal(lands, 1); assert.equal(throws.many, 1); goes(STAYS + 2); assert.equal(throws.many, 0); throws.add(flight('0xaa', 9, from, at, 0, t)); goes(1, () => true); assert.equal(throws.many, 0, 'whoever is hit has it');
+});
+
+test('the cards go from one hand to the other, all of them, and back', () => {
+  const start = juggled(0); const mid = juggled(3.1); const end = juggled(SHOWS + 0.6); for (let i = 0; i < DECK; i++) { assert.equal(start.at(i), 0); assert.equal(mid.at(i), 1); assert.equal(end.at(i), 0); } let most = 0; for (let t = 0; t < SHOWS; t += 0.02) { const { at } = juggled(t); most = Math.max(most, Array.from({ length: DECK }, (_, i) => at(i)).filter((u) => u > 0 && u < 1).length); } assert.ok(most >= 3 && most < DECK, `${most} are in the air at once`);
+  let tricks = 0; let many = 0; for (let t = 0; t < 40; t += 0.05) { const one = plays(t); if (one.trick !== null) tricks += 1; many = Math.max(many, one.many); } assert.ok(tricks > 40 && many === 5, 'whoever has lost lays cards down and does the trick as well');
+});
+
+test('the life of each is their own, and each of the four has something that holds them back', () => {
+  const book = new Duelist(); assert.equal(book.hurt(COSTS.card, 'white'), 'hit'); assert.equal(book.hurt(COSTS.strike, 'white'), 'kneels'); assert.equal(book.hurt(1, 'white'), 'hit'); assert.equal(book.life, WHOLE - 6); assert.equal(book.heal(RESTS), true); assert.equal(book.life, WHOLE - 2); assert.equal(book.heal(STROKES), true); assert.equal(book.heal(STROKES), false, 'nobody has more than a whole life'); assert.equal(book.hurt(99, 'white'), 'lost'); assert.equal(book.life, 0); assert.equal(book.heal(4), false); book.anew(3); assert.equal(book.life, WHOLE);
+  const lubo = new Duelist(); assert.deepEqual(Array.from({ length: 8 }, () => lubo.moved()), [false, false, false, true, false, false, false, true]); assert.equal(MOVES, 4); lubo.moved(2); assert.equal(lubo.moved(2), true, 'his second blow with the large hand');
+  const ebysa = new Duelist(); assert.ok(ebysa.ropeFree(0)); ebysa.roped(10); assert.ok(!ebysa.ropeFree(39) && ebysa.ropeFree(41)); assert.deepEqual([over([40]), over([40, 0]), over([40, 3]), over([0, 0, 8]), over([0, 0])], [false, true, false, true, true]);
+  assert.deepEqual([COSTS.card, COSTS.fist, COSTS.pen, COSTS.strike, COSTS.claw * ACTS.claw.long > 0 && COSTS.claw * 6, COSTS.rope].map((v) => v / 4), [1, 1, 0.5, 0.25, 1.5, 2]);
+});
+
+/** Two pages that hear each other, without a world to look at. */
+function pair(kins, apart = 60) {
+  const thing = () => ({ style: { setProperty: () => undefined }, dataset: {}, classList: { toggle: () => undefined }, setAttribute: () => undefined, append: () => undefined, remove: () => undefined }); globalThis.document = { createElement: thing, createElementNS: thing };
+  const ids = ['0a', '0b'].map((one) => `0x${one.repeat(32)}`); const luck = chance(3); const nothing = { cubes: { wave: () => undefined, step: () => undefined } }; const signs = { burst: () => undefined, pop: () => undefined }; const town = { floor: () => 0, inside: () => false, taken: () => false, hit: () => null };
+  const pages = kins.map((kin, i) => { const walker = walkerOf(kin); walker.place(i * apart, 0, i ? -Math.PI / 2 : Math.PI / 2); const guests = { me: ids[i], hidden: () => false, near: () => undefined, nameOf: (id) => id, say: (bytes) => { pages[1 - i].company.hear(ids[i], bytes, pages[1 - i].t); } }; const make = (who, was) => { const one = walkerOf(NAMES[who]); if (was) one.follow(was); return one; }; const company = new Company(guests, make); const arena = new Arena(guests, luck, make); company.floor = (x, z, y) => arena.floor(town, x, z, y); return { walker, company, arena, who: NAMES.indexOf(kin), t: i * 3, hand: { shots: [], pulls: 0, card: false, grip: null }, want: { x: 0, z: 0 }, faces: null }; });
+  const step = (dt = 1 / 60) => pages.forEach((page) => {
+    page.t += dt; const { walker, arena, company, t } = page; const other = company.list[0]; if (other?.walker) other.box = [500, 300, 60, 200]; const eye = [walker.x, 40, walker.z - 90]; const now = { t, dt, there: true, still: true, walker, who: page.who, hand: page.hand, look: { across: [0.6, 0, 0], upward: [0, 0.5, -0.1], ahead: unit([0, -0.35, 1]), eye }, company, town, meadow: {}, ground: nothing, signs, eyes: { jolt: () => undefined }, faces: () => undefined, twirls: () => undefined }; arena.presses(now); page.hand.shots = []; page.hand.pulls = 0; walker.base = arena.floor(town, walker.x, walker.z, walker.y); walker.step(dt, arena.wants(now, page.want) ?? page.want); company.step(dt, t, walker); arena.step(now); company.tell(t, walker, page.who, false, false, { duel: arena.told(t, walker) });
+  });
+  const goes = (seconds, each) => { for (let i = 0; i < seconds * 60; i++) { step(); each?.(); } }; globalThis.innerWidth = 1000; globalThis.innerHeight = 600; goes(1); return { pages, goes, ids };
+}
+const holds = (page, on) => { if (on && !page.hand.card) page.hand.pulls = 1; page.hand.card = on; };
+
+test('a card that is thrown at somebody costs them one, and stays in their cover on every page', () => {
+  const { pages: [a, b], goes } = pair(['green', 'bordo']); holds(a, true); goes(0.3); assert.equal(a.walker.carries, 1); assert.equal(b.company.list[0].walker.carries, 1, 'the others see it in the hand'); a.hand.shots = [[500, 350]]; goes(LETS_FLY[0] + 1.6); assert.equal(b.arena.duel.life, WHOLE - COSTS.card); assert.equal(b.arena.duel.stuck.length, 1); assert.equal(a.company.list[0].state.duel.stuck.length, 1); assert.equal(a.company.list[0].state.duel.life, WHOLE - COSTS.card); assert.equal(a.arena.duel.life, WHOLE); goes(31); assert.equal(b.arena.duel.stuck.length === 0 || b.arena.told(b.t, b.walker).stuck.length === 0, true, 'and after half a minute it is gone');
+});
+test('whoever stands close is struck with a short press, and nobody who stands far away', () => {
+  for (const [kin, costs] of [['bordo', 1], ['green', 2], ['white', 1], ['lubo', 4]]) { const { pages: [a, b], goes } = pair([kin, 'green'], 30); holds(a, true); goes(0.1); holds(a, false); goes(1.6); assert.equal(WHOLE - b.arena.duel.life, costs, kin); }
+  const { pages: [a, b], goes } = pair(['bordo', 'green'], REACH + 60); holds(a, true); goes(0.1); holds(a, false); goes(1.5); assert.equal(b.arena.duel.life, WHOLE);
+});
+test('each of the strong ones is as strong as it is, and only who holds long enough can do it', () => {
+  const strong = (kin, apart, seconds) => { const all = pair([kin, 'green'], apart); const [a] = all.pages; holds(a, true); all.goes(0.9); a.hand.shots = [[500, 350]]; all.goes(0.05); holds(a, false); all.goes(seconds); return all; };
+  const rope = strong('bordo', 90, 2.6); assert.equal(rope.pages[1].arena.duel.life, WHOLE - 8); const [a, b] = rope.pages; const far = Math.hypot(a.walker.x - b.walker.x, a.walker.z - b.walker.z); assert.ok(far > 25 && far < 70, `she leaps back: ${far.toFixed(0)}`); assert.equal(a.walker.air, false);
+  const claw = strong('white', 120, 5); assert.equal(claw.pages[1].arena.duel.life, WHOLE - 6); assert.equal(claw.pages[0].walker.acts, 'kneel', 'and then it is on its knees'); const fan = strong('green', 80, 3); assert.ok(fan.pages[1].arena.duel.life <= WHOLE - 4 && fan.pages[1].arena.duel.life >= WHOLE - 16);
+});
+test('after every fourth thing he does vines hold Lubo, until he has pulled five times', () => {
+  const { pages: [a], goes } = pair(['lubo', 'green'], 80); for (let i = 0; i < 4; i++) { holds(a, true); goes(0.2); a.hand.shots = [[500, 350]]; goes(1); } goes(1.2); assert.equal(a.walker.acts, 'bound'); a.want = { x: 60, z: 0 }; const { x } = a.walker; goes(0.6); assert.ok(Math.abs(a.walker.x - x) < 3, 'he goes nowhere'); a.want = { x: 0, z: 0 }; for (let i = 0; i < TUGS; i++) { assert.equal(a.walker.held, true); a.hand.pulls = 1; goes(0.15); } goes(0.8); assert.equal(a.walker.acts, null); assert.equal(a.walker.held, false);
+});
+test('the black book is on its knees at every second blow, and up again by itself after ten seconds', () => {
+  const { pages: [a, b], goes, } = pair(['green', 'white'], 60); for (let i = 0; i < 2; i++) { holds(a, true); goes(0.2); a.hand.shots = [[500, 350]]; goes(1.5); } assert.equal(b.walker.acts, 'kneel'); assert.equal(a.company.list[0].walker.acts, 'kneel'); goes(HOLDS); assert.equal(b.walker.acts, null);
+});
+test('whoever has no life left sits on the floor, crawls, and stands up when the next game begins', () => {
+  const { pages: [a, b], goes } = pair(['green', 'white'], 60); b.arena.duel.life = 3; holds(a, true); goes(0.2); a.hand.shots = [[500, 350]]; goes(2); assert.equal(b.arena.duel.life, 0); assert.equal(b.walker.acts, 'lost'); b.want = { x: 60, z: 0, leap: true }; const { x } = b.walker; goes(2); assert.equal(b.walker.acts, 'lost', 'nobody gets up'); const far = b.walker.x - x; assert.ok(far > 8 && far < 45, `it crawls: ${far.toFixed(0)}`); assert.equal(b.walker.y, 0); b.want = { x: 0, z: 0 }; goes(ANEW + 1); assert.equal(b.arena.duel.life, WHOLE); assert.equal(a.arena.duel.life, WHOLE); assert.equal(a.arena.duel.round, b.arena.duel.round); assert.notEqual(b.walker.acts, 'lost');
+});
+test('Lubo draws cubes out of the floor, as high as he holds them, and everybody can stand on them', () => {
+  const { pages: [a, b], goes } = pair(['lubo', 'green'], 200); a.hand.grip = [500, 420]; goes(3); a.hand.grip = null; goes(1); assert.equal(a.arena.raised.size, 1); const [post] = a.arena.raised.list; assert.ok(post.now > 20 && post.now <= REACHES + 0.5, `${post.now}`); assert.equal(b.arena.raised.size, 1, 'on the other page as well'); assert.ok(Math.abs(b.arena.raised.top(post.c, post.r) - post.now) < 1.5); b.walker.place((post.c + 0.5) * CELL, (post.r + 0.5) * CELL, 0); b.walker.y = REACHES + 2; b.walker.air = true; goes(0.8); assert.ok(Math.abs(b.walker.y - b.arena.raised.top(post.c, post.r)) < 1.5);
+});
+test('Ebysa sees somebody run where nobody does, for a while, and only she does', () => {
+  const { pages: [a, b], goes } = pair(['bordo', 'green'], 0); a.walker.place(0, 0, 0); b.walker.place(0, 80, 0); let seen = 0; let ever = false; goes(60, () => { const one = a.company.list[0]; if (one.double) { ever = true; seen += 1 / 60; assert.notEqual(one.seen, one.walker); } assert.equal(b.company.list[0].double, null); }); assert.ok(ever); assert.ok(seen > ASTRAY - 0.5);
+});

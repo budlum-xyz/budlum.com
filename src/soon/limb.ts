@@ -68,12 +68,12 @@ function round(way: V3, out: M33): M33 { const a = long(way); const [x, y, z] = 
 /** The way round and how far from one direction to another. */
 function between(a: V3, b: V3): V3 { const v = cross(a, b); const s = long(v); if (s < 1e-7) return [0, 0, 0]; return times(v, Math.atan2(s, dot(a, b)) / s); }
 /** Writes one bone: what lay round `from` lies round `to` now, turned, and longer along `way` and thinner across it. All of that on something that stands as `base` says. */
-function write(bones: Float32Array, i: number, base: M34, to: V3, turn: M33, from: V3, way: V3, give: number) {
-  const across = 1 / Math.sqrt(give); const more = give - across; const q = i * 12; const s = scratch; const t = carried(turn, way);
+function write(bones: Float32Array, i: number, base: M34, to: V3, turn: M33, from: V3, way: V3, give: number, across = 1 / Math.sqrt(give)) {
+  const more = give - across; const q = i * 12; const s = scratch; const t = carried(turn, way);
   for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) s[r * 3 + c] = turn[r * 3 + c] * across + more * t[r] * way[c];
   for (let r = 0; r < 3; r++) { const [a, b, c, d] = [base[r * 4], base[r * 4 + 1], base[r * 4 + 2], base[r * 4 + 3]]; let off = a * to[0] + b * to[1] + c * to[2] + d; for (let k = 0; k < 3; k++) { const v = a * s[k] + b * s[3 + k] + c * s[6 + k]; bones[q + r * 4 + k] = v; off -= v * from[k]; } bones[q + r * 4 + 3] = off; }
 }
-const scratch = turnOf(); const wayAt = ({ parts }: Line, i: number): V3 => unit(i <= 0 ? parts[0] : i >= parts.length ? parts[parts.length - 1] : add(parts[i - 1], parts[i]));
+const scratch = turnOf(); const ROOTED: M34 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]); const wayAt = ({ parts }: Line, i: number): V3 => unit(i <= 0 ? parts[0] : i >= parts.length ? parts[parts.length - 1] : add(parts[i - 1], parts[i]));
 
 /**
  * What an arm does, in radians. It leaves the book as it is drawn. `out` lifts
@@ -105,6 +105,21 @@ export class Arm {
   /** Where something on its hand is then: `hand` is how far along the arm, from nothing to one. */
   hand(d: Bend, give = 1, hand = 0.86): V3 { const all = this.points(d, give); const x = hand * (all.length - 1); const i = Math.min(all.length - 2, Math.floor(x)); return add(all[i], times(sub(all[i + 1], all[i]), x - i)); }
   put(bones: Float32Array, base: M34, d: Bend, give = 1) { const { line } = this; const n = line.parts.length; const to = this.points(d, give); const first = this.side > 0 ? BONE.armS : BONE.armB; for (let i = 1; i <= n; i++) write(bones, first + i - 1, base, to[i], this.at(i / n, this.a[i], this.b[i], d, this.turn), line.at[i], wayAt(line, i), give); }
+  /**
+   * The same silicone, somewhere else than it was drawn. `flows` is how much of
+   * it is still in this arm: what is missing goes back into the layer, its hand
+   * first. `swells` is how much of the other one has come out here: it runs down
+   * the arm as a thickening, and gathers in the hand.
+   */
+  pour(bones: Float32Array, base: M34, d: Bend, give: number, flows: number, swells: number) {
+    const { line } = this; const n = line.parts.length; const first = this.side > 0 ? BONE.armS : BONE.armB; const left = clamp(flows); const longer = 1 + 0.34 * smooth(0.25, 1, swells); const all = this.points(d, give * Math.max(0.04, left) * longer);
+    for (let i = 1; i <= n; i++) { const u = i / n; const runs = Math.exp(-(((u - swells * 1.25) / 0.2) ** 2)) * smooth(0, 0.12, swells) * smooth(1, 0.72, swells); const thick = Math.max(0.05, smooth(-0.1, 0.55, left - u * 0.55 + 0.1)) * (1 + 0.55 * runs + 1.05 * smooth(0.5, 1, swells) * smooth(0.25, 0.8, u)); write(bones, first + i - 1, base, all[i], this.at(u, this.a[i], this.b[i], d, this.turn), line.at[i], wayAt(line, i), give * mix(0.3, 1, left) * Math.max(1, thick), thick / Math.sqrt(give)); }
+  }
+  /** Drawn out into a rope that goes through these places, one for each joint, which stand in the measure the bones are in: as thin as `thin` says, and its hand at the end. */
+  rope(bones: Float32Array, through: readonly V3[], thin: number) {
+    const { line } = this; const n = line.parts.length; const first = this.side > 0 ? BONE.armS : BONE.armB;
+    for (let i = 1; i <= n; i++) { const own = wayAt(line, i); const to = unit(sub(through[Math.min(n, i + 1)], through[i - 1])); round(between(own, to), this.turn); const stretch = Math.max(0.2, long(sub(through[i], through[i - 1])) / long(line.parts[i - 1])); const u = i / n; const thick = mix(mix(0.92, thin, smooth(0, 0.35, u)), 0.8, smooth(0.86, 1, u)); const last = i >= n; write(bones, first + i - 1, ROOTED, through[i], this.turn, line.at[i], own, last ? thick : stretch, thick); }
+  }
   /** How it has to bend for its hand to be at a place of the book: as little otherwise than `like` as it can. */
   reach(to: V3, like: Bend, hand = 0.86): Bend {
     const keys = ['out', 'bend', 'swing', 'fore'] as const; const now = { ...like }; for (let step = 0; step < 7; step++) {
