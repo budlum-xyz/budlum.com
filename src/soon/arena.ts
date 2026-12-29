@@ -12,7 +12,7 @@ import type { Company, Guests } from './company.ts';
 import { ANEW, ASTRAY, CLOSE, COSTS, DIM, DIMS, Duelist, FAN, HOLDS, LATE, later, nextAstray, over, REACH, RESTS, STRONG, STROKES, TOO_FAR, TUGS, type Kin } from './duel.ts';
 import type { Eyes } from './eyes.ts';
 import type { Flowerbed } from './flowers.ts';
-import { DASH, RUN, type Walker, type Want } from './gait.ts';
+import { DASH, REACHES, RUN, type Walker, type Want } from './gait.ts';
 import type { Hands } from './hands.ts';
 import type { Line } from './hud.ts';
 import type { Ground } from './cubes.ts';
@@ -39,7 +39,7 @@ type Ghost = { id: string; walker: Walker; until: number; way: number };
 export class Arena {
   readonly raised = new Raisings(); readonly throws = new Throws(); readonly duel = new Duelist(); private readonly guests: Guests | null; private readonly me: string; private readonly luck: () => number; private readonly make: (who: number, was: Walker) => Walker | null;
   private tasks: Task[] = []; /** Since when E is held, whether something was thrown with it, and whether it is more than a card already. */ private arm: { at: number; used: boolean; full: boolean } | null = null; private free = 0; private bend = 1;
-  private wishes: Wish[] = []; private gripped = false; /** Whom the black book runs at. */ private charge: { id: string; until: number } | null = null; /** Where Ebysa goes on her rope, and from where. */ private ropes: { id: string; from: readonly [number, number]; t: number; high: number } | null = null; /** Somebody has a rope round this user. */ private caught = -1; /** Whom they step up to for a blow. */ private steps: { id: string; until: number } | null = null;
+  private wishes: Wish[] = []; /** Where the pointer was when a cube was chosen: another one is only where it goes, and not where the world goes under it. */ private gripped: readonly [number, number] | null = null; /** Whom the black book runs at. */ private charge: { id: string; until: number } | null = null; /** Where Ebysa goes on her rope, and from where. */ private ropes: { id: string; from: readonly [number, number]; t: number; high: number } | null = null; /** Somebody has a rope round this user. */ private caught = -1; /** Whom they step up to for a blow. */ private steps: { id: string; until: number } | null = null;
   private binds: { at: number; does: 'bound' | 'kneel' } | null = null; private healed: ActName | null = null; private falling = false; private overAt: number | null = null; private aloneAt: number | null = null; private safe = 0; private dimmed = 0; private astray = 0; ghost: Ghost | null = null; private held: number | null = null;
   constructor(guests: Guests | null, luck: () => number, make: (who: number, was: Walker) => Walker | null) { this.guests = guests; this.me = guests ? shortOf(guests.me) : ''; this.luck = luck; this.make = make; }
 
@@ -98,10 +98,12 @@ export class Arena {
 
   /** Lubo and the cubes of the floor: whatever is held rises, and one he only pressed comes up a little. */
   private grips(now: Now, kin: Kin, can: boolean) {
-    const { t, dt, walker, hand, look } = now; if (kin !== 'lubo' || !can || this.arm || walker.air) { if (this.wishes.length && (kin !== 'lubo' || walker.held || walker.down)) this.wishes = []; if (walker.acts === 'lift' && !this.wishes.length) walker.stop(); this.gripped = false; return; }
+    const { t, dt, walker, hand, look } = now; if (kin !== 'lubo' || !can || this.arm || walker.air) { if (this.wishes.length && (kin !== 'lubo' || walker.held || walker.down)) this.wishes = []; if (walker.acts === 'lift' && !this.wishes.length) walker.stop(); this.gripped = null; return; }
     const cell = (x: number, y: number): [number, number] | null => { if (!look) return null; const way = this.ray(look, x, y); const post = this.raised.seen(look.eye, way, 700); const k = way[1] < -0.01 ? -look.eye[1] / way[1] : Infinity; const at: [number, number] | null = post && post.far < k ? [post.c, post.r] : k < 900 ? [Math.floor((look.eye[0] + way[0] * k) / CELL), Math.floor((look.eye[2] + way[2] * k) / CELL)] : null; if (!at) return null; const [px, pz] = [(at[0] + 0.5) * CELL, (at[1] + 0.5) * CELL]; return Math.hypot(px - walker.x, pz - walker.z) > FAR || now.town.taken(px, pz) ? null : at; };
-    if (hand.grip) { const at = cell(...hand.grip); const last = this.wishes[this.wishes.length - 1]; if (!this.gripped) this.gripped = true; if (at) { if (last && last.c === at[0] && last.r === at[1]) last.high += PULLS * dt; else if (this.wishes.length < 40) this.wishes.push({ c: at[0], r: at[1], high: Math.max(LEAST, this.raised.top(...at) + 6), since: t, done: false, done_at: 0 }); } }
-    else if (this.gripped) this.gripped = false;
+    if (hand.grip) {
+      const last = this.wishes[this.wishes.length - 1]; const moved = !this.gripped || Math.hypot(hand.grip[0] - this.gripped[0], hand.grip[1] - this.gripped[1]) > 5; const at = moved ? cell(...hand.grip) : null; if (moved && at) this.gripped = hand.grip;
+      if (at && !(last && last.c === at[0] && last.r === at[1])) { if (this.wishes.length < 40 && !this.wishes.some((one) => one.c === at[0] && one.r === at[1])) this.wishes.push({ c: at[0], r: at[1], high: Math.max(LEAST, this.raised.top(...at) + 6), since: t, done: false, done_at: 0 }); } else if (last && this.gripped) last.high = Math.min(REACHES, last.high + PULLS * dt);
+    } else this.gripped = null;
     const wish = this.wishes.find((one) => !one.done || (hand.grip && one === this.wishes[this.wishes.length - 1])); if (!wish) { if (this.wishes.length) { this.wishes = []; if (this.duel.moved()) this.seizes(now, 0.7); } if (walker.acts === 'lift') walker.stop(); return; }
     if (t - wish.since > GOES && !wish.done) { wish.done = true; return; } const [x, z] = [(wish.c + 0.5) * CELL, (wish.r + 0.5) * CELL]; const far = Math.hypot(x - walker.x, z - walker.z); if (far > ARMS && !wish.done) return; if (walker.acts !== 'lift') walker.do('lift'); if (walker.since < 0.12) return; now.faces(() => [x, z], t + 0.5); this.raised.draw(t, wish.c, wish.r, wish.high, ''); if (!wish.done) { wish.done = true; wish.done_at = t; }
   }
