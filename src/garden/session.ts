@@ -154,12 +154,13 @@ export async function begin(/** The app opened this tab for nothing else than to
   });
   // Another tab asked for it: that one goes on, and this one closes where its browser lets it.
   if (paired() && plain && await handOver()) { window.close(); await pause(120); } else if (!paired()) await throughTab();
-  await look();
+  // Meanwhile it may have been told more, and be on its way already.
+  if (state.phase === 'outside') await look();
 }
 /** Go in, where the browser asks nobody. */
 async function look(): Promise<void> {
-  if (!paired()) return;
-  const permission = await loopbackPermissionState();
+  if (!paired()) return; const before = state.phase;
+  const permission = await loopbackPermissionState(); if (state.phase !== before) return;
   if (permission === 'denied') set({ phase: 'blocked' });
   else if (permission === 'prompt') set({ phase: 'asking' });
   else await enter();
