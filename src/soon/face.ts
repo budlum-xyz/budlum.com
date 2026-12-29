@@ -46,30 +46,36 @@ export const MIENS = {
   think: { up: 0.22, low: 0.1, more: 0.24, x: 0.62, y: 0.66, mouth: 0.84, tall: 0.86 }, dizzy: { up: 0.2, low: 0.16, swim: 1, mouth: 0.95, tall: 0.92 }, wink: { wink: 1, low: 0.14, mouth: 1.05, tall: 1.12 }, sly: { up: 0.42, low: 0.3, x: 0.5, mouth: 1.04, tall: 0.94 },
 } satisfies Record<string, Partial<Mien>>;
 export type MienName = keyof typeof MIENS; const KEYS = Object.keys(CALM) as (keyof Mien)[]; const LIDS = new Set<keyof Mien>(['up', 'low', 'wink', 'love', 'more']);
+/** Whoever is tired, asleep or in love does with their lids what others do quickly in their own time: as fast as this, and the rest of them at one. */
+const HEAVY: Partial<Record<MienName, number>> = { sleep: 0.42, tired: 0.55, yawn: 0.6, love: 0.62, think: 0.8 };
+/** A lid falls much faster than it comes up again. The upper one goes first and furthest, and the lower one comes after it. */
+const LASH = { shuts: [90, 72], opens: [21, 25] } as const;
 /** From how it is drawn towards open or shut. */
 const lid = (rest: number, v: number, most: number) => (v < 0 ? rest * (1 + Math.max(-1, v)) : rest + (most - rest) * Math.min(1, v));
 
 /** How much of what a mouth would do it does: it stays the one that is drawn. */
 const MOUTH = 0.55;
 export class Face {
-  private readonly at = Object.fromEntries(KEYS.map((key) => [key, new Spring(CALM[key], LIDS.has(key) ? 420 : key === 'x' || key === 'y' ? 330 : 240, LIDS.has(key) ? 35 : key === 'x' || key === 'y' ? 31 : 22)])) as Record<keyof Mien, Spring>;
+  private readonly at = Object.fromEntries(KEYS.map((key) => [key, new Spring(CALM[key], key === 'low' ? 330 : LIDS.has(key) ? 420 : key === 'x' || key === 'y' ? 330 : 240, key === 'low' ? 32 : LIDS.has(key) ? 35 : key === 'x' || key === 'y' ? 31 : 22)])) as Record<keyof Mien, Spring>; /** How far each eye is shut for a moment, besides how it looks: its upper and its lower lid. */ private readonly shuts = [0, 0, 0, 0].map(() => new Spring(0));
   now: MienName = 'calm'; /** How much it speaks. */ talks = 0; private talk = new Spring(0, 120, 18); private time = 0; /** Where it looks besides, as far as a pupil can go. */ gaze: [number, number] = [0, 0]; private readonly drawn: Drawn;
   /** For each eye: how far the upper and the lower lid are shut, how their edge is bent, and how much the lower one lies above. */ readonly lids = new Float32Array(8); /** Where the middle of each pupil is. */ readonly pupils = new Float32Array(4); /** How wide and how high the mouth is, and where it goes. */ readonly mouth = new Float32Array([1, 1, 0, 0]);
   constructor(drawn: Drawn = FACES.lubo) { this.drawn = drawn; this.step(0, 'calm', 0); }
-  step(dt: number, mien: MienName, blink: number, how = 1) {
-    this.now = mien; this.time += dt; const goal: Partial<Mien> = MIENS[mien]; const v = {} as Mien; for (const key of KEYS) v[key] = this.at[key].step(dt, mix(CALM[key], goal[key] ?? CALM[key], how));
+  /** `blink` is how far both eyes should be shut for now, from nothing to one, and `pace` how quickly they do that: their lids go there by themselves. */
+  step(dt: number, mien: MienName, blink: number, pace = 1) {
+    this.now = mien; this.time += dt; const goal: Partial<Mien> = MIENS[mien]; const v = {} as Mien; const slow = HEAVY[mien] ?? 1; for (const key of KEYS) v[key] = this.at[key].step(LIDS.has(key) ? dt * slow : dt, goal[key] ?? CALM[key]);
     const { time, gaze, drawn } = this; const say = this.talk.step(dt, this.talks); const chat = say * (0.5 + 0.5 * Math.sin(time * 23) * Math.sin(time * 9.1 + 1));
     drawn.eyes.forEach((eye, i) => {
-      if (!eye) return; const side = i ? -1 : 1; const shut = clamp(Math.max(blink, side < 0 || !drawn.eyes[0] ? v.wink : 0)); const { most = 1 } = drawn.lid; let up = lid(eye.rest[0], v.up + side * v.more, most); let low = lid(eye.rest[1], v.low, most); up = mix(up, drawn.lid.love[0], v.love); low = mix(low, drawn.lid.love[1], v.love); /* The upper lid goes along with where the pupil looks: down with it, and out of its way. */ const sees = clamp(v.y + gaze[1], -1, 1); up = sees < 0 ? mix(up, Math.max(up, most), -0.2 * sees) : up * (1 - 0.6 * sees * smooth(0.6, 0.3, up)); up = mix(up, most, shut); low = mix(low, most, shut); /* Which way their edge goes, and which of them lies above, changes little by little: whoever blinks at rest must not see one lid leap over the other. */ const bend = drawn.lid.roof ? v.bend : mix(v.bend, mix(-0.15, 0.8, smooth(0.05, 0.55, v.wink)), shut);
-      // Eyes that keep a sparkle between their lids say with its place what others say with a bent edge: it lies higher in a laugh, and lower in sleep.
-      const closed = drawn.lid.most ? smooth(0.45, 0.98, Math.min(up, low) / most) : 0; const moved = 0.07 * clamp(v.bend, -1, 1) * closed; this.lids.set([clamp(up - moved), clamp(low + moved), bend, drawn.lid.roof ? smooth(-0.15, -0.75, bend) : smooth(0, 0.4, bend)], i * 4);
+      if (!eye) return; const side = i ? -1 : 1; const winks = side < 0 || !drawn.eyes[0] ? goal.wink ?? 0 : 0; const [shut, shut_] = [0, 1].map((k) => { const one = this.shuts[i * 2 + k]; const to = Math.max(blink, winks); return clamp(one.soft(dt, to, LASH[to > one.x ? 'shuts' : 'opens'][k] * pace)); });
+      const { most = 1 } = drawn.lid; let up = lid(eye.rest[0], v.up + side * v.more, most); let low = lid(eye.rest[1], v.low, most); up = mix(up, drawn.lid.love[0], v.love); low = mix(low, drawn.lid.love[1], v.love); /* The upper lid goes along with where the pupil looks: down with it, and out of its way. */ const sees = clamp(v.y + gaze[1], -1, 1); up = sees < 0 ? mix(up, Math.max(up, most), -0.2 * sees) : up * (1 - 0.6 * sees * smooth(0.6, 0.3, up)); up = mix(up, most, shut); low = mix(low, most, shut_); /* Which way their edge goes, and which of them lies above, changes little by little: whoever blinks at rest must not see one lid leap over the other. */ const bend = drawn.lid.roof ? v.bend : mix(v.bend, mix(-0.15, 0.8, smooth(0.05, 0.55, v.wink)), shut);
+      // Eyes that keep a sparkle between their lids say with its place what others say with a bent edge: it lies higher in a laugh, and lower in sleep. The hollow stays where it looks until the lids touch it, and they take it to their middle.
+      const closed = drawn.lid.most ? smooth(0.6, 0.99, Math.min(up, low) / most) : 0; const moved = 0.07 * clamp(v.bend, -1, 1) * closed; this.lids.set([clamp(up - moved), clamp(low + moved), bend, drawn.lid.roof ? smooth(-0.15, -0.75, bend) : smooth(0, 0.4, bend)], i * 4);
       // It goes about inside of the eye, and never leaves it.
-      const a = time * 7.4 * side; let [x, y] = [v.x + gaze[0] + v.swim * 0.8 * Math.cos(a) + v.shake * 0.12 * Math.sin(time * 61), v.y + gaze[1] + v.swim * 0.7 * Math.sin(a) + v.shake * 0.1 * Math.sin(time * 47 + 1)]; const far = Math.hypot(x, y); if (far > 1) { x /= far; y /= far; } /* And what is seen between shut lids is the middle of it, whole. */ x *= 1 - closed; y = mix(y, (moved * eye.inner[1]) / drawn.roam[1], closed); const [px, py] = [0, 1].map((k) => { const most = (eye.inner[k] - drawn.pupil[k] * 0.72) / 2; return clamp(eye.pupil[k] + [x, y][k] * drawn.roam[k], eye.box[k] - most, eye.box[k] + most); }); this.pupils.set([px, py], i * 2);
+      const a = time * 7.4 * side; let [x, y] = [v.x + gaze[0] + v.swim * 0.8 * Math.cos(a) + v.shake * 0.12 * Math.sin(time * 61), v.y + gaze[1] - 0.16 * shut + v.swim * 0.7 * Math.sin(a) + v.shake * 0.1 * Math.sin(time * 47 + 1)]; const far = Math.hypot(x, y); if (far > 1) { x /= far; y /= far; } /* And what is seen between shut lids is the middle of it, whole. */ x *= 1 - closed; y = mix(y, (moved * eye.inner[1]) / drawn.roam[1], closed); const [px, py] = [0, 1].map((k) => { const most = (eye.inner[k] - drawn.pupil[k] * 0.72) / 2; return clamp(eye.pupil[k] + [x, y][k] * drawn.roam[k], eye.box[k] - most, eye.box[k] + most); }); this.pupils.set([px, py], i * 2);
     });
     this.mouth.set([clamp(1 + (v.mouth * (1 - 0.05 * chat) - 1) * MOUTH, 0.92, 1.05), clamp(1 + (v.tall * mix(1, 0.86 + 0.36 * chat, say) - 1) * MOUTH + (mien === 'laugh' ? 0.018 * Math.sin(time * 21) : 0), 0.86, 1.15), 0, 0]);
   }
   /** For whoever is seen for the first time: at once as it should be. */
-  settle(mien: MienName = 'calm') { for (let i = 0; i < 40; i++) this.step(0.03, mien, 0); this.time = 0; }
+  settle(mien: MienName = 'calm') { for (let i = 0; i < 60; i++) this.step(0.03, mien, 0); this.time = 0; }
 }
 /** The places of the parts, middle and half their size, as the painter wants them. What a face does not have lies where nothing is. */
 export const places = (face: Drawn): Float32Array => new Float32Array(PARTS.flatMap((name) => { const box = face[name]; return box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2, (box[2] - box[0]) / 2, (box[3] - box[1]) / 2] : [0, 900, 0.01, 0.01]; }));

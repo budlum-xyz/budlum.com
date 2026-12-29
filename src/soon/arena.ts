@@ -7,7 +7,7 @@
  * cubes of the floor as well. Every page works out the same from what is said:
  * a card flies on each of them, and only the one it hits says that it did.
  */
-import { juggled, LANDS, LETS_FLY, plays, ROPE, ROW, RESTED, DECK, STROKED, type ActName } from './acts.ts';
+import { juggled, kept, LANDS, LETS_FLY, plays, ROPE, ROW, RESTED, DECK, STROKED, type ActName } from './acts.ts';
 import { flight, laid, STAYS as CARDS_STAY, Throws, turned, WIDE, type Cards, type Flight } from './cards.ts';
 import type { Company, Guests } from './company.ts';
 import { ANEW, ASTRAY, CLOSE, COSTS, DIM, DIMS, Duelist, FAN, LATE, later, nextAstray, over, REACH, RESTS, SOON, STRONG, STROKES, TOO_FAR, TUGS, type Kin } from './duel.ts';
@@ -17,7 +17,7 @@ import { DASH, REACHES, RUN, type Walker, type Want } from './gait.ts';
 import type { Hands } from './hands.ts';
 import type { Line } from './hud.ts';
 import type { Ground } from './cubes.ts';
-import { add, around, clamp, mix, noted, RAD, smooth, sub, times, unit, type V3 } from './math.ts';
+import { add, around, between, clamp, dot, mix, noted, RAD, smooth, sub, times, unit, type V3 } from './math.ts';
 import type { Meadow } from './meadow.ts';
 import { CELL } from './plan.ts';
 import { LEAST, PULLS, Raisings, STEP } from './raise.ts';
@@ -191,16 +191,36 @@ export class Arena {
 /** The cards that are in somebody's hands, and those that lie before them. */
 function holds(cards: Cards, w: Walker, full: boolean, seed: number) {
   const { acts, since } = w; const out_ = WIDE * 0.42; const one = (hand: 'S' | 'B', n: number, fan = 0) => { const { at, way, out } = w.grip(hand); const side = unit([way[1] * out[2] - way[2] * out[1], way[2] * out[0] - way[0] * out[2], way[0] * out[1] - way[1] * out[0]]); cards.add(turned(add(at, add(times(way, out_), times(out, 0.7 + fan * 0.12))), side, way, fan * 0.24), n); };
-  if (acts === 'cards' || acts === 'lost') { tricks(cards, w, acts === 'cards' ? since : null, seed); return; }
+  if (w.deck) tricks(cards, w, seed); if (acts === 'cards' || acts === 'lost') return;
   if (!w.carries) return; const flown = (i: number) => (acts === 'throw' && !i) || acts === 'twin' ? since > LETS_FLY[i] && since < LETS_FLY[i] + 0.3 : false; const face = Math.floor(noted(Math.floor(w.deeds / 2), seed, 7) * 12); if (!flown(0)) { if (full && w.carries < 2) for (let i = 0; i < 4; i++) one('S', face + i, i - 1.5); else one('S', face); } if (w.carries > 1 && !flown(1)) one('B', face + 5);
 }
-/** The trick, by the hands of whoever does it; and for whoever sits on the floor the cards that lie there. */
-function tricks(cards: Cards, w: Walker, trick: number | null, seed: number) {
-  let when = trick; if (trick === null) { if (w.speed > 3 || w.freed > 0.2) return; const { many, trick: now, lays } = plays(w.since); when = now; const c = Math.cos(w.yaw); const s = Math.sin(w.yaw); for (let i = 0; i < many; i++) { const [x, z] = [(i - (ROW - 1) / 2) * (WIDE + 0.9), 17]; const at: V3 = [w.x + x * c + z * s, w.y + 0.16, w.z - x * s + z * c]; const a = w.yaw + (noted(i, seed, 3) - 0.5) * 0.3; cards.add(laid(at, [Math.cos(a), 0, -Math.sin(a)], [-Math.sin(a), 0, -Math.cos(a)]), seed + i * 5); } if (now === null) { const { at } = w.grip('B'); const face = w.cover(0.5, 0.5, 0); for (let i = 0; i < 5; i++) cards.add(turned(add(at, add(times(face.out, 0.9 + i * 0.2), times(face.up, 1.4))), face.side, face.up, 0.3 + i * 0.05), seed + i); if (many < ROW && lays < 0.98 && w.since > 2) { const s_ = w.grip('S'); cards.add(turned(add(s_.at, times(s_.way, 1.6)), face.side, face.up, -0.3), seed + many * 5); } return; } }
-  if (when === null) return; const { at } = juggled(when); const face = w.cover(0.5, 0.5, 0); const [b, s] = [w.grip('B').at, w.grip('S').at]; const [low, high] = [add(b, add(times(face.out, 1.2), times(face.up, 1.2))), add(s, add(times(face.out, 1.2), times(face.up, 1.2)))]; const there = smooth(0.25, 0.55, when); const wide = Math.hypot(...sub(high, low)); let [nb, ns] = [0, 0];
+/** A card somewhere: its middle, and which ways its side and its upper edge are. */
+type Lies = { at: V3; side: V3; up: V3 };
+/** How far one is turned after another in a fan, in degrees; how thick each is with a little air; how far its middle is from the hand that has it; and how far it leans to whoever holds it, so that they see what is on it. */
+const FANS = 7.2; const THICK = 0.1; const HANDLE = 2.3; const TIPS = 24 * RAD;
+/** From one place to another, on the way over a third one if there is one. */
+const goes = (a: Lies, b: Lies, u: number, over_: V3 = between(a.at, b.at, 0.5)): Lies => { if (u <= 0) return a; if (u >= 1) return b; const v = 1 - u; return { at: [0, 1, 2].map((k) => v * v * a.at[k] + 2 * u * v * over_[k] + u * u * b.at[k]) as unknown as V3, side: unit(between(a.side, b.side, u)), up: unit(between(a.up, b.up, u)) }; };
+/**
+ * The cards of whoever plays with them. Each is somewhere at every moment, in
+ * the book, in a hand, in the air or on the floor, and goes from one to the
+ * other: none is suddenly there, and none is suddenly gone.
+ */
+function tricks(cards: Cards, w: Walker, seed: number) {
+  const { deck } = w; if (!deck || deck.away >= 1) return; const play = deck.sits ? plays(deck.at) : null; const { out, held } = play ?? kept(deck.at); if (out <= 0) return; const { at } = juggled(play ? (play.trick ?? 0) : deck.at); const fan = play?.fan ?? 0;
+  const { side, up, out: ahead } = w.cover(0.5, 0.5, 0); const tall = add(times(up, Math.cos(TIPS)), times(ahead, Math.sin(TIPS))); const before = add(times(ahead, Math.cos(TIPS)), times(up, -Math.sin(TIPS))); const hands = { S: w.grip('S').at, B: w.grip('B').at }; const wide = Math.hypot(...sub(hands.S, hands.B)); const [s, c] = [Math.sin(w.yaw), Math.cos(w.yaw)];
+  const inHand = (hand: 'S' | 'B', a: number, off: number): Lies => { const high = add(times(tall, Math.cos(a)), times(side, -Math.sin(a))); return { at: add(hands[hand], add(times(high, HANDLE), times(before, off))), side: add(times(side, Math.cos(a)), times(tall, Math.sin(a))), up: high }; };
+  const taken = Array.from({ length: ROW }, (_, i) => { if (!play) return 0; const [drawn, , , joined] = play.row(i); return drawn * (1 - joined); }); const left = DECK - taken.reduce((all, one) => all + one, 0);
   for (let i = 0; i < DECK; i++) {
-    const u = at(i); if (u <= 0 || u >= 1) { const [from, n] = u <= 0 ? [low, nb++] : [high, ns++]; cards.add(turned(add(from, times(face.out, n * 0.19)), face.side, face.up, (u <= 0 ? 1 : -1) * (0.12 + n * 0.018)), seed + i, there); continue; }
-    const p = add(add([mix(low[0], high[0], u), mix(low[1], high[1], u), mix(low[2], high[2], u)], times(face.up, (4 + wide * 0.42) * 4 * u * (1 - u))), times(face.out, 1.4 * Math.sin(Math.PI * u) + 0.04 * i)); const spin = Math.PI * (u - 0.5); cards.add(turned(p, unit(add(times(face.side, Math.cos(spin * 0.5)), times(face.out, 0.4 * Math.sin(Math.PI * u)))), face.up, -spin * 1.1), seed + i, there);
+    const inBook = w.cover(0.76, 0.6, -0.9 - i * 0.04); const here = i - taken.slice(0, i).reduce((all, one) => all + one, 0); const off = (DECK - 1 - i) * THICK - 0.9; let one = inHand('B', 0.1 + fan * FANS * RAD * (here - (left - 1) / 2), off); if (held < 1) one = goes(inHand('S', -0.06, off), one, held); if (out < 1) one = goes(inBook, one, out);
+    if (play && i < ROW) {
+      const [drawn, down, rises, joined] = play.row(i); if (drawn > 0 && joined < 1) {
+        const had = inHand('S', -0.16, i * THICK - 0.4); let lies = goes(one, had, drawn);
+        if (down > 0) { const turn = w.yaw + (noted(i, seed, 3) - 0.5) * 0.34; const [x, z] = [(i - (ROW - 1) / 2) * (WIDE + 0.9), 17]; const far = 1 - (1 - down) ** 2; const spin = turn - 1.5 * (1 - far); const flat: Lies = { at: [w.x + x * c + z * s, w.y + 0.16, w.z - x * s + z * c], side: [Math.cos(spin), 0, -Math.sin(spin)], up: [Math.sin(spin), 0, Math.cos(spin)] }; const u = smooth(0, 0.62, down); const { side: a, up: b } = goes(lies, flat, u); const [px, , pz] = between(lies.at, flat.at, mix(down * down, far, down)); lies = { at: [px, mix(lies.at[1], flat.at[1], smooth(0, 0.7, down) ** 1.4), pz], side: a, up: b }; }
+        if (rises > 0) lies = goes(lies, had, smooth(0, 1, rises), add(between(lies.at, had.at, 0.4), [0, 3.4, 0])); one = goes(lies, one, joined);
+      }
+    }
+    const flies = at(i); if (flies > 0) { const u = mix(flies, smooth(0, 1, flies), 0.5); const there = inHand('S', -0.1, i * THICK - 0.9); if (u >= 1) one = there; else { const { at: p } = goes(one, there, u, add(between(one.at, there.at, 0.5), add(times(up, 1.5 + wide * 0.32), times(ahead, 3)))); const a = 0.8 * Math.sin(2 * Math.PI * u); one = { at: p, side: add(times(side, Math.cos(a)), times(tall, Math.sin(a))), up: add(times(tall, Math.cos(a)), times(side, -Math.sin(a))) }; } }
+    if (deck.away > 0) one = goes(one, inBook, smooth(0, 1, deck.away), w.cover(1.3, 0.6, 0).at); const level = unit(sub(one.up, times(one.side, dot(one.up, one.side)))); cards.add(laid(one.at, one.side, level), seed + i);
   }
 }
 /** Those in their cover: the edge is in it, and one sees the rest. */
