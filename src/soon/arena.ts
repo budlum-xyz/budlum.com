@@ -96,10 +96,12 @@ export class Arena {
     if (kin === 'white') { if (far > STRONG.claw) return false; this.charge = { id, until: t + 3 }; this.free = t + 2.6; return true; } return false;
   }
 
+  /** Which cube of the floor is there, where somebody points, if he can reach it. */
+  finds({ look, walker, town }: Now, x: number, y: number): [number, number] | null { if (!look) return null; const way = this.ray(look, x, y); const post = this.raised.seen(look.eye, way, 700); const k = way[1] < -0.01 ? -look.eye[1] / way[1] : Infinity; const at: [number, number] | null = post && post.far < k ? [post.c, post.r] : k < 900 ? [Math.floor((look.eye[0] + way[0] * k) / CELL), Math.floor((look.eye[2] + way[2] * k) / CELL)] : null; if (!at) return null; const [px, pz] = [(at[0] + 0.5) * CELL, (at[1] + 0.5) * CELL]; return Math.hypot(px - walker.x, pz - walker.z) > FAR || town.taken(px, pz) ? null : at; }
   /** Lubo and the cubes of the floor: whatever is held rises, and one he only pressed comes up a little. */
   private grips(now: Now, kin: Kin, can: boolean) {
-    const { t, dt, walker, hand, look } = now; if (kin !== 'lubo' || !can || this.arm || walker.air) { if (this.wishes.length && (kin !== 'lubo' || walker.held || walker.down)) this.wishes = []; if (walker.acts === 'lift' && !this.wishes.length) walker.stop(); this.gripped = null; return; }
-    const cell = (x: number, y: number): [number, number] | null => { if (!look) return null; const way = this.ray(look, x, y); const post = this.raised.seen(look.eye, way, 700); const k = way[1] < -0.01 ? -look.eye[1] / way[1] : Infinity; const at: [number, number] | null = post && post.far < k ? [post.c, post.r] : k < 900 ? [Math.floor((look.eye[0] + way[0] * k) / CELL), Math.floor((look.eye[2] + way[2] * k) / CELL)] : null; if (!at) return null; const [px, pz] = [(at[0] + 0.5) * CELL, (at[1] + 0.5) * CELL]; return Math.hypot(px - walker.x, pz - walker.z) > FAR || now.town.taken(px, pz) ? null : at; };
+    const { t, dt, walker, hand } = now; if (kin !== 'lubo' || !can || this.arm || walker.air) { if (this.wishes.length && (kin !== 'lubo' || walker.held || walker.down)) this.wishes = []; if (walker.acts === 'lift' && !this.wishes.length) walker.stop(); this.gripped = null; return; }
+    const cell = (x: number, y: number) => this.finds(now, x, y);
     if (hand.grip) {
       const last = this.wishes[this.wishes.length - 1]; const moved = !this.gripped || Math.hypot(hand.grip[0] - this.gripped[0], hand.grip[1] - this.gripped[1]) > 5; const at = moved ? cell(...hand.grip) : null; if (moved && at) this.gripped = hand.grip;
       if (at && !(last && last.c === at[0] && last.r === at[1])) { if (this.wishes.length < 40 && !this.wishes.some((one) => one.c === at[0] && one.r === at[1])) this.wishes.push({ c: at[0], r: at[1], high: Math.max(LEAST, this.raised.top(...at) + 6), since: t, done: false, done_at: 0 }); } else if (last && this.gripped) last.high = Math.min(REACHES, last.high + PULLS * dt);

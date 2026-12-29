@@ -6,13 +6,13 @@ const CODES: Record<string, string> = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down',
 const GRIPS = 170;
 /** How far a finger goes from the middle of the petals to their end, and how far it may go in a touch that is none. */
 const REACH = 46; const STILL = 9;
-type Touch = { x: number; y: number; from: number; moved: number; kind: string; /** It holds on to what is under it, and does not look round. */ grips: boolean };
+type Touch = { x: number; y: number; from: number; moved: number; kind: string; /** It holds on to what is under it, and does not look round. */ grips: boolean; /** So many pictures have come since it was put down. */ seen: number };
 export class Hands {
   /** The keys that are down, by what they do, and each by itself. */ readonly held = new Set<string>(); private readonly downs = new Set<string>(); /** Where the petals are pushed to: to the right and ahead, up to one. */ stick: [number, number] = [0, 0];
   /** Since it was asked last: how far one looked round, and how much nearer one came. */ side = 0; up = 0; near = 1; private leaps = false; private holds = false; /** Something was done at all. */ used = false; walked = false; private readonly fingers = new Map<number, Touch>(); private thumb = -1; private home: [number, number] = [0, 0]; private apart = 0;
   private readonly place: HTMLElement; private readonly pad: HTMLElement; private readonly knob: HTMLElement;
   /** Where something was touched and nothing moved, since it was asked last. */ private taps: [number, number][] = []; private rest_ = false;
-  /** How often the key of the cards was pressed since it was asked last; where was pressed while it was held, and that throws; and whether this user is one who can take hold of the floor. */ private pulls = 0; private shots: [number, number][] = []; gripping = false; private card_ = false;
+  /** How often the key of the cards was pressed since it was asked last; where was pressed while it was held, and that throws; and whether this user is one who can take hold of the floor. */ private pulls = 0; private shots: [number, number][] = []; gripping: ((x: number, y: number) => boolean) | null = null; private card_ = false;
   /** The same key as a button, where there are no keys. */
   card(on: boolean) { if (this.rest_ && on) return; if (on && !this.card_) this.pulls += 1; this.card_ = on; }
   /** Somebody has something else in their hands: the keys are not for the world now. */
@@ -35,7 +35,7 @@ export class Hands {
   private steer(event: PointerEvent) { const [dx, dy] = [event.clientX - this.home[0], event.clientY - this.home[1]]; const far = Math.hypot(dx, dy); const k = far > REACH ? REACH / far : 1; this.knob.style.setProperty('translate', `${dx * k}px ${dy * k}px`); const part = clamp((far - 5) / (REACH - 5)); this.stick = far > 5 ? [(dx / far) * part, (-dy / far) * part] : [0, 0]; if (part > 0.3) this.walked = true; }
   private down(event: PointerEvent) {
     if (event.pointerType === 'mouse' && event.button !== 0) return; if ((this.held.has('card') || this.card_) && !(event.pointerType !== 'mouse' && event.clientX < innerWidth * 0.46 && event.clientY > innerHeight * 0.4)) { this.used = true; this.shots.push([event.clientX, event.clientY]); return; } if (event.pointerType !== 'mouse' && this.thumb < 0 && event.clientX < innerWidth * 0.46 && event.clientY > innerHeight * 0.4 && this.pad.offsetParent !== null && !this.pad.classList.contains('is-away')) { this.push(event); return; }
-    this.used = true; this.fingers.set(event.pointerId, { x: event.clientX, y: event.clientY, from: performance.now(), moved: 0, kind: event.pointerType, grips: false }); if (this.fingers.size === 1 && event.pointerType !== 'mouse') this.holds = true; this.apart = this.wide(); this.place.setPointerCapture(event.pointerId);
+    this.used = true; this.fingers.set(event.pointerId, { x: event.clientX, y: event.clientY, from: performance.now(), moved: 0, kind: event.pointerType, grips: false, seen: 0 }); if (this.fingers.size === 1 && event.pointerType !== 'mouse') this.holds = true; this.apart = this.wide(); this.place.setPointerCapture(event.pointerId);
   }
   private wide() { const [a, b] = [...this.fingers.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; }
   private move(event: PointerEvent) {
@@ -43,7 +43,7 @@ export class Hands {
     if (this.fingers.size > 1) { const now = this.wide(); if (this.apart > 20 && now > 20) this.near *= this.apart / now; this.apart = now; return; } if (one.moved < STILL * 0.5) return; const k = (one.kind === 'mouse' ? 2.7 : 4.1) / Math.max(420, Math.min(innerWidth, innerHeight * 1.4)); this.side += dx * k; this.up += dy * k;
   }
   private over(event: PointerEvent, done: boolean) { if (event.pointerId === this.thumb) { this.thumb = -1; this.stick = [0, 0]; this.rest(); return; } const one = this.fingers.get(event.pointerId); if (!one) return; this.fingers.delete(event.pointerId); this.apart = this.wide(); this.holds = false; if (done && !one.grips && one.moved < STILL && performance.now() - one.from < 260) { this.taps.push([event.clientX, event.clientY]); /* A finger leaps with it; a mouse has the keys for that. */ if (one.kind !== 'mouse') this.leaps = true; } }
-  private grip(): [number, number] | null { if (!this.gripping || this.fingers.size !== 1) return null; const [one] = this.fingers.values(); if (!one.grips && one.moved < STILL && performance.now() - one.from > GRIPS) { one.grips = true; this.holds = false; } return one.grips ? [one.x, one.y] : null; }
+  private grip(): [number, number] | null { if (!this.gripping || this.fingers.size !== 1) return null; const [one] = this.fingers.values(); one.seen += 1; /* A slow picture is no long press, and there is nothing to hold in the sky. */ if (!one.grips && one.seen > 3 && one.moved < STILL && this.gripping(one.x, one.y) && performance.now() - one.from > GRIPS) { one.grips = true; this.holds = false; } return one.grips ? [one.x, one.y] : null; }
   /** What is wanted now: to the right and ahead, up to one; whether to run; and what was pressed since. */
   read(): { right: number; ahead: number; run: boolean; leap: boolean; held: boolean; side: number; up: number; near: number; taps: [number, number][]; shots: [number, number][]; pulls: number; card: boolean; /** Where something is held on to. */ grip: [number, number] | null } {
     const { held } = this; let right = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0); let ahead = (held.has('up') ? 1 : 0) - (held.has('down') ? 1 : 0); const far = Math.hypot(right, ahead); if (far > 1) { right /= far; ahead /= far; } if (far) this.walked = true; let run = held.has('run');
