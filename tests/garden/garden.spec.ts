@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { NEEDS } from '../../src/garden/release';
 import { plan } from '../../src/garden/tabs';
 import { CODE, INVITE, NOBODYS, NOW, SECRET } from './fake-node.mjs';
+import { PHOTOGRAPH, WRITTEN } from './photographs';
 
 const APP = 'http://127.0.0.1:47613';
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -25,6 +26,8 @@ test.beforeAll(async () => {
 test.afterAll(() => { app?.kill(); });
 const control = (change: object) => fetch(`${APP}/control`, { method: 'POST', body: JSON.stringify(change) });
 const asked = async () => await (await fetch(`${APP}/asked`)).json() as string[];
+/** What was handed over to the app, as it came there. */
+const uploads = async () => (await (await fetch(`${APP}/uploads`)).json() as string[]).map((one) => Buffer.from(one, 'base64'));
 type Phone = { chain: string; second: string; chat: string; milo: string; rosa: string; theo: string; ines: string; lena: string };
 const phone = async () => await (await fetch(`${APP}/session`)).json() as Phone;
 test.beforeEach(async () => { await control({ reset: true }); });
@@ -381,6 +384,19 @@ test('garden_newer_app_is_told_of_among_the_chats', async ({ page, isMobile }) =
   await open(page, 'chats'); await expect(chats.locator('.row')).not.toHaveCount(0); await page.waitForTimeout(400); await expect(line).toHaveCount(0); await open(page, ''); await expect(page.locator('.tab')).toHaveCount(0);
   // One touch fetches it: the site has the file.
   newest = '9.9.9'; await open(page, 'chats'); await expect(line).toContainText('9.9.9 is ready'); await expect(chats.locator('.row').last()).toContainText('Budlum'); await expect(line.getByRole('link')).toHaveAttribute('href', `/garden/budlum-garden-9.9.9${isMobile ? '.apk' : '-windows-x64.exe'}`); await expect(line.getByRole('link')).toHaveAttribute('download', '');
+});
+
+test('garden_nothing_is_handed_over_with_its_place', async ({ page }) => {
+  await pair(page); await open(page, 'write'); const write = tab(page, 'write'); const files = write.locator('input[type="file"]'); const share_ = write.getByRole('button', { name: 'Share', exact: true });
+  const says = (words: string) => Buffer.concat([Buffer.from([0xff, 0xe1, 0, words.length + 2]), Buffer.from(words, 'latin1')]); const box = (kind: string, inside: string) => { const out = Buffer.alloc(8 + inside.length); out.writeUInt32BE(out.length); out.write(kind + inside, 4, 'latin1'); return out; };
+  // A photograph this browser shows, whose first tags are broken; one from a phone that it cannot show; and a film.
+  const phone_s = Buffer.from(WRITTEN); for (let at = phone_s.indexOf('avif'); at >= 0; at = phone_s.indexOf('avif', at + 4)) phone_s.write('heic', at); const film = Buffer.concat([box('ftyp', 'isom'), box('mdat', 'pictures'), box('moov', box('udta', box('\xa9xyz', 'GPS 41.0082N').toString('latin1')).toString('latin1'))]);
+  await files.setInputFiles([{ name: 'path.jpg', mimeType: 'image/jpeg', buffer: Buffer.concat([PHOTOGRAPH.subarray(0, 2), says('Exif'), says('Exif\0\0GPS 41.0082N'), PHOTOGRAPH.subarray(2), film]) }, { name: 'bed.heic', mimeType: 'image/heic', buffer: phone_s }, { name: 'bees.mp4', mimeType: 'video/mp4', buffer: film }]);
+  await expect(write.locator('.chosen li')).toHaveCount(3); await expect(share_).toBeEnabled(); const came = await uploads(); expect(came).toHaveLength(3); for (const one of came) { expect(one.includes('GPS')).toBe(false); expect(one.includes('41.0082')).toBe(false); }
+  expect(came.some((one) => one.equals(PHOTOGRAPH))).toBe(true); expect(came.some((one) => one.length === phone_s.length)).toBe(true); expect(came.some((one) => one.length === film.length && one.includes('pictures'))).toBe(true);
+  // What says that it is a picture and cannot be read by anybody stays here, and the page says so.
+  await files.setInputFiles({ name: 'broken.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('no picture at all, and GPS 41.0082N') }); await expect(write.locator('.chosen li').last()).toContainText('The file could not be prepared'); await expect(share_).toBeDisabled(); expect(await uploads()).toHaveLength(3);
+  await write.getByRole('button', { name: /broken\.jpg/ }).click(); await expect(share_).toBeEnabled();
 });
 
 test('garden_share_goes_into_the_garden_and_back_out', async ({ page }) => {

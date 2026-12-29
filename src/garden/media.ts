@@ -5,8 +5,8 @@
  * phone keeps a part of everything, gets a smaller picture.
  */
 import { WRITTEN, type Language } from './l10n';
-import { bare } from './bare';
-import { isRenewed, upload } from './local';
+import { bare, bareFilm, pictured } from './bare';
+import { isRenewed, LocalError, upload } from './local';
 
 /** One file a post or a message carries, as the app takes it. */
 export type Seed = { upload: string; type: string; width: number; height: number; name: string; bytes: number };
@@ -21,24 +21,24 @@ export const tooLarge = (file: Blob) => !isRenewed() && file.size > MOST;
 
 const still = (type: string) => /^image\/(?:jpeg|png|webp|avif|heic|heif|bmp)$/.test(type);
 
+/** A picture as it is handed over, or nothing where the file is none. Whatever becomes of it, what its file says of its place stays here. */
 async function smaller(file: Blob): Promise<{ blob: Blob; width: number; height: number } | null> {
-  if (!still(file.type)) return null;
-  const whole = isRenewed(); let own: Blob | null = null;
-  try {
-    if (whole && KEPT.test(file.type)) { const parts = bare(new Uint8Array(await file.arrayBuffer())); if (parts) own = new Blob(parts as BlobPart[], { type: file.type }); }
-    const picture = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    if (own) { const { width, height } = picture; picture.close(); return { blob: own, width, height }; }
+  const shown = still(file.type); if (!shown && !pictured(new Uint8Array(await file.slice(0, 16).arrayBuffer()))) return null;
+  const whole = isRenewed(); const parts = bare(new Uint8Array(await file.arrayBuffer())); const own = parts && { blob: new Blob(parts as BlobPart[], { type: file.type }), width: 0, height: 0 };
+  // What was never said to be a picture stays the file it is.
+  const picture = shown ? await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null) : null;
+  if (picture) try {
+    if (whole && own && KEPT.test(file.type)) return { ...own, width: picture.width, height: picture.height };
     const scale = Math.min(1, (whole ? 16_383 : SIDE) / Math.max(picture.width, picture.height));
     const width = Math.max(1, Math.round(picture.width * scale)); const height = Math.max(1, Math.round(picture.height * scale));
     const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
     canvas.getContext('2d')?.drawImage(picture, 0, 0, width, height);
-    picture.close();
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', whole ? 0.96 : QUALITY));
-    if (!blob) return null;
     // A picture that is small already stays the file it is.
-    return whole || blob.size < file.size || scale < 1 ? { blob, width, height } : { blob: file, width, height };
-    // One too large to be drawn here still leaves behind what it says of its place.
-  } catch { return own && { blob: own, width: 0, height: 0 }; }
+    if (blob && (whole || !own || blob.size < own.blob.size || scale < 1)) return { blob, width, height };
+  } catch { /* It is too large to be drawn here. */ } finally { picture.close(); }
+  // One this browser cannot show goes as it is, and one that nobody can read does not go.
+  if (own || !shown || file.type === 'image/bmp') return own; throw new LocalError('coding', 'a picture that cannot be read');
 }
 
 /** The size of a video or of a picture that is kept as it is. */
@@ -64,7 +64,7 @@ function measure(file: Blob): Promise<{ width: number; height: number }> {
 /** Take a file the user chose: make it small if it can be, and hand it to the app. */
 export async function plant(file: File | Blob): Promise<Seed> {
   const small = await smaller(file);
-  const blob = small?.blob ?? file;
+  const blob = small?.blob ?? (file.type.startsWith('video/') ? await bareFilm(file) : file);
   const { width, height } = small?.width ? small : await measure(blob);
   const { upload: name, bytes } = await upload(blob);
   const title = 'name' in file ? file.name : '';
