@@ -51,7 +51,9 @@ jobs:
   build:
     needs: gates
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The world of the game is painted without a graphics card here, and that
+    # alone takes half an hour.
+    timeout-minutes: 80
     permissions:
       contents: read
       pages: read
