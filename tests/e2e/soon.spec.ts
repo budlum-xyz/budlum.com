@@ -1,4 +1,5 @@
 import { expect as sure, test, type Page } from '@playwright/test';
+import { plan } from '../../src/garden/tabs';
 
 /** The world is painted by a graphics card, and here there is none: it is small and slow, and where there is no WebGL 2 at all the page says so. */
 test.use({ viewport: { width: 400, height: 300 }, deviceScaleFactor: 1 }); test.describe.configure({ timeout: 120_000 }); const expect = sure.configure({ timeout: 25_000 });
@@ -24,6 +25,10 @@ test('the sparkle opens the four, the views and the colours, and closes them aga
 
 test('the book leads to one\'s friends, and what one wants there goes along', async ({ page }) => {
   if (!(await arrive(page))) return; const book = page.getByRole('button', { name: 'Chats' }); await expect(book).toHaveAttribute('aria-expanded', 'false'); await book.click(); await expect(book).toHaveAttribute('aria-expanded', 'true'); await expect(page.getByText('Chat with your friends')).toBeVisible(); const way = page.getByRole('link', { name: 'Connect to Garden' }); await expect(way).toHaveAttribute('href', '../garden/#invite=budlum-com-plays'); await page.keyboard.press('Escape'); await expect(book).toHaveAttribute('aria-expanded', 'false'); await book.click(); await way.click(); await expect(page).toHaveURL(/\/garden\/#invite=budlum-com-plays$/); await expect(page.getByText('the game of your friends opens')).toBeVisible();
+});
+
+test('the book stands on the left in the middle, where it stands in the game of a group', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'a phone has it above'); await page.setViewportSize({ width: 1440, height: 900 }); await page.goto('soon/'); const box = await page.locator('.door-book').boundingBox(); const { cell, row, keys } = plan(1440, 900); expect(Math.abs((box?.x ?? 0) - keys.d[0] * cell)).toBeLessThan(2); expect(Math.abs((box?.y ?? 0) - keys.d[1] * row)).toBeLessThan(2); expect((box?.y ?? 0) / 900).toBeGreaterThan(0.4); expect((box?.y ?? 0) / 900).toBeLessThan(0.65);
 });
 
 test('E is a card in the hand, and a press throws it', async ({ page }) => {

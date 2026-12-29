@@ -4,7 +4,7 @@
  * the garden. It stores nothing of either: how it looks and speaks is kept by
  * the app, and before that it is the browser's own language and light.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { putOn, readLook, writeLook, type Look } from '../look/look';
 import { useSite } from '../lib/site';
 import { Inside } from './Inside';
@@ -24,7 +24,7 @@ export function GardenApp() {
   const [opened, setOpened] = useState<{ invite: string | null; chat: string | null }>({ invite: null, chat: null }); /** Whoever comes from the world at /soon/ wants into a game. */ const [played, setPlayed] = useState(false); const came = opened.invite === PLAYS; const plays = came && !played; const invite = came ? null : opened.invite;
   const inside = phase === 'inside' && status !== null; const kept = status?.settings; const [theme, language_] = [kept?.theme, kept?.language];
   // budlum.xyz asked for the wallet: it goes there, and nothing of the garden is shown on the way.
-  const [asks, setAsks] = useState<string | null>(null); const goesOn = inside && asks !== null;
+  const [asks, setAsks] = useState<string | null>(null); const goesOn = inside && asks !== null; const cameFor = useRef(false);
   useEffect(() => {
     if (!goesOn || !asks) return; let here = true; let timer = 0;
     const ask = (left: number) => {
@@ -37,9 +37,9 @@ export function GardenApp() {
   const [chosen, setChosen] = useState<Language | null>(null); const language = chosen ?? (inside && isLanguage(language_) ? language_ : spoken);
   useEffect(() => { const look = readLook(theme); if (inside && look) putOn(look); }, [inside, theme]);
   useEffect(() => {
-    const take = (found: Opened) => { const asked = askedBy(found.invite); if (found.paired) setAsks(asked); return asked ? { ...found, invite: null } : found; };
+    const take = (found: Opened) => { const asked = askedBy(found.invite); if (found.paired) { setAsks(asked); cameFor.current = asked !== null; } return asked ? { ...found, invite: null } : found; };
     const found = take(takeFragment(window.location, window.history)); if (found.invite || found.chat) setOpened(found);
-    void begin();
+    void begin(!found.chat && !cameFor.current);
     // The app or an invite may open the page again in the tab it is in.
     const again = () => { const next = take(takeFragment(window.location, window.history)); if (next.paired || next.invite) { setPlayed(false); setOpened(next); if (next.paired) void enter(); } };
     window.addEventListener('hashchange', again); return () => window.removeEventListener('hashchange', again);

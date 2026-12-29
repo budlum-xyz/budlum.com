@@ -113,7 +113,7 @@ const BLUR = `in vec2 at; out vec4 colour; uniform sampler2D from; uniform vec2 
 /** Something written on the floor: where it begins, how wide and how long it is, which word of the sheet, how much of it is there, and how far it is pressed. */
 export type Word = { x: number; z: number; wide: number; long: number; which: number; there: number; pressed: number };
 export type Guest = { x: number; z: number; /** How far round them the floor is in flower. */ ring: number; /** How much of them is on the floor. */ on: number };
-const WORDS = 10;
+const WORDS = 12;
 export class Ground {
   readonly cubes = new Cubes(); private readonly gl: GL; private readonly floor: Program; private readonly spots: Program; private readonly words: Program; private readonly blur: Program; readonly petals: WebGLTexture; readonly lines: WebGLTexture; private readonly lit: WebGLTexture; private readonly rest: WebGLTexture; private readonly none: WebGLVertexArrayObject; private readonly round: WebGLVertexArrayObject; private readonly roundOf: WebGLBuffer; private readonly wordForm: WebGLVertexArrayObject; private readonly wordOf: WebGLBuffer; private readonly letters: WebGLTexture;
   /** The shadow of whoever walks: painted from where the light is, and then made soft. */ readonly cast: Easel; private readonly soft: Easel; castAt: [x: number, z: number, size: number, strength: number] = [0, 0, 1, 0]; /** The brand's four colours on this floor, each as its petal, its foot and its line. */ kinds: readonly number[] = [];

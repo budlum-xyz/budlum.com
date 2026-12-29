@@ -14,7 +14,7 @@
  * when all of a column is closed.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { cells, type Cells } from '../own/cells.ts';
+import { bookRow, cells, type Cells } from '../own/cells.ts';
 
 export const KINDS = ['wallet', 'search', 'mix', 'lists', 'list', 'pick', 'words', 'write', 'me', 'edit', 'settings', 'keys', 'restore', 'space', 'blocks', 'chats', 'group', 'about', 'invite', 'begin', 'found', 'join', 'chat', 'person', 'call', 'picture', 'land'] as const;
 export type Kind = (typeof KINDS)[number];
@@ -132,7 +132,7 @@ const WISH = 540; const LEAST = 356;
 export function plan(width: number, height: number): Plan {
   const size = cells(width, height); const { columns, rows, cell, phone } = size;
   if (phone) return { ...size, one: true, wide: columns - 2, beside: columns - 2, large: columns - 2, left: 1, right: 1, top: 4, tall: rows - 8, middle: 1, high: 4, keys: { s: [1, 1], q: [columns - 3, 1], b: [columns / 2 - 4, rows - 3], u: [columns / 2 - 1, rows - 3], d: [columns / 2 + 2, rows - 3] } };
-  const top = rows < 28 ? 2 : 3; const tall = rows - top - 1; const low = Math.max(12, rows - Math.round(rows * 0.39) - 8); const keys = { s: [2, 2], q: [2, 5], b: [2, Math.min(rows - 9, low)], u: [2, Math.min(rows - 6, low + 3)], d: [2, Math.min(rows - 3, low + 6)] } as const;
+  const top = rows < 28 ? 2 : 3; const tall = rows - top - 1; const low = Math.max(12, rows - Math.round(rows * 0.39) - 8); const keys = { s: [2, 2], q: [2, 5], b: [2, Math.min(rows - 9, low)], u: [2, Math.min(rows - 6, low + 3)], d: [2, bookRow(rows)] } as const;
   const wish = Math.round(WISH / cell); const wide = Math.min(wish, Math.floor((columns - 11) / 2)); const two = wide * cell >= LEAST; const high = Math.round(rows * 0.222); if (!two) { const one = Math.min(wish, columns - 9); const middle = Math.max(7, Math.round((columns - one) / 2)); return { ...size, one: true, wide: one, beside: one, large: one, left: middle, right: middle, top, tall, middle, high, keys }; }
   const left = Math.max(7, Math.round((columns - 2 * wide - 2) / 2)); return { ...size, one: false, wide, beside: wide, large: wide, left, right: left + wide + 2, top, tall, middle: Math.round((columns - wide) / 2), high, keys };
 }

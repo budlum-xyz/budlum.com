@@ -7,13 +7,19 @@
 //! * its `Host` header names the loopback address and this port;
 //! * its `Origin` is `https://budlum.com` (development origins only in a
 //!   build with the `dev-origins` feature);
-//! * for a call, it carries the pairing secret of the one current session.
+//! * for a call, it carries the pairing secret of a page that is let in.
 //!
 //! Wrong secrets are counted: after [`MAX_BAD_SECRETS`] in a minute every
 //! further wrong secret is answered 429 until the minute is over. The live
 //! secret always passes, so another app on the phone cannot lock the page
-//! out by guessing. Pairing again replaces the session, so one page at a time
-//! holds a working secret.
+//! out by guessing. Every page has a secret of its own, at most [`MAX_PAGES`]
+//! of them at a time: with one more the page that was quiet longest is out, and
+//! the switch ends them all.
+//!
+//! A page of a computer's browser that asked for the app stays where it is. It
+//! makes a key, and the link that opens the app carries the key's digest alone.
+//! Once the app has let that digest in, the page that shows the key gets its
+//! secret here, once: whichever browser it is in, and in the tab it is in.
 //!
 //! Nothing a request carries past its head is read before the door has let it
 //! through, and at most [`MAX_CONNECTIONS`] connections are served at once.
@@ -29,6 +35,7 @@ use std::time::{Duration, Instant};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, watch, Mutex};
@@ -41,6 +48,11 @@ pub const PORT: u16 = 47613;
 pub const SITE_ORIGIN: &str = "https://budlum.com";
 /// Wrong secrets tolerated in a minute.
 pub const MAX_BAD_SECRETS: u32 = 5;
+/// Pages that are let in at the same time.
+pub const MAX_PAGES: usize = 8;
+/// Digests that are let in and whose pages have not come yet, and how long one waits.
+const MAX_COMING: usize = 8;
+const COMES: Duration = Duration::from_secs(300);
 /// Connections served at the same time.
 pub const MAX_CONNECTIONS: usize = 48;
 /// The longest request head and body read.
@@ -86,25 +98,35 @@ pub fn same_secret(a: &str, b: &str) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// The pairing state: the one live secret and the wrong-secret counter.
+/// A page that is let in: its secret, and a number no other page has had.
+struct Page {
+    secret: zeroize::Zeroizing<String>,
+    number: u64,
+}
+
+/// The pairing state: the pages that are let in and the wrong-secret counter.
 pub struct Session {
-    secret: Option<zeroize::Zeroizing<String>>,
-    generation: u64,
+    /// Whoever was heard last stands last.
+    pages: VecDeque<Page>,
+    numbers: u64,
     changes: watch::Sender<u64>,
+    /// Digests of the keys whose pages may come for their secret, and since when.
+    coming: VecDeque<(String, Instant)>,
     bad: u32,
     window: Option<Instant>,
     /// What a film's own element may read without the secret: it can show
-    /// none. Each names one path and nothing else.
-    passes: VecDeque<(String, String)>,
+    /// none. Each names one path and nothing else, and goes with its page.
+    passes: VecDeque<(String, String, u64)>,
 }
 
 impl Default for Session {
     fn default() -> Self {
         let (changes, _) = watch::channel(0);
         Self {
-            secret: None,
-            generation: 0,
+            pages: VecDeque::new(),
+            numbers: 0,
             changes,
+            coming: VecDeque::new(),
             bad: 0,
             window: None,
             passes: VecDeque::new(),
@@ -119,31 +141,82 @@ fn random_text() -> Result<String, String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes.as_ref()))
 }
 
+/// Whether `text` is 32 bytes in base64url, as every key, digest and secret is.
+fn is_word(text: &str) -> bool {
+    text.len() == 43
+        && URL_SAFE_NO_PAD
+            .decode(text)
+            .is_ok_and(|bytes| bytes.len() == 32)
+}
+
 impl Session {
-    /// Start a new session: a fresh 32-byte secret, base64url, replacing
-    /// any earlier one.
+    /// Let a page in: a fresh 32-byte secret, base64url. The others stay,
+    /// unless there are too many.
     pub fn pair(&mut self) -> Result<String, String> {
         let secret = random_text()?;
-        self.secret = Some(zeroize::Zeroizing::new(secret.clone()));
-        self.generation = self.generation.wrapping_add(1);
-        self.changes.send_replace(self.generation);
+        self.numbers = self.numbers.wrapping_add(1);
+        self.pages.push_back(Page {
+            secret: zeroize::Zeroizing::new(secret.clone()),
+            number: self.numbers,
+        });
+        if self.pages.len() > MAX_PAGES {
+            self.pages.pop_front();
+        }
+        let Self { pages, passes, .. } = self;
+        passes.retain(|(_, _, of)| pages.iter().any(|page| page.number == *of));
+        self.changes.send_modify(|n| *n = n.wrapping_add(1));
         self.bad = 0;
-        self.passes.clear();
         Ok(secret)
     }
 
-    /// End the session.
-    pub fn forget(&mut self) {
-        self.secret = None;
-        self.generation = self.generation.wrapping_add(1);
-        self.changes.send_replace(self.generation);
-        self.passes.clear();
+    /// The page whose key has this digest may come for a secret of its own.
+    /// False when it is no digest.
+    pub fn let_in(&mut self, digest: &str, now: Instant) -> bool {
+        if !is_word(digest) {
+            return false;
+        }
+        self.coming.retain(|(one, _)| one != digest);
+        self.coming.push_back((digest.to_string(), now));
+        if self.coming.len() > MAX_COMING {
+            self.coming.pop_front();
+        }
+        true
     }
 
-    /// A pass for `path`, for as long as this session lasts.
-    fn give_pass(&mut self, path: &str) -> Result<String, String> {
+    /// The secret for the page that shows `key`, if the app has let it in. A
+    /// key is good for that once.
+    fn come(&mut self, key: &str, now: Instant) -> Option<Result<String, String>> {
+        self.coming
+            .retain(|(_, since)| now.duration_since(*since) < COMES);
+        if !is_word(key) {
+            return None;
+        }
+        let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(key.as_bytes()));
+        let at = self
+            .coming
+            .iter()
+            .position(|(one, _)| same_secret(one, &digest))?;
+        self.coming.remove(at);
+        Some(self.pair())
+    }
+
+    /// End every session.
+    pub fn forget(&mut self) {
+        self.pages.clear();
+        self.coming.clear();
+        self.passes.clear();
+        self.changes.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
+    /// Whether the page with this number is still let in.
+    fn knows(&self, number: u64) -> bool {
+        self.pages.iter().any(|page| page.number == number)
+    }
+
+    /// A pass for `path`, for as long as the page `of` is let in.
+    fn give_pass(&mut self, path: &str, of: u64) -> Result<String, String> {
         let pass = random_text()?;
-        self.passes.push_back((pass.clone(), path.to_string()));
+        self.passes.push_back((pass.clone(), path.to_string(), of));
         if self.passes.len() > PASSES {
             self.passes.pop_front();
         }
@@ -153,11 +226,12 @@ impl Session {
     /// Whether `pass` was given for `path`.
     fn lets_in(&self, pass: &str, path: &str) -> bool {
         let given = self.passes.iter();
-        let given = given.filter(|(_, of)| of == path);
-        given.fold(false, |found, (one, _)| found | same_secret(one, pass))
+        let given = given.filter(|(_, of, _)| of == path);
+        given.fold(false, |found, (one, _, _)| found | same_secret(one, pass))
     }
 
-    /// Whether `presented` is the live secret; counts a wrong one.
+    /// Whether `presented` is the secret of a page that is let in, and of
+    /// which; counts a wrong one.
     pub fn check(&mut self, presented: Option<&str>, now: Instant) -> Verdict {
         if self
             .window
@@ -166,26 +240,40 @@ impl Session {
             self.window = None;
             self.bad = 0;
         }
-        match (&self.secret, presented) {
-            // The live secret passes even while wrong ones are limited: a
-            // guesser must not be able to shut the page out.
-            (Some(live), Some(given)) if same_secret(live, given) => Verdict::Ok,
-            _ if self.bad >= MAX_BAD_SECRETS => Verdict::Limited,
-            _ => {
-                self.window.get_or_insert(now);
-                self.bad += 1;
-                Verdict::Refused
-            }
+        let given = presented.unwrap_or("");
+        let found = self
+            .pages
+            .iter()
+            .enumerate()
+            .fold(None, |found, (at, page)| {
+                if same_secret(&page.secret, given) {
+                    Some(at)
+                } else {
+                    found
+                }
+            });
+        // A live secret passes even while wrong ones are limited: a guesser
+        // must not be able to shut the page out.
+        if let Some(page) = found.and_then(|at| self.pages.remove(at)) {
+            let number = page.number;
+            self.pages.push_back(page);
+            return Verdict::Ok(number);
         }
+        if self.bad >= MAX_BAD_SECRETS {
+            return Verdict::Limited;
+        }
+        self.window.get_or_insert(now);
+        self.bad += 1;
+        Verdict::Refused
     }
 }
 
 /// The answer to a presented secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
-    /// The live secret.
-    Ok,
-    /// Not the live secret, or none.
+    /// The secret of the page with this number.
+    Ok(u64),
+    /// Of no page that is let in, or none.
     Refused,
     /// Too many wrong secrets this minute.
     Limited,
@@ -419,6 +507,23 @@ async fn serve(
             serde_json::json!({ "app": "budlum-garden", "version": handler.version() }).to_string();
         return respond(stream, 200, "application/json", &origin, &body).await;
     }
+    // A page that asked for the app, and stayed where it was, comes for its
+    // secret. Until the app has let it in there is nothing for it.
+    if head.method == "GET" && head.path == "/v1/come" {
+        let key = head
+            .header("authorization")
+            .and_then(|v| v.strip_prefix("Page "))
+            .unwrap_or("");
+        let came = session.lock().await.come(key, Instant::now());
+        return match came {
+            Some(secret) => {
+                let secret = secret.map_err(std::io::Error::other)?;
+                let body = serde_json::json!({ "secret": secret }).to_string();
+                respond(stream, 200, "application/json", &origin, &body).await
+            }
+            None => respond(stream, 204, "", &origin, "").await,
+        };
+    }
     // No other route is open to an unpaired page, and none but these consumes
     // a request body, so unknown paths cannot occupy all listener slots by
     // advertising bytes they never send.
@@ -451,13 +556,11 @@ async fn serve(
     let secret = head
         .header("authorization")
         .and_then(|v| v.strip_prefix("Bearer "));
-    let generation = {
-        let mut paired = session.lock().await;
-        match paired.check(secret, Instant::now()) {
-            Verdict::Limited => return respond(stream, 429, "", &origin, "").await,
-            Verdict::Refused => return respond(stream, 401, "", &origin, "").await,
-            Verdict::Ok => paired.generation,
-        }
+    let verdict = session.lock().await.check(secret, Instant::now());
+    let page = match verdict {
+        Verdict::Limited => return respond(stream, 429, "", &origin, "").await,
+        Verdict::Refused => return respond(stream, 401, "", &origin, "").await,
+        Verdict::Ok(page) => page,
     };
     if head.method == "GET" {
         let path = head.path.trim_start_matches("/v1/").to_string();
@@ -481,7 +584,7 @@ async fn serve(
                 return respond(stream, 507, "application/json", &origin, &body).await;
             }
         }
-        if !matches!(taken, Ok(true)) || session.lock().await.generation != generation {
+        if !matches!(taken, Ok(true)) || !session.lock().await.knows(page) {
             let _ = tokio::fs::remove_file(&path).await;
             return Ok(());
         }
@@ -491,9 +594,9 @@ async fn serve(
     let Some(body) = read_body(&mut stream, head.length, MAX_BODY, deadline).await? else {
         return Ok(());
     };
-    // Pairing may have been replaced while the sender was delivering its
-    // body. Never dispatch a call authorized by a retired session.
-    if session.lock().await.generation != generation {
+    // The page may be out by now: its sender was delivering its body. Never
+    // dispatch a call authorized by a retired secret.
+    if !session.lock().await.knows(page) {
         return respond(stream, 401, "", &origin, "").await;
     }
     let Ok(request) = serde_json::from_slice::<serde_json::Value>(&body) else {
@@ -505,7 +608,7 @@ async fn serve(
         if !shown.iter().any(|route| path.starts_with(route)) || path.contains('?') {
             return respond(stream, 400, "", &origin, "").await;
         }
-        let pass = session.lock().await.give_pass(path);
+        let pass = session.lock().await.give_pass(path, page);
         let pass = pass.map_err(std::io::Error::other)?;
         let body = serde_json::json!({ "result": { "pass": pass } }).to_string();
         return respond(stream, 200, "application/json", &origin, &body).await;
@@ -777,8 +880,8 @@ fn answer_head(status: u16, kind: &str, origin: &str, length: usize) -> String {
     head
 }
 
-/// A page that was let in: its socket, the pairing it came with, and word of
-/// the next one.
+/// A page that was let in: its socket, its number, and word of whoever comes
+/// or goes.
 type Entered = (
     tokio_tungstenite::WebSocketStream<TcpStream>,
     u64,
@@ -832,15 +935,16 @@ async fn enter(
             .and_then(|v| v.get("secret").and_then(|s| s.as_str()).map(str::to_string)),
         _ => None,
     };
-    let (generation, changes) = {
+    let (verdict, changes) = {
         let mut paired = session.lock().await;
-        if paired.check(secret.as_deref(), Instant::now()) != Verdict::Ok {
-            let _ = socket.close(None).await;
-            return None;
-        }
-        (paired.generation, paired.changes.subscribe())
+        let verdict = paired.check(secret.as_deref(), Instant::now());
+        (verdict, paired.changes.subscribe())
     };
-    Some((socket, generation, changes))
+    let Verdict::Ok(number) = verdict else {
+        let _ = socket.close(None).await;
+        return None;
+    };
+    Some((socket, number, changes))
 }
 
 /// The page was too slow, and something of everybody is missing: said of no
@@ -866,8 +970,7 @@ async fn lively(
     let Some(mut feed) = handler.nows() else {
         return Ok(());
     };
-    let Some((socket, generation, mut changes)) = enter(stream, port, &session, deadline).await
-    else {
+    let Some((socket, number, mut changes)) = enter(stream, port, &session, deadline).await else {
         return Ok(());
     };
     let (mut out, mut said) = socket.split();
@@ -896,9 +999,8 @@ async fn lively(
             }
         }
     });
-    let another = async {
-        while changes.changed().await.is_ok() && *changes.borrow_and_update() == generation {}
-    };
+    let out_again =
+        async { while changes.changed().await.is_ok() && session.lock().await.knows(number) {} };
     let speaks = async {
         loop {
             let said = match feed.recv().await {
@@ -916,7 +1018,7 @@ async fn lively(
     // Whichever ends first ends all of it, a page that does not listen too.
     tokio::select! {
         _ = &mut listens => {},
-        () = another => {},
+        () = out_again => {},
         () = speaks => {},
     }
     listens.abort();
@@ -936,7 +1038,7 @@ async fn websocket(
     events: broadcast::Sender<String>,
     deadline: tokio::time::Instant,
 ) -> std::io::Result<()> {
-    let Some((mut socket, generation, mut session_changes)) =
+    let Some((mut socket, number, mut session_changes)) =
         enter(stream, port, &session, deadline).await
     else {
         return Ok(());
@@ -947,13 +1049,13 @@ async fn websocket(
     loop {
         tokio::select! {
             changed = session_changes.changed() => {
-                if changed.is_err() || *session_changes.borrow_and_update() != generation {
+                if changed.is_err() || !session.lock().await.knows(number) {
                     let _ = socket.close(None).await;
                     break;
                 }
             },
             event = feed.recv() => {
-                if session.lock().await.generation != generation {
+                if !session.lock().await.knows(number) {
                     let _ = socket.close(None).await;
                     break;
                 }
@@ -965,7 +1067,7 @@ async fn websocket(
                 }
             },
             incoming = socket.next() => {
-                if session.lock().await.generation != generation {
+                if !session.lock().await.knows(number) {
                     let _ = socket.close(None).await;
                     break;
                 }
@@ -1107,7 +1209,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn garden_repair_revokes_a_call_waiting_for_its_body() {
+    async fn garden_switch_off_revokes_a_call_waiting_for_its_body() {
         let port = 47_715;
         let session = Arc::new(Mutex::new(Session::default()));
         let old_secret = session.lock().await.pair().unwrap();
@@ -1121,7 +1223,7 @@ mod tests {
         );
         stream.write_all(head.as_bytes()).await.unwrap();
         tokio::time::sleep(Duration::from_millis(50)).await;
-        session.lock().await.pair().unwrap();
+        session.lock().await.forget();
         stream.write_all(body.as_bytes()).await.unwrap();
         let mut response = String::new();
         tokio::time::timeout(Duration::from_secs(2), stream.read_to_string(&mut response))
@@ -1132,7 +1234,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn garden_repair_closes_a_quiet_websocket_and_releases_its_slot() {
+    async fn garden_switch_off_closes_a_quiet_websocket_and_releases_its_slot() {
         let port = 47_717;
         let session = Arc::new(Mutex::new(Session::default()));
         let secret = session.lock().await.pair().unwrap();
@@ -1158,7 +1260,7 @@ mod tests {
             .await
             .unwrap();
         tokio::time::sleep(Duration::from_millis(50)).await;
-        session.lock().await.pair().unwrap();
+        session.lock().await.forget();
         let closed = tokio::time::timeout(Duration::from_secs(1), socket.next())
             .await
             .unwrap();
@@ -1295,8 +1397,15 @@ mod tests {
             panic!("nothing came back")
         };
         assert_eq!(back.as_ref(), [1, 2, 3]);
-        // When another page is paired this one is out, and is not in the game.
+        // Another page that is let in takes nothing from this one.
         session.lock().await.pair().unwrap();
+        page.send(Message::binary(vec![4])).await.unwrap();
+        let Some(Ok(Message::Binary(back))) = page.next().await else {
+            panic!("nothing came back")
+        };
+        assert_eq!(back.as_ref(), [4]);
+        // When the switch goes off it is out, and is not in the game.
+        session.lock().await.forget();
         let closed = tokio::time::timeout(Duration::from_secs(1), page.next())
             .await
             .unwrap();
@@ -1315,8 +1424,8 @@ mod tests {
             panic!("{} pages have gone, and not {n}", gone());
         };
         until(1).await;
-        // A page that takes nothing any more holds nothing up: the next one
-        // that is paired ends it all the same.
+        // A page that takes nothing any more holds nothing up: the switch ends
+        // it all the same.
         let secret = session.lock().await.pair().unwrap();
         let deaf = knock(SITE_ORIGIN, secret).await.unwrap();
         for _ in 0..40 {
@@ -1324,7 +1433,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert_eq!(gone(), 1);
-        session.lock().await.pair().unwrap();
+        session.lock().await.forget();
         until(2).await;
         drop(deaf);
     }
@@ -1386,19 +1495,68 @@ mod tests {
         // A WebSocket from another origin is refused at the handshake.
         let ws = raw(port, format!("GET /v1/events HTTP/1.1\r\nHost: {host}\r\nOrigin: https://evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")).await;
         assert!(ws.starts_with("HTTP/1.1 403"), "{ws}");
-        // One session at a time: pairing again retires the old secret.
-        let mut fresh = Session::default();
-        let first = fresh.pair().unwrap();
-        let second = fresh.pair().unwrap();
-        assert_ne!(first, second);
-        assert_eq!(fresh.check(Some(&first), Instant::now()), Verdict::Refused);
-        assert_eq!(fresh.check(Some(&second), Instant::now()), Verdict::Ok);
         // The listener is bound to the loopback address alone.
         assert!(
             origin_allowed(SITE_ORIGIN)
                 && !origin_allowed("http://budlum.com")
                 && !origin_allowed("https://budlum.com.evil.example")
         );
+    }
+
+    #[test]
+    fn garden_several_pages_are_in_at_once_and_the_quiet_ones_leave_first() {
+        let mut session = Session::default();
+        let now = Instant::now();
+        let first = session.pair().unwrap();
+        let second = session.pair().unwrap();
+        assert_ne!(first, second);
+        assert_eq!(session.check(Some(&second), now), Verdict::Ok(2));
+        assert_eq!(session.check(Some(&first), now), Verdict::Ok(1));
+        // The first was heard last, so with one too many the second is out.
+        for _ in 2..=MAX_PAGES {
+            session.pair().unwrap();
+        }
+        assert_eq!(session.check(Some(&second), now), Verdict::Refused);
+        assert_eq!(session.check(Some(&first), now), Verdict::Ok(1));
+        assert!(session.knows(1) && !session.knows(2));
+        session.forget();
+        assert_eq!(session.check(Some(&first), now), Verdict::Refused);
+    }
+
+    #[tokio::test]
+    async fn garden_a_page_that_stayed_where_it_was_comes_for_its_secret_once() {
+        let port = 47_725;
+        let session = Arc::new(Mutex::new(Session::default()));
+        let _listener = start(port, session.clone(), echo(), quiet()).await.unwrap();
+        let host = format!("127.0.0.1:{port}");
+        let come = |origin: &str, key: &str| {
+            format!("GET /v1/come HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nAuthorization: Page {key}\r\n\r\n")
+        };
+        let key = random_text().unwrap();
+        let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(key.as_bytes()));
+        // Before the app lets it in there is nothing for it.
+        let early = raw(port, come(SITE_ORIGIN, &key)).await;
+        assert!(early.starts_with("HTTP/1.1 204"), "{early}");
+        assert!(!session.lock().await.let_in("no digest", Instant::now()));
+        assert!(session.lock().await.let_in(&digest, Instant::now()));
+        // Another site does not get it, and whoever saw the link has the
+        // digest and not the key.
+        let foreign = raw(port, come("https://evil.example", &key)).await;
+        assert!(foreign.starts_with("HTTP/1.1 403"), "{foreign}");
+        let seen = raw(port, come(SITE_ORIGIN, &digest)).await;
+        assert!(seen.starts_with("HTTP/1.1 204"), "{seen}");
+        let came = raw(port, come(SITE_ORIGIN, &key)).await;
+        assert!(came.starts_with("HTTP/1.1 200"), "{came}");
+        let secret = came.split("\"secret\":\"").nth(1).unwrap_or_default();
+        let secret: String = secret.chars().take(43).collect();
+        let ok = raw(port, call(port, SITE_ORIGIN, &host, Some(&secret))).await;
+        assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+        // A key is good for one secret, and does not wait for ever.
+        let again = raw(port, come(SITE_ORIGIN, &key)).await;
+        assert!(again.starts_with("HTTP/1.1 204"), "{again}");
+        let mut late = Session::default();
+        let now = Instant::now();
+        assert!(late.let_in(&digest, now) && late.come(&key, now + COMES).is_none());
     }
 
     #[tokio::test]
@@ -1475,7 +1633,7 @@ mod tests {
             let shut = raw(port, part(path, pass, "bytes=0-")).await;
             assert!(shut.starts_with("HTTP/1.1 401"), "{shut}");
         }
-        session.lock().await.pair().unwrap();
+        session.lock().await.forget();
         let over = raw(port, part("/v1/object/film", &pass, "bytes=0-")).await;
         assert!(over.starts_with("HTTP/1.1 401"), "{over}");
         let secret = session.lock().await.pair().unwrap();

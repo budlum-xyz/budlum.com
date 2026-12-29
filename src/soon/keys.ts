@@ -8,12 +8,14 @@ import { CELL } from './plan.ts';
 type Lie = readonly [code: string, text: string, left: number, ahead: number, wide: number, long: number];
 const KEYS: readonly Lie[] = [['up', 'W', 12, 0, 2, 2], ['left', 'A', 14, -2, 2, 2], ['down', 'S', 12, -2, 2, 2], ['right', 'D', 10, -2, 2, 2], ['run', 'SHIFT', -8, 0, 5, 2], ['leap', 'SPACE', -8, -2, 5, 2],
   /* The key of the hand, with the two things it is for beside it: a card, and to be rid of what holds somebody. */ ['card', 'E', -8, 2, 2, 2], ['card', 'CARD', -10, 2, 5, 2], ['card', 'E', -8, 4, 2, 2], ['card', 'FREE', -10, 4, 5, 2]];
+/** Where somebody else may be there is a key to speak with whoever is nearest. */
+const SPEAKS: readonly Lie[] = [['talk', 'Q', 12, 4, 2, 2], ['talk', 'CHAT', 10, 4, 5, 2]];
 const TOUCH: readonly Lie[] = [['leap', 'TAP', 2, -8, 4, 2], ['card', 'CARD', -4, -8, 5, 2]];
 /** Letters that lie on the ground are written long, as they are on a road: seen from where one stands they then look as they should. */
 const LONG = 1.7; const BOX = 192;
 export class Keys {
   private there = 0; /** Whether they should be there. */ shown = false; private readonly lie: readonly Lie[]; readonly list: Word[]; private readonly was = new Set<string>();
-  constructor(touch: boolean, words: (word: string) => string = (word) => word) { this.lie = (touch ? TOUCH : KEYS).map(([code, text, ...where]) => [code, text === 'TAP' || text === 'CARD' || text === 'FREE' ? words(text) : text, ...where] as const); this.list = this.lie.map(([, , left, ahead, wide, long], i) => ({ x: (left - wide) * CELL, z: ahead * CELL, wide: wide * CELL, long: long * CELL, which: i, there: 0, pressed: 0 })); }
+  constructor(touch: boolean, words: (word: string) => string = (word) => word, shared = false) { this.lie = (touch ? TOUCH : shared ? [...KEYS, ...SPEAKS] : KEYS).map(([code, text, ...where]) => [code, ['TAP', 'CARD', 'FREE', 'CHAT'].includes(text) ? words(text) : text, ...where] as const); this.list = this.lie.map(([, , left, ahead, wide, long], i) => ({ x: (left - wide) * CELL, z: ahead * CELL, wide: wide * CELL, long: long * CELL, which: i, there: 0, pressed: 0 })); }
   /** `open` is told which cubes are under a key that has just been pressed. */
   step(dt: number, held: ReadonlySet<string>, free: boolean, open: (c: number, r: number) => void) {
     const up = this.shown && free; this.there += ((up ? 1 : 0) - this.there) * ease(up ? 3 : 6, dt);
