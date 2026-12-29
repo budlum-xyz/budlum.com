@@ -52,7 +52,7 @@ export class Care {
     const { visit } = this; if (!visit) return null; const rests: Want = { x: 0, z: 0, own: true, face: visit.yaw };
     if (visit.from === null) {
       if (t - visit.since > LONG) { this.end(t, walker, meadow); return null; } const [dx, dz] = [visit.x - walker.x, visit.z - walker.z]; const far = Math.hypot(dx, dz); const there = !visit.to || meadow.comes(t, visit.to[0], visit.to[1], [walker.x, walker.z]);
-      if (far > 0.8) { const fast = Math.min(FAST, 2 + far * 3.2) / far; return { x: dx * fast, z: dz * fast, own: true }; }
+      if (far > 0.3) { const fast = Math.min(FAST, 2 + far * 3.2) / far; return { x: dx * fast, z: dz * fast, own: true }; }
       if (there && walker.speed < 1 && Math.abs(around(visit.yaw - walker.yaw)) < 0.14) { visit.from = t; walker.do(visit.does); } return rests;
     }
     const at = t - visit.from; if (walker.acts !== visit.does) { this.end(t, walker, meadow); return null; }

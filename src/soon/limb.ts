@@ -84,13 +84,19 @@ const scratch = turnOf(); const ROOTED: M34 = new Float32Array([1, 0, 0, 0, 0, 1
  */
 export type Bend = { out: number; bend: number; curl: number; open: number; swing: number; fore: number; dip: number; twist: number };
 export const BENDS = ['out', 'bend', 'curl', 'open', 'swing', 'fore', 'dip', 'twist'] as const satisfies readonly (keyof Bend)[];
+/** What of it brings a hand to a place, how dear it is to an arm to stay as it would like to be, and how thick it is round its line. */
+export const REACHES = ['out', 'bend', 'swing', 'fore'] as const; const LIKES = 1.5; const SKIN = 1.1;
+/** What is far away is reached for with an arm that is nearly straight, and never quite: from this part of its length on it comes less and less far. */
+const NEARLY = 0.86; const LEFT = 0.11; const reached = (u: number) => (u <= NEARLY ? 1 : (NEARLY + LEFT * (1 - Math.exp((NEARLY - u) / LEFT))) / u);
+/** The floor, in the measure of whoever stands over it: how much higher one is there for a step to each side, and how high in the middle. */
+export type Level = readonly [x: number, y: number, z: number, at: number]; const highOver = (floor: Level, p: V3) => floor[0] * p[0] + floor[1] * p[1] + floor[2] * p[2] + floor[3];
 /** How much of each has been done at a part of the way: soft shoulders, a long middle, a wrist. The hand itself stays whole. */
 const rootOf = (u: number) => smooth(-0.04, 0.42, u); const middleOf = (u: number) => smooth(0.16, 0.72, u); const wristOf = (u: number) => smooth(0.58, 0.88, u);
 export class Arm {
-  readonly line: Line; private readonly side: number; private readonly a: number[]; private readonly b: number[]; private readonly a_: number[]; private readonly b_: number[]; private readonly turn = turnOf();
-  /** `side` is one for the arm on the side where x is more. */
-  constructor(line: Line, side: 1 | -1) {
-    this.line = line; this.side = side; const angles = (ways: V3[]): [number[], number[]] => { const a: number[] = []; let was = -Math.PI / 2; for (const w of ways) { let one = Math.atan2(w[1], w[0]); while (one - was > Math.PI) one -= TAU; while (one - was < -Math.PI) one += TAU; a.push(one); was = one; } return [a, ways.map((w) => Math.asin(clamp(w[2], -1, 1)))]; };
+  readonly line: Line; private readonly side: number; private readonly palm: number; private readonly a: number[]; private readonly b: number[]; private readonly a_: number[]; private readonly b_: number[]; private readonly turn = turnOf();
+  /** `side` is one for the arm on the side where x is more, and `palm` how thick its hand is, from its line to the floor it lies on. */
+  constructor(line: Line, side: 1 | -1, palm = SKIN) {
+    this.line = line; this.side = side; this.palm = palm; const angles = (ways: V3[]): [number[], number[]] => { const a: number[] = []; let was = -Math.PI / 2; for (const w of ways) { let one = Math.atan2(w[1], w[0]); while (one - was > Math.PI) one -= TAU; while (one - was < -Math.PI) one += TAU; a.push(one); was = one; } return [a, ways.map((w) => Math.asin(clamp(w[2], -1, 1)))]; };
     [this.a, this.b] = angles(line.at.map((_, i) => wayAt(line, i))); [this.a_, this.b_] = angles(line.parts.map(unit));
   }
   /** How it is turned at a part of the way: from the direction it is drawn in, `a` round in the plane of the book and `b` to its front, to the one it has now. */
@@ -120,15 +126,26 @@ export class Arm {
     const { line } = this; const n = line.parts.length; const first = this.side > 0 ? BONE.armS : BONE.armB;
     for (let i = 1; i <= n; i++) { const own = wayAt(line, i); const to = unit(sub(through[Math.min(n, i + 1)], through[i - 1])); round(between(own, to), this.turn); const stretch = Math.max(0.2, long(sub(through[i], through[i - 1])) / long(line.parts[i - 1])); const u = i / n; const thick = mix(mix(0.92, thin, smooth(0, 0.35, u)), 0.8, smooth(0.86, 1, u)); const last = i >= n; write(bones, first + i - 1, ROOTED, through[i], this.turn, line.at[i], own, last ? thick : stretch, thick); }
   }
-  /** How it has to bend for its hand to be at a place of the book: as little otherwise than `like` as it can. */
-  reach(to: V3, like: Bend, hand = 0.86): Bend {
-    const keys = ['out', 'bend', 'swing', 'fore'] as const; const now = { ...like }; for (let step = 0; step < 7; step++) {
-      const p = this.hand(now, 1, hand); const off = sub(to, p); const J = keys.map((key) => { const more = { ...now, [key]: now[key] + 0.01 }; return times(sub(this.hand(more, 1, hand), p), 100); });
-      // The smallest change that brings it there, with a little left for staying as it would like to be.
-      const [r0, r1, r2] = off; const S = [0, 0, 0, 0, 0, 0]; for (const j of J) { S[0] += j[0] * j[0]; S[1] += j[0] * j[1]; S[2] += j[0] * j[2]; S[3] += j[1] * j[1]; S[4] += j[1] * j[2]; S[5] += j[2] * j[2]; } const soft = 1.6; S[0] += soft; S[3] += soft; S[5] += soft;
-      const [c0, c1, c2] = [S[3] * S[5] - S[4] * S[4], S[2] * S[4] - S[1] * S[5], S[1] * S[4] - S[2] * S[3]]; const det = S[0] * c0 + S[1] * c1 + S[2] * c2 || 1; const x = [(c0 * r0 + c1 * r1 + c2 * r2) / det, (c1 * r0 + (S[0] * S[5] - S[2] * S[2]) * r1 + (S[1] * S[2] - S[0] * S[4]) * r2) / det, (c2 * r0 + (S[1] * S[2] - S[0] * S[4]) * r1 + (S[0] * S[3] - S[1] * S[1]) * r2) / det];
-      keys.forEach((key, i) => { const d = J[i][0] * x[0] + J[i][1] * x[1] + J[i][2] * x[2]; now[key] = clamp(now[key] + clamp(d, -0.6, 0.6), -3.4, 3.4); });
-    } return now;
+  /** How far the lowest of its skin is over the floor, for what begins behind its shoulder. */
+  over(d: Bend, floor: Level): number { let low = Infinity; this.points(d, 1).forEach((p, i) => { if (i > 2) low = Math.min(low, highOver(floor, p) - this.thick(i)); }); return low; }
+  private thick(i: number): number { return mix(SKIN, this.palm, smooth(5, 7, i)); }
+  /**
+   * How it has to bend for its hand to be at a place of the book. There are many ways for that, and it takes the one that is nearest to `like`: so
+   * there is one for every place, and a place beside another one is reached nearly as that one is. It goes on from where it was a moment ago, `from`,
+   * no further at once than `most`, and round the book, which lies between the corners of `book`: nothing soft goes through a cover. For what is too far away it only stretches out.
+   * Without a place for its hand it only has to come out of the book and stay over the `floor`: then it leans on that.
+   */
+  reach(to: V3 | null, like: Bend, { from = like, steps = 9, most = Infinity, book, floor, hand = 0.86 }: { from?: Bend; steps?: number; most?: number; book?: readonly [low: V3, high: V3]; floor?: Level; hand?: number } = {}): Bend {
+    if (to) { const [start] = this.line.at; const way = sub(to, start); to = add(start, times(way, reached(long(way) / (hand * this.line.long)))); } const goal = to; const now: Bend = { ...like }; for (const key of REACHES) now[key] = from[key]; const n = this.line.parts.length; const x = hand * n; const k = Math.min(n - 1, Math.floor(x));
+    /* How far it is from there, and how deep each piece of it between the shoulder and the hand would be in the book. */
+    const press = (deep: number) => (deep > 0 ? (1.6 * deep * deep) / (deep + 0.8) : 0); const off = (d: Bend): number[] => { const all = this.points(d, 1); const out = goal ? [0, 1, 2].map((i) => mix(all[k][i], all[k + 1][i], x - k) - goal[i]) : []; if (book) for (let i = 3; i < n - 1; i++) out.push(press(Math.min(...[0, 1, 2].map((a) => Math.min(all[i][a] - book[0][a], book[1][a] - all[i][a]) + SKIN)))); if (floor) for (let i = 3; i <= n; i++) out.push(1.5 * press(this.thick(i) - highOver(floor, all[i]))); return out; };
+    /* What all of that costs. A step that makes it dearer is taken only half as far, and half again: so a hand that cannot get where it should be comes to rest as near as it can, and does not tremble there. */
+    const costs = (r: readonly number[], d: Bend) => r.reduce((all, v) => all + v * v, 0) + REACHES.reduce((all, key) => all + LIKES * (d[key] - like[key]) ** 2, 0); let r = off(now); let cost = costs(r, now);
+    for (let step = 0; step < steps; step++) {
+      const J = REACHES.map((key) => off({ ...now, [key]: now[key] + 0.01 }).map((v, i) => (v - r[i]) * 100)); const A = J.map((a, i) => J.map((b, j) => a.reduce((all, v, q) => all + v * b[q], i === j ? LIKES : 0))); const g = J.map((a, i) => -a.reduce((all, v, q) => all + v * r[q], LIKES * (now[REACHES[i]] - like[REACHES[i]])));
+      // The change that makes all of that together as small as it can be.
+      for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) { const f = A[j][i] / A[i][i]; for (let q = i; q < 4; q++) A[j][q] -= f * A[i][q]; g[j] -= f * g[i]; } for (let i = 3; i >= 0; i--) { for (let j = i + 1; j < 4; j++) g[i] -= A[i][j] * g[j]; g[i] /= A[i][i]; } let part = Math.min(1, 0.45 / Math.max(...g.map(Math.abs), 1e-9)); let better = false; for (let half = 0; half < 5 && !better; half++, part /= 2) { const next: Bend = { ...now }; REACHES.forEach((key, i) => { next[key] = clamp(now[key] + g[i] * part, -3.4, 3.4); }); const q = off(next); const c = costs(q, next); if (c < cost) { better = cost - c > 1e-7; r = q; cost = c; Object.assign(now, next); if (!better) break; } } if (!better) break;
+    } for (const key of REACHES) now[key] = from[key] + clamp(now[key] - from[key], -most, most); return now;
   }
 }
 
@@ -141,8 +158,8 @@ export class Arm {
 /** How it bends to a side, how it bows, and how it turns at its end without going anywhere: at each part of the way. A bow leaves the book straight as well, and is widest where the knee is drawn. */
 const swayOf = (u: number) => 1.5 * (2 * u - u * u); const endOf = (u: number) => 3 * u * u - 2 * u;
 const bowOf = (u: number) => (u < 0.35 ? smooth(0, 0.35, u) : u < 0.77 ? Math.cos((Math.PI * (u - 0.35)) / 0.42) : -smooth(1, 0.77, u));
-/** How far the direction of the foot goes up into the leg; the rest of it is done by the ankle. */
-const ANKLE = 0.55;
+/** How far the direction of the foot goes up into the leg; the rest of it is done by the ankle. And how often it is looked for how much a leg has to bow: whoever sits with their legs crossed has them bent far, and then it takes longer. */
+const ANKLE = 0.55; const ROUNDS = 9;
 export class Leg {
   readonly line: Line; private readonly first: number; private readonly turn = turnOf(); private readonly other = turnOf(); private readonly third = turnOf(); /** How much it bows now, in radians. */ bow = 0; /** How long it is, in the measure of how it is drawn. */ give = 1;
   constructor(line: Line, side: 'L' | 'R') { this.line = line; this.first = side === 'L' ? BONE.legL : BONE.legR; }
@@ -154,11 +171,11 @@ export class Leg {
     const tilt = between(last, unit(footed(last))); const beside = unit(cross(last, [1, 0, 0.2])); round(times(tilt, -1), turn); const e = carried(turn, footed(beside)); const round_ = Math.atan2(dot(cross(beside, e), last), dot(beside, e));
     const side = front - round_ * 0.5; const over: V3 = [-Math.cos(side), 0, Math.sin(side)]; const want = long(end); const to = unit(end); let sway = between(unit(sub(at[n], at[0])), to); let bow = 0; let full = 1; let goal = 1; let less = 0; let p: V3 = [0, 0, 0]; const ways: V3[] = [];
     const bent = (u: number): V3 => { const [a, b, c] = [swayOf(u), endOf(u) * ANKLE, bowOf(u)]; return [0, 1, 2].map((k) => sway[k] * (a - 1.5 * b) + tilt[k] * b + (over[k] * bow + (k === 0 ? shake[0] : k === 2 ? shake[1] : 0)) * c) as unknown as V3; };
-    for (let step = 0; step < 5; step++) {
+    for (let step = 0; step < ROUNDS; step++) {
       p = [0, 0, 0]; for (let i = 0; i < n; i++) { ways[i] = carried(round(bent((i + 0.5) / n), turn), parts[i]); p = add(p, ways[i]); } const now = long(p);
       // First without a bow. What it is too long by is divided between the two, and never begins at once.
       if (!step) { const short = Math.max(0, 1 - want / now); const soft = (short * short) / (short + 0.004); const into = (squash * soft) / (1 + 2.2 * squash * soft); less = 1 - (1 - soft) / (1 - into); full = now; goal = full * (1 - less); } else less += (now - goal) / full;
-      if (step < 4) { const y = clamp(less, 0, 0.72); bow = 2 * Math.sqrt(y + y * y * 0.25 + y * y * y * 0.14); sway = add(sway, between(unit(p), to)); }
+      if (step < ROUNDS - 1) { const y = clamp(less, 0, 0.8); bow = 2 * Math.sqrt(y + y * y * 0.25 + y * y * y * 0.14); sway = add(sway, between(unit(p), to)); }
     }
     this.bow = bow; const give = want / (long(p) || 1); this.give = give; const rest = sub(end, times(p, give)); let q: V3 = at[0];
     for (let i = 1; i < n; i++) { q = add(q, times(ways[i - 1], give)); const u = i / n; const way = wayAt(line, i); joined(round(bent(u), turn), round(times(way, round_ * smooth(0.05, 1, u)), other), third); write(bones, this.first + i - 1, body, add(q, times(rest, smooth(0, 1, u))), third, at[i], way, mix(1, give, smooth(0, 0.2, u))); }

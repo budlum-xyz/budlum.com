@@ -53,5 +53,7 @@ export class Spring {
   v = 0; x: number; aim: number; pull: number; hold: number;
   constructor(x = 0, pull = 170, hold = 19) { this.x = x; this.aim = x; this.pull = pull; this.hold = hold; }
   step(dt: number, aim = this.aim): number { this.aim = aim; let left = Math.min(dt, 0.1); while (left > 1e-6) { const h = Math.min(left, 0.008); this.v += ((this.aim - this.x) * this.pull - this.v * this.hold) * h; this.x += this.v * h; left -= h; } return this.x; }
+  /** The same without ever going too far: it leaves gently and arrives gently, and the more `rate` is the sooner. As exact for a long picture as for a short one. */
+  soft(dt: number, aim: number, rate: number): number { this.aim = aim; const off = this.x - aim; const goes = this.v + rate * off; const stays = Math.exp(-rate * dt); this.x = aim + (off + goes * dt) * stays; this.v = (this.v - rate * goes * dt) * stays; return this.x; }
   set(x: number) { this.x = x; this.aim = x; this.v = 0; }
 }
