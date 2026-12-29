@@ -696,6 +696,20 @@ test('garden_a_face_that_is_held_is_seen_large_beside_the_chat', async ({ page, 
   const at = await middle(face); await page.mouse.move(at.x, at.y); await page.mouse.down(); await expect(tab(page, 'picture')).toBeVisible(); await page.mouse.up(); await expect(tab(page, 'picture').locator('.view')).toBeVisible(); await expect(tab(page, 'person')).toHaveCount(0); await expect(chat).toBeVisible();
 });
 
+test('garden_a_message_says_when_it_was_written_and_whoever_writes_is_seen_writing', async ({ page }) => {
+  await pair(page); const { chain, chat: session } = await phone(); await open(page, `group=${chain}`); const group = tab(page, 'group'); const one = said(group, 'Who has the long ladder?'); await expect(one).toBeVisible(); await expect(group.locator('.said-note time')).toHaveCount(0);
+  await one.locator('.bubble').click(); const time = one.locator('.said-note time'); await expect(time).toBeVisible(); await expect(time).toHaveText(/\d{1,2} \w+ \d{4}.*\d{2}:\d{2}/); await expect(time).toHaveAttribute('datetime', /^\d{4}-\d\d-\d\dT/); await one.locator('.bubble').click(); await expect(time).toHaveCount(0);
+  // The flower that thinks opens and closes where their words will be, and goes when nobody writes any more.
+  await control({ writes: { who: 'theo' } }); const writes = group.locator('.said.is-writing'); await expect(writes).toHaveCount(1); await expect(writes.locator('.bubble')).toHaveAttribute('aria-label', 'Theo is writing'); await expect(writes.locator('.bubble svg, .bubble canvas').first()).toBeVisible(); await control({ writes: null }); await expect(writes).toHaveCount(0);
+  // Of a chat of two only those two are told.
+  await control({ writes: { who: 'milo', session } }); await page.waitForTimeout(700); await expect(writes).toHaveCount(0); await open(page, `chat=${chain}.${session}`); await expect(tab(page, 'chat').locator('.said.is-writing')).toHaveCount(1); await control({ writes: null });
+});
+
+test('garden_whoever_comes_to_play_is_asked_in_which_group', async ({ page }) => {
+  test.setTimeout(180_000); await page.goto('garden/#invite=budlum-com-plays'); await expect(page.getByText('the game of your friends opens')).toBeVisible(); await expect(page.locator('a[href*="invite=budlum-com-plays"]').first()).toBeAttached();
+  await pair(page, '&invite=budlum-com-plays'); const chats = tab(page, 'chats'); await expect(chats.getByText('Whose game do you want into', { exact: true })).toBeVisible(); const { chain } = await phone(); await expect(chats.locator('.row')).toHaveCount(2); await chats.locator('.row').filter({ hasText: 'Kiraz Street' }).click(); await expect.poll(() => page.evaluate(() => location.hash)).toContain(`d.land=${chain}`); await expect(page.locator('.play')).toBeVisible({ timeout: 60_000 });
+});
+
 const world = (page: Page) => page.locator('.play-world .soon'); /** Until somebody stands there: a page without a graphics card needs a while for that. */
 const lands = async (page: Page) => { await expect(world(page)).toHaveAttribute('data-state', 'there', { timeout: 60_000 }); };
 test('garden_a_group_has_its_game_and_whoever_goes_in_is_seen', async ({ page, isMobile }) => {
@@ -703,6 +717,8 @@ test('garden_a_group_has_its_game_and_whoever_goes_in_is_seen', async ({ page, i
   await lands(page); expect(await page.evaluate(() => location.hash)).toBe(`#/d.group=${chain}/d.land=${chain}`); await expect(page.locator('.rail')).toHaveCount(0); expect(await asked()).toContain('chat.send');
   // The others have their names over them, or beside a pin when they are far away.
   await expect(world(page).locator('.name', { hasText: 'Theo' })).toBeAttached(); await expect(world(page).locator('.name.is-far', { hasText: 'Milo' })).toBeAttached(); await expect(world(page).locator('.name')).toHaveCount(2);
+  // Everybody's life stands beside their names, above on the left, and this user's below in the middle.
+  await control({ life: { who: 'theo', petals: 10 } }); const lives = world(page).locator('.lives > li'); await expect(lives).toHaveCount(3); await expect(lives.filter({ hasText: 'Theo' })).toContainText('2.5'); await expect(lives.first()).toContainText('10'); await expect(world(page).locator('.life > .life-cube')).toHaveCount(10);
   // What everybody says stands at the book, on the left, one's own words as well; and it is the chat of the garden.
   const book = page.getByRole('button', { name: /^What everybody says/ }); await book.click(); const talk = page.locator('.play-pane.is-left .tab.is-group'); await expect(talk).toBeVisible(); await expect(talk.locator('.said.is-own').filter({ hasText: 'is in the game' })).toBeVisible(); const [own, other] = [await middle(talk.locator('.said.is-own .bubble').first()), await middle(talk.locator('.said:not(.is-own) .bubble').first())]; expect(own.left).toBeCloseTo(other.left, 0);
   await talk.getByLabel('Write', { exact: true }).fill('wasd'); await talk.getByRole('button', { name: 'Send', exact: true }).click(); await expect(talk.locator('.said').last()).toContainText('wasd'); await book.click(); await expect(talk).toHaveCount(0);

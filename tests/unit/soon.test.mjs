@@ -190,6 +190,10 @@ test('the crosses in the cubes open where somebody steps, flower where a flower 
   const wave = new Cubes(); wave.wave(0.5, 0.5, 0, 6); const open = (t) => { wave.read(t); let n = 0; for (let i = 0; i < wave.now.length; i += 4) n += wave.now[i] ? 1 : 0; return n; }; assert.ok(open(0.05) < open(0.3)); assert.equal(open(3), 0);
 });
 
+test('one can stand on whatever is built of cubes, and from below nobody is on top of it', () => {
+  const town = new Town(false); const [name] = town.first; let high = 0; let steps = 0; for (let col = 0; col < name.wide * 2 / name.size; col++) for (let row = 1; row <= name.rows; row++) { const [x, z] = [name.x + name.along[0] * (col * name.size - name.wide + name.size / 2), name.z]; const floor = town.floor(x, z, row * name.size, 1); if (floor > 0) { steps += 1; high = Math.max(high, floor); assert.ok(floor <= row * name.size + 1.01); assert.ok(town.inside(x, floor - name.size / 2, z), 'there is a cube under them'); } } assert.ok(steps > 40 && high > name.size * 4, `${steps} ${high}`); assert.equal(town.floor(name.x, name.z - 600, 50, 1), 0); assert.ok(name.size <= REACHES, 'and two leaps lead onto it');
+});
+
 test('the keys are words that lie on the floor, and go when somebody knows them', () => {
   for (const touch of [false, true]) { const keys = new Keys(touch); keys.shown = true; const none = new Set(); for (let i = 0; i < 90; i++) keys.step(1 / 60, none, true, () => undefined); const { list } = keys; assert.equal(list.length, touch ? 2 : 10); for (const one of list) { assert.ok(one.there > 0.9 && one.wide > 0 && one.long > 0); assert.ok(!('high' in one)); } keys.shown = false; for (let i = 0; i < 90; i++) keys.step(1 / 60, none, true, () => undefined); assert.ok(keys.list.every((one) => one.there < 0.05)); }
 });

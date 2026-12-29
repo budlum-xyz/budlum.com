@@ -70,7 +70,7 @@ export class Company {
   /** What this user has done that the others have to hear of. */ leaps = 0; private readonly gifts: State['gifts'][number][] = []; private given = 0;
   /** `make` gives a walker of one of the four, once they are there. */
   constructor(guests: Guests, make: (who: number, was: Walker | null) => Walker | null) { this.guests = guests; this.make = make; this.me = shortOf(guests.me); this.layer = document.createElement('div'); this.layer.className = 'names'; }
-  hear(id: string, bytes: Uint8Array, t: number) { const state = read(bytes); if (!state || shortOf(id) === this.me) return; /* Whoever is blocked is not even made. */ if (this.guests.hidden(id)) { this.left(id); return; } const had = this.all.get(id); if (had) { had.hears(state, t); return; } if (this.all.size >= 64) return; const one = new Other(id, state, t); this.all.set(id, one); this.layer.append(one.name); }
+  hear(id: string, bytes: Uint8Array, t: number) { const state = read(bytes); if (!state || shortOf(id) === this.me) return; /* Whoever is blocked is not even made. */ if (this.guests.hidden(id)) { this.left(id); return; } const had = this.all.get(id); if (had) { had.hears(state, t); return; } if (this.all.size >= 64) return; const one = new Other(id, state, t); this.all.set(id, one); this.layer.append(one.name); /* Whoever has just come sees this user at once. */ this.due = 0; }
   left(id: string) { const one = this.all.get(id); if (!one) return; one.name.remove(); this.all.delete(id); if (this.with_ === id) { this.with_ = null; this.guests.near(null); } }
   get list(): readonly Other[] { return [...this.all.values()]; }
   one(id: string): Other | undefined { return this.all.get(id) ?? this.list.find((other) => other.short === id); }
