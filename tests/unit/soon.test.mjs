@@ -255,6 +255,29 @@ test('nobody flies: whoever jumps jumps once more in the air, with a clap of the
   }
 });
 
+/** Where a joint of a limb is in the world. They are counted from where it leaves the book, and the last one is its hand or its ankle. */
+const jointOf = (walker, key, k) => world(walker, put(limbs(walker)[key][k], walker.build.lines[key].at[k])); const lastOf = (walker, key) => walker.build.lines[key].at.length - 1;
+
+test('on the floor nothing leaps from one picture to the next: no hand, no knee and no foot goes much further at once than just before and just after', () => {
+  for (const name of NAMES) {
+    let had = []; let way_ = '';
+    everything(name, (walker, way, t) => {
+      if (['fall', 'trip', 'jumps', 'flies'].includes(way)) return; if (way !== way_) { had = []; way_ = way; } had.push(['armB', 'armS', 'legL', 'legR'].flatMap((key) => { const n = lastOf(walker, key); return [jointOf(walker, key, Math.round(n / 2)), jointOf(walker, key, n)]; })); if (had.length > 4) had.shift(); if (had.length < 4) return;
+      had[0].forEach((_, i) => { const [before, now, after] = [1, 2, 3].map((k) => Math.hypot(...had[k][i].map((v, a) => v - had[k - 1][i][a]))); assert.ok(now - Math.max(before, after) < 2.4, `${name} ${way} ${t.toFixed(2)}: ${i} goes ${now.toFixed(1)} at once, and ${before.toFixed(1)} and ${after.toFixed(1)} beside it`); });
+    });
+  }
+});
+test('whatever time it is, an act says of everything where it is', () => {
+  for (const [act, { long, hold, thrown, hands }] of Object.entries(ACTS)) for (let t = 0; t < Math.min(long, 45); t += 1 / 90) for (const said of [hold?.(t), thrown?.(t, 31.2), hands?.(t)]) for (const [key, v] of Object.entries(said ?? {})) for (const one of [v].flat(3)) assert.ok(one === undefined || Number.isFinite(one), `${act} ${t.toFixed(2)}: ${key} is ${one}`);
+});
+test('the black book falls on both its knees, and whoever sits has their hands on the floor, where they stay', () => {
+  const white = walkerOf('white'); go(white, 0.5, { x: 0, z: 0 }); white.do('kneel'); go(white, 2.4, { x: 0, z: 0 }, (t) => { if (t < 0.7) return; for (const key of ['legL', 'legR']) { const low = Math.min(...[2, 3, 4, 5].map((k) => jointOf(white, key, k)[1])); assert.ok(low < 7.5, `${key} is ${low.toFixed(1)} above the floor at ${t.toFixed(2)}`); } });
+  for (const name of NAMES) { const walker = walkerOf(name); go(walker, 0.5, { x: 0, z: 0 }); walker.do('sit'); const lay = {}; go(walker, 9, { x: 0, z: 0 }, (t) => { if (t < 1.6) return; for (const key of ['armB', 'armS']) { const p = jointOf(walker, key, lastOf(walker, key)); lay[key] ??= p; assert.ok(p[1] > 1 && p[1] < 4, `${name}: ${key} is ${p[1].toFixed(1)} above the floor at ${t.toFixed(2)}`); const far = Math.hypot(...p.map((v, a) => v - lay[key][a])); assert.ok(far < 1.6, `${name}: ${key} has gone ${far.toFixed(1)} at ${t.toFixed(2)}`); } }); }
+});
+test('a lid takes a moment to shut and longer to open, and Lubo opens an eye before it winks with it', () => {
+  for (const name of ['bordo', 'green', 'white']) { const face = new Face(FACES[name]); face.settle(); const k = FACES[name].eyes.findIndex(Boolean) * 4; const rest = face.lids[k]; const until = (blink, there) => { let n = 0; do { face.step(1 / 120, 'calm', blink); n++; } while (!there((face.lids[k] - rest) / (1 - rest)) && n < 120); return n; }; const shuts = until(1, (u) => u > 0.5); for (let i = 0; i < 60; i++) face.step(1 / 120, 'calm', 1); const opens = until(0, (u) => u < 0.5); assert.ok(shuts > 1 && shuts < 12 && opens > 1.5 * shuts && opens < 30, `${name}: ${shuts} and ${opens}`); }
+  const lubo = walkerOf('lubo'); go(lubo, 0.5, { x: 0, z: 0 }); lubo.do('wink'); let open = 1; let shut = 0; go(lubo, 0.9, { x: 0, z: 0 }, (t) => { const up = lubo.face.lids[4]; if (t < 0.32) open = Math.min(open, up); else shut = Math.max(shut, up); }); assert.ok(open < 0.5 && shut > 0.75 && shut < 1, `${open} and ${shut}`);
+});
 test('every act begins and ends in the way they stand, and shows only signs that are drawn', () => {
   const drawn = ['flower', 'shut', 'more', 'key', 'book', 'clock', 'bell', 'eye', 'word', 'pencil', 'heart', 'sparkle', 'stars'];
   for (const [name, act] of Object.entries(ACTS)) {
