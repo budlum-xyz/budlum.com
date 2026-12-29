@@ -4,7 +4,7 @@
  * the garden. It stores nothing of either: how it looks and speaks is kept by
  * the app, and before that it is the browser's own language and light.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { putOn, readLook, writeLook, type Look } from '../look/look';
 import { useSite } from '../lib/site';
 import { Inside } from './Inside';
@@ -34,7 +34,12 @@ export function GardenApp() {
   }, [goesOn, asks]);
   // What was chosen just now counts before the app has said it back.
   const [chosen, setChosen] = useState<Language | null>(null); const language = chosen ?? (inside && isLanguage(language_) ? language_ : spoken);
-  useEffect(() => { const look = readLook(theme); if (inside && look) putOn(look); }, [inside, theme]);
+  // What is chosen here goes to the app one after the other, and of many at once the last. Until that is there, what the app says of it is from before.
+  const tells = useRef<{ next: Record<string, string> | null; goes: boolean }>({ next: null, goes: false }); const tell = async (what: Record<string, string>) => {
+    const state = tells.current; state.next = { ...state.next, ...what }; if (state.goes) return; state.goes = true;
+    while (state.next) { const now = state.next; state.next = null; await call('settings.set', now).catch(() => undefined); if (!state.next) await refreshStatus(); } state.goes = false;
+  };
+  useEffect(() => { const look = readLook(theme); if (inside && look && !tells.current.goes) putOn(look); }, [inside, theme]);
   useEffect(() => {
     const take = (found: Opened) => { const asked = askedBy(found.invite); if (found.paired) setAsks(asked); return asked ? { ...found, invite: null } : found; };
     const found = take(takeFragment(window.location, window.history)); if (found.invite || found.chat) setOpened(found);
@@ -45,8 +50,8 @@ export function GardenApp() {
   }, []);
   useEffect(() => { document.documentElement.lang = language; }, [language]);
   const looks = useMemo(() => ({
-    putOn: (next: Partial<Look>) => { const look = putOn(next); void call('settings.set', { theme: writeLook(look) }).catch(() => undefined); },
-    language, setLanguage: (next: Language) => { setChosen(next); speak(next); void call('settings.set', { language: next }).then(refreshStatus).catch(() => undefined); },
+    putOn: (next: Partial<Look>) => { void tell({ theme: writeLook(putOn(next)) }); },
+    language, setLanguage: (next: Language) => { setChosen(next); speak(next); void tell({ language: next }); },
   }), [language, speak]);
   return <WordsProvider language={language}><div className={`garden${inside && !goesOn ? ' is-inside' : ''}`}>
     {inside && !goesOn ? <Inside {...looks} invite={opened.invite} chat={opened.chat} onInvite={() => setOpened({ invite: null, chat: null })} />

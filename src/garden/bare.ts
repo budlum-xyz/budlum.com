@@ -115,7 +115,7 @@ export async function bareFilm(film: Blob): Promise<Blob> {
 }
 
 /** Which kind of picture a file is, by how it begins. */
-const kindOf = (bytes: Uint8Array) => (bytes.length < 16 ? null : bytes[0] === 0xff && bytes[1] === 0xd8 ? jpeg : text(bytes, 1, 3) === 'PNG' ? png : text(bytes, 0, 4) === 'RIFF' && text(bytes, 8, 4) === 'WEBP' ? webp : text(bytes, 4, 4) === 'ftyp' && HEIF.includes(text(bytes, 8, 4)) ? heif : null);
+const kindOf = (bytes: Uint8Array) => (bytes.length < 16 ? null : bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? jpeg : text(bytes, 1, 3) === 'PNG' ? png : text(bytes, 0, 4) === 'RIFF' && text(bytes, 8, 4) === 'WEBP' ? webp : text(bytes, 4, 4) === 'ftyp' && HEIF.includes(text(bytes, 8, 4)) ? heif : null);
 /** Whether the first bytes of a file are those of a picture that is known here. */
 export const pictured = (bytes: Uint8Array): boolean => kindOf(bytes) !== null;
 /** The parts of `bytes` that are the picture, or nothing where this is no file of a kind that is known here, or one that cannot be read. */

@@ -5,57 +5,15 @@
  */
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import { NEEDS } from '../../src/garden/release';
 import { plan } from '../../src/garden/tabs';
 import { CODE, INVITE, NOBODYS, NOW, SECRET } from './fake-node.mjs';
+import { APP, asked, control, key, more, open, pair, phone, post, root, said, seen, stand, tab, uploads, withApp, type Phone } from './page';
 import { PHOTOGRAPH, WRITTEN } from './photographs';
 
-const APP = 'http://127.0.0.1:47613';
-const root = fileURLToPath(new URL('../../', import.meta.url));
-let app: ChildProcess;
-
-test.use({ locale: 'en-GB', colorScheme: 'dark' });
-test.beforeAll(async () => {
-  app = spawn(process.execPath, [fileURLToPath(new URL('./fake-node.mjs', import.meta.url))], { stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise<void>((resolve) => app.stdout?.once('data', () => resolve()));
-});
-test.afterAll(() => { app?.kill(); });
-const control = (change: object) => fetch(`${APP}/control`, { method: 'POST', body: JSON.stringify(change) });
-const asked = async () => await (await fetch(`${APP}/asked`)).json() as string[];
-/** What was handed over to the app, as it came there. */
-const uploads = async () => (await (await fetch(`${APP}/uploads`)).json() as string[]).map((one) => Buffer.from(one, 'base64'));
-type Phone = { chain: string; second: string; chat: string; milo: string; rosa: string; theo: string; ines: string; lena: string };
-const phone = async () => await (await fetch(`${APP}/session`)).json() as Phone;
-test.beforeEach(async () => { await control({ reset: true }); });
-
-/** Open the page the way the app opens it. The browser may want a word from the user first. */
-async function pair(page: Page, more = '') {
-  await page.goto(`garden/#paired=${SECRET}${more}`);
-  const inside = page.locator('.garden.is-inside'); const ask = page.getByRole('button', { name: 'Continue', exact: true });
-  await expect(inside.or(ask).first()).toBeVisible();
-  if (await ask.isVisible()) await ask.click();
-  await expect(inside).toBeVisible();
-}
-const open = (page: Page, path: string) => page.evaluate((to) => { location.hash = `/${to}`; }, path);
-/** The tab of a kind that is seen: whatever lies behind it is there and hidden. */
-const tab = (page: Page, kind: string) => page.locator(`.tab.is-${kind}:not([data-slot='off'])`);
-const seen = (page: Page) => page.locator(".tab:not([data-slot='off'])");
-const post = (page: Page, text: string | RegExp) => tab(page, 'mix').locator('.post').filter({ hasText: text });
-/** The three dots of a post. */
-const more = (of: Locator) => of.getByRole('button', { name: 'What to do with this post' });
-/** One of the five buttons: what is new is said after its name. */
-const key = (page: Page, name: string) => page.locator('.rail').getByRole('button', { name: new RegExp(`^${name}(,|$)`) });
-const said = (place: Locator, text: string) => place.locator('.said').filter({ hasText: text });
-/** The cubes of the colours, pressed until the page stands on `ground` and is written on with `ink`. */
-async function stand(page: Page, ground: string, ink: string) {
-  const html = page.locator('html'); const settings = tab(page, 'settings');
-  for (const [of, wanted] of [['ground', ground], ['ink', ink], ['ground', ground]] as const) for (let i = 0; i < 3 && await html.getAttribute(`data-${of}`) !== wanted; i++) { const before = await html.getAttribute(`data-${of}`) ?? ''; await settings.locator(`.choose-cube[data-of='${of}']`).click(); await expect(html).not.toHaveAttribute(`data-${of}`, before); }
-  await expect(html).toHaveAttribute('data-ground', ground); await expect(html).toHaveAttribute('data-ink', ink);
-}
+withApp();
 
 /** Every tab, by its address, and something that is only in it. */
 const tabs = ({ chain, second, chat, milo }: Phone): [path: string, kind: string, text: string][] => [

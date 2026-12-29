@@ -103,8 +103,13 @@ const go = (tabs: readonly Tab[]) => { const hash = write(tabs); if (hash !== (w
 const two = () => !plan(document.documentElement.clientWidth || window.innerWidth, window.innerHeight).one;
 export const open = (kind: Kind, rest = '', from: Named | null = null, by?: Owner) => go(inFront(now(), (tabs) => opened(tabs, { kind, rest, by }, from)));
 export const close = (...gone: Named[]) => go(inFront(now(), (tabs) => { const left = closed(tabs, ...gone); return two() ? stays(tabs, left) : left; }));
+/** The former names of those that have another one now. */
+const former = new Map<string, string>(); export const formerOf = (name: string): string => former.get(name) ?? '';
+/** It is the same tab under another name: a chat has one of its own from its first word on. Nobody sees anything of it, and as nobody went anywhere the way back does not lead through it. */
+export function renamed(tab: Named, rest: string) { former.set(nameOf({ kind: tab.kind, rest }), nameOf(tab)); window.history.replaceState(window.history.state, '', write(inFront(now(), became(tab, tab.kind, rest)))); window.dispatchEvent(new HashChangeEvent('hashchange')); }
 /** One takes the place of another: whom to write to is chosen, a group is founded. */
-export const instead = (gone: Named, kind: Kind, rest = '') => go(inFront(now(), (tabs) => { const old = tabs.find((tab) => same(tab, gone)); return old ? listed(columnsOf(tabs).map((one) => one.filter((tab) => tab === old || !same(tab, { kind, rest })).map((tab) => (tab === old ? { ...tab, kind, rest } : tab)))) : tabs.some((tab) => same(tab, { kind, rest })) ? [...tabs] : opened(tabs, { kind, rest }); }));
+export const instead = (gone: Named, kind: Kind, rest = '') => go(inFront(now(), became(gone, kind, rest)));
+const became = (gone: Named, kind: Kind, rest: string) => (tabs: readonly Tab[]): Tab[] => { const old = tabs.find((tab) => same(tab, gone)); return old ? listed(columnsOf(tabs).map((one) => one.filter((tab) => tab === old || !same(tab, { kind, rest })).map((tab) => (tab === old ? { ...tab, kind, rest } : tab)))) : tabs.some((tab) => same(tab, { kind, rest })) ? [...tabs] : opened(tabs, { kind, rest }); };
 export const press = (by: Owner) => go(inFront(now(), (tabs) => { const next = pressed(tabs, by); return two() && tabs.some((tab) => tab.by === by) ? stays(tabs, next) : next; }));
 export const putDown = (moved: Named, onto: Named, at: number) => go(inFront(now(), (tabs) => put(tabs, moved, onto, at)));
 export const takeOut = (moved: Named, side: 'l' | 'r') => go(inFront(now(), (tabs) => apart(tabs, moved, side)));

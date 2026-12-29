@@ -25,7 +25,7 @@ const still = (type: string) => /^image\/(?:jpeg|png|webp|avif|heic|heif|bmp)$/.
 async function smaller(file: Blob): Promise<{ blob: Blob; width: number; height: number } | null> {
   const shown = still(file.type); if (!shown && !pictured(new Uint8Array(await file.slice(0, 16).arrayBuffer()))) return null;
   const whole = isRenewed(); const parts = bare(new Uint8Array(await file.arrayBuffer())); const own = parts && { blob: new Blob(parts as BlobPart[], { type: file.type }), width: 0, height: 0 };
-  // What was never said to be a picture stays the file it is.
+  // One without a name for what it is stays the file it is, without its place.
   const picture = shown ? await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null) : null;
   if (picture) try {
     if (whole && own && KEPT.test(file.type)) return { ...own, width: picture.width, height: picture.height };
@@ -38,7 +38,7 @@ async function smaller(file: Blob): Promise<{ blob: Blob; width: number; height:
     if (blob && (whole || !own || blob.size < own.blob.size || scale < 1)) return { blob, width, height };
   } catch { /* It is too large to be drawn here. */ } finally { picture.close(); }
   // One this browser cannot show goes as it is, and one that nobody can read does not go.
-  if (own || !shown || file.type === 'image/bmp') return own; throw new LocalError('coding', 'a picture that cannot be read');
+  if (own || file.type === 'image/bmp') return own; throw new LocalError('coding', 'a picture that cannot be read');
 }
 
 /** The size of a video or of a picture that is kept as it is. */
@@ -71,17 +71,20 @@ export async function plant(file: File | Blob): Promise<Seed> {
   return { upload: name, type: (blob.type || 'application/octet-stream').split(';')[0], width, height, name: title, bytes };
 }
 
-/** A voice message, recorded until `stop`. */
+/** A voice message, recorded until `stop`. However often that is asked for, there is one of it. */
 export async function recorder(): Promise<{ stop: () => Promise<Blob>; cancel: () => void }> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 48_000, echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
-  const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported(t));
-  const machine = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: isRenewed() ? 128_000 : 64_000 } : undefined);
-  const parts: Blob[] = [];
-  machine.ondataavailable = (event) => { if (event.data.size) parts.push(event.data); };
-  machine.start();
-  const quiet = () => stream.getTracks().forEach((track) => track.stop());
+  const quiet = () => stream.getTracks().forEach((track) => track.stop()); const parts: Blob[] = []; let machine: MediaRecorder;
+  try {
+    const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported(t));
+    machine = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: isRenewed() ? 128_000 : 64_000 } : undefined);
+    machine.ondataavailable = (event) => { if (event.data.size) parts.push(event.data); };
+    machine.start();
+  } catch (reason) { quiet(); throw reason; }
+  let taken: Promise<Blob> | null = null;
   return {
-    stop: () => new Promise((resolve) => { machine.onstop = () => { quiet(); resolve(new Blob(parts, { type: machine.mimeType })); }; machine.stop(); }),
+    // A microphone that was pulled out has ended by itself: what it heard until then is there.
+    stop: () => taken ??= new Promise((resolve) => { const over = () => { quiet(); resolve(new Blob(parts, { type: machine.mimeType })); }; if (machine.state === 'inactive') { over(); return; } machine.onstop = over; machine.stop(); }),
     // Also called once a recording was stopped and taken.
     cancel: () => { machine.onstop = null; if (machine.state !== 'inactive') machine.stop(); quiet(); },
   };
