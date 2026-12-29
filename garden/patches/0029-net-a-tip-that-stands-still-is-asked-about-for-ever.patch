@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 15:13:47 +0000
+Subject: [PATCH] net: a tip that stands still is asked about for ever
+
+How often a node has looked at the same tip was counted up to 255 and stayed
+there. 255 is a multiple of three and of five, so from the seventeenth minute
+on every look asked a peer for the headers after a block that is the last one,
+and the state was never asked for again. In a garden where nobody writes at
+night that is the whole night.
+---
+ src/network/node.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/network/node.rs b/src/network/node.rs
+index aff93ea..f217d83 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -1650,7 +1650,7 @@ pub struct Node {
+     member_looks: HashMap<PeerId, Look>,
+     /// When one of them is looked for before the next tick.
+     look_soon: Option<std::time::Instant>,
+-    stale_tip_ticks: u8,
++    stale_tip_ticks: u32,
+     pub bootstrap_peers: Vec<String>,
+     pub dns_seeds: Vec<String>,
+     pub dns_seed_port: u16,

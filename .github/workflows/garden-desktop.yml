@@ -285,6 +285,12 @@ jobs:
         run: |
           version="$(find "$RUNNER_TEMP/publish" -maxdepth 1 -type f -printf '%f\n' | sed -nE 's/^budlum-garden-([0-9]+\.[0-9]+\.[0-9]+)-.*/\1/p' | sort -u)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # The branch went on while these were built and tested. They go on top
+          # of what is there now.
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 "$remote" "refs/heads/$GITHUB_REF_NAME"
+          git checkout --quiet --force --detach FETCH_HEAD
+          mkdir -p garden/release
           find garden/release -type f -name 'budlum-garden-*-*' ! -name "budlum-garden-$version-*" -delete
           # A file that is signed now was not always.
           for file in "$RUNNER_TEMP"/publish/*.sha256; do rm -f "garden/release/$(basename "$file" .sha256).unsigned"; done
@@ -294,6 +300,6 @@ jobs:
           git add --all garden/release
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
           git commit -m "Garden: $version for computers is on the site"
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$GITHUB_REF_NAME"
+          git push "$remote" "HEAD:refs/heads/$GITHUB_REF_NAME"
           # A push made with this token starts no workflow by itself.
           if [ "$GITHUB_REF_NAME" = main ]; then gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main; fi

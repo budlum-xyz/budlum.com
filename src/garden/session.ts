@@ -39,6 +39,8 @@ export function useEvents(on: (event: Event) => void) {
   }, []);
 }
 const tell = (event: Event) => listeners.forEach((listener) => listener(event));
+/** Things may have happened that nobody told this page of: whoever shows something asks for it anew. The app says it too, where more happened than it could tell. */
+export const ANEW = 'anew';
 /** Something only this phone knows changed by the page's own doing: a pin, a block. */
 export const changed = (type: string) => tell({ type });
 
@@ -49,7 +51,9 @@ let waiting = 500;
 let keep = false;
 export function keepListening(on: boolean) { keep = on; }
 
-function rest() { hangUp?.(); hangUp = null; window.clearTimeout(again); }
+/** Whether the app tells this page what happens, and whether something was shown while it did not. */
+let hears = false; let missed = false;
+function rest() { if (hears) missed = true; hears = false; hangUp?.(); hangUp = null; window.clearTimeout(again); }
 
 /** Keep the events coming while the page is looked at. */
 function listen() {
@@ -60,22 +64,37 @@ function listen() {
     // What was taken back leaves this page as it left the phone.
     if (event.type === 'gone' && event.object) letGo(objectPath(event.object));
     // What a group said last stands in what the app says about itself.
-    if (['status', 'members', 'testnet', 'chats', 'chat', 'talk'].includes(event.type)) soon();
+    if (['status', 'members', 'testnet', 'chats', 'chat', 'talk', ANEW].includes(event.type)) soon();
     tell(event);
   }, () => {
-    hangUp = null; set({ live: false });
+    rest(); set({ live: false });
     again = window.setTimeout(() => void refresh().then(listen), waiting);
     waiting = Math.min(waiting * 2, 8000);
-  });
+  }, () => { hears = true; if (missed) { missed = false; soon(); tell({ type: ANEW }); } });
 }
 
 let due = 0;
 /** Many things can happen at once: they are asked for once. */
 function soon() { if (due) return; due = window.setTimeout(() => { due = 0; void refresh(); }, 60); }
 
+/**
+ * What is on its way from the app. The same thing is asked for once at a time,
+ * and what is wanted meanwhile is asked for once more after it: so an older
+ * answer never comes after a newer one, and many things that happen at once
+ * are one question. Whoever only wants it at all, `joins`, takes what comes.
+ */
+const onWay = new Map<string, { now: Promise<unknown>; next: Promise<unknown> | null }>();
+function askFor<T>(method: string, params: string, joins = false): Promise<T> {
+  if (!hears && method !== 'status') missed = true;
+  const key = `${method} ${params}`; const before = onWay.get(key);
+  if (before) return (joins ? before.next ?? before.now : before.next ??= before.now.then(() => undefined, () => undefined).then(() => askFor(method, params))) as Promise<T>;
+  const now = call<T>(method, JSON.parse(params) as Record<string, unknown>); const mine = { now, next: null }; onWay.set(key, mine);
+  const over = () => { if (onWay.get(key) === mine) onWay.delete(key); }; now.then(over, over); return now;
+}
+
 async function refresh(): Promise<void> {
   try {
-    const status = await call<Status>('status');
+    const status = await askFor<Status>('status', '{}');
     set({ phase: 'inside', status, live: true });
   } catch (error) {
     // The app paired another page, or was switched off: this one is out.
@@ -85,7 +104,7 @@ async function refresh(): Promise<void> {
 }
 export const refreshStatus = refresh;
 
-function leave() { rest(); forget(); answers.clear(); set({ phase: 'outside', status: null, live: false }); }
+function leave() { rest(); missed = false; forget(); answers.clear(); onWay.clear(); set({ phase: 'outside', status: null, live: false }); }
 /** Forget the app: the page is what it was before the app opened it. */
 export const leaveApp = leave;
 
@@ -100,7 +119,9 @@ export async function enter(): Promise<void> {
     return;
   }
   if (newer(NEEDS, app.version)) { set({ phase: 'old', live: false }); return; }
-  setRenewed(!newer(RENEWED, app.version)); setLively(!newer(LIVELY, app.version)); wakeNow(); await refresh(); listen();
+  setRenewed(!newer(RENEWED, app.version)); setLively(!newer(LIVELY, app.version)); wakeNow(); listen(); await refresh();
+  // Whoever looked away while it opened, and is back, hears it as well.
+  if (state.phase === 'inside' && !hangUp) listen();
 }
 
 /** What the page can do by itself when it opens: nothing that would make the browser ask. */
@@ -108,9 +129,14 @@ export async function begin(): Promise<void> {
   document.addEventListener('visibilitychange', () => {
     if (!paired()) return;
     if (document.visibilityState === 'hidden') { if (!keep) rest(); }
-    else if (state.phase === 'closed') void enter();
-    else void refresh().then(listen);
+    else if (state.phase === 'inside') void refresh().then(listen);
+    // Whoever comes back may have opened the app, or fetched a newer one, or told the browser yes.
+    else if (state.phase !== 'connecting') void look();
   });
+  await look();
+}
+/** Go in, where the browser asks nobody. */
+async function look(): Promise<void> {
   if (!paired()) return;
   const permission = await loopbackPermissionState();
   if (permission === 'denied') set({ phase: 'blocked' });
@@ -131,48 +157,51 @@ export function useLooked(garden: string) {
 const answers = new Map<string, unknown>();
 export function forgetAnswers() { answers.clear(); }
 
+/** What nothing changes that the app would tell of. */
+const never = () => false; const wants = (event: Event, on: (event: Event) => boolean) => (event.type === ANEW ? on !== never : on(event));
+
 export type Asked<T> = { data: T | null; error: string | null; loading: boolean; again: () => Promise<void> };
 
 /** Ask the app, and ask again on every event `on` accepts. `null` asks nothing. */
-export function use<T>(method: string | null, params: Record<string, unknown> = {}, on: (event: Event) => boolean = () => false): Asked<T> {
+export function use<T>(method: string | null, params: Record<string, unknown> = {}, on: (event: Event) => boolean = never): Asked<T> {
   const key = method ? `${method} ${JSON.stringify(params)}` : '';
   const [, draw] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const latest = useRef(key);
   latest.current = key;
-  const again = useCallback(async () => {
+  const asks = useCallback(async (joins: boolean) => {
     if (!method) return;
     try {
-      const answer = await call<T>(method, JSON.parse(key.slice(method.length + 1)) as Record<string, unknown>);
+      const answer = await askFor<T>(method, key.slice(method.length + 1), joins);
       answers.set(key, answer);
       if (latest.current === key) { setError(null); draw((n) => n + 1); }
     } catch (reason) {
       if (latest.current === key) setError(reason instanceof LocalError ? reason.code : 'error');
     } finally { if (latest.current === key) setLoading(false); }
-  }, [method, key]);
-  useEffect(() => { setLoading(true); setError(null); void again(); }, [again]);
+  }, [method, key]); const again = useCallback(() => asks(false), [asks]);
+  useEffect(() => { setLoading(true); setError(null); void asks(true); }, [asks]);
   // What a garden refused while it could not answer is asked for again when it can.
   const waits = useSyncExternalStore(watch, () => shut(params.garden), () => false); const waited = useRef(waits);
   useEffect(() => { if (waited.current && !waits) { setLoading(true); void again(); } waited.current = waits; }, [waits, again]); const rests = waits && error === 'no_garden';
   // What happens in another garden is not asked for here.
-  useEvents((event) => { if ((!event.garden || !params.garden || event.garden === params.garden) && on(event)) void again(); });
+  useEvents((event) => { if ((!event.garden || !params.garden || event.garden === params.garden) && wants(event, on)) void again(); });
   return { data: method ? (answers.get(key) as T | undefined) ?? null : null, error: rests ? null : error, loading: loading || rests, again };
 }
 
 /** Ask several gardens the same thing. What each of them answered last stays until it answers again. */
-export function useEach<T>(method: string | null, gardens: readonly string[], params: Record<string, unknown> = {}, on: (event: Event) => boolean = () => false): { data: Map<string, T>; error: string | null; loading: boolean; again: (garden?: string) => void } {
+export function useEach<T>(method: string | null, gardens: readonly string[], params: Record<string, unknown> = {}, on: (event: Event) => boolean = never): { data: Map<string, T>; error: string | null; loading: boolean; again: (garden?: string) => void } {
   const [, draw] = useState(0); const [errors, setErrors] = useState<Record<string, string>>({}); const [asked, setAsked] = useState(0); const names = gardens.join(' '); const more = JSON.stringify(params); const keyOf = (garden: string) => `${method} ${JSON.stringify({ garden, ...(JSON.parse(more) as object) })}`;
   const latest = useRef(''); latest.current = `${method} ${names} ${more}`;
-  const again = useCallback((only?: string) => {
+  const again = useCallback((only?: string, joins = false) => {
     if (!method) return; const turn = `${method} ${names} ${more}`;
     for (const garden of names ? names.split(' ') : []) {
-      if (only && only !== garden) continue; const key = `${method} ${JSON.stringify({ garden, ...(JSON.parse(more) as object) })}`;
-      call<T>(method, { garden, ...(JSON.parse(more) as object) }).then((answer) => { answers.set(key, answer); if (latest.current === turn) { setErrors(({ [garden]: _, ...rest }) => rest); draw((n) => n + 1); } }, (reason) => { if (latest.current === turn) setErrors((all) => ({ ...all, [garden]: reason instanceof LocalError ? reason.code : 'error' })); }).finally(() => { if (latest.current === turn) setAsked((n) => n + 1); });
+      if (only && only !== garden) continue; const what = JSON.stringify({ garden, ...(JSON.parse(more) as object) }); const key = `${method} ${what}`;
+      askFor<T>(method, what, joins).then((answer) => { answers.set(key, answer); if (latest.current === turn) { setErrors(({ [garden]: _, ...rest }) => rest); draw((n) => n + 1); } }, (reason) => { if (latest.current === turn) setErrors((all) => ({ ...all, [garden]: reason instanceof LocalError ? reason.code : 'error' })); }).finally(() => { if (latest.current === turn) setAsked((n) => n + 1); });
     }
   }, [method, names, more]);
   const waits = useSyncExternalStore(watch, () => gardens.filter(shut).join(' '), () => '');
-  useEffect(() => { setErrors({}); setAsked(0); again(); }, [again, waits]); useEvents((event) => { if (on(event)) again(event.garden); });
+  useEffect(() => { setErrors({}); setAsked(0); again(undefined, true); }, [again, waits]); useEvents((event) => { if (wants(event, on)) again(event.garden); });
   const data = new Map<string, T>(); if (method) for (const garden of gardens) { const answer = answers.get(keyOf(garden)) as T | undefined; if (answer !== undefined) data.set(garden, answer); }
   const wrong = gardens.map((garden) => errors[garden]).filter(Boolean); return { data, error: data.size === 0 && wrong.length > 0 && wrong.length === gardens.length ? wrong[0] : null, loading: gardens.length > 0 && data.size === 0 && asked < gardens.length, again };
 }

@@ -8,6 +8,7 @@ import android.app.Person
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.net.wifi.WifiManager
 import com.budlum.garden.drawing.Look
 import com.budlum.garden.drawing.Tone
 import com.budlum.garden.ffi.AppHost
@@ -55,6 +56,22 @@ object Garden {
     /** What the native half asks of Android: the user's yes, a notification and HTTPS. */
     private class Host(private val context: Context) : AppHost {
         private val manager get() = context.getSystemService(NotificationManager::class.java)
+
+        /**
+         * Without it Android drops the multicast packets the phones of a
+         * garden find each other by on one Wi-Fi. With it the phone wakes for
+         * those of every television and speaker there, so it is held only
+         * while the native half asks for it.
+         */
+        private val multicast: WifiManager.MulticastLock? by lazy {
+            context.getSystemService(WifiManager::class.java)
+                ?.createMulticastLock("garden")
+                ?.apply { setReferenceCounted(false) }
+        }
+
+        override fun near(listens: Boolean) {
+            runCatching { if (listens) multicast?.acquire() else multicast?.release() }
+        }
 
         private fun channel(id: String, name: Int, importance: Int) {
             manager.createNotificationChannel(NotificationChannel(id, context.getString(name), importance))

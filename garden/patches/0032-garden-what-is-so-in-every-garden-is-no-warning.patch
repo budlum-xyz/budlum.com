@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 15:13:48 +0000
+Subject: [PATCH] garden: what is so in every garden is no warning
+
+The members of a garden have no BLS, VRF or post-quantum keys, and the chain
+said so as a warning for each of them with every block, and as an error with
+every greeting. On a phone those lines go to the log of the system, which
+writes them down.
+---
+ src/chain/blockchain.rs | 19 ++++++++++++++-----
+ 1 file changed, 14 insertions(+), 5 deletions(-)
+
+diff --git a/src/chain/blockchain.rs b/src/chain/blockchain.rs
+index 65e9ec4..f7cd9ac 100644
+--- a/src/chain/blockchain.rs
++++ b/src/chain/blockchain.rs
+@@ -3027,7 +3027,13 @@ impl Blockchain {
+         self.state
+             .consensus_validator_set_hash(self.chain_id)
+             .unwrap_or_else(|error| {
+-                tracing::error!("Cannot compute consensus validator set hash: {error}");
++                // The members of a Garden have none of the keys this is about,
++                // and it is asked for with every greeting and every look.
++                if crate::garden::is_garden_chain_id(self.chain_id) {
++                    tracing::debug!("No consensus validator set in a Garden: {error}");
++                } else {
++                    tracing::error!("Cannot compute consensus validator set hash: {error}");
++                }
+                 "INVALID_CONSENSUS_VALIDATOR_SET".to_string()
+             })
+     }
+@@ -3528,10 +3534,13 @@ impl Blockchain {
+                     lane_key: v.lane_key.clone(),
+                 };
+                 if !v.is_consensus_ready() {
+-                    warn!(
+-                        "Excluding validator {} from snapshot: incomplete VRF/BLS/PQ key set",
+-                        v.address
+-                    );
++                    // In a Garden that is everybody, with every block.
++                    if !crate::garden::is_garden_chain_id(chain_id) {
++                        warn!(
++                            "Excluding validator {} from snapshot: incomplete VRF/BLS/PQ key set",
++                            v.address
++                        );
++                    }
+                     None
+                 } else if crate::chain::finality::verify_pop(&entry, chain_id) {
+                     Some(entry)

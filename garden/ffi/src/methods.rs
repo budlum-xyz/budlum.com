@@ -33,6 +33,8 @@ use crate::soil::{number, parse32};
 pub const INVITE_SECS: u64 = 7 * 24 * 60 * 60;
 /// How many joins a new invite admits.
 pub const INVITE_USES: u32 = 8;
+/// The invite a phone came with, until the chain has taken it.
+pub const PENDING_JOIN: &str = "pending-join.txt";
 /// Posts one answer carries.
 const PAGE: usize = 30;
 
@@ -434,21 +436,28 @@ fn join(ctx: &mut Ctx<'_>, params: &Value) -> Result<(Value, Effect), Refusal> {
         add_garden(ctx, &bundle.genesis, &bundle.key)?;
     }
     let dir = crate::nodes::garden_dir(ctx.data_dir, chain_id);
+    // Whoever still waits with an invite that ran out, or was used up, comes
+    // in with this one.
+    let joining = !known || dir.join(PENDING_JOIN).exists();
+    // Whoever reads one of them meanwhile finds all of it.
     let write = |name: &str, body: &[u8]| {
-        std::fs::write(dir.join(name), body).map_err(|e| refuse("storage", e))
+        let whole = dir.join(format!("{name}.tmp"));
+        std::fs::write(&whole, body)
+            .and_then(|()| std::fs::rename(whole, dir.join(name)))
+            .map_err(|e| refuse("storage", e))
     };
     // The addresses of the newest invite are the ones to try.
     write(
         "peers.json",
         &serde_json::to_vec(&bundle.invite.peers).map_err(|e| refuse("storage", e))?,
     )?;
-    if !known {
-        write("pending-join.txt", record.as_bytes())?;
+    if joining {
+        write(PENDING_JOIN, record.as_bytes())?;
     }
     ctx.device.current = Some(id.clone());
     ctx.save()?;
     Ok((
-        json!({ "chain_id": id, "name": bundle.genesis.name, "joining": !known }),
+        json!({ "chain_id": id, "name": bundle.genesis.name, "joining": joining }),
         if known {
             Effect::Restart
         } else {
@@ -639,7 +648,10 @@ pub fn garden_call(
             Ok((json!({}), none))
         }
         "words" => Ok((
-            json!({ "words": life.words(need_id(params, "post")?, &view.blocked) }),
+            {
+                let post = need_id(params, "post")?;
+                json!({ "words": life.words(post, &view.blocked), "post": life.post(post, &view.blocked) })
+            },
             none,
         )),
         "word" => {
@@ -1408,7 +1420,28 @@ mod tests {
                 "{file}"
             );
         }
-        assert!(theirs.join("pending-join.txt").exists());
+        let waits = theirs.join(PENDING_JOIN);
+        let first = std::fs::read(&waits).unwrap_or_default();
+        assert!(!first.is_empty());
+        // The first one ran out before anybody was there to take it: another
+        // one stands in its place. A member needs none.
+        let newer = invite(&key, &view)
+            .ok()
+            .and_then(|(v, _)| text(&v, "invite"))
+            .unwrap_or_default();
+        let again = ask(&mut joiner, "garden.join", json!({ "invite": newer }));
+        assert_eq!(
+            again.ok().map(|(v, effect)| (v["joining"].clone(), effect)),
+            Some((json!(true), Effect::Restart))
+        );
+        assert!(std::fs::read(&waits).is_ok_and(|second| !second.is_empty() && second != first));
+        assert!(std::fs::remove_file(&waits).is_ok());
+        let member = ask(&mut joiner, "garden.join", json!({ "invite": newer }));
+        assert_eq!(
+            member.ok().map(|(v, _)| v["joining"].clone()),
+            Some(json!(false))
+        );
+        assert!(!waits.exists());
 
         for bad in ["not an invite", ""] {
             let refused = ask(&mut joiner, "garden.join", json!({ "invite": bad }));

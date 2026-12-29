@@ -12,12 +12,12 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
-import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import com.budlum.garden.drawing.Tone
+import com.budlum.garden.ffi.Shown
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -30,12 +30,6 @@ import java.util.concurrent.TimeUnit
  */
 class GardenService : Service() {
     private var ticker: ScheduledExecutorService? = null
-
-    /**
-     * Without it Android drops the multicast packets the phones of a garden
-     * find each other by on one Wi-Fi.
-     */
-    private var multicast: WifiManager.MulticastLock? = null
 
     /**
      * The phone moves between Wi-Fi and mobile data: the ways to the others
@@ -52,11 +46,7 @@ class GardenService : Service() {
             ACTION_RESUME -> userPaused = false
         }
         startForeground(NOTIFICATION_ID, notification(null), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        if (multicast == null) {
-            multicast = applicationContext.getSystemService(WifiManager::class.java)
-                ?.createMulticastLock("garden")
-                ?.apply { setReferenceCounted(false) }
-        }
+        said = null
         val worker = ticker ?: Executors.newSingleThreadScheduledExecutor().also { ticker = it }
         if (moves == null) moves = follow(worker)
         // Only a press in the app turns the switch. After a reboot, or when
@@ -108,8 +98,6 @@ class GardenService : Service() {
         val app = Garden.app(this)
         val reason = pauseReason(app.wifiOnly())
         runCatching { app.setPaused(reason) }
-        // Only while the nodes run: it costs battery.
-        runCatching { if (reason == null) multicast?.acquire() else multicast?.release() }
         runCatching { app.tick() }
         // The switch alone ends the service: a testnet the user left is off
         // while the garden goes on.
@@ -117,8 +105,18 @@ class GardenService : Service() {
             stopSelf()
             return
         }
+        // Android draws it anew each time, also when it says the same.
+        val says = Says(reason, runCatching { app.shown() }.getOrNull())
+        if (says == said) return
+        said = says
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(reason))
     }
+
+    /** What the notification is made of. */
+    private data class Says(val paused: String?, val shown: Shown?)
+
+    @Volatile
+    private var said: Says? = null
 
     /** Why the nodes should pause now, or null to run. */
     private fun pauseReason(wifiOnly: Boolean): String? {
@@ -148,8 +146,6 @@ class GardenService : Service() {
         moves = null
         ticker?.shutdownNow()
         ticker = null
-        runCatching { multicast?.release() }
-        multicast = null
         super.onDestroy()
     }
 

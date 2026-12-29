@@ -23,13 +23,11 @@ const still = (type: string) => /^image\/(?:jpeg|png|webp|avif|heic|heif|bmp)$/.
 
 async function smaller(file: Blob): Promise<{ blob: Blob; width: number; height: number } | null> {
   if (!still(file.type)) return null;
-  const whole = isRenewed();
+  const whole = isRenewed(); let own: Blob | null = null;
   try {
+    if (whole && KEPT.test(file.type)) { const parts = bare(new Uint8Array(await file.arrayBuffer())); if (parts) own = new Blob(parts as BlobPart[], { type: file.type }); }
     const picture = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    if (whole && KEPT.test(file.type)) {
-      const { width, height } = picture; picture.close(); const parts = bare(new Uint8Array(await file.arrayBuffer()));
-      if (parts) return { blob: new Blob(parts as BlobPart[], { type: file.type }), width, height };
-    }
+    if (own) { const { width, height } = picture; picture.close(); return { blob: own, width, height }; }
     const scale = Math.min(1, (whole ? 16_383 : SIDE) / Math.max(picture.width, picture.height));
     const width = Math.max(1, Math.round(picture.width * scale)); const height = Math.max(1, Math.round(picture.height * scale));
     const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
@@ -39,7 +37,8 @@ async function smaller(file: Blob): Promise<{ blob: Blob; width: number; height:
     if (!blob) return null;
     // A picture that is small already stays the file it is.
     return whole || blob.size < file.size || scale < 1 ? { blob, width, height } : { blob: file, width, height };
-  } catch { return null; }
+    // One too large to be drawn here still leaves behind what it says of its place.
+  } catch { return own && { blob: own, width: 0, height: 0 }; }
 }
 
 /** The size of a video or of a picture that is kept as it is. */
@@ -66,7 +65,7 @@ function measure(file: Blob): Promise<{ width: number; height: number }> {
 export async function plant(file: File | Blob): Promise<Seed> {
   const small = await smaller(file);
   const blob = small?.blob ?? file;
-  const { width, height } = small ?? await measure(file);
+  const { width, height } = small?.width ? small : await measure(blob);
   const { upload: name, bytes } = await upload(blob);
   const title = 'name' in file ? file.name : '';
   return { upload: name, type: (blob.type || 'application/octet-stream').split(';')[0], width, height, name: title, bytes };

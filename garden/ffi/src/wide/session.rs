@@ -36,10 +36,17 @@ const CHUNK: usize = 16 * 1024;
 const LEAST: usize = 1024;
 /// The largest piece read.
 const MAX_FRAME: usize = 64 * 1024;
-/// How much may arrive before it is confirmed.
+/// How much may arrive before it is confirmed, and how long the rest waits.
+/// Most of what one node says to another is answered within that, and then the
+/// confirmation goes with the answer and wakes nobody by itself.
 const CONFIRM: u64 = 64 * 1024;
+const CONFIRM_IN: Duration = Duration::from_millis(250);
 /// How long a session waits for something to carry it.
 const PATIENCE: Duration = Duration::from_secs(40);
+/// How long what was said may go without a word from the other side before
+/// the way it went is taken for dead. A connection says so itself only much
+/// later, and while nothing is said nobody has to know.
+const UNHEARD: Duration = Duration::from_secs(12);
 /// How long the last word of a session has to get out.
 pub const LAST: Duration = Duration::from_millis(200);
 
@@ -119,6 +126,9 @@ pub enum Offer<S> {
         answer: Hello,
         load: Load,
     },
+    /// Nothing carries it for now, and nobody looks for something that does
+    /// until there is something to say.
+    Rest,
 }
 
 /// What a session tells its keeper.
@@ -126,6 +136,10 @@ pub enum Offer<S> {
 pub enum Need {
     /// Nothing carries it any more.
     Stream,
+    /// The same, and all this side said has arrived: it can wait.
+    Quiet,
+    /// Nobody answers on what carried it, though that still stands.
+    Dead,
     /// The stream it was offered came to nothing.
     Another,
     /// What carries it is a circuit, and the next one is wanted: soon, or
@@ -249,6 +263,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     match offer {
+        Offer::Rest => Err(io::ErrorKind::WouldBlock.into()),
         Offer::Ours {
             mut stream,
             mut hello,
@@ -276,6 +291,13 @@ where
     }
 }
 
+async fn until(due: Option<Instant>) {
+    match due {
+        Some(due) => tokio::time::sleep_until(due.into()).await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn heard(carrier: &mut Option<Carrier>) -> Option<Frame> {
     match carrier {
         Some(carrier) => carrier.from.recv().await,
@@ -292,7 +314,8 @@ async fn room(to: Option<mpsc::Sender<Vec<u8>>>) -> Option<mpsc::OwnedPermit<Vec
 }
 
 /// Carry `node`'s connection until one of its ends closes it or nothing
-/// carries it for [`PATIENCE`].
+/// carries it for [`PATIENCE`]. While it rests ([`Offer::Rest`]) that only
+/// counts from when there is something to say.
 pub async fn run<S>(
     node: TcpStream,
     mut offers: mpsc::Receiver<Offer<S>>,
@@ -312,10 +335,21 @@ pub async fn run<S>(
     let mut carrier: Option<Carrier> = None;
     let mut alone = Instant::now();
     let mut buffer = vec![0u8; CHUNK];
-    let mut tick = tokio::time::interval(Duration::from_millis(120));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Since when something waits to be confirmed. With nothing to confirm and
+    // something to carry it a session waits for no time to pass.
+    let mut owed: Option<Instant> = None;
     let mut confirm = false;
+    // Since when this side speaks and hears nothing.
+    let mut unheard: Option<Instant> = None;
+    let mut rests = false;
     loop {
+        let quiet = kept.is_empty() && !closing;
+        if rests && !quiet && carrier.is_none() {
+            rests = false;
+            alone = Instant::now();
+            need(Need::Stream);
+        }
+        let lost = if quiet { Need::Quiet } else { Need::Stream };
         let unsent = base + kept.len() as u64 - sent;
         let last = closing && kept.is_empty();
         if carrier.as_mut().is_some_and(Carrier::wants) {
@@ -324,6 +358,14 @@ pub async fn run<S>(
         let room_left = carrier.as_ref().map_or(0, |c| c.load.room());
         let speak = carrier.is_some() && ((unsent > 0 && room_left > 0) || confirm || last);
         let out = carrier.as_ref().map(|c| c.to.clone());
+        let due = match (&carrier, owed) {
+            (None, _) => (!rests).then(|| alone + PATIENCE),
+            _ => {
+                let owed = owed.filter(|_| !confirm).map(|at| at + CONFIRM_IN);
+                let dead = unheard.map(|at| at + UNHEARD);
+                owed.into_iter().chain(dead).min()
+            }
+        };
         tokio::select! {
             offer = offers.recv() => {
                 let Some(offer) = offer else {
@@ -339,6 +381,10 @@ pub async fn run<S>(
                     }
                     break;
                 };
+                if matches!(offer, Offer::Rest) {
+                    rests = true;
+                    continue;
+                }
                 match take(offer, got).await {
                     Ok(None) => break,
                     Ok(Some((stream, theirs, load))) => {
@@ -350,6 +396,9 @@ pub async fn run<S>(
                         sent = theirs;
                         told = got;
                         confirm = false;
+                        owed = None;
+                        unheard = None;
+                        rests = false;
                         carrier = Some(Carrier::start(stream, load));
                         need(Need::Nothing);
                     }
@@ -358,7 +407,7 @@ pub async fn run<S>(
                     Err(_) => {}
                 }
             }
-            frame = heard(&mut carrier) => match frame {
+            frame = heard(&mut carrier) => { unheard = None; match frame {
                 Some(Frame::Data(data)) => {
                     // A node that has closed hears no more. What it said last
                     // is still to go out, and that it is gone.
@@ -367,6 +416,7 @@ pub async fn run<S>(
                     }
                     got += data.len() as u64;
                     confirm |= got - told >= CONFIRM;
+                    owed.get_or_insert_with(Instant::now);
                 }
                 Some(Frame::Seen(seen)) => {
                     let Some(more) = seen.checked_sub(base).and_then(|n| usize::try_from(n).ok()) else { continue };
@@ -381,20 +431,21 @@ pub async fn run<S>(
                 None => {
                     carrier = None;
                     alone = Instant::now();
-                    need(Need::Stream);
+                    need(lost);
                 }
-            },
+            } },
             permit = room(out), if speak => {
                 let (Some(permit), Some(to)) = (permit, &carrier) else {
                     carrier = None;
                     alone = Instant::now();
-                    need(Need::Stream);
+                    need(lost);
                     continue;
                 };
                 if confirm {
                     to.send(permit, frame(SEEN, &got.to_be_bytes()));
                     told = got;
                     confirm = false;
+                    owed = None;
                 } else if unsent > 0 {
                     let from = usize::try_from(sent - base).unwrap_or(kept.len());
                     // Another session may have used the way meanwhile.
@@ -402,6 +453,7 @@ pub async fn run<S>(
                     let piece: Vec<u8> = kept.range(from..from + size).copied().collect();
                     if size > 0 {
                         to.send(permit, frame(DATA, &piece));
+                        unheard.get_or_insert_with(Instant::now);
                     }
                     sent += size as u64;
                 } else {
@@ -415,11 +467,19 @@ pub async fn run<S>(
                 Ok(0) | Err(_) => closing = true,
                 Ok(n) => kept.extend(&buffer[..n]),
             },
-            _ = tick.tick() => {
-                confirm |= got != told;
-                if carrier.is_none() && alone.elapsed() > PATIENCE {
+            () = until(due) => {
+                if carrier.is_none() {
                     break;
                 }
+                if unheard.is_some_and(|since| since.elapsed() >= UNHEARD) {
+                    carrier = None;
+                    alone = Instant::now();
+                    unheard = None;
+                    need(Need::Dead);
+                    continue;
+                }
+                confirm = got != told;
+                owed = None;
             }
         }
     }

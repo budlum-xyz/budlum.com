@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { approvalIntent, askedBy, call, forget, hello, landOf, loopbackPermissionState, pairingIntent, symbolsOf, takeFragment } from '../../src/garden/local.ts';
+import { approvalIntent, askedBy, call, content, forget, hello, landOf, loopbackPermissionState, pairingIntent, symbolsOf, takeFragment } from '../../src/garden/local.ts';
 import { linkOf } from '../../src/garden/link.ts';
 
 const releaseSource = await readFile(new URL('../../src/garden/release.ts', import.meta.url), 'utf8');
 const session = await readFile(new URL('../../src/garden/session.ts', import.meta.url), 'utf8');
-const body = (name) => { const start = session.indexOf(`export async function ${name}(`); return session.slice(start, session.indexOf('\n}', start)); };
+const body = (name, exported = 'export ') => session.slice(session.indexOf(`\n${exported}async function ${name}(`)).split('\n}')[0];
 
 test('garden_loopback_permission_query_is_safe_on_older_browsers', async () => {
   assert.equal(await loopbackPermissionState(undefined), 'unsupported');
@@ -18,10 +18,12 @@ test('garden_does_not_probe_loopback_on_page_load_before_permission', () => {
   assert.match(releaseSource, /if \(await permission\(\) !== 'granted'\) return downloadState\(release, null\)/);
   assert.match(releaseSource, /permission: \(\) => Promise<LoopbackPermission> = loopbackPermissionState/);
   // Opened by the app or by a browser it knows, the page asks what the
-  // browser would do before it reaches for the app.
-  const begin = body('begin');
-  assert.ok(begin.indexOf('await loopbackPermissionState()') > 0);
-  assert.match(begin, /permission === 'denied'\) set\(\{ phase: 'blocked' \}\);\s*else if \(permission === 'prompt'\) set\(\{ phase: 'asking' \}\);\s*else await enter\(\)/);
+  // browser would do before it reaches for the app; and so it does whenever
+  // somebody comes back to it.
+  assert.doesNotMatch(body('begin'), /enter\(|hello\(/); assert.match(body('begin'), /await look\(\)/);
+  const look = body('look', '');
+  assert.ok(look.indexOf('await loopbackPermissionState()') > 0);
+  assert.match(look, /permission === 'denied'\) set\(\{ phase: 'blocked' \}\);\s*else if \(permission === 'prompt'\) set\(\{ phase: 'asking' \}\);\s*else await enter\(\)/);
 });
 
 test('garden_connect_starts_request_from_user_click_before_permission_query', () => {
@@ -39,12 +41,30 @@ test('garden_fragment_is_read_once_and_leaves_no_secret_behind', () => {
   assert.deepEqual(open('#paired=short'), { paired: false, invite: null, chat: null, left: ['/garden/'] });
   assert.deepEqual(open('#invite=<script>'), { paired: false, invite: null, chat: null, left: [] });
   assert.deepEqual(open('#/feed'), { paired: false, invite: null, chat: null, left: [] });
+  // What nobody can read is no invite, and keeps nothing from beginning.
+  for (const broken of ['#%', '#%E0%A4%A', '#%zz&paired=']) assert.deepEqual(open(broken), { paired: false, invite: null, chat: null, left: [] });
   // The twelve letters of a short invite stand alone, in whatever case they were typed; letters that look like others are none.
   assert.deepEqual(open('#7KQF-3MZX-9TPA'), { paired: false, invite: '7KQF-3MZX-9TPA', chat: null, left: [] });
   assert.equal(open('#7kqf-3mzx-9tpa').invite, '7KQF-3MZX-9TPA'); assert.equal(open(`#paired=${secret}&invite=7KQF-3MZX-9TPA`).invite, '7KQF-3MZX-9TPA');
   for (const none of ['#7KQF-3MZX', '#7KQF-3MZX-9TPI', '#7KQF3MZX9TPA', '#7KQF-3MZX-9TPA-7KQF']) assert.equal(open(none).invite, null, none);
   assert.match(pairingIntent(invite), new RegExp(`^intent://pair\\?invite=${invite}#Intent;scheme=budlum-garden;package=com\\.budlum\\.garden;`));
   forget();
+});
+
+test('garden_what_has_just_come_is_not_let_go_of_for_its_size', async () => {
+  const [originalFetch, make, revoke] = [globalThis.fetch, URL.createObjectURL, URL.revokeObjectURL]; const gone = []; const answers = new Map();
+  globalThis.fetch = (url) => new Promise((answer) => { answers.set(new URL(url).pathname, (size) => answer({ ok: true, blob: async () => ({ size, path: new URL(url).pathname }) })); });
+  takeFragment({ hash: `#paired=${'A'.repeat(43)}`, pathname: '/garden/', search: '' }, { replaceState: () => {} });
+  URL.createObjectURL = ({ path }) => `blob:${path}`; URL.revokeObjectURL = (url) => gone.push(url); const mib = 1024 * 1024;
+  try {
+    const [large, later] = [content('/large'), content('/later')]; answers.get('/later')(100 * mib); await later;
+    // The first one asked for is the oldest when it comes, and together they are too much.
+    answers.get('/large')(200 * mib); assert.equal(await large, 'blob:/large'); await new Promise((soon) => { setTimeout(soon, 0); }); assert.deepEqual(gone, []);
+    const next = content('/next'); answers.get('/next')(mib); await next; await new Promise((soon) => { setTimeout(soon, 0); }); assert.deepEqual(gone, ['blob:/large']);
+    // One that is still on its way is not let go of for what the others weigh: it would come as an address that is over.
+    const slow = content('/slow'); for (const path of ['/one', '/two']) { const one = content(path); answers.get(path)(200 * mib); await one; }
+    answers.get('/slow')(mib); assert.equal(await slow, 'blob:/slow'); await new Promise((soon) => { setTimeout(soon, 0); }); assert.deepEqual(gone, ['blob:/large', 'blob:/later', 'blob:/next', 'blob:/one']);
+  } finally { forget(); Object.assign(URL, { createObjectURL: make, revokeObjectURL: revoke }); globalThis.fetch = originalFetch; }
 });
 
 test('garden_loopback_fetches_declare_loopback_target_space', async () => {

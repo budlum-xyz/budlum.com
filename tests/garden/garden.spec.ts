@@ -41,7 +41,7 @@ const open = (page: Page, path: string) => page.evaluate((to) => { location.hash
 /** The tab of a kind that is seen: whatever lies behind it is there and hidden. */
 const tab = (page: Page, kind: string) => page.locator(`.tab.is-${kind}:not([data-slot='off'])`);
 const seen = (page: Page) => page.locator(".tab:not([data-slot='off'])");
-const post = (page: Page, text: string) => tab(page, 'mix').locator('.post').filter({ hasText: text });
+const post = (page: Page, text: string | RegExp) => tab(page, 'mix').locator('.post').filter({ hasText: text });
 /** The three dots of a post. */
 const more = (of: Locator) => of.getByRole('button', { name: 'What to do with this post' });
 /** One of the five buttons: what is new is said after its name. */
@@ -340,8 +340,8 @@ test('garden_group_is_his_land_with_a_flower_for_everybody', async ({ page, isMo
   const own = async () => { const [grass, soil] = await share(group.locator('.land canvas').first(), [[152, 174, 137], [174, 168, 137]]); return grass > 0.2 && soil > 0.05; }; await expect.poll(own).toBe(true);
   await open(page, 'settings'); await stand(page, 'light', 'dark'); await open(page, `group=${chain}`); await expect.poll(own).toBe(true);
   // Everybody in it stands there; one of them is touched, and whose flower it is opens.
-  const box = await land.boundingBox(); if (!box) throw new Error('no land'); let found = false;
-  for (const [x, y] of [[0.3, 0.28], [0.7, 0.28], [0.5, 0.2], [0.31, 0.2], [0.69, 0.2]]) { await page.mouse.click(box.x + box.width * x, box.y + box.height * y); if (await tab(page, 'person').isVisible()) { found = true; break; } }
+  let found = false;
+  for (const [x, y] of [[0.3, 0.28], [0.7, 0.28], [0.5, 0.2], [0.31, 0.2], [0.69, 0.2]]) { const box = await land.boundingBox(); if (!box) throw new Error('no land'); await page.mouse.click(box.x + box.width * x, box.y + box.height * y); found = await tab(page, 'person').waitFor({ timeout: 700 }).then(() => true, () => false); if (found) break; }
   expect(found, 'a flower was touched').toBe(true); expect(ines).toBeTruthy();
   if (isMobile) return;
   // It stays when the colours change beside it, and lies in the middle again when the window changed while it was behind other tabs.
@@ -482,6 +482,46 @@ test('garden_three_dots_bring_out_what_can_be_done_with_a_post', async ({ page }
   await more(stones).click(); await signs.first().click(); await expect(tab(page, 'pick')).toBeVisible(); if (await stones.isVisible()) { await expect(signs).toHaveCount(3); await more(stones).click(); await expect(page.locator('.tab.is-pick')).toHaveCount(0); await expect(signs).toHaveCount(0); }
 });
 
+/** Whether anybody looks at the page: a browser says so when its tab is changed. */
+const look = (page: Page, seen: boolean) => page.evaluate((visible) => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (visible ? 'visible' : 'hidden') }); document.dispatchEvent(new Event('visibilitychange')); }, seen);
+
+test('garden_page_that_was_away_shows_what_happened_meanwhile', async ({ page }) => {
+  await pair(page); const { chain, chat: id } = await phone(); await open(page, `mix/chat=${chain}.${id}`); const chat = tab(page, 'chat'); await expect(chat.locator('.talk')).toContainText('They piled the stones');
+  // The app loses the page for a moment, and then nobody looks at it: it is told of neither.
+  await control({ cut: 'While you were cut off' }); await expect(chat.locator('.talk')).toContainText('While you were cut off');
+  await look(page, false); await page.waitForTimeout(200); await control({ message: 'While you were away' }); await page.waitForTimeout(300); await expect(chat.locator('.talk')).not.toContainText('While you were away'); await look(page, true); await expect(chat.locator('.talk')).toContainText('While you were away');
+  // And the app says so itself when more happened than it could tell.
+  await control({ cut: 'One more' }); await expect(chat.locator('.talk')).toContainText('One more'); const before = (await asked()).filter((one) => one === 'chat.messages').length; await control({ event: { type: 'anew' } }); await expect.poll(async () => (await asked()).filter((one) => one === 'chat.messages').length).toBeGreaterThan(before);
+});
+
+test('garden_address_that_is_broken_does_not_keep_the_page_from_beginning', async ({ page }) => {
+  const failed: string[] = []; page.on('pageerror', (error) => failed.push(error.message)); await page.goto('garden/#%E0%A4%A'); await expect(page.locator('.garden')).toBeVisible(); await page.waitForTimeout(300); expect(failed).toEqual([]);
+});
+
+test('garden_page_that_was_left_while_it_opened_hears_what_happens', async ({ page }) => {
+  // The first answer takes its time. Somebody looks elsewhere meanwhile, and comes back before it is there.
+  let come = () => {}; const answer = new Promise<void>((resolve) => { come = resolve; }); let waits = false; await page.route('**/v1/call', async (route) => { if (route.request().postDataJSON()?.method === 'status') { waits = true; await answer; } await route.continue(); });
+  await page.goto(`garden/#paired=${SECRET}`); const ask = page.getByRole('button', { name: 'Continue', exact: true }); await expect.poll(async () => { if (await ask.isVisible()) await ask.click(); return waits; }).toBe(true); await look(page, false); await look(page, true); come(); await expect(page.locator('.garden.is-inside')).toBeVisible(); await page.waitForTimeout(500);
+  await control({ message: 'I am at the gate' }); await expect(key(page, 'Dictionary')).toHaveAttribute('aria-label', 'Dictionary, 2 unread');
+});
+
+test('garden_post_that_was_taken_back_is_not_shown_from_before', async ({ page }) => {
+  await pair(page); const { chain } = await phone(); await open(page, `words=${chain}.3`); const words = tab(page, 'words'); await expect(words.locator('.post')).toHaveCount(1);
+  await fetch(`${APP}/v1/call`, { method: 'POST', headers: { Origin: 'http://127.0.0.1:8787', Authorization: `Bearer ${SECRET}` }, body: JSON.stringify({ method: 'post.remove', params: { id: 3 } }) }); await expect(words.locator('.post')).toHaveCount(0);
+});
+
+test('garden_older_posts_stay_when_something_new_is_shared', async ({ page }) => {
+  await control({ older: 70 }); await pair(page); await key(page, 'Blender').click(); const all = tab(page, 'mix').locator('.post'); await expect(all).toHaveCount(31);
+  // To the end of them, a page at a time.
+  await expect.poll(async () => { await all.last().scrollIntoViewIfNeeded(); return all.count(); }, { timeout: 20_000 }).toBe(73); await expect(all.last()).toContainText('Older 70');
+  // The first page has room for as many as before: what it no longer holds is not lost.
+  await fetch(`${APP}/v1/call`, { method: 'POST', headers: { Origin: 'http://127.0.0.1:8787', Authorization: `Bearer ${SECRET}` }, body: JSON.stringify({ method: 'post', params: { text: 'The newest of all' } }) });
+  await expect(post(page, 'The newest of all')).toHaveCount(1); await expect(all).toHaveCount(74); await expect(post(page, /^.*Older 28\b/)).toHaveCount(1); await expect(post(page, /Older 29\b/)).toHaveCount(1);
+  // One far down is opened with its words, and a list goes on as well.
+  const { chain } = await phone(); await open(page, `words=${chain}.931`); await expect(tab(page, 'words').locator('.post')).toContainText('Older 70');
+  await open(page, `list=${chain}.6`); const listed = tab(page, 'list').locator('.post'); await expect(listed.first()).toBeVisible(); await expect.poll(async () => { await listed.last().scrollIntoViewIfNeeded(); return listed.count(); }, { timeout: 20_000 }).toBe(71);
+});
+
 test('garden_words_stand_under_a_post', async ({ page }) => {
   await pair(page); await key(page, 'Blender').click(); const sign = post(page, 'The stones for the path').getByRole('button', { name: 'Comments: 3' }); await sign.click(); const words = tab(page, 'words'); const all = words.locator('.talk-list .said');
   // The sign says that they are open, also over them, and closes them again.
@@ -610,14 +650,14 @@ test('garden_list_is_filled_from_the_posts', async ({ page }) => {
 const carry = async (page: Page, from: { x: number; y: number }, to: { x: number; y: number }, wait = 380) => { await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.waitForTimeout(wait); await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 8 }); await page.mouse.move(to.x, to.y, { steps: 8 }); await page.waitForTimeout(60); };
 test('garden_lists_stand_first_and_a_post_is_carried_into_one_by_the_face_of_who_shared_it', async ({ page, isMobile }) => {
   test.skip(isMobile, 'with a mouse'); await pair(page); await key(page, 'Blender').click(); const mix = tab(page, 'mix'); const shelf = mix.getByRole('list', { name: 'Your lists' }); const first = shelf.getByRole('listitem').first(); await expect(shelf).toBeVisible(); expect((await middle(shelf)).bottom).toBeLessThan((await middle(mix.locator('.post').first())).top);
-  const count = async () => Number(/(\d+) posts?$/.exec(await first.getByRole('button').getAttribute('aria-label') ?? '')?.[1]); const before = await count(); const garden = await first.locator('[data-into]').getAttribute('data-garden'); const { chain } = await phone(); expect(garden).toBe(chain); const face = await middle(post(page, 'The first tomatoes').locator('.by .face')); const to = await middle(first);
+  const count = async () => Number(/(\d+) posts?$/.exec(await first.getByRole('button').getAttribute('aria-label') ?? '')?.[1]); const before = await count(); const garden = await first.locator('[data-into]').getAttribute('data-garden'); const { chain } = await phone(); expect(garden).toBe(chain); await still(post(page, 'The first tomatoes').locator('.by .face')); const face = await middle(post(page, 'The first tomatoes').locator('.by .face')); const to = await middle(first);
   await carry(page, face, to); await expect(page.locator('.held-face')).toBeVisible(); expect(await page.locator('.held-face img, .held-face svg, .held-face .face').count()).toBeGreaterThan(0); await expect(first.locator('.mix-of')).toHaveClass(/is-over/); await page.mouse.up(); await expect.poll(count).toBe(before + 1); await expect(page.locator('.held-face')).toHaveCount(0); expect(await asked()).toContain('list.add');
   // The way over the pin is still there.
   const other = post(page, 'The stones for the path'); await other.getByRole('button', { name: /dots|More|do with/i }).click(); await expect(other.getByRole('button', { name: 'Add to a list' })).toBeVisible();
 });
 
 test('garden_a_post_let_go_over_the_plus_goes_into_the_new_list_and_not_into_one_of_the_same_name', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'with a mouse'); await pair(page); await key(page, 'Blender').click(); const mix = tab(page, 'mix'); const shelf = mix.getByRole('list', { name: 'Your lists' }); const labels = () => shelf.locator('[data-into]:not(.is-new)').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label'))); await expect(shelf).toBeVisible(); const before = await labels(); const name = before[0]?.replace(/, \d+ posts?$/, '') ?? '';
+  test.skip(isMobile, 'with a mouse'); await pair(page); await key(page, 'Blender').click(); const mix = tab(page, 'mix'); const shelf = mix.getByRole('list', { name: 'Your lists' }); const labels = () => shelf.locator('[data-into]:not(.is-new)').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label'))); await expect(shelf).toBeVisible(); const before = await labels(); const name = before[0]?.replace(/, \d+ posts?$/, '') ?? ''; await still(post(page, 'The first tomatoes').locator('.by .face'));
   await carry(page, await middle(post(page, 'The first tomatoes').locator('.by .face')), await middle(shelf.locator('.is-new'))); await page.mouse.up(); const field = mix.locator('.new-list input'); await expect(field).toBeFocused(); await field.fill(name); await field.press('Enter'); await expect(field).toHaveCount(0);
   // The one that was there has as many as before, and the new one has this post.
   await expect.poll(async () => (await labels()).sort()).toEqual([...before, `${name}, 1 post`].sort());
@@ -818,6 +858,26 @@ const calls = (version: string) => async ({ page, isMobile }: { page: Page; isMo
 };
 test('garden_call_carries_sound_and_picture_as_qr_codes', calls('1.2.2'));
 test('garden_call_goes_with_an_app_from_before', calls('1.2.1'));
+
+test('garden_microphone_is_let_go_when_nobody_waits_for_it_any_more', async ({ page }) => {
+  // The browser asks the user, who hangs up before they answer it.
+  await page.addInitScript(() => { const all = window as unknown as { allow: () => void; track: MediaStreamTrack }; navigator.mediaDevices.getUserMedia = () => new Promise((resolve) => { all.allow = () => { const room = new AudioContext(); const stream = room.createMediaStreamDestination().stream; [all.track] = stream.getAudioTracks(); resolve(stream); }; }); });
+  await pair(page); const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Call', exact: true }).click(); const call = tab(page, 'call'); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/);
+  await call.getByRole('button', { name: 'End', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0); expect(await page.evaluate(async () => { const all = window as unknown as { allow: () => void; track: MediaStreamTrack }; all.allow(); await new Promise((resolve) => setTimeout(resolve, 100)); return all.track.readyState; })).toBe('ended');
+});
+
+test('garden_call_that_nobody_waits_in_does_not_ring_on', async ({ page }) => {
+  await pair(page); await page.waitForTimeout(500); await control({ ring: 'voice' }); const call = tab(page, 'call'); await expect(call.getByRole('alert')).toContainText('Milo'); await page.waitForTimeout(1500); await expect(call.getByRole('alert')).toBeVisible();
+  await control({ gives: 'up' }); await expect(page.locator('.tab.is-call')).toHaveCount(0); await expect.poll(asked).toContain('call.end');
+});
+
+test('garden_call_that_was_let_in_is_not_ended_by_what_was_asked_before', async ({ page }) => {
+  // Two are asked to a call, and whoever called goes. What the page asked while it rang is answered only after somebody else is heard in it.
+  await control({ version: '1.2.1' }); await pair(page); const { chain, milo, rosa, theo } = await phone(); let come = () => {}; const late = new Promise<void>((resolve) => { come = resolve; }); let held = false;
+  await page.route('**/v1/call', async (route) => { if (route.request().postDataJSON()?.method !== 'call.next') { await route.continue(); return; } const first = !held; held = true; if (first) await late; const response = await route.fetch(); const { result, ...rest } = await response.json() as { result: { frames: { from: string }[] } }; await route.fulfill({ response, json: { ...rest, result: { frames: first ? [{ from: milo, word: 'bye' }] : result.frames.map((frame) => ({ ...frame, from: theo })) } } }).catch(() => undefined); });
+  await control({ event: { type: 'ring', garden: chain, session: `0x${'ef'.repeat(32)}`, from: milo, with: [rosa, milo, theo], video: false } }); const call = tab(page, 'call'); await expect(call.getByRole('alert')).toContainText('Milo'); await expect.poll(() => held).toBe(true);
+  await call.getByRole('button', { name: 'Answer', exact: true }).click(); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/); come(); await page.waitForTimeout(700); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/);
+});
 
 test('garden_call_is_flowers_that_talk', async ({ page }) => {
   await pair(page); const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Call', exact: true }).click(); const call = tab(page, 'call');

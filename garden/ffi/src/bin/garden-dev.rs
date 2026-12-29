@@ -26,6 +26,9 @@ struct Desk(Arc<Mutex<Weak<GardenApp>>>);
 
 impl AppHost for Desk {
     fn settled(&self) {}
+    fn near(&self, listens: bool) {
+        println!("{}", serde_json::json!({ "listens": listens }));
+    }
     fn authenticate(&self, _deed: Deed) {
         let app = self.0.lock().ok().and_then(|slot| slot.upgrade());
         std::thread::spawn(move || {

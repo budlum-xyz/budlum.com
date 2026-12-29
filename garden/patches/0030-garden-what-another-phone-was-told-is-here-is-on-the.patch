@@ -1,0 +1,385 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 15:13:48 +0000
+Subject: [PATCH] garden: what another phone was told is here is on the disk
+
+A message is taken, and the one who sent it lets go of it. Whether it was on
+the disk by then was left to the database, which writes twice a second whether
+there is something to write or not: a phone wakes for that, and one whose
+system ends the app in between has lost what nobody else has any more. Now
+whoever sent it hears that it is here when the disk has it, and nothing else
+waits for that. What a round of delivery wrote is flushed with the round, and
+the database goes over it by itself every five seconds.
+---
+ src/bud/party/store.rs |  12 +++++
+ src/network/node.rs    |  49 ++++++++++++++-----
+ src/network/party.rs   |  11 ++++-
+ src/persistence/db.rs  | 106 ++++++++++++++++++++++++++++++++++++-----
+ 4 files changed, 155 insertions(+), 23 deletions(-)
+
+diff --git a/src/bud/party/store.rs b/src/bud/party/store.rs
+index 7215e55..36f5d06 100644
+--- a/src/bud/party/store.rs
++++ b/src/bud/party/store.rs
+@@ -30,6 +30,9 @@ pub const PARTY_PREFIX: &[u8] = KEY_PREFIX;
+ /// The default store bound, in bytes (64 GiB).
+ pub const DEFAULT_STORE_MAX_BYTES: u64 = 64 << 30;
+ 
++/// What waits for the disk, and says whether it took everything.
++pub type Settle = Box<dyn FnOnce() -> bool + Send>;
++
+ /// The key-value space the store lives in.
+ pub trait PartyKv {
+     /// The value under `key`.
+@@ -48,6 +51,12 @@ pub trait PartyKv {
+     fn delete(&mut self, key: &[u8]) -> Result<(), PartyError>;
+     /// Every key under `prefix`, in order.
+     fn keys(&self, prefix: &[u8]) -> Vec<Vec<u8>>;
++    /// What makes what was put and deleted until now last beyond this process,
++    /// and says whether it does then. It takes as long as the disk does, so it
++    /// is for a thread that may wait. `None` when all of it lasts already.
++    fn settle(&self) -> Option<Settle> {
++        None
++    }
+ }
+ 
+ impl<T: PartyKv + ?Sized> PartyKv for Box<T> {
+@@ -63,6 +72,9 @@ impl<T: PartyKv + ?Sized> PartyKv for Box<T> {
+     fn keys(&self, prefix: &[u8]) -> Vec<Vec<u8>> {
+         (**self).keys(prefix)
+     }
++    fn settle(&self) -> Option<Settle> {
++        (**self).settle()
++    }
+ }
+ 
+ /// An in-memory key-value space for the tests.
+diff --git a/src/network/node.rs b/src/network/node.rs
+index f217d83..1d17f1a 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -195,6 +195,12 @@ struct PendingPartyRequest {
+     sender: oneshot::Sender<Result<crate::bud::party::wire::PartyResponse, String>>,
+ }
+ 
++/// Whom a party is answered through, and what.
++type PartyAnswer = (
++    request_response::ResponseChannel<crate::bud::party::wire::PartyResponse>,
++    crate::bud::party::wire::PartyResponse,
++);
++
+ struct PendingBudCustodyRequest {
+     peer_id: PeerId,
+     request: crate::network::bud_protocol::BudCustodyRequest,
+@@ -1804,6 +1810,12 @@ pub struct Node {
+     pub party: Option<Arc<crate::network::party::PartyService>>,
+     /// Per-peer rate and custody stream limits for B.U.D. protocols.
+     bud_peer_limiter: crate::bud::symbol_protocol::SymbolPeerLimiter,
++    /// Answers to parties that say something is here, and wait until it is on
++    /// the disk.
++    party_answers: (
++        mpsc::UnboundedSender<PartyAnswer>,
++        mpsc::UnboundedReceiver<PartyAnswer>,
++    ),
+     /// Single-flight guard ensuring peer-supplied fork batches can keep at
+     /// most one `reorg_to_peer_suffix` task running at a time (CWE-407).
+     reorg_in_flight: Arc<std::sync::atomic::AtomicBool>,
+@@ -4220,6 +4232,7 @@ impl Node {
+         })
+     }
+ 
++            party_answers: mpsc::unbounded_channel(),
+     /// Declare that this node runs on a battery, and how full it is.
+     ///
+     /// The profile is the single description of what the device can spend;
+@@ -5733,6 +5746,9 @@ impl Node {
+                                 let topic = gossipsub::IdentTopic::new(topic);
+                                 if let Err(e) = self.swarm.behaviour_mut().gossipsub.subscribe(&topic) {
+                                     warn!("Failed to subscribe: {e}");
++                Some((channel, reply)) = self.party_answers.1.recv() => {
++                    let _ = self.swarm.behaviour_mut().bud_party.send_response(channel, reply);
++                }
+                                 } else {
+                                     info!("Subscribed to topic: {topic}");
+                                 }
+@@ -9036,18 +9052,29 @@ impl Node {
+                                     }
+                                     // A node that keeps no party sessions
+                                     // stores no byte of one.
+-                                    let reply = match self.party.clone() {
+-                                        Some(party) => party.answer(peer, request).await,
+-                                        None => crate::bud::party::wire::PartyResponse::Reject {
+-                                            reason:
+-                                                crate::bud::party::wire::RejectReason::UnknownSession,
+-                                        },
++                                    use crate::bud::party::wire::{PartyResponse, RejectReason};
++                                    let Some(party) = self.party.clone() else {
++                                        let party = &mut self.swarm.behaviour_mut().bud_party;
++                                        let reason = RejectReason::UnknownSession;
++                                        let _ = party.send_response(channel, PartyResponse::Reject { reason });
++                                        continue;
+                                     };
+-                                    let _ = self
+-                                        .swarm
+-                                        .behaviour_mut()
+-                                        .bud_party
+-                                        .send_response(channel, reply);
++                                    let reply = party.answer(peer, request).await;
++                                    let is_here = matches!(reply, PartyResponse::Receipt { .. } | PartyResponse::Ok);
++                                    if let Some(settle) = party.settle().filter(|_| is_here) {
++                                        // Whoever sent it lets go of it when it hears
++                                        // so. The disk takes its time, and nothing else
++                                        // waits for it.
++                                        let answers = self.party_answers.0.clone();
++                                        tokio::task::spawn_blocking(move || {
++                                            let reason = RejectReason::StoreFull;
++                                            let reply = if settle() { reply } else { PartyResponse::Reject { reason } };
++                                            let _ = answers.send((channel, reply));
++                                        });
++                                    } else {
++                                        let party = &mut self.swarm.behaviour_mut().bud_party;
++                                        let _ = party.send_response(channel, reply);
++                                    }
+                                 }
+                                 request_response::Event::Message {
+                                     peer,
+diff --git a/src/network/party.rs b/src/network/party.rs
+index 31804ab..d1e6bc1 100644
+--- a/src/network/party.rs
++++ b/src/network/party.rs
+@@ -21,7 +21,7 @@ use crate::bud::party::chain::{open_link, LinkCodec};
+ use crate::bud::party::session::{
+     check_parties, session_id, PartyKind, PartySession, SenderKey, SessionSecret,
+ };
+-use crate::bud::party::store::{session_of, PartyKv, PartyStore, SessionState};
++use crate::bud::party::store::{session_of, PartyKv, PartyStore, SessionState, Settle};
+ use crate::bud::party::wire::{DeclineReason, PartyRequest, PartyResponse, RejectReason};
+ use crate::bud::party::{
+     PartyError, PeerDirectory, MAX_FETCH_LINKS, MAX_LINK_BYTES, MAX_PARTIES_CEILING, UNACKED_WINDOW,
+@@ -1380,9 +1380,18 @@ impl PartyService {
+         loop {
+             tick.tick().await;
+             self.deliver().await;
++            // What came and what went since the last one.
++            if let Some(settle) = self.settle() {
++                let _ = tokio::task::spawn_blocking(settle).await;
++            }
+         }
+     }
+ 
++    /// See [`PartyKv::settle`].
++    pub fn settle(&self) -> Option<Settle> {
++        self.lock().store.kv().settle()
++    }
++
+     /// Check a stored session against its own id: the session's kind.
+     ///
+     /// # Errors
+diff --git a/src/persistence/db.rs b/src/persistence/db.rs
+index 03a704c..e4caaca 100644
+--- a/src/persistence/db.rs
++++ b/src/persistence/db.rs
+@@ -166,12 +166,16 @@ fn decode<T: DeserializeOwned>(value: &[u8]) -> std::io::Result<T> {
+ #[derive(Debug)]
+ pub struct Storage {
+     db: Db,
++    /// How often something was written that nobody has flushed, and how many of
++    /// these are on the disk: see [`Storage::settle`].
++    owes: std::sync::Arc<[std::sync::atomic::AtomicU64; 2]>,
+ }
+ 
+ impl Clone for Storage {
+     fn clone(&self) -> Self {
+         Self {
+             db: self.db.clone(),
++            owes: self.owes.clone(),
+         }
+     }
+ }
+@@ -186,8 +190,16 @@ impl Clone for Storage {
+ /// Persistent contention keep the exact same failure surface as before.
+ fn sled_open_with_retry<P: AsRef<std::path::Path>>(path: P) -> std::io::Result<Db> {
+     const MAX_ATTEMPTS: u32 = 40;
++    /// What matters is flushed where it is written, or a moment later
++    /// ([`Storage::settle`]). Beside that sled flushes by itself, whether
++    /// anything was written or not: twice a second unless told otherwise, and
++    /// a phone would wake for each.
++    const FLUSH_EVERY_MS: u64 = 5_000;
++    let config = sled::Config::new()
++        .path(path.as_ref())
++        .flush_every_ms(Some(FLUSH_EVERY_MS));
+     for attempt in 1..=MAX_ATTEMPTS {
+-        match sled::open(path.as_ref()) {
++        match config.open() {
+             Ok(db) => return Ok(db),
+             Err(e) => {
+                 // `sled::open` returns `sled::Error`; normalize through the
+@@ -224,12 +236,49 @@ impl Storage {
+     /// conditions.
+     pub fn new(path: &str) -> std::io::Result<Self> {
+         let db = sled_open_with_retry(path)?;
+-        let storage = Self { db };
++        let storage = Self {
++            db,
++            owes: std::sync::Arc::default(),
++        };
+         storage.apply_migrations()?;
+         storage.recover_interrupted_commit()?;
+         Ok(storage)
+     }
+ 
++    /// Something was written that is flushed with the next [`settle`].
++    ///
++    /// [`settle`]: Self::settle
++    fn owe(&self) {
++        self.owes[0].fetch_add(1, std::sync::atomic::Ordering::AcqRel);
++    }
++
++    /// What has everything written until now on the disk, for a thread that may
++    /// wait for it, and `None` when all of it is there. A phone's system ends an
++    /// app without a word, and what another phone was told is here is here
++    /// afterwards too.
++    #[must_use]
++    pub fn settle(&self) -> Option<crate::bud::party::store::Settle> {
++        use std::sync::atomic::Ordering::{AcqRel, Acquire};
++        let written = self.owes[0].load(Acquire);
++        // While another one is at it this one waits as well: whoever is told
++        // that all is there must not be told so before it is.
++        if self.owes[1].load(Acquire) >= written {
++            return None;
++        }
++        let (db, owes) = (self.db.clone(), self.owes.clone());
++        Some(Box::new(move || match db.flush() {
++            Ok(_) => {
++                owes[1].fetch_max(written, AcqRel);
++                true
++            }
++            // Whoever asks next tries again.
++            Err(e) => {
++                tracing::warn!("What was written is not on the disk: {e}");
++                false
++            }
++        }))
++    }
++
+     /// Approximate on-disk size of the sled database, for the
+     /// `storage_db_size_bytes` gauge.
+     /// # Errors
+@@ -494,7 +543,10 @@ impl Storage {
+             // Reopen races with it and flakes (tur13_5, 2026-07-18). The
+             // Semantics are unchanged - the checks run on the freshly
+             // Restored data exactly as `Storage::new` would run them.
+-            let restored = Self { db };
++            let restored = Self {
++                db,
++                owes: std::sync::Arc::default(),
++            };
+             restored.apply_migrations()?;
+             restored.recover_interrupted_commit()?;
+             let errors = restored.check_integrity().map_err(std::io::Error::other)?;
+@@ -1583,6 +1635,7 @@ impl Storage {
+         let key = format!("TX_IDX:{tx_hash}");
+         self.db
+             .insert(key.as_bytes(), block_height.to_string().as_bytes())?;
++        self.owe();
+         Ok(())
+     }
+     /// # Errors
+@@ -1623,6 +1676,7 @@ impl Storage {
+         let key = format!("ACCT:{pubkey}");
+         let val = encode(account)?;
+         self.db.insert(key.as_bytes(), val)?;
++        self.owe();
+         Ok(())
+     }
+     /// # Errors
+@@ -1653,6 +1707,7 @@ impl Storage {
+         let key = format!("MEMPOOL:{}", tx.hash);
+         let val = encode(tx)?;
+         self.db.insert(key.as_bytes(), val)?;
++        self.owe();
+         Ok(())
+     }
+     /// # Errors
+@@ -1662,6 +1717,7 @@ impl Storage {
+     pub fn remove_mempool_tx(&self, tx_hash: &str) -> std::io::Result<()> {
+         let key = format!("MEMPOOL:{tx_hash}");
+         self.db.remove(key.as_bytes())?;
++        self.owe();
+         Ok(())
+     }
+     /// # Errors
+@@ -1749,6 +1805,7 @@ impl Storage {
+         let key = format!("SEEN:{}:{}", producer, header.index);
+         let val = encode(&(header, sig))?;
+         self.db.insert(key.as_bytes(), val)?;
++        self.owe();
+         Ok(())
+     }
+     /// Removes the persisted seen-block records below `min_slot`. The memory
+@@ -2421,16 +2478,14 @@ impl crate::bud::party::store::PartyKv for Storage {
+         self.db.get(key).ok().flatten().map(|v| v.to_vec())
+     }
+     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), crate::bud::party::PartyError> {
+-        self.db
+-            .insert(key, value)
+-            .map(|_| ())
+-            .map_err(|_| crate::bud::party::PartyError::Store("database write"))
++        let done = self.db.insert(key, value).map(|_| ());
++        self.owe();
++        done.map_err(|_| crate::bud::party::PartyError::Store("database write"))
+     }
+     fn delete(&mut self, key: &[u8]) -> Result<(), crate::bud::party::PartyError> {
+-        self.db
+-            .remove(key)
+-            .map(|_| ())
+-            .map_err(|_| crate::bud::party::PartyError::Store("database write"))
++        let done = self.db.remove(key).map(|_| ());
++        self.owe();
++        done.map_err(|_| crate::bud::party::PartyError::Store("database write"))
+     }
+     fn keys(&self, prefix: &[u8]) -> Vec<Vec<u8>> {
+         self.db
+@@ -2440,6 +2495,9 @@ impl crate::bud::party::store::PartyKv for Storage {
+             .map(|k| k.to_vec())
+             .collect()
+     }
++    fn settle(&self) -> Option<crate::bud::party::store::Settle> {
++        Self::settle(self)
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -2493,6 +2551,32 @@ mod tests {
+         assert_eq!(store.pending(&other), vec![(*session.id(), 0)]);
+     }
+ 
++    /// What is there when the system ends the app now, without a word.
++    #[test]
++    fn garden_what_is_settled_is_on_the_disk() {
++        use crate::bud::party::store::PartyKv;
++        let dir = tempdir().unwrap();
++        let (path, found) = (dir.path().join("db"), dir.path().join("found"));
++        let mut storage = Storage::new(path.to_str().unwrap()).unwrap();
++        while let Some(settle) = storage.settle() {
++            assert!(settle());
++        }
++        storage.put(b"BUD_PARTY:x", b"here").unwrap();
++        let settle = storage.settle().unwrap();
++        // Whoever else asks meanwhile is not told that it is there yet.
++        assert!(storage.settle().is_some());
++        assert!(settle());
++        assert!(storage.settle().is_none());
++        std::fs::create_dir(&found).unwrap();
++        for file in std::fs::read_dir(&path).unwrap().map(Result::unwrap) {
++            if file.file_type().unwrap().is_file() {
++                std::fs::copy(file.path(), found.join(file.file_name())).unwrap();
++            }
++        }
++        let found = Storage::new(found.to_str().unwrap()).unwrap();
++        assert_eq!(found.get(b"BUD_PARTY:x").as_deref(), Some(&b"here"[..]));
++    }
++
+     #[test]
+     fn ldf_certificate_storage_round_trips_and_refuses_another_height() {
+         use crate::consensus::ldf::certificate::tests::{certify, lanes, subject};

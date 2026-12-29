@@ -582,7 +582,8 @@ def outage(program, meeting, home):
     for homes, where in (((2,), "his home"), ((1, 2), "both homes")):
         cut(True, homes)
         gone = time.time()
-        until(f"the internet is gone at {where}, and they see it", lambda: rosa.here() == ["Rosa"] and milo.here() == ["Milo"], 100)
+        with rosa.looks(), milo.looks():
+            until(f"the internet is gone at {where}, and they see it", lambda: rosa.here() == ["Rosa"] and milo.here() == ["Milo"], 100)
         rosa.ask("chat.send", session=chat, text=f"No internet at {where}")
         time.sleep(max(0, 100 - (time.time() - gone)))
         cut(False, homes)

@@ -379,7 +379,16 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           if [ "$SIGNED" = true ]; then
-            git add garden/release
+            # The branch went on while this was built and tested. The file goes
+            # on top of what is there now.
+            mkdir "$RUNNER_TEMP/signed"
+            cp "$APK" "$APK.sha256" "$RUNNER_TEMP/signed/"
+            git fetch --no-tags --depth=1 "$remote" "refs/heads/$GITHUB_REF_NAME"
+            git checkout --quiet --force --detach FETCH_HEAD
+            mkdir -p garden/release
+            rm -f garden/release/budlum-garden-*.apk garden/release/budlum-garden-*.apk.sha256
+            cp "$RUNNER_TEMP"/signed/* garden/release/
+            git add --all garden/release
             git commit -m "Garden: $(basename "$APK" .apk) is on the site"
             git push "$remote" "HEAD:refs/heads/$GITHUB_REF_NAME"
             # A push made with this token starts no workflow by itself.

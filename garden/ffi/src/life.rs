@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use budlum_core::core::hash::hash_fields_bytes;
 use budlum_core::core::transaction::TransactionType;
 use budlum_core::garden::invite::GardenInvite;
+use budlum_core::garden::pulse;
 use budlum_core::socialfi::{NftMeta, NftMintData, VaultTx};
 use budlum_core::validators::ValidatorTx;
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,7 @@ use crate::blocks::Blocks;
 use crate::film::Hand;
 use crate::lane::{Hears, Lanes, Member};
 use crate::methods::{refuse, Refusal};
+use crate::rest::{until_the_minute, Looks};
 use crate::rpc::Rpc;
 use crate::soil::{number, Soil, Unread};
 
@@ -47,12 +49,17 @@ const FEED_WINDOW: u64 = 100;
 /// How long a ring is worth answering.
 const RING_SECS: u64 = 45;
 /// Between two looks while someone waits for what they show, and while
-/// nobody does.
+/// nobody does. When nothing goes on either, they rest ([`crate::rest`]).
 const LOOK_OPEN: Duration = Duration::from_millis(900);
 /// The same for a garden the open page asked nothing of for a while.
 const LOOK_NEAR: Duration = Duration::from_secs(2);
 const ASKED_FOR: u64 = 30_000;
 const LOOK_IDLE: Duration = Duration::from_secs(6);
+/// Between two looks when something has happened since the first of them: a
+/// message is not kept waiting, and a hundred blocks are not a hundred looks.
+const LOOK_SOON: Duration = Duration::from_millis(400);
+/// And after another phone has knocked.
+const LOOK_KNOCKED: Duration = Duration::from_millis(100);
 /// How long a phone that asks to be let in hears nothing before it says so.
 const ASKED_LONG: Duration = Duration::from_secs(90);
 /// The longest title of a post, in characters.
@@ -64,6 +71,10 @@ const SWEEP: Duration = Duration::from_secs(20 * 60);
 const LARGE: u64 = 512 * 1024;
 /// The most a message carried before that was so.
 const MOST_BEFORE: u64 = 64 << 20;
+/// So much of what says more than it weighs is kept of the chats. The apps
+/// before let such messages go, and they are to stand there still; but whoever
+/// sends one after the other must not fill this phone.
+const ROOM: u64 = 128 << 20;
 /// How long after its last frame a call is over, however it ended.
 const CALL_OVER: Duration = Duration::from_secs(100);
 
@@ -443,7 +454,9 @@ pub fn read_message(sender: &str, seq: u64, raw: &[u8]) -> Option<Message> {
     Some(Message {
         sender: sender.to_string(),
         seq,
-        at: head.at,
+        // A phone whose clock is ahead said it now: what comes after it is not
+        // put before it.
+        at: head.at.min(now_ms()),
         body: if head.k == "text" { Vec::new() } else { body },
         kind: head.k,
         text,
@@ -528,7 +541,7 @@ pub type Bell = Arc<dyn Fn(Notice) + Send + Sync>;
 struct State {
     height: Option<u64>,
     /// The height the records were last read at.
-    read: Option<u64>,
+    read: Option<(u64, String)>,
     /// When the height last moved.
     moved: Option<Instant>,
     /// Since when this phone asks to be let in.
@@ -628,6 +641,8 @@ impl Hears for Ear {
     fn knock(&self) {
         if let Some(life) = self.0.upgrade() {
             life.knocked.store(KNOCKED, Ordering::SeqCst);
+            // That is looked for at once.
+            pulse::tell();
         }
     }
 }
@@ -691,8 +706,10 @@ pub struct Life {
     asked_at: AtomicU64,
     bell: Bell,
     stop: AtomicBool,
+    /// How often there was something to do for the threads that plant and
+    /// keep, and what wakes them.
     work: Condvar,
-    asked: Mutex<bool>,
+    asked: Mutex<u64>,
     /// The symbols of the calls going on, by call and by who shows them.
     lives: Mutex<BTreeMap<(String, String), crate::film::Live>>,
     /// The ways to the phones that are here, for what is worth something only
@@ -700,6 +717,9 @@ pub struct Life {
     lanes: Arc<Lanes>,
     pages: Pages,
     knocked: AtomicU8,
+    /// How much of [`ROOM`] is taken. Whoever plays into it holds it, so that
+    /// two do not take the same.
+    taken: Mutex<u64>,
     /// The calls whose symbols a page looks at.
     looks: Mutex<BTreeSet<String>>,
     /// The last blocks, each as it was read once.
@@ -734,6 +754,7 @@ impl Life {
             lanes: Lanes::begin(keep, Box::new(Ear(life.clone()))),
             pages,
             knocked: AtomicU8::new(0),
+            taken: Mutex::default(),
             looks: Mutex::default(),
             soil,
             garden,
@@ -752,7 +773,7 @@ impl Life {
             bell,
             stop: AtomicBool::new(false),
             work: Condvar::new(),
-            asked: Mutex::new(false),
+            asked: Mutex::new(0),
             lives: Mutex::default(),
             blocks: Blocks::default(),
         });
@@ -779,7 +800,8 @@ impl Life {
         self.stop.store(true, Ordering::SeqCst);
         self.soil.keep.end();
         self.lanes.end();
-        self.work.notify_all();
+        self.wake();
+        pulse::tell();
     }
 
     fn ended(&self) -> bool {
@@ -858,34 +880,39 @@ impl Life {
             .count()
     }
 
-    /// Wake the planting thread: there is something to do.
+    /// Wake the threads that plant and keep: there is something to do.
     fn wake(&self) {
-        *self.asked.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        *asked = asked.wrapping_add(1);
         self.work.notify_all();
     }
 
-    /// Wait for work or for `at_most`.
-    fn rest(&self, at_most: Duration) {
+    /// Wait for work that came after `seen`, or for `at_most`.
+    fn rest(&self, seen: &mut u64, at_most: Duration) {
         let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Ok((mut asked, _)) = self
+        let (asked, _) = self
             .work
-            .wait_timeout_while(asked, at_most, |asked| !*asked && !self.ended())
-        {
-            *asked = false;
-        }
+            .wait_timeout_while(asked, at_most, |asked| *asked == *seen && !self.ended())
+            .unwrap_or_else(PoisonError::into_inner);
+        *seen = *asked;
     }
 
+    /// Wait for so long, whatever there is to do, unless this ends.
     fn pause(&self, long: Duration) {
-        let end = Instant::now() + long;
-        while !self.ended() && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(100).min(long));
-            // Somebody has said something: that is looked for at once.
-            let knocks = self.knocked.load(Ordering::SeqCst);
-            if knocks > 0 {
-                self.knocked.store(knocks - 1, Ordering::SeqCst);
-                return;
-            }
-        }
+        let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        let _over = self
+            .work
+            .wait_timeout_while(asked, long, |_| !self.ended())
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// Whether another phone has said that something lies in a chat, and this
+    /// one has not looked often enough since.
+    fn knocked(&self) -> bool {
+        let less = |knocks: u8| knocks.checked_sub(1);
+        self.knocked
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, less)
+            .is_ok()
     }
 
     // Looking.
@@ -893,6 +920,7 @@ impl Life {
     fn look_on(self: &Arc<Self>) {
         // What was said before this start is no news.
         let mut news = false;
+        let mut looks = Looks::default();
         while !self.ended() {
             self.look();
             self.meet();
@@ -904,13 +932,16 @@ impl Life {
                 let st = self.lock();
                 !st.members.contains(&self.me) || !st.pending.is_empty()
             };
-            self.pause(if close {
+            let pace = if self.knocked() {
+                LOOK_KNOCKED
+            } else if close {
                 LOOK_OPEN
             } else if self.watched() {
                 LOOK_NEAR
             } else {
                 LOOK_IDLE
-            });
+            };
+            looks.wait(LOOK_SOON, pace, until_the_minute(), &|| self.ended());
         }
     }
 
@@ -962,16 +993,21 @@ impl Life {
         else {
             return;
         };
-        let connected: BTreeSet<String> = self
-            .operator
-            .call_sync("bud_nodeInfo", json!([]))
-            .ok()
-            .and_then(|v| serde_json::from_value(v.get("peers")?.clone()).ok())
-            .unwrap_or_default();
-        let read = {
+        let info = self.operator.call_sync("bud_nodeInfo", json!([])).ok();
+        // A node that is busy has not said that nobody is here.
+        let connected: Option<BTreeSet<String>> = info
+            .as_ref()
+            .and_then(|v| serde_json::from_value(v.get("peers")?.clone()).ok());
+        // Another block of the same height can take the place of the last one,
+        // when two phones made theirs apart from each other.
+        let tip = info.as_ref().map(|v| text_of(v, "blockHash"));
+        let (read, tip) = {
             let mut st = self.lock();
-            let read = st.read;
-            let here = here(&st.members, &connected);
+            let read = st.read.clone();
+            let tip = tip.or_else(|| read.as_ref().map(|(_, tip)| tip.clone()));
+            let here = connected
+                .as_ref()
+                .map_or_else(|| st.here.clone(), |who| here(&st.members, who));
             if st.here != here || st.height.is_none() {
                 st.here = here;
                 st.height = Some(height);
@@ -981,9 +1017,9 @@ impl Life {
                 // Someone came: what they are still owed goes now.
                 self.wake();
             }
-            read
+            (read, tip.unwrap_or_default())
         };
-        if read == Some(height) {
+        if read.as_ref() == Some(&(height, tip.clone())) {
             return;
         }
         // A node that does not answer has said nothing about the garden: the
@@ -1010,7 +1046,9 @@ impl Life {
         st.moved = Some(Instant::now());
         let mut told = Vec::new();
         if st.members != members {
-            st.here = here(&members, &connected);
+            if let Some(connected) = &connected {
+                st.here = here(&members, connected);
+            }
             st.members = members;
             told.push(json!({ "type": "status" }));
             told.push(json!({ "type": "members" }));
@@ -1064,6 +1102,7 @@ impl Life {
         drop(st);
         self.let_go(&gone);
         if !older.is_empty() {
+            let read = read.map(|(height, _)| height);
             self.look_back(&older, self.burners(read, height).as_ref());
         }
         // Older than the window: each record once, by its number.
@@ -1080,11 +1119,14 @@ impl Life {
         {
             let mut st = self.lock();
             st.whole = true;
-            st.read = Some(height);
+            st.read = Some((height, tip));
         }
         for event in told {
             self.tell(&event);
         }
+        // A share that is in the garden now, or one that stands in the way of
+        // nothing any more.
+        self.wake();
     }
 
     /// Who took a record back since the height `read`: `None` when that cannot
@@ -1221,11 +1263,19 @@ impl Life {
             drop(done);
             found
         });
-        let mut st = self.lock();
-        match &found {
-            Err(Unread::Away) => st.wanted.insert(object.to_string()),
-            _ => st.wanted.remove(object),
+        let news = {
+            let mut st = self.lock();
+            match &found {
+                Err(Unread::Away) => st.wanted.insert(object.to_string()),
+                _ => {
+                    st.wanted.remove(object);
+                    false
+                }
+            }
         };
+        if news {
+            self.wake();
+        }
         found
     }
 
@@ -1349,6 +1399,8 @@ impl Life {
         }
         if opened {
             self.tell(&json!({ "type": "posts" }));
+            // What it names is to be kept too.
+            self.wake();
         }
     }
 
@@ -1537,7 +1589,7 @@ impl Life {
                     .get("content_hex")
                     .and_then(Value::as_str)
                     .and_then(|h| hex::decode(h).ok())
-                    .and_then(|video| crate::film::play(&video).ok())
+                    .and_then(|video| self.play(&video))
                     .and_then(|raw| read_message(&sender, first, &raw));
                 came.extend(read);
             }
@@ -1547,6 +1599,17 @@ impl Life {
         chat.messages
             .sort_by(|a, b| (a.at, &a.sender, a.seq).cmp(&(b.at, &b.sender, b.seq)));
         came
+    }
+
+    /// What a message says that came as this video.
+    fn play(&self, video: &[u8]) -> Option<Vec<u8>> {
+        if let Ok(raw) = crate::film::play(video) {
+            return Some(raw);
+        }
+        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        let raw = crate::film::play_within(video, ROOM.saturating_sub(*taken)).ok()?;
+        *taken += raw.len() as u64;
+        Some(raw)
     }
 
     /// The video a message came as, as the session keeps it.
@@ -1610,8 +1673,9 @@ impl Life {
 
     fn plant_on(&self) {
         let mut due: BTreeMap<String, (Instant, u32)> = BTreeMap::new();
+        let mut seen = 0;
         while !self.ended() {
-            self.join();
+            let joining = self.join();
             let next = self
                 .lock()
                 .pending
@@ -1647,20 +1711,35 @@ impl Life {
                     }
                 }
             }
-            self.rest(Duration::from_secs(3));
+            // What waits for nothing but its time is not late.
+            let marked = {
+                let st = self.lock();
+                let marked = st.pending.values().filter_map(|p| {
+                    let waits = p.failed.is_none() && !p.minted && p.not_before > 0;
+                    waits.then(|| Duration::from_millis(p.not_before.saturating_sub(now_ms())))
+                });
+                marked.min().unwrap_or(Duration::MAX)
+            };
+            let next = if pulse::goes_on() && (joining || !due.is_empty()) {
+                Duration::from_secs(3)
+            } else {
+                until_the_minute()
+            };
+            self.rest(&mut seen, next.min(marked));
         }
     }
 
-    /// The invite this phone came with, until the chain has taken it.
-    fn join(&self) {
-        let file = self.dir.join("pending-join.txt");
+    /// The invite this phone came with, until the chain has taken it. Whether
+    /// it is still to be taken.
+    fn join(&self) -> bool {
+        let file = self.dir.join(crate::methods::PENDING_JOIN);
         let Ok(record) = std::fs::read_to_string(&file) else {
-            return;
+            return false;
         };
         let member = {
             let st = self.lock();
             if st.height.is_none() {
-                return;
+                return true;
             }
             st.members.contains(&self.me)
         };
@@ -1668,11 +1747,14 @@ impl Life {
             let _ = std::fs::remove_file(&file);
             self.lock().join_refused = None;
             self.tell(&json!({ "type": "status" }));
-            return;
+            return false;
         }
         let Ok(invite) = GardenInvite::from_record(record.trim()) else {
-            let _ = std::fs::remove_file(&file);
-            return;
+            // Another one may have come meanwhile.
+            if std::fs::read_to_string(&file).is_ok_and(|now| now == record) {
+                let _ = std::fs::remove_file(&file);
+            }
+            return false;
         };
         let since = *self.lock().asking.get_or_insert_with(Instant::now);
         let sent = self.soil.send(
@@ -1699,6 +1781,7 @@ impl Life {
             drop(st);
             self.tell(&json!({ "type": "status" }));
         }
+        true
     }
 
     /// Whether this phone may still be behind the garden: it reaches nobody
@@ -1889,12 +1972,26 @@ impl Life {
 
     /// Write down how far a share is, unless it was dropped meanwhile.
     fn keep_pending(&self, pending: &Pending) {
-        if self.wanted(&pending.id) {
-            self.write_pending(pending);
+        let mut st = self.lock();
+        if let Some(known) = st.pending.get_mut(&pending.id) {
+            known.clone_from(pending);
+            // Written while it is held: one that is dropped is not written
+            // once more after its file is gone.
+            self.write_down(pending);
         }
     }
 
+    /// Something new is to be brought into the garden, by the thread that
+    /// rests until it hears of that.
     fn write_pending(&self, pending: &Pending) {
+        self.write_down(pending);
+        self.lock()
+            .pending
+            .insert(pending.id.clone(), pending.clone());
+        self.wake();
+    }
+
+    fn write_down(&self, pending: &Pending) {
         let path = self.dir.join("pending").join(&pending.id);
         if let Ok(raw) = serde_json::to_vec(pending) {
             let tmp = path.with_extension("tmp");
@@ -1902,9 +1999,6 @@ impl Life {
                 let _ = std::fs::rename(tmp, path);
             }
         }
-        self.lock()
-            .pending
-            .insert(pending.id.clone(), pending.clone());
     }
 
     /// Where the page's upload `name` is kept once this garden has it.
@@ -1936,6 +2030,7 @@ impl Life {
     fn keep_on(&self) {
         let mut later: BTreeMap<String, Instant> = BTreeMap::new();
         let mut swept: Option<Instant> = None;
+        let mut seen = 0;
         while !self.ended() {
             let clock = Instant::now();
             later.retain(|_, at| *at > clock);
@@ -1968,7 +2063,9 @@ impl Life {
                     self.tidy();
                     swept = Some(Instant::now());
                 }
-                self.pause(Duration::from_secs(2));
+                let next = later.values().min().filter(|_| pulse::goes_on());
+                let next = next.map(|at| at.saturating_duration_since(Instant::now()));
+                self.rest(&mut seen, next.unwrap_or_else(until_the_minute));
                 continue;
             };
             match self.open_named(&object) {
@@ -2336,6 +2433,17 @@ impl Life {
         all.into_iter().map(|(_, word)| word).collect()
     }
 
+    /// One post by itself, however many came after it. None when it is gone,
+    /// or when it is of somebody in `without`.
+    #[must_use]
+    pub fn post(&self, id: u64, without: &[String]) -> Option<Value> {
+        let st = self.lock();
+        if without.contains(&st.shared.get(&id)?.owner) {
+            return None;
+        }
+        self.post_json(&st, &self.said(&st, without), id)
+    }
+
     fn post_json(&self, st: &State, said: &Said, id: u64) -> Option<Value> {
         let shared = st.shared.get(&id)?;
         let Some(Doc::Post {
@@ -2479,7 +2587,6 @@ impl Life {
     ) -> Result<String, Refusal> {
         let pending = self.new_pending(doc, seeds, list)?;
         self.write_pending(&pending);
-        self.wake();
         self.tell(&json!({ "type": "posts" }));
         Ok(pending.id)
     }
@@ -2894,6 +3001,8 @@ impl Life {
         without: &[String],
     ) -> Vec<(&'a Message, &'a String, bool)> {
         let mut once: BTreeMap<_, (&'a Message, &'a String, bool)> = BTreeMap::new();
+        // Its number is what a message is told by: when it was read is not the
+        // same in every session.
         for (session, chat) in st.chats.iter().filter(|(_, c)| !c.call) {
             let waits = chat.waits(&self.me);
             for m in &chat.messages {
@@ -2901,12 +3010,14 @@ impl Life {
                     continue;
                 }
                 let waiting = waits.contains(&(m.sender.clone(), m.seq));
-                once.entry((m.at, &m.sender, m.group))
+                once.entry((&m.sender, m.group))
                     .and_modify(|one| one.2 |= waiting)
                     .or_insert((m, session, waiting));
             }
         }
-        once.into_values().collect()
+        let mut said: Vec<_> = once.into_values().collect();
+        said.sort_by_key(|(m, ..)| (m.at, &m.sender, m.group));
+        said
     }
 
     /// What the whole garden says, without what the members of `without` do,
@@ -4101,6 +4212,20 @@ mod tests {
         assert!(read_message("0xaa", 0, b"{\"k\":\"poll\",\"at\":1}\nx").is_none());
         // A message that ends in the middle of a character is no text.
         assert!(read_message("0xaa", 0, b"{\"k\":\"text\",\"at\":1}\n\xff").is_none());
+    }
+
+    /// No server has the time for everybody. What a phone with a clock that is
+    /// ahead says stands where it came, and not under all that is said later.
+    #[test]
+    fn garden_a_clock_that_is_ahead_moves_no_message() {
+        let at = |at: u64| {
+            let raw = format!("{{\"k\":\"text\",\"at\":{at}}}\nhello");
+            read_message("0xaa", 0, raw.as_bytes()).map(|m| m.at)
+        };
+        let before = now_ms();
+        let ahead = at(before + 7_200_000).expect("a message");
+        assert!((before..=now_ms()).contains(&ahead), "{ahead}");
+        assert_eq!(at(5), Some(5));
     }
 
     /// An upload stands in the open until a garden seals it. The last garden

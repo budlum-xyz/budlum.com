@@ -51,7 +51,7 @@ const VOICE = 64_000;
 
 type Track = MediaStreamTrack;
 declare class MediaStreamTrackProcessor<T> { constructor(init: { track: Track }); readable: ReadableStream<T>; }
-type Frame = { from: string; media?: string; scene?: string; word?: 'ring' | 'here' | 'no' | 'mute' | 'unmute' | 'bye' };
+export type Frame = { from: string; media?: string; scene?: string; word?: 'ring' | 'here' | 'no' | 'mute' | 'unmute' | 'bye' };
 
 /** Whether this browser can code sound by itself. */
 export const canTalk = () => typeof window !== 'undefined' && 'AudioEncoder' in window && 'MediaStreamTrackProcessor' in window && !!navigator.mediaDevices;
@@ -101,9 +101,10 @@ class Other {
   constructor(room: AudioContext, onPicture: () => void, onLost: () => void) { this.room = room; this.onPicture = onPicture; this.onLost = onLost; }
   /** How loud they are right now. */
   get level() { return fading(this.heard, this.heardAt); }
+  /** One that failed is closed, and the next piece begins another. */
   hear(at: number, bytes: Uint8Array) {
-    if (!this.decoder) {
-      this.decoder = new AudioDecoder({ output: (data) => this.play(data), error: () => { this.decoder = null; } });
+    if (!this.decoder || this.decoder.state === 'closed') {
+      this.decoder = new AudioDecoder({ output: (data) => this.play(data), error: () => undefined });
       this.decoder.configure({ codec: 'opus', sampleRate: RATE, numberOfChannels: 1 });
     }
     this.decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: at * 1000, data: bytes }));
@@ -122,8 +123,8 @@ class Other {
   }
   see(kind: number, at: number, bytes: Uint8Array) {
     if (!('VideoDecoder' in window)) return;
-    if (!this.pictures) {
-      this.pictures = new VideoDecoder({ output: (frame) => this.draw(frame), error: () => { this.pictures = null; this.ready = false; } });
+    if (!this.pictures || this.pictures.state === 'closed') {
+      this.pictures = new VideoDecoder({ output: (frame) => this.draw(frame), error: () => undefined });
       this.pictures.configure({ codec: 'vp8' }); this.ready = false;
     }
     const first = kind === KEY_PICTURE || kind === KEY_SCREEN; const screen = kind === KEY_SCREEN || kind === SCREEN; if (first) this.ready = true;
@@ -144,7 +145,7 @@ class Other {
     if (!this.pictured || this.canvas.width !== frame.displayWidth || this.canvas.height !== frame.displayHeight) { this.canvas.width = frame.displayWidth; this.canvas.height = frame.displayHeight; this.pictured = true; this.onPicture(); }
     this.canvas.getContext('2d')?.drawImage(frame, 0, 0); frame.close();
   }
-  end() { try { this.decoder?.close(); this.pictures?.close(); } catch { /* Closed by its error. */ } }
+  end() { for (const one of [this.decoder, this.pictures]) if (one && one.state !== 'closed') one.close(); }
 }
 
 export type TalkState = { state: 'ringing' | 'talking' | 'over'; why: 'no' | 'bye' | 'silence' | 'microphone' | null; muted: boolean; /** What this phone shows of itself. */ picture: 'face' | 'screen' | null; quiet: string[]; since: number };
@@ -162,7 +163,8 @@ export class Talk {
   private step = BEGINS; private well = 0; private least = Infinity; private flying = 0; private fell = 0; private again = false;
   /** How far each of the others is, to be told to them. */
   private heard = new Map<string, { at: number; came: number }>(); private late = new Map<string, number>();
-  private began = performance.now(); private timers: number[] = []; private pulling = false; private over = false;
+  /** How often something was to be shown, or no longer. */ private shows = 0;
+  private began = performance.now(); private timers: number[] = []; private waits = 0; private pulling = false; private over = false;
   /** The way for what is worth something only now, when the app has it; what lets go of it; whether somebody looks at the codes; and whose pictures were asked for anew. */
   private readonly lively = isLively(); private lets: (() => void)[] = []; private looks = false; private asked = new Map<string, number>(); private awake: { release: () => Promise<void> } | null = null;
 
@@ -180,7 +182,7 @@ export class Talk {
     this.room = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
     void this.room.resume();
     if (this.lively) this.open();
-    if (!this.mine) { await call('call.say', { ...this.which, word: 'here' }); await this.talk(); this.word('here'); }
+    if (!this.mine) { await call('call.say', { ...this.which, word: 'here' }); if (this.over) return; void this.talk(); this.word('here'); }
     this.timers.push(window.setInterval(() => this.push(), this.lively ? FLUSH_MS : PUSH_MS), window.setInterval(() => { this.tell(); this.others.forEach((other) => other.still()); }, 500)); void this.ask();
     if (this.mine) this.timers.push(window.setTimeout(() => { if (this.state.state === 'ringing') void this.end('silence'); }, 45_000));
   }
@@ -208,7 +210,8 @@ export class Talk {
     const wake = (navigator as { wakeLock?: { request: (kind: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock; void wake?.request('screen').then((lock) => { if (this.over) void lock.release(); else this.awake = lock; }).catch(() => undefined);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      this.streams.push(stream); void this.speak(stream.getAudioTracks()[0]);
+      // Whoever hung up while the browser still asked is not listened to.
+      if (this.over) { stream.getTracks().forEach((track) => track.stop()); return; } this.streams.push(stream); void this.speak(stream.getAudioTracks()[0]);
       // Showing lasts as long as the picture does: nothing here waits for it.
       if (this.video) void this.show('face');
     } catch { void this.end('microphone'); }
@@ -231,15 +234,16 @@ export class Talk {
 
   /** Show this phone's own face, its screen, or neither. One takes the place of the other. */
   async show(what: 'face' | 'screen' | null) {
-    for (const stream of this.streams) for (const track of stream.getVideoTracks()) track.stop();
+    const turn = ++this.shows; for (const stream of this.streams) for (const track of stream.getVideoTracks()) track.stop();
     if (!what) { this.set({ picture: null }); this.queue.push({ kind: NONE, at: this.clock(), bytes: new Uint8Array() }); return; }
     if (!('VideoEncoder' in window)) return;
     let stream: MediaStream; const all = what === 'face' ? FACE : SCREEN_STEPS; const steps = small() ? all.slice(0, PHONE_STEPS) : all; this.step = BEGINS; this.well = performance.now();
     try {
       stream = what === 'face' ? await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } })
         : await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { max: 15 } }, audio: false });
-    } catch { if (this.state.picture !== null) this.queue.push({ kind: NONE, at: this.clock(), bytes: new Uint8Array() }); this.set({ picture: null }); return; }
-    if (this.over) { stream.getTracks().forEach((track) => track.stop()); return; }
+    } catch { if (turn !== this.shows) return; if (this.state.picture !== null) this.queue.push({ kind: NONE, at: this.clock(), bytes: new Uint8Array() }); this.set({ picture: null }); return; }
+    // While the browser asked it may have been taken back, or something else be wanted.
+    if (this.over || turn !== this.shows) { stream.getTracks().forEach((track) => track.stop()); return; }
     this.streams.push(stream); this.set({ picture: what });
     const track = stream.getVideoTracks()[0]; let last = 0; let count = 0; const [key, more] = what === 'face' ? [KEY_PICTURE, PICTURE] : [KEY_SCREEN, SCREEN];
     const encoder = new VideoEncoder({
@@ -296,9 +300,10 @@ export class Talk {
 
   /** Ask for what came in the call's own session, as often as something comes there. */
   private async ask() {
-    while (!this.over) { const much = await this.pull(); const often = !this.lively || much ? PULL_MS : ASK_MS; await new Promise((wait) => { this.timers.push(window.setTimeout(wait, often)); }); }
+    while (!this.over) { const much = await this.pull(); const often = !this.lively || much ? PULL_MS : ASK_MS; await new Promise((wait) => { this.waits = window.setTimeout(wait, often); }); }
   }
-  private hears(from: string, word: NonNullable<Frame['word']>) {
+  /** Somebody of the call said something of it. */
+  hears(from: string, word: NonNullable<Frame['word']>) {
     if (word === 'here') { this.again = true; void this.talk(); }
     else if (word === 'no') { if (this.state.state === 'ringing') void this.end('no'); }
     else if (word === 'bye') { this.others.get(from)?.end(); this.others.delete(from); if (this.others.size === 0) void this.end('bye'); else this.set({}); }
@@ -344,7 +349,7 @@ export class Talk {
   }
   /** Nothing of it is held any more. */
   private release() {
-    this.lets.forEach((let_) => let_()); this.lets = []; void this.awake?.release().catch(() => undefined);
+    this.lets.forEach((let_) => let_()); this.lets = []; window.clearTimeout(this.waits); void this.awake?.release().catch(() => undefined);
     this.timers.forEach((timer) => { window.clearInterval(timer); window.clearTimeout(timer); });
     this.streams.forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
     this.others.forEach((other) => other.end());

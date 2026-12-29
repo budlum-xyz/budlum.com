@@ -51,6 +51,8 @@ const MAX_BODY: usize = 4 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Passes given out and not yet forgotten.
 const PASSES: usize = 512;
+/// Said to a page that was told less than what happened.
+const ANEW: &str = r#"{"type":"anew"}"#;
 
 /// Whether `origin` may talk to the listener.
 #[must_use]
@@ -626,6 +628,13 @@ pub fn sniff(head: &[u8]) -> &'static str {
     }
 }
 
+/// The most of a part that is asked for without an end. A film that rests
+/// takes nothing off its way and does not let go of it either: a page has six
+/// of them, and with six films that rest it would ask for nothing any more.
+/// With a part of this size a way is free again, and the film asks for the
+/// next when it comes to it.
+const PART: u64 = 2 << 20;
+
 /// The part of something that is asked for: from a byte on, and up to one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Range(u64, Option<u64>);
@@ -644,7 +653,8 @@ impl Range {
 
     /// Where it begins in something of this length, and how long it is.
     fn of(self, length: u64) -> Option<(u64, u64)> {
-        let end = self.1.map_or(length, |to| to.saturating_add(1).min(length));
+        let open = self.0.saturating_add(PART);
+        let end = self.1.map_or(open, |to| to.saturating_add(1)).min(length);
         (self.0 < end).then(|| (self.0, end - self.0))
     }
 }
@@ -932,6 +942,8 @@ async fn websocket(
         return Ok(());
     };
     let mut feed = events.subscribe();
+    // The nodes keep their own pace for as long as this page listens.
+    let _looks = crate::rest::Somebody::looks();
     loop {
         tokio::select! {
             changed = session_changes.changed() => {
@@ -947,7 +959,8 @@ async fn websocket(
                 }
                 match event {
                     Ok(text) => if socket.send(Message::text(text)).await.is_err() { break },
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    // More happened than it could be told: it asks for everything anew.
+                    Err(broadcast::error::RecvError::Lagged(_)) => if socket.send(Message::text(ANEW)).await.is_err() { break },
                     Err(_) => break,
                 }
             },
@@ -1158,6 +1171,53 @@ mod tests {
         )
         .await;
         assert!(hello.starts_with("HTTP/1.1 200"), "{hello}");
+    }
+
+    /// A page that is slower than what happens is told that it missed some
+    /// of it, and hears what comes after.
+    #[tokio::test]
+    async fn garden_a_page_that_missed_something_is_told_so() {
+        let port = 47_724;
+        let session = Arc::new(Mutex::new(Session::default()));
+        let secret = session.lock().await.pair().unwrap();
+        let events = quiet();
+        let _listener = start_with_limits(
+            port,
+            session.clone(),
+            echo(),
+            events.clone(),
+            REQUEST_TIMEOUT,
+            1,
+        )
+        .await
+        .unwrap();
+        let mut request = format!("ws://127.0.0.1:{port}/v1/events")
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("origin", SITE_ORIGIN.parse().unwrap());
+        let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let (mut socket, _) = tokio_tungstenite::client_async(request, stream)
+            .await
+            .unwrap();
+        let hello = serde_json::json!({ "secret": secret }).to_string();
+        socket.send(Message::text(hello)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // More at once than what waits for a page is kept for.
+        for number in 0..20 {
+            events.send(format!("event {number}")).unwrap();
+        }
+        let mut heard = Vec::new();
+        for _ in 0..9 {
+            let next = tokio::time::timeout(Duration::from_secs(1), socket.next()).await;
+            let Ok(Some(Ok(Message::Text(text)))) = next else {
+                panic!("{next:?} after {heard:?}");
+            };
+            heard.push(text.to_string());
+        }
+        assert_eq!(heard.first().map(String::as_str), Some(ANEW));
+        assert_eq!(heard.last().map(String::as_str), Some("event 19"));
     }
 
     /// Says back what it hears, and counts who has gone.
@@ -1404,6 +1464,13 @@ mod tests {
         assert!(last.ends_with("\r\n\r\nsee"), "{last}");
         let past = raw(port, part("/v1/object/film", &pass, "bytes=99-")).await;
         assert!(past.starts_with("HTTP/1.1 416"), "{past}");
+        // As much as it likes, a film gets it in parts.
+        assert_eq!(Range(8, None).of(12), Some((8, 4)));
+        assert_eq!(Range(8, None).of(PART * 9), Some((8, PART)));
+        assert_eq!(
+            Range(8, Some(PART * 4)).of(PART * 9),
+            Some((8, PART * 4 - 7))
+        );
         for (path, pass) in [("/v1/object/other", &*pass), ("/v1/object/film", "wrong")] {
             let shut = raw(port, part(path, pass, "bytes=0-")).await;
             assert!(shut.starts_with("HTTP/1.1 401"), "{shut}");

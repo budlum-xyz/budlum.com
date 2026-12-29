@@ -43,7 +43,7 @@ A garden is a blockchain network that belongs to the people in it. One device is
 
 ## Platforms
 
-| Platform | Needs | Package | State of 1.2 |
+| Platform | Needs | Package | State of 1.3 |
 | --- | --- | --- | --- |
 | Android | Android 10 or newer, 64-bit ARM | `.apk` | Released, signed. The site serves it |
 | Windows | Windows 10 or 11, x64 | `.exe` installer | New. Not signed yet: Windows asks before it opens it. The site serves it |
@@ -65,7 +65,9 @@ The desktop packages are built by the [Garden desktop](.github/workflows/garden-
 | Starts again | After a reboot | At sign-in |
 | Keeps the device secret in | Android Keystore | Credential Manager, Keychain or Secret Service |
 | Confirms a payment with | Fingerprint or screen lock | A press in the app's window, without a fingerprint or password |
-| Rests | On low battery, heat, or mobile data if chosen | When paused by its user |
+| Pauses | On low battery, heat, or mobile data if chosen | When its user says so |
+
+**At rest.** While nobody looks at a garden and nothing happens in it, the app waits for the next event or the next full minute. A message, a call or somebody who comes wakes it at once. Beside two others and with nothing going on, a phone wakes 11 times a second and not 197, and takes an eleventh of the processor time it took in 1.2.
 
 ## Quick start
 

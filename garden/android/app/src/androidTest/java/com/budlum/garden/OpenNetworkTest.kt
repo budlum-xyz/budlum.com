@@ -28,6 +28,7 @@ class OpenNetworkTest {
     /** A phone that shows nothing and confirms nothing. */
     private class Quiet : AppHost {
         override fun authenticate(deed: Deed) = Unit
+        override fun near(listens: Boolean) = Unit
         override fun settled() = Unit
         override fun get(url: String) = HttpAnswer(0.toUShort(), "")
         override fun notify(session: String, who: String, from: String, kind: String, text: String) = Unit

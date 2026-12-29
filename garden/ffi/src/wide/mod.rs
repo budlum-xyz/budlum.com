@@ -36,7 +36,7 @@ mod streams;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use budlum_core::crypto::primitives::KeyPair;
@@ -154,8 +154,15 @@ pub struct Wide {
     commands: mpsc::UnboundedSender<Command>,
     seen: Arc<RwLock<Seen>>,
     anew: Anew,
+    /// Who was said to be here last, by network: the host is not woken to
+    /// hear the same again.
+    said: Mutex<BTreeMap<u64, Said>>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
+
+/// The members a node is connected to, whether it misses somebody, and
+/// whether anybody looks.
+type Said = (BTreeSet<[u8; 32]>, bool, bool);
 
 impl Wide {
     /// Go there. `dir` keeps the addresses of others for the next time, and
@@ -200,17 +207,24 @@ impl Wide {
             commands,
             seen,
             anew,
+            said: Mutex::default(),
             thread: Mutex::new(Some(thread)),
         })
     }
 
     /// Be met in this network from now on.
     pub fn meet(&self, meet: Meet) {
+        // Nobody else says in between who is here: the host would not know yet
+        // where that is, and would never hear it again.
+        let mut said = self.said();
+        said.remove(&meet.chain_id);
         let _ = self.commands.send(Command::Meet(Box::new(meet)));
     }
 
     /// Not in this one any more.
     pub fn leave(&self, chain_id: u64) {
+        let mut said = self.said();
+        said.remove(&chain_id);
         let _ = self.commands.send(Command::Leave(chain_id));
     }
 
@@ -223,12 +237,22 @@ impl Wide {
     /// whatever way, whether it still misses somebody, and whether anybody
     /// has the page open to see them.
     pub fn here(&self, chain_id: u64, members: BTreeSet<[u8; 32]>, missing: bool, watched: bool) {
+        let now = (members.clone(), missing, watched);
+        let mut said = self.said();
+        if said.get(&chain_id) == Some(&now) {
+            return;
+        }
+        said.insert(chain_id, now);
         let _ = self.commands.send(Command::Here {
             chain_id,
             members,
             missing,
             watched,
         });
+    }
+
+    fn said(&self) -> MutexGuard<'_, BTreeMap<u64, Said>> {
+        self.said.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// What is known at the moment.
