@@ -70,7 +70,8 @@ vec3 eyed(vec3 c, vec2 p, int i, vec2 v, float w) {
   // The edges of the lids. That of a roof falls away to both sides, and two of them leave the brand's sparkle between them.
   float hx = eyeIn[i].x, hy = eyeIn[i].y, X = clamp(q.x / hx, -1., 1.); float roof = lidOf.x * sqrt(max(0., 1. - pow(1. - abs(X), 2.))); float U = lids[i].x, L = lids[i].y; float bow = lidOf.x > 0. ? 0. : lids[i].z * .17 * hx * (1. - X * X); float up = mix(hy, 0., U) - roof + eyeIn[i].z * q.x * (1. - U) + bow * U; float low = mix(-hy, 0., L) + roof + eyeIn[i].w * q.x * (1. - L) + bow * L;
   float du = q.y - up, dl = low - q.y; float steepU = max(length(vec2(dFdx(du), dFdy(du))) / w, 1.), steepL = max(length(vec2(dFdx(dl), dFdy(dl))) / w, 1.); du /= steepU; dl /= steepL; e = mix(e, e * mix(vec3(1.), whites[1].rgb, .5), .26 * (1. - smoothstep(0., .42, -du)) * step(du, 0.) * smoothstep(0., .3, U + .1));
-  for (int s = 0; s < 2; s++) { bool upper = (s == 1) != (lids[i].w > .5); float d = upper ? du : dl; float on_ = smoothstep(-w * .7, w * .7, d); if (on_ < .004) continue; float to = clamp((upper ? q.y - up : low - q.y) / (hy * .9), 0., 1.); vec3 skin = mix(whites[1].rgb, whites[2].rgb, to * .8); skin = mix(whites[3].rgb, skin, smoothstep(lidOf.y - w * .7, lidOf.y + w * .7, d)); e = mix(e, skin, on_); }
+  vec4 lid[2]; for (int s = 0; s < 2; s++) { bool upper = s == 1; float d = upper ? du : dl; float to = clamp((upper ? q.y - up : low - q.y) / (hy * .9), 0., 1.); vec3 skin = mix(whites[1].rgb, whites[2].rgb, to * .8); lid[s] = vec4(mix(whites[3].rgb, skin, smoothstep(lidOf.y - w * .7, lidOf.y + w * .7, d)), smoothstep(-w * .7, w * .7, d)); }
+  e = mix(mix(mix(e, lid[0].rgb, lid[0].a), lid[1].rgb, lid[1].a), mix(mix(e, lid[1].rgb, lid[1].a), lid[0].rgb, lid[0].a), lids[i].w);
   return mix(c, e, a); }
 float about(int r, vec2 p, float more) { vec2 d = (p - under[r].xy) / (under[r].zw + more); d *= d; return 1. - smoothstep(.90, 1.06, dot(d, d)); }
 void main() {
