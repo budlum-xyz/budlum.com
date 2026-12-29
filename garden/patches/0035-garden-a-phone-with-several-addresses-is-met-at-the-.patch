@@ -1,0 +1,159 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 07:07:00 +0000
+Subject: [PATCH] garden: a phone with several addresses is met at the first
+ try
+
+Two phones that found each other let go of each other again, up to ten times in
+a row and then with a pause of eight seconds.
+
+A phone has several addresses: two networks, or the old and the new kind on one
+Wi-Fi. A member is dialed at all of them at once, the first that answers is
+kept, and the dialer lets go of the others. When two answer in the same moment,
+the other phone sees a connection that ended before it said where it leads.
+What it had said over that one may be lost, so it gives up the one that was kept
+as well, for both to meet anew; and half a second later the same happened again,
+in the same way.
+
+The next dial goes to one place alone, where somebody has just answered, and the
+one after that to all of them again.
+---
+ src/network/node.rs | 74 +++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 72 insertions(+), 2 deletions(-)
+
+diff --git a/src/network/node.rs b/src/network/node.rs
+index 0fae62b..fdf8e72 100644
+--- a/src/network/node.rs
++++ b/src/network/node.rs
+@@ -1622,6 +1622,9 @@ struct Look {
+     brief: u8,
+     /// When all of them were given up the last time, to meet anew.
+     anew: Option<std::time::Instant>,
++    /// Where the last one that ended as it began had led, for the next dial and
++    /// for no other place: see `begin_anew`.
++    only: Option<Multiaddr>,
+ }
+ 
+ impl Look {
+@@ -1647,6 +1650,7 @@ impl Look {
+             near: true,
+             brief: 0,
+             anew: None,
++            only: None,
+         }
+     }
+ }
+@@ -2477,7 +2481,12 @@ impl Node {
+                 Look::NEAR
+             };
+             let opts = DialOpts::peer_id(peer);
+-            let opts = if !near.is_empty() && (look.near || passed_on) {
++            let alone = look.only.is_some() && !passed_on;
++            let opts = if let (Some(at), true) = (&look.only, alone) {
++                let condition = PeerCondition::DisconnectedAndNotDialing;
++                let opts = opts.condition(condition).addresses(vec![at.clone()]);
++                opts.allocate_new_port().build()
++            } else if !near.is_empty() && (look.near || passed_on) {
+                 // A dial from before one of the two was here may still be on
+                 // its way, for as long as nobody answers there.
+                 let condition = if passed_on {
+@@ -2501,9 +2510,11 @@ impl Node {
+             *look = Look {
+                 next: now + look.pause.min(longest),
+                 pause: (look.pause * 2).min(last),
+-                near: !look.near,
++                // What comes after one place alone is what was next before.
++                near: look.near == alone,
+                 brief: look.brief,
+                 anew: look.anew,
++                only: None,
+             };
+         }
+         let next = self.member_looks.values().map(|look| look.next);
+@@ -2762,6 +2773,14 @@ impl Node {
+     /// Two that knock at each other's wrong doors give up the right connection
+     /// with the wrong ones each time. Once they do so at once, and after that
+     /// with a pause: they would go on as fast as the network carries it.
++    ///
++    /// A phone is dialed at all its addresses at once, and it has several: two
++    /// networks, or the old and the new kind on one Wi-Fi. When two answer in
++    /// the same moment, the dialer keeps one and lets go of the other, and to
++    /// the phone that was dialed this is a connection that ended before it said
++    /// where it leads. It gives up the one that was kept as well, and it would
++    /// go like that every time. So the next dial goes to one place alone, where
++    /// somebody has just answered.
+     fn begin_anew(&mut self, peer: PeerId, over: &Way) -> bool {
+         if let (Some(false), Some(wrong)) = (over.here, &over.dialed) {
+             // Only now: the routing table takes an address for good as long as
+@@ -2775,6 +2794,15 @@ impl Node {
+             self.peer_manager_lock().set_handshaked(&peer, false);
+             if over.here != Some(false) && over.since.elapsed() < Way::BRIEF {
+                 self.look_again(peer);
++                // Where the program around the node passed it on leads there
++                // once, and is in no table.
++                let known = |at: &&Multiaddr| {
++                    !over.passed_on || self.routes(peer).iter().any(|route| same_place(route, at))
++                };
++                let there = over.dialed.as_ref().filter(known);
++                if let (Some(look), Some(at)) = (self.member_looks.get_mut(&peer), there) {
++                    look.only = Some(at.clone());
++                }
+             }
+             return false;
+         };
+@@ -10999,6 +11027,7 @@ mod nearest_way_tests {
+                 near: false,
+                 brief: 0,
+                 anew: None,
++                only: None,
+             };
+             other.member_looks.insert(phone, long);
+             other.met_next_door(phone, &met.doors).await;
+@@ -11057,6 +11086,47 @@ mod nearest_way_tests {
+         let (_, look) = over(Vec::new(), way(1, false, None, Some(false)));
+         assert_eq!(look.unwrap().1, Look::AGAIN_AT_MOST);
+     }
++
++    /// Two addresses of a phone that answer at once end each other, and would
++    /// do so every time. The next dial goes to one of them alone, and the one
++    /// after that to all of them again.
++    #[tokio::test]
++    async fn garden_phone_with_several_addresses_is_dialed_at_one_next() {
++        let mut node = node();
++        let phone = PeerId::random();
++        node.bootstrap_peers = vec![format!("/ip4/10.47.0.13/tcp/9/p2p/{phone}")];
++        // It led into another garden, it was passed on, it came in, and it
++        // stood for a while.
++        let mut stood = way(4, false, Some(47630), Some(true));
++        stood.since -= Way::BRIEF * 2;
++        for over in [
++            way(1, false, Some(47630), Some(false)),
++            way(2, true, Some(47630), None),
++            way(3, false, None, None),
++            stood,
++        ] {
++            assert!(!node.begin_anew(phone, &over));
++            assert!(node.member_looks.values().all(|look| look.only.is_none()));
++        }
++        // The last one but it was on this computer, and in the table.
++        let mut here = way(5, true, Some(47630), None);
++        here.dialed = Some("/ip4/127.0.0.1/tcp/47630".parse().unwrap());
++        let at = here.dialed.clone().unwrap();
++        node.swarm.behaviour_mut().kad.add_address(&phone, at);
++        assert!(!node.begin_anew(phone, &here));
++        let look = node.member_looks.get_mut(&phone).unwrap();
++        assert!(look.only.take() == here.dialed);
++        let over = way(6, false, Some(47630), None);
++        assert!(!node.begin_anew(phone, &over));
++        let look = node.member_looks.get_mut(&phone).unwrap();
++        assert!(look.only == over.dialed && look.only.is_some());
++        let near = look.near;
++        look.next = Instant::now();
++        node.look_for_members().await;
++        let look = &node.member_looks[&phone];
++        assert!(look.only.is_none() && look.next > Instant::now());
++        assert_eq!(look.near, near);
++    }
+ }
+ 
+ #[cfg(test)]
