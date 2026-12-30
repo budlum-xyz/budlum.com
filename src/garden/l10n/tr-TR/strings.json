@@ -163,7 +163,7 @@
   "chat.delete": "Sohbeti sil",
   "chat.waiting": "Yolda",
   "chat.waits": "{name} açınca gider",
-  "chat.waitsOthers": "Ötekilere açınca gider",
+  "chat.waitsOthers": "Ötekiler açınca onlara gider",
   "chat.add": "Bir şey ekle",
   "chat.placeholder": "Yaz",
   "chat.unsay": "Herkesten sil",

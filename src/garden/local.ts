@@ -218,13 +218,17 @@ const SHOWN = 160; const HELD = 256 * 1024 * 1024;
  * A browser asks one address six things at a time, and the next one waits. A
  * picture that still lies on another phone takes one of the six until it is
  * there: a few of them, and nothing that is said would leave the page. So this
- * many are fetched at once, and the last one that was wanted is the next.
+ * many are fetched at once, and the last one that was wanted is the next. The
+ * codes of something have a place of their own, and do not wait for pictures.
  */
-const FETCHES = 4; let fetches = 0; const inLine: (() => void)[] = [];
-async function fetched<T>(gets: () => Promise<T>): Promise<T> {
-  if (fetches >= FETCHES) await new Promise<void>((next) => { inLine.push(next); }); else fetches += 1;
-  try { return await gets(); } finally { const next = inLine.pop(); if (next) next(); else fetches -= 1; }
+function fewAtOnce(most: number) {
+  let now = 0; const inLine: (() => void)[] = [];
+  return async <T,>(gets: () => Promise<T>): Promise<T> => {
+    if (now >= most) await new Promise<void>((next) => { inLine.push(next); }); else now += 1;
+    try { return await gets(); } finally { const next = inLine.pop(); if (next) next(); else now -= 1; }
+  };
 }
+const fetched = fewAtOnce(3); const filmed = fewAtOnce(2);
 /** Let go of the oldest, but not of what has only just come or is still to: whoever asked for it has not seen it yet. */
 function makeRoom(come: string) {
   let all = 0; for (const bytes of weighs.values()) all += bytes;
@@ -285,7 +289,7 @@ export function symbolsOf(bytes: Uint8Array, from = 0): Symbol[] {
  */
 export async function film(of: { object: string } | { session: string; message: string }, from: number): Promise<{ total: number; symbols: Symbol[] }> {
   const path = 'object' in of ? `/v1/film/${of.object.replace(/^0x/, '')}/${from}` : `/v1/film/${of.session}/${of.message}:${from}`;
-  const bytes = await fetched(async () => {
+  const bytes = await filmed(async () => {
     let response: Response;
     try { response = await fetchLoopback(LOCAL_ORIGIN + path, { method: 'GET', headers: { Authorization: bearer() } }); }
     catch { throw new LocalError('offline', 'The app does not answer.'); }

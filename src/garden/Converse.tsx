@@ -103,7 +103,7 @@ function Conversing({ garden, session, group, over, title, sub, name, face, sign
   };
   const anew = (one: Flying) => { change(one.key, { failed: null, joined: false }); void send(one); };
   // What did not go because the app was not there goes when it is again.
-  useEffect(() => { if (!live) return; const some = flyingIn(draft).filter((one) => one.failed === 'offline'); if (some.length) void look(place).then(() => { for (const one of some) if (flies(one.key)) anew(one); }); }, [live, draft]);
+  useEffect(() => { if (!live) return; const some = flyingIn(draft).filter((one) => one.failed === 'offline'); if (some.length) void look(place).then(() => { /* By now somebody may have sent one of them again. */ for (const one of flyingIn(draft)) if (one.failed === 'offline') anew(one); }); }, [live, draft]);
   const say = (kind: Message['kind'], text: string, file: File | Blob | null) => {
     const large = file && tooLarge(file); const one = fly(draft, { kind, text, before: new Set(messages.map((message) => message.id)), failed: large ? 'too_large' : null, to: answers?.id ?? null, file }); setAnswers(null); setTouched(null); if (!large) void send(one);
   };

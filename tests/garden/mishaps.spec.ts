@@ -184,5 +184,7 @@ test('garden_it_is_said_who_a_message_waits_for_and_only_where_it_does', async (
 test('garden_what_lies_far_away_does_not_hold_up_what_is_said', async ({ page }) => {
   // Pictures that are still on other phones take their time. A browser asks one address six things at once: some room is left for what is written.
   await pair(page); const { chain } = await phone(); await control({ pictures: 9, keeps: 'pictures' }); let waits = 0; page.on('request', (request) => { if (request.url().includes('/v1/chat/')) waits += 1; }); await open(page, `group=${chain}`); const group = tab(page, 'group'); await expect.poll(() => waits).toBeGreaterThan(2); await page.waitForTimeout(500); expect(waits).toBeLessThan(5);
-  await group.getByLabel('Write', { exact: true }).fill('Still here'); await group.getByRole('button', { name: 'Send', exact: true }).click(); await expect(said(group, 'Still here').getByRole('button', { name: /Still here$/ })).toBeVisible();
+  await group.getByLabel('Write', { exact: true }).fill('Still here'); await group.getByRole('button', { name: 'Send', exact: true }).click(); const here = said(group, 'Still here').getByRole('button', { name: /Still here$/ }); await expect(here).toBeVisible();
+  // Nor its codes, which are on this phone.
+  await expect(group.locator('.flies')).toHaveCount(0); await here.click(); await group.locator('.acts').getByRole('button', { name: 'Show as QR codes' }).click(); await expect(group.locator('.codes-film.is-plays canvas')).toBeVisible();
 });

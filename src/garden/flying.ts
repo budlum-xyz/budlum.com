@@ -19,13 +19,14 @@ export const useFlying = (place: string): readonly Flying[] => useSyncExternalSt
 export function became(some: readonly Flying[], messages: readonly Message[]): Map<number, { id: string; sure: boolean }> {
   const found = new Map<number, { id: string; sure: boolean }>(); const taken = new Set<string>();
   for (const one of some) {
-    const could = messages.filter((message) => message.mine && message.kind === one.kind && !one.before.has(message.id) && !taken.has(message.id)); const same = could.find((message) => called(message.text) === called(one.text)); const it = one.kind === 'text' ? same : same ?? could[0];
-    if (it) { taken.add(it.id); found.set(one.key, { id: it.id, sure: same !== undefined && (one.kind === 'text' || some.filter((other) => other.kind === one.kind && called(other.text) === called(one.text)).length === 1) }); }
+    const could = messages.filter((message) => message.mine && message.kind === one.kind && !one.before.has(message.id) && !taken.has(message.id) && (message.to ?? null) === one.to); const same = could.find((message) => alike(one.kind, message.text, one.text)); const it = one.kind === 'text' ? same : same ?? could[0];
+    if (it) { taken.add(it.id); found.set(one.key, { id: it.id, sure: same !== undefined && (one.kind === 'text' || some.filter((other) => other.kind === one.kind && other.to === one.to && alike(one.kind, other.text, one.text)).length === 1) }); }
   }
   return found;
 }
-/** The app keeps the beginning of a long name. */
-const called = (text: string) => text.trim().slice(0, 100);
+/** The app keeps the beginning of a long name, on one line and with one space where there were more. What is written stays as it is. */
+const called = (text: string) => [...text.replace(/\s+/g, ' ').trim()].slice(0, 100).join('');
+const alike = (kind: Message['kind'], one: string, other: string) => (kind === 'text' ? one === other : called(one) === called(other));
 /** What ends the question one of them is still asked with: the browser has room for a few at a time, and what is there needs none. */
 const asking = new Map<number, AbortController>();
 export function asks(key: number): AbortSignal { const stop = new AbortController(); asking.set(key, stop); return stop.signal; }

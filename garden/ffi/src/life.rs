@@ -488,6 +488,9 @@ struct Chat {
     /// The first of this phone's links that somebody who is still in the
     /// garden has not taken yet.
     waits_from: Option<u64>,
+    /// This phone is new, and has not yet back from everybody what it once
+    /// said in it: nothing can be said in it until then.
+    lost: bool,
     /// The links that were taken back, in all its parties' chains.
     withdrawn: u64,
     /// The link each party's next message begins with.
@@ -1473,6 +1476,9 @@ impl Life {
             if self.ended() {
                 return true;
             }
+            // What this phone says is read into the chat by another thread,
+            // and neither puts back what the other has just found.
+            let reading = self.read_alone();
             let Ok(status) = self.operator.call_sync("bud_partyStatus", json!([session])) else {
                 continue;
             };
@@ -1498,9 +1504,8 @@ impl Life {
                     .min()
             };
             let is_call = status.get("kind").and_then(Value::as_str) == Some("call");
-            // What this phone says is read into the chat by another thread,
-            // and neither puts back what the other has just read.
-            let reading = (!is_call).then(|| self.read_alone());
+            let reading = (!is_call).then_some(reading);
+            let lost = status.get("lost").and_then(Value::as_bool) == Some(true);
             let known = self.lock().chats.get(&session).cloned();
             let new = known.is_none();
             if let Some(known) = &known {
@@ -1512,6 +1517,7 @@ impl Life {
                 if known.links == links
                     && known.waits_from == waits_from
                     && known.withdrawn == withdrawn
+                    && known.lost == lost
                 {
                     continue;
                 }
@@ -1520,6 +1526,7 @@ impl Life {
             let said = chat.links != links || chat.withdrawn != withdrawn || new;
             chat.links = links;
             chat.waits_from = waits_from;
+            chat.lost = lost;
             chat.withdrawn = withdrawn;
             chat.touched.get_or_insert_with(Instant::now);
             chat.call = is_call;
@@ -3203,7 +3210,7 @@ impl Life {
             let mut known: Vec<(BTreeSet<&String>, &String)> = st
                 .chats
                 .iter()
-                .filter(|(_, c)| !c.call && c.is_talk())
+                .filter(|(_, c)| !c.call && c.is_talk() && !c.lost)
                 .map(|(id, c)| (c.parties.iter().filter(|p| **p != self.me).collect(), id))
                 .collect();
             known.sort_by_key(|(parties, id)| (std::cmp::Reverse(parties.len()), *id));
@@ -3372,10 +3379,12 @@ impl Life {
     /// Something was just said in a chat, and the node has it: it stands there
     /// now, and waits until a look finds that the others have it.
     fn sent(&self, session: &str, sent: &Value) {
+        let reading = self.read_alone();
         if let Some(chat) = self.lock().chats.get_mut(session) {
             let first = sent.get("first_seq").and_then(Value::as_u64);
             chat.waits_from = chat.waits_from.or(first);
         }
+        drop(reading);
         self.look_at(session);
     }
 
