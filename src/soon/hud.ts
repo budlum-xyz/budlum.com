@@ -35,7 +35,7 @@ export class Hud {
   beside(on: boolean) { if (this.talk.hidden === on) this.talk.hidden = !on; }
   /** The petals round whom they look at. */
   looks(at: Focus | null, on: string) {
-    const much = at?.much ?? 0; if (!at || much < 0.05) { if (this.much) { this.much = 0; this.round.style.opacity = '0'; } return; } this.much = much; const { round } = this; if (round.dataset.on !== on) round.dataset.on = on; const k = 1 - (1 - much) ** 2; const size = Math.max(9, Math.min(30, at.high * 0.17)); const out = Math.max(at.high * 0.5, 16) * (1.75 - 0.95 * k);
+    const much = at?.much ?? 0; if (!at || much < 0.05) { if (this.much) { this.much = 0; this.round.style.opacity = '0'; } return; } this.much = much; const { round } = this; if (round.dataset.on !== on) round.dataset.on = on; const k = 1 - (1 - much) ** 2; const size = Math.max(9, Math.min(30, at.high * 0.17)); const out = Math.max(at.high * 0.5, 16) * (1.5 - 0.7 * k);
     round.style.opacity = `${Math.min(1, much * 3).toFixed(2)}`; round.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) rotate(${(90 * (1 - k)).toFixed(1)}deg)`; round.style.setProperty('--out', `${out.toFixed(1)}px`); round.style.setProperty('--size', `${(size / 92).toFixed(3)}`); round.style.setProperty('--full', k.toFixed(2)); round.classList.toggle('is-full', much >= 1);
   }
   show(life: number, tries: number | null, lines: readonly Line[]) {

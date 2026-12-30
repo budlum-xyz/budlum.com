@@ -9,9 +9,9 @@ import { CUBE, PETALS } from './shapes.ts';
 type Lie = readonly [code: string, text: string | 0 | 1, left: number, ahead: number, wide: number, long: number];
 const KEYS: readonly Lie[] = [['up', 'W', 12, 0, 2, 2], ['left', 'A', 14, -2, 2, 2], ['down', 'S', 12, -2, 2, 2], ['right', 'D', 10, -2, 2, 2], ['run', 'SHIFT', -8, 0, 5, 2], ['leap', 'SPACE', -8, -2, 5, 2],
   /* It lies beside the W, as it does on a keyboard. */ ['roll', 'E', 10, 0, 2, 2], ['roll', 'ROLL', 8, 0, 4, 2],
-  /* The button of the hand, with the two things it is for beside it: a card, and to be rid of what holds somebody. And the one that looks round. */ ['card', 0, -8, 3, 3, 7], ['card', 'CARD', -12, 7, 5, 3], ['card', 'FREE', -12, 3, 5, 3], ['look', 1, 15, 3, 3, 7], ['look', 'LOOK', 11, 5, 5, 3]];
+  /* The button of the hand, with the two things it is for beside it: a card, and to be rid of what holds somebody. And the one that looks round. */ ['card', 0, -8, 3, 3, 7], ['card', 'CARD', -11, 7, 5, 3], ['card', 'FREE', -11, 3, 5, 3], ['look', 1, 14, 3, 3, 7], ['look', 'LOOK', 11, 5, 5, 3]];
 /** Where somebody else may be there is a key to speak with whoever stands beside them. */
-const SPEAKS: readonly Lie[] = [['talk', 'C', 10, -4, 2, 2], ['talk', 'CHAT', 8, -4, 5, 2]];
+const SPEAKS: readonly Lie[] = [['talk', 'C', 8, -2, 2, 2], ['talk', 'CHAT', 6, -2, 3, 2]];
 const TOUCH: readonly Lie[] = [['leap', 'TAP', 2, -4, 3, 2], ['roll', 'ROLL', -1, -4, 4, 2], ['card', 'CARD', 0, -6, 4, 2]];
 /** What is a word, and not the name of a key. */
 const WORDS = ['TAP', 'CARD', 'FREE', 'CHAT', 'ROLL', 'LOOK'];
@@ -24,7 +24,7 @@ function mouse(pen: CanvasRenderingContext2D, left: number, meant: 0 | 1) {
 }
 export class Keys {
   private there = 0; /** Whether they should be there. */ shown = false; private readonly lie: readonly Lie[]; readonly list: Word[]; private readonly was = new Set<string>();
-  constructor(touch: boolean, words: (word: string) => string = (word) => word, shared = false) { this.lie = (touch ? TOUCH : shared ? [...KEYS, ...SPEAKS] : KEYS).map(([code, text, ...where]) => [code, typeof text === 'string' && WORDS.includes(text) ? words(text) : text, ...where] as const); this.list = this.lie.map(([, , left, ahead, wide, long], i) => ({ x: (left - wide) * CELL, z: ahead * CELL, wide: wide * CELL, long: long * CELL, which: i, there: 0, pressed: 0 })); }
+  constructor(touch: boolean, words: (word: string) => string = (word) => word, shared = false, /** The cube somebody arrives on. */ [c, r]: readonly [number, number] = [0, 0]) { this.lie = (touch ? TOUCH : shared ? [...KEYS, ...SPEAKS] : KEYS).map(([code, text, left, ahead, ...large]) => [code, typeof text === 'string' && WORDS.includes(text) ? words(text) : text, left + c, ahead + r, ...large] as const); this.list = this.lie.map(([, , left, ahead, wide, long], i) => ({ x: (left - wide) * CELL, z: ahead * CELL, wide: wide * CELL, long: long * CELL, which: i, there: 0, pressed: 0 })); }
   /** `open` is told which cubes are under a key that has just been pressed. */
   step(dt: number, held: ReadonlySet<string>, free: boolean, open: (c: number, r: number) => void) {
     const up = this.shown && free; this.there += ((up ? 1 : 0) - this.there) * ease(up ? 3 : 6, dt);

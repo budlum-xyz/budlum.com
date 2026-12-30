@@ -52,7 +52,7 @@ export const over = (lives: readonly number[]) => lives.length > 1 && lives.filt
 /** When Ebysa sees somebody next who is not there, so many seconds from now; and how long. */
 const AFTER = [12, 18, 6, 40, 36, 24, 9, 30] as const; export const ASTRAY = 4; export const nextAstray = (luck: number) => AFTER[Math.floor(luck * AFTER.length) % AFTER.length];
 /** Stella does not see what is far from her: up to the first of these everything is as it is, and from the last on it is nothing but large points. How large those become, of the height of the picture. */
-export const FAR_SIGHT = [110, 170, 230] as const; export const POINT = 1 / 60;
+export const FAR_SIGHT = [110, 145, 195] as const; export const POINT = 1 / 60;
 /** How large a point is for somebody's eyes, so far away from them: nothing where they see everything. Every step is twice as large as the one before, so that the small ones lie in the large ones. */
 export const pointOf = (kin: Kin, far: number) => (kin !== 'green' || far < FAR_SIGHT[0] ? 0 : far < FAR_SIGHT[1] ? POINT / 4 : far < FAR_SIGHT[2] ? POINT / 2 : POINT);
 /** So long somebody has to look at one of the others until a card flies straight at them; so long they may slip off; and so long it takes until it is forgotten. */
