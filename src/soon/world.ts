@@ -21,7 +21,7 @@ import type { Coins } from './coin.ts';
 import type { Company, Guests } from './company.ts';
 import { Crust } from './crust.ts';
 import { Ground } from './cubes.ts';
-import { FAR_SIGHT } from './duel.ts';
+import { FAR_SIGHT, pointOf } from './duel.ts';
 import { Eyes } from './eyes.ts';
 import { FACES } from './face.ts';
 import { Easels, Figure, type Air, type Moment } from './figure.ts';
@@ -212,7 +212,7 @@ function begin(gl: WebGL2RenderingContext): World {
     const size = 92; const [cx, cz] = [bx + SLANT[0] * 26, bz + SLANT[1] * 26]; ground.castAt = [cx, cz, size * (1 + up_y / 160), Math.exp(-up_y / 75)]; const cast: M44 = new Float32Array([2 / size, 0, 0, 0, (SLANT[0] * 2) / size, (SLANT[1] * 2) / size, -0.004, 0, 0, 2 / size, 0, 0, (-(cx + SLANT[0] * walker.y) * 2) / size, (-(cz + SLANT[1] * walker.y) * 2) / size, 0, 1]);
     gl.bindFramebuffer(gl.FRAMEBUFFER, ground.cast.frame); gl.viewport(0, 0, ground.cast.width, ground.cast.height); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); if (up_y < 200 && (there || came)) { one.paint(cast, eye, now, air, 0, { cast: true }); if (company && up_y < 3) for (const other_ of company.list) { /* The shadow of whoever is seen, wherever they are seen. */ const w = other_.seen; const figure = figures[other_.who]; if (w && figure && Math.hypot(w.x - walker.x, w.z - walker.z) < 78 && Math.abs(w.y - walker.y) < 30) figure.paint(cast, eye, moment(w, w.root()), air, 0, { cast: true }); } ground.soften(); }
     // Stella does not see far: for her the world is painted aside first.
-    const green = WHO[who].key === 'green'; if (green || (next !== null && WHO[next].key === 'green')) stage.pixels ??= new Pixels(gl); const dim = green && stage.pixels !== null && stage.pixels.begins(canvas.width, canvas.height); if (!dim) { if (!green) stage.pixels?.free(); gl.bindFramebuffer(gl.FRAMEBUFFER, null); } const there_ = (far: number) => (green ? smooth(FAR_SIGHT[1], FAR_SIGHT[0], far) : 1);
+    const green = pointOf(WHO[who].key, Infinity) > 0; if (green || (next !== null && pointOf(WHO[next].key, Infinity) > 0)) stage.pixels ??= new Pixels(gl); const dim = green && stage.pixels !== null && stage.pixels.begins(canvas.width, canvas.height); if (!dim) { if (!green) stage.pixels?.free(); gl.bindFramebuffer(gl.FRAMEBUFFER, null); } const there_ = (far: number) => (green ? smooth(FAR_SIGHT[1], FAR_SIGHT[0], far) : 1);
     gl.viewport(0, 0, canvas.width, canvas.height); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); meadow.reach = mix(wide_, wide_ * 1.2, flies);
     // Whoever is in sight.
     const across = Math.hypot(watch.across[0], watch.across[1], watch.across[2]); const upward = Math.hypot(watch.upward[0], watch.upward[1], watch.upward[2]); const sees_ = (x: number, y: number, z: number, r: number) => { const v = [x - eye[0], y - eye[1], z - eye[2]]; const d = v[0] * watch.ahead[0] + v[1] * watch.ahead[1] + v[2] * watch.ahead[2]; if (d < -r) return false; const side = (v[0] * watch.across[0] + v[1] * watch.across[1] + v[2] * watch.across[2]) / across; const up = (v[0] * watch.upward[0] + v[1] * watch.upward[1] + v[2] * watch.upward[2]) / upward; return Math.abs(side) < Math.max(0, d) * across + r * 1.5 && Math.abs(up) < Math.max(0, d) * upward + r * 1.5; };

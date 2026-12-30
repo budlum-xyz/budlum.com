@@ -8,13 +8,13 @@
  * cubes of the floor, one by one: nobody sees a line.
  */
 import { NOTED } from './cubes.ts';
-import { FAR_SIGHT, POINT } from './duel.ts';
+import { FAR_SIGHT, pointOf } from './duel.ts';
 import { form, program, show, WHOLE, whole, type GL, type M44Like, type Program } from './gl.ts';
 import type { V3 } from './math.ts';
 import { CELL } from './plan.ts';
 
 /** From where each of the three sizes is there, how much later it may begin on some cubes, and how far away something has to be to lie under it. */
-const SIZES = [1, 2, 4] as const; const [NEAR, MID, LARGE] = FAR_SIGHT; const FROM = [[NEAR, MID - NEAR, NEAR], [MID, 24, (NEAR + MID) / 2], [LARGE, 40, MID]] as const satisfies readonly V3[];
+const SMALL = pointOf('green', FAR_SIGHT[0]); const SIZES = FAR_SIGHT.map((far) => pointOf('green', far) / SMALL); const [NEAR, MID, LARGE] = FAR_SIGHT; const FROM = [[NEAR, MID - NEAR, NEAR], [MID, 24, (NEAR + MID) / 2], [LARGE, 40, MID]] as const satisfies readonly V3[];
 /** How far a place of the picture is from her. The sky is as far as anything can be. */
 const FARS = `uniform sampler2D deep; uniform vec3 eye, ahead, across, upward, her; uniform vec2 lens, wide;
 vec3 placeOf(ivec2 p, float d) { vec2 q = (vec2(p) + .5) / wide * 2. - 1.; return eye + (ahead + across * q.x + upward * q.y) * (lens.y / (d * 2. - 1. - lens.x)); }
@@ -51,7 +51,7 @@ export class Pixels {
   private frame(): WebGLFramebuffer { const { gl } = this; const one = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, one); this.made.push(() => gl.deleteFramebuffer(one)); return one; }
   /** Paper of the right size: one with smooth edges to paint on, and one to look at afterwards. */
   private lay(width: number, height: number) {
-    const { gl } = this; this.free(); this.width = width; this.height = height; this.size = Math.max(2, Math.round((height * POINT) / 4)); const F = gl.FRAMEBUFFER; const R = gl.RENDERBUFFER; const many = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) as number);
+    const { gl } = this; this.free(); this.width = width; this.height = height; this.size = Math.max(2, Math.round(height * SMALL)); const F = gl.FRAMEBUFFER; const R = gl.RENDERBUFFER; const many = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) as number);
     this.aside = this.frame(); for (const [kind, at] of [[gl.RGBA8, gl.COLOR_ATTACHMENT0], [gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT]]) { const one = gl.createRenderbuffer(); gl.bindRenderbuffer(R, one); gl.renderbufferStorageMultisample(R, many, kind, width, height); gl.framebufferRenderbuffer(F, at, R, one); this.made.push(() => gl.deleteRenderbuffer(one)); }
     this.seen = this.sheet(width, height); this.deep = this.sheet(width, height, true); this.plain = this.frame(); gl.framebufferTexture2D(F, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.seen, 0); gl.framebufferTexture2D(F, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.deep, 0);
     this.levels = SIZES.map((k) => { const [w, h] = [Math.ceil(width / (this.size * k)), Math.ceil(height / (this.size * k))]; const sheet = this.sheet(w, h); const frame = this.frame(); gl.framebufferTexture2D(F, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sheet, 0); return { sheet, frame, width: w, height: h }; });
