@@ -43,7 +43,7 @@ export class Witness {
   /** Cubes that have left the ground go to where all of them are painted. */
   static give(blocks: Blocks, { loose }: Shown, hanging: readonly Slab[], sees: (x: number, y: number, z: number, r: number) => boolean) {
     for (const { at: [x, y, z], size, axis, turn, kind, open, glow, made } of loose) { if (size < 0.1 || !sees(x, y, z, size)) continue; const s = Math.sin(turn / 2); const k = size / CELL; blocks.put(x, y, z, [axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(turn / 2)], made ?? 0, open, kind, glow, noted(Math.round(axis[0] * 1e3), Math.round(axis[2] * 1e3), 7), k, k, k); }
-    for (const one of hanging) { if (one.own) continue; const { c, r, low, high } = one; const [x, z] = [(c + 0.5) * CELL, (r + 0.5) * CELL]; if (!sees(x, low, z, CELL)) continue; const thick = Math.round((high - low) / CELL); const made: Made = thick < 2 ? 0 : thick < 4 ? 1 : 2; const dice = noted(c, r, 71); blocks.put(x, low + CELL / 2, z, [0, 0, 0, 1], made, thick < 2 ? 0.9 : 0.3, thick < 2 ? 1 : Math.floor(dice * 4), 0, dice); }
+    for (const one of hanging) { if (one.own) continue; const { c, r, low, high } = one; const [x, z] = [(c + 0.5) * CELL, (r + 0.5) * CELL]; if (!sees(x, low, z, CELL)) continue; const thick = Math.round((high - low) / CELL); const made: Made = thick < 2 ? 0 : thick < 4 ? 1 : 2; const dice = noted(c, r, 71); blocks.put(x, low + CELL / 2, z, [0, 0, 0, 1], made, thick < 2 ? 0.8 : 0.3, Math.floor(dice * 4), 0, dice); }
   }
   /** The stones, as whole as any ground. */
   paint(view: M44Like, eye: V3, light: Light, sky: Colours, { stones }: Shown, sees: (x: number, y: number, z: number, r: number) => boolean) {
