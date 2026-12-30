@@ -39,6 +39,8 @@ const PATIENCE = 0.08; const HASTE = 0.05; const MOST_PATIENCE = 0.3; const MORE
 const STILL_MS = 900; const GONE_MS = 7000;
 /** Somebody of whom nothing at all is heard for so long is not in the call any more. */
 const SILENT_MS = 25_000;
+/** More than so many are in no call. */
+const MOST_HEARD = 40;
 /** Whether this device has a lens and a battery of a phone: more than so many steps it does not do well. */
 const small = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches; const PHONE_STEPS = 4;
 /** The most one push carries: the app takes no longer piece. */
@@ -183,9 +185,10 @@ export class Talk {
 
   readonly garden: string; readonly sessions: readonly string[]; readonly mine: boolean; readonly video: boolean; private readonly many: number;
   /** Who is there, who said no, and in each session who is heard and whom they hear; and who is shown to the other sessions. */
-  private readonly there = new Set<string>(); private readonly noes = new Set<string>(); private readonly links: Map<string, Map<string, Link>>; private readonly shown = new Shown(); private listed = 0; private mic: MediaStream | null = null; private asks = false;
+  private readonly there = new Set<string>(); private readonly noes = new Set<string>(); private readonly cameAt = new Map<string, number>(); private readonly links: Map<string, Map<string, Link>>; private readonly shown = new Shown(); private listed = 0; private mic: MediaStream | null = null; private asks = false;
+  /** Whether somebody is a member of the garden: word that is passed on of anybody else is left. */ private readonly knows: (id: string) => boolean;
   /** `many` are called, in as many sessions as that takes. */
-  private readonly me: string; constructor(garden: string, sessions: readonly string[], mine: boolean, video: boolean, me: string, many = 1) { this.me = me; this.garden = garden; this.sessions = sessions; this.mine = mine; this.video = video; this.many = many; this.links = new Map(sessions.map((one) => [one, new Map<string, Link>()])); }
+  private readonly me: string; constructor(garden: string, sessions: readonly string[], mine: boolean, video: boolean, me: string, many = 1, knows: (id: string) => boolean = () => true) { this.knows = knows; this.me = me; this.garden = garden; this.sessions = sessions; this.mine = mine; this.video = video; this.many = many; this.links = new Map(sessions.map((one) => [one, new Map<string, Link>()])); }
   /** Something of the call, to the app: once for each session. */
   private async each(method: string, more: Record<string, unknown> = {}) { const all = await Promise.allSettled(this.sessions.map((session) => call(method, { garden: this.garden, session, ...more }))); const wrong = all.find((one) => one.status === 'rejected'); if (wrong && all.every((one) => one.status === 'rejected')) throw wrong.reason; }
   watch = (on: () => void) => { this.watchers.add(on); return () => { this.watchers.delete(on); }; };
@@ -341,10 +344,14 @@ export class Talk {
     for (const [to, links] of this.links) { const heard = [...links].filter(([, link]) => now - link.at < HEARD).map(([from]) => bytesOf(from, 32).subarray(0, 8)); const bytes = new Uint8Array(heard.length * 8); heard.forEach((one, i) => bytes.set(one, i * 8)); this.queue.push({ kind: HEARS, at: 0, bytes, to }); }
   }
   /** Whoever says every second that they are there, and has not for so long, is not: their phone was switched off, or has no way left. */
-  private misses() { const now = performance.now(); for (const [from, other] of [...this.others]) if (now - other.came > SILENT_MS && (other.via || [...this.links.values()].some((links) => links.get(from)?.hears))) this.hears(from, 'bye'); }
+  private misses() { const now = performance.now(); for (const from of new Set([...this.others.keys(), ...this.there])) {
+    const other = this.others.get(from); const links = [...this.links.values()].flatMap((all) => all.get(from) ?? []); const last = Math.max(other?.came ?? 0, this.cameAt.get(from) ?? 0, ...links.map((one) => one.at));
+    // A page from before may well say nothing for a while. One that said it is here, and nothing at all after that, is gone too.
+    if (last && now - last > SILENT_MS && (other ? other.via || links.some((one) => one.hears) : true)) this.hears(from, 'bye');
+  } }
   /** Somebody of the call said something of it. */
   hears(from: string, word: NonNullable<Frame['word']>) {
-    if (word === 'here') { this.there.add(from); this.again = true; void this.talk(); }
+    if (word === 'here') { this.there.add(from); this.cameAt.set(from, performance.now()); this.again = true; void this.talk(); }
     // One of several who does not come leaves the others ringing.
     else if (word === 'no') { this.noes.add(from); this.there.delete(from); if (this.state.state === 'ringing' && this.noes.size >= this.many) void this.end('no'); }
     else if (word === 'bye') { this.others.get(from)?.end(); this.others.delete(from); this.there.delete(from); for (const links of this.links.values()) links.delete(from); if (this.state.state === 'ringing' && this.many > 1) this.hears(from, 'no'); else if (this.others.size === 0 && this.there.size === 0) void this.end('bye'); else this.set({}); }
@@ -357,7 +364,7 @@ export class Talk {
     for (const part of parts) {
       if (part.kind === HEARS) { const hears = new Set<string>(); for (let i = 0; i + 8 <= part.bytes.length; i += 8) hears.add(hexOf(part.bytes.subarray(i, i + 8)).slice(2)); link.hears = hears; const other = this.others.get(from); if (other) other.came = now; continue; }
       if (part.kind !== PASSED) { own.push(part); this.passes(session, from, part); continue; }
-      if (part.bytes.length < 37) continue; const whose = hexOf(part.bytes.subarray(0, 32)); if (whose === this.me) continue;
+      if (part.bytes.length < 37) continue; const whose = hexOf(part.bytes.subarray(0, 32)); if (whose === this.me || !this.knows(whose) || (!this.others.has(whose) && this.others.size >= MOST_HEARD)) continue;
       // They are heard themselves, or over somebody else already.
       if ([...this.links.values()].some((all) => now - (all.get(whose)?.at ?? -1e9) < HEARD)) continue; const had = this.others.get(whose); if (had?.via && had.via !== from && now - had.came < 600) continue;
       const view = new DataView(part.bytes.buffer, part.bytes.byteOffset); this.takes(whose, [{ kind: part.bytes[32], at: view.getUint32(33), bytes: part.bytes.subarray(37) }], from);

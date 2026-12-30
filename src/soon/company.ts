@@ -57,7 +57,7 @@ class Other {
     const more = (state.leaps - this.leaps) & 255; if (more && more < 12) this.leaping = Math.min(3, this.leaping + more); this.leaps = state.leaps; this.state = state; this.came = t;
   }
   /** They come out of the crowd: where they are is where they stand. */
-  arrives(floor: Floor) { const { walker: w, state } = this; this.out = false; this.saved = 0; if (!w) return; w.base = floor(state.x, state.z, state.y); w.place(state.x, state.z, state.yaw); if (state.air) w.drop(state.y); this.deeds = state.deeds; this.leaping = 0; }
+  arrives(floor: Floor) { const { walker: w, state } = this; this.out = false; this.saved = 0; if (!w) return; w.base = floor(state.x, state.z, state.y); w.place(state.x, state.z, state.yaw); if (state.air) w.drop(state.y); /* What they did when they were last here may be long over. */ if (this.deeds !== state.deeds && w.acts) w.stop(); this.deeds = state.deeds; this.leaping = 0; }
   step(dt: number, t: number, floor: Floor) {
     const { walker: w, state } = this; if (!w) return; w.base = floor(w.x, w.z, state.air ? w.y : Math.max(w.y, state.y)); w.carries = state.duel?.carries ?? 0; const late = t - this.came; const fast = late > STANDS ? 0 : state.speed; const on = Math.min(0.32, late) * fast; const [s, c] = [Math.sin(state.yaw), Math.cos(state.yaw)]; const [ex, ez] = [state.x + s * on - w.x, state.z + c * on - w.z]; const off = Math.hypot(ex, ez);
     if (this.meets) { this.deeds = state.deeds; this.leaping = 0; w.step(dt, this.meets); return; }
@@ -93,6 +93,7 @@ export class Company {
     all.forEach((one, i) => { one.nth = i; const out = i >= BODIES; if (out) { one.out = true; one.box = null; one.root = null; } else if (one.out) one.arrives(this.floor); }); this.crowd = all.slice(0, BODIES);
   }
   one(id: string): Other | undefined { return this.all.get(id) ?? [...this.all.values()].find((other) => other.short === id); }
+  /** Everybody who is there, with a body or without. */ get everyone(): readonly Other[] { return [...this.all.values()]; }
   get many() { return this.all.size; }
   /** Whether one speaks with them still, and whether one stands close enough to give them something. */
   beside(id: string) { return (this.one(id)?.away ?? Infinity) < PARTED; }

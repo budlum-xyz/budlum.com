@@ -21,7 +21,7 @@
  * says of themselves stands before what others say of them, and each state is
  * said on once: what is old goes no further.
  */
-import { lean, shortOf } from '../soon/state.ts';
+import { lean, read, shortOf } from '../soon/state.ts';
 
 type Bytes = Uint8Array<ArrayBuffer>;
 /** The most the app takes in one go, and how much of it whoever is carried may need. */
@@ -39,7 +39,7 @@ const MANY = 8;
 
 type One = {
   /** Their whole address, once it is known. */ id: string; short: string; mark: number;
-  /** The how manieth state this is, or 0 where their page does not count them; when it was said; and the state. Without one they have left. */ seq: number; at: number; state: Uint8Array | null; moves: boolean;
+  /** The how manieth state this is, or 0 where their page does not count them; when it was said; and the state. Without one they have left. */ seq: number; at: number; state: Uint8Array | null; moves: boolean; /** The count they said last themselves. */ said: number;
   /** When they were heard with nobody between, and when the page was told of them. */ direct: number; told: number;
   /** Whom they hear, as they say; nothing when their page does not carry. */ hears: Set<number> | null;
   /** The state that was said on last, when, and how often others said on the one there is. */ gave: number; gaveAt: number; heard: number;
@@ -56,7 +56,10 @@ const goes = (state: Uint8Array) => state.length > 9 && ((state[2] & 1) > 0 || s
 export function apart(body: Uint8Array): { state: Uint8Array; behind: Uint8Array | null } {
   const end = body.length; if (end < FOOT + HEAD || body[end - 2] !== NAMED || body[end - 1] !== NAME) return { state: body, behind: null };
   const long = body[end - 4] | (body[end - 3] << 8); if (long < FOOT + HEAD || long > end) return { state: body, behind: null };
-  return { state: body.subarray(0, end - long), behind: body.subarray(end - long, end - FOOT) };
+  // A state from before may end like this by chance: what is behind one has to come out even, and what is before it has to be a state.
+  const state = body.subarray(0, end - long); const behind = body.subarray(end - long, end - FOOT); if (behind[4] > 1 || (!behind[4] && behind[5])) return { state: body, behind: null };
+  let at = HEAD + behind[5] * MARK; while (at + ONE <= behind.length) at += ONE + (behind[at + 13] | (behind[at + 14] << 8));
+  return at === behind.length && read(state) ? { state, behind } : { state: body, behind: null };
 }
 
 export class Carry {
@@ -68,7 +71,7 @@ export class Carry {
   get many() { return this.all.size; }
   hearsItself(id: string) { const one = this.all.get(shortOf(id)); return !!one && this.now() - one.direct < DIRECT; }
 
-  private one(short: string, id: string): One { let one = this.all.get(short); if (!one) { one = { id, short, mark: markOf(short), seq: 0, at: -1e9, state: null, moves: false, direct: -1e9, told: -1e9, hears: null, gave: -1, gaveAt: -1e9, heard: 0 }; this.all.set(short, one); } return one; }
+  private one(short: string, id: string): One { let one = this.all.get(short); if (!one) { one = { id, short, mark: markOf(short), seq: 0, at: -1e9, state: null, moves: false, said: -1, direct: -1e9, told: -1e9, hears: null, gave: -1, gaveAt: -1e9, heard: 0 }; this.all.set(short, one); } return one; }
   private tells(one: One, seq: number, at: number, state: Uint8Array | null) {
     one.seq = seq; one.at = at; one.state = state; one.heard = 0; one.moves = state !== null && goes(state); one.told = this.now(); if (state) this.ears.hear(one.id, state); else this.ears.left(one.id);
   }
@@ -79,8 +82,11 @@ export class Carry {
     // Their page is from before this one: it is heard, and what it says is no one's to say on.
     if (!behind) { one.direct = t; one.hears = null; one.seq = 0; one.at = t; one.state = null; one.told = t; this.ears.hear(id, state); return; }
     const view = new DataView(behind.buffer, behind.byteOffset, behind.byteLength); const seq = view.getUint32(0, true); const silent = t - one.direct > DIRECT; one.direct = t;
-    /* It may have come sooner over somebody else. Said again it only means that they are still there. */
-    if (after(seq, one.seq) || one.at < t - DIRECT || !one.state || (seq === one.seq && t - one.told > 2000)) this.tells(one, seq, t, state.slice()); else if (silent && seq === one.seq) one.at = t;
+    const next = !one.seq || after(seq, one.seq) ? seq : (one.seq + 1) >>> 0;
+    // Said again it only means that they are still there. Those who hear it only over others are to know that too, so it counts as one more: only whoever hears them can say so, and nobody is kept by word that goes round.
+    if (seq === one.said) { if (!one.state || t - one.told > 2000) this.tells(one, next, t, state.slice()); }
+    // It may have come sooner over somebody else.
+    else { one.said = seq; if (one.state && seq === one.seq) one.at = t; else if (!(silent && one.state && one.at > t - DIRECT && after(one.seq, seq))) this.tells(one, next, t, state.slice()); }
     let at = HEAD; if (behind[4] & 1) { const many = behind[5]; if (behind.length < at + many * MARK) return; const hears = new Set<number>(); for (let i = 0; i < many; i++, at += MARK) hears.add(view.getUint32(at, true)); one.hears = hears; }
     else one.hears ??= new Set();
     while (at + ONE <= behind.length) {
@@ -103,7 +109,8 @@ export class Carry {
     if (silent > LEFT && one.state && t - one.at < OLD) return; if (!one.seq) { this.all.delete(one.short); this.ears.left(id); return; }
     // Kept a while: what others still say of them is from before.
     if (!one.state) return;
-    this.tells(one, (one.seq + 1) >>> 0, t, null); this.goesOn();
+    // It is more than anybody can have counted meanwhile, and less than they say when they are back.
+    this.tells(one, (one.seq + 40) >>> 0, t, null); this.goesOn();
   }
 
   /** Whether somebody here does not hear them, as far as it is known. */

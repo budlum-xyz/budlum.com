@@ -21,7 +21,7 @@ function game(many, ways, { late = () => 40, walks = () => true, old = () => fal
   const pages = Array.from({ length: many }, (_, n) => {
     const page = { n, sees: new Map(), left: [], next: luck() * 100, here: true, hidden: false, x: 0 };
     page.carry = new Carry(idOf(n), { hear: (id, state) => page.sees.set(id, { at: t, state: read(state) }), left: (id) => { page.sees.delete(id); page.left.push(id); }, find: (short) => finds.get(short) ?? null, say: (body) => page.says(body) }, () => t, () => 1.8e12 + t + n * 777);
-    page.says = (body) => { longest = Math.max(longest, body.length); for (const to of ways(n)) { bytes += body.length; post.push({ at: t + late(n, to) * (0.8 + luck() * 0.4), to, from: n, body: body.slice() }); } };
+    page.says = (body) => { page.last = body.slice(); longest = Math.max(longest, body.length); for (const to of ways(n)) { bytes += body.length; post.push({ at: t + late(n, to) * (0.8 + luck() * 0.4), to, from: n, body: body.slice() }); } };
     return page;
   });
   const run = (ms) => {
@@ -30,6 +30,8 @@ function game(many, ways, { late = () => 40, walks = () => true, old = () => fal
       const now = []; for (let i = post.length - 1; i >= 0; i--) if (post[i].at <= t) { now.push(post[i]); post[i] = post[post.length - 1]; post.pop(); }
       now.sort((a, b) => a.at - b.at); for (const { to, from, body } of now) { const page = pages[to]; if (!page.here || !ways(from).includes(to)) continue; if (body === 'left') page.carry.gone(idOf(from)); else if (old(to)) page.sees.set(idOf(from), { at: t, state: read(body) }); else page.carry.came(idOf(from), body); }
       for (const page of pages) {
+        // The app says again what a page behind another one said last, as lane.rs has it.
+        if (page.here && page.hidden && page.last && t % 3000 < 10) page.says(page.last);
         if (!page.here || page.hidden || t < page.next) continue; const goes = walks(page.n); page.next = t + (goes || (!old(page.n) && page.carry.busy) ? 100 : 400); if (goes) page.x = t / 100; const state = write({ ...still, x: page.x, speed: goes ? 60 : 0, ...(page.fights && { duel }) }); if (old(page.n)) page.says(state); else page.carry.say(state);
       }
     }
@@ -63,6 +65,19 @@ test('garden_a_way_that_is_lost_takes_nobody_out_of_the_game', () => {
   // The app says so when nothing was heard for ten seconds.
   pages[0].carry.gone(idOf(2)); assert.equal(pages[0].left.length, 0); run(3000); assert.equal(see(pages[0], pages), 0); assert.equal(see(pages[2], pages), 0); cut = false; run(3000); assert.equal(see(pages[0], pages), 0);
 });
+
+test('garden_whose_page_is_behind_another_one_is_still_there_for_everybody', () => {
+  // Five in a row, over ways as slow as they get: the last one looks elsewhere, and the first one is told every three seconds that they are there.
+  const { pages, run, now } = game(5, (n) => [n - 1, n + 1].filter((one) => one >= 0 && one < 5), { late: () => 300 }); run(6000); pages[4].hidden = true; run(3000); let worst = 0;
+  for (let i = 0; i < 300; i++) { run(100); for (const page of pages.slice(0, 4)) worst = Math.max(worst, now() - page.sees.get(idOf(4)).at); } assert.ok(worst < 8000, `${worst} ms`); assert.ok(pages.every((page) => !page.left.length));
+  // Back again they are followed as before.
+  pages[4].hidden = false; run(3000); assert.ok(pages[4].x - pages[0].sees.get(idOf(4)).state.x < 25);
+});
+test('garden_word_of_somebody_who_is_gone_does_not_go_round_for_ever', () => {
+  // Eight in a ring with slow ways: one falls silent, and nobody says that they left.
+  const { pages, run, now } = game(8, (n) => [(n + 1) % 8, (n + 7) % 8], { late: () => 400 }); run(8000); pages[0].here = false; run(9000); const last = pages.slice(1).map((page) => page.sees.get(idOf(0)).at); run(20000); pages.slice(1).forEach((page, i) => assert.equal(page.sees.get(idOf(0)).at, last[i])); assert.ok(now() > 30000);
+});
+test('garden_a_state_that_ends_like_word_of_others_is_a_state', () => { const odd = write({ ...still, writes: '0x0000000000000020', clock: 101429.76 }); assert.ok(read(odd)); assert.deepEqual(apart(odd).state, odd); assert.equal(apart(odd).behind, null); });
 
 test('garden_a_page_from_before_reads_what_it_knows', () => {
   const ways = [[1], [0, 2], [1]]; const { pages, run } = game(3, (n) => ways[n], { old: (n) => n === 0 }); run(3000);

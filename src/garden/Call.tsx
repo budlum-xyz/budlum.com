@@ -21,7 +21,7 @@ import type { Party, Ringing } from './types';
 import { useReason, useWords } from './words';
 
 type Ring = { garden: string; with: string[]; video: boolean; group: boolean; /** Set when somebody else rings. */ session?: string; from?: string; talk: Talk | null; failed: string | null };
-let now: Ring | null = null; let self = ''; const watchers = new Set<() => void>();
+let now: Ring | null = null; let self = ''; let members: ReadonlyMap<string, unknown> = new Map(); const watchers = new Set<() => void>();
 const set = (next: Ring | null) => { now = next; watchers.forEach((watch) => watch()); };
 const useRing = () => useSyncExternalStore((watch) => { watchers.add(watch); return () => { watchers.delete(watch); }; }, () => now, () => null);
 const TAB = { kind: 'call', rest: '' } as const;
@@ -34,14 +34,24 @@ const past = (one: Ring | null) => !!one && (one.failed !== null || one.talk?.st
 
 /** Call somebody, or everybody of a group who is there. The tab is opened by whoever asks for it. */
 export async function startCall(what: { garden: string; with: string[]; video: boolean; group: boolean }): Promise<void> { if ((now && !past(now)) || !what.with.length) return; set({ ...what, with: what.with.slice(0, MOST_CALLED), talk: null, failed: null }); if (canTalk()) void begin(); }
+/** The first session that stands waits so long for the others: what comes about later is let go of, and rings for nobody. */
+const TOGETHER = 4000;
+function starts(ring: Ring): Promise<{ ids: string[]; many: number }> {
+  const parts = split(ring.with); return new Promise((done, fails) => {
+    const ids: string[] = []; let many = 0; let open_ = parts.length; let over = false; let wait = 0; const goes = () => { if (over) return; over = true; window.clearTimeout(wait); done({ ids, many }); };
+    for (const some of parts) call<{ session: string }>('call.start', { garden: ring.garden, with: some, video: ring.video }).then(({ session }) => {
+      open_ -= 1; if (over) { void call('call.end', { garden: ring.garden, session }).catch(() => undefined); return; }
+      ids.push(session); many += some.length; if (!open_ || now !== ring) goes(); else wait ||= window.setTimeout(goes, TOGETHER);
+    }, (reason: unknown) => { open_ -= 1; if (over || open_) return; if (ids.length) goes(); else { over = true; fails(reason as Error); } });
+  });
+}
 async function begin() {
   const mine = now; if (!mine || mine.talk) return;
   try {
     // Whom one session does not reach another may: only when none of them came about is it no call.
-    const parts = mine.session ? [] : split(mine.with); const begun = await Promise.allSettled(parts.map((some) => call<{ session: string }>('call.start', { garden: mine.garden, with: some, video: mine.video })));
-    const ids = mine.session ? [mine.session] : begun.flatMap((one) => (one.status === 'fulfilled' ? [one.value.session] : [])); if (!ids.length) throw (begun[0] as PromiseRejectedResult).reason;
+    const { ids, many } = mine.session ? { ids: [mine.session], many: mine.with.length } : await starts(mine);
     if (now !== mine) { for (const session of ids) void call('call.end', { garden: mine.garden, session }).catch(() => undefined); return; }
-    const talk = new Talk(mine.garden, ids, !mine.session, mine.video, self, mine.session ? mine.with.length : parts.reduce((sum, some, i) => sum + (begun[i].status === 'fulfilled' ? some.length : 0), 0)); set({ ...mine, talk, failed: null }); await talk.begin();
+    const talk = new Talk(mine.garden, ids, !mine.session, mine.video, self, many, (id) => !members.size || members.has(id)); set({ ...mine, talk, failed: null }); await talk.begin();
   } catch (reason) { const one = now; if (one && (one === mine || (one.garden === mine.garden && one.with === mine.with))) { set({ ...one, talk: null, failed: (reason as { code?: string }).code ?? 'error' }); void one.talk?.end(); } }
 }
 /** End it, or say no to it. */
@@ -70,7 +80,7 @@ const quiet: Talk['state'] = { state: 'ringing', why: null, muted: false, pictur
 const useTalk = (talk: Talk | null) => useSyncExternalStore((watch) => talk?.watch(watch) ?? (() => undefined), () => talk?.state ?? quiet, () => quiet);
 /** Who rings is let in here, whichever tab is open; and a call whose tab is gone is over. */
 export function Calls({ tabs }: { tabs: readonly OneTab[] }) {
-  const mine = useRing(); const me = useMe(); self = me ?? ''; const stood = useRef(false); const stands = tabs.some((tab) => tab.kind === 'call'); const on = mine !== null; useStillRings(mine);
+  const mine = useRing(); const me = useMe(); self = me ?? ''; members = useMembers(mine?.garden ?? ''); const stood = useRef(false); const stands = tabs.some((tab) => tab.kind === 'call'); const on = mine !== null; useStillRings(mine);
   useEvents((event) => { if (event.type === 'ring' && event.session && event.from) rung(event.garden ?? '', { session: event.session, from: event.from, with: event.with ?? [event.from], video: event.video === true }, me); });
   useEffect(() => { if (stands) { stood.current = true; if (!now) close(TAB); } else if (stood.current) { stood.current = false; if (now) hang(); } }, [stands]);
   useEffect(() => { if (!on) return; keepListening(true); return () => keepListening(false); }, [on]);
