@@ -26,21 +26,34 @@ const set = (next: Ring | null) => { now = next; watchers.forEach((watch) => wat
 const useRing = () => useSyncExternalStore((watch) => { watchers.add(watch); return () => { watchers.delete(watch); }; }, () => now, () => null);
 const TAB = { kind: 'call', rest: '' } as const;
 
+/** The app takes eight into one session, and one of them is here. Whoever calls more holds as many sessions as that takes, of about one size: a call of two is something else than one of a group. */
+const EIGHT = 7; export const MOST_CALLED = 28;
+const split = (all: readonly string[]) => { const n = Math.max(1, Math.ceil(all.length / EIGHT)); return Array.from({ length: n }, (_, i) => all.filter((_one, at) => at % n === i)); };
+/** One that could not begin or is over is in nobody's way. */
+const past = (one: Ring | null) => !!one && (one.failed !== null || one.talk?.state.state === 'over');
+
 /** Call somebody, or everybody of a group who is there. The tab is opened by whoever asks for it. */
-export async function startCall(what: { garden: string; with: string[]; video: boolean; group: boolean }): Promise<void> { if (now || !what.with.length) return; set({ ...what, talk: null, failed: null }); if (canTalk()) void begin(); }
+export async function startCall(what: { garden: string; with: string[]; video: boolean; group: boolean }): Promise<void> { if ((now && !past(now)) || !what.with.length) return; set({ ...what, with: what.with.slice(0, MOST_CALLED), talk: null, failed: null }); if (canTalk()) void begin(); }
 async function begin() {
   const mine = now; if (!mine || mine.talk) return;
   try {
-    const id = mine.session ?? (await call<{ session: string }>('call.start', { garden: mine.garden, with: mine.with, video: mine.video })).session;
-    if (now !== mine) { void call('call.end', { garden: mine.garden, session: id }).catch(() => undefined); return; }
-    const talk = new Talk(mine.garden, id, !mine.session, mine.video, self); set({ ...mine, talk, failed: null }); await talk.begin();
+    // Whom one session does not reach another may: only when none of them came about is it no call.
+    const parts = mine.session ? [] : split(mine.with); const begun = await Promise.allSettled(parts.map((some) => call<{ session: string }>('call.start', { garden: mine.garden, with: some, video: mine.video })));
+    const ids = mine.session ? [mine.session] : begun.flatMap((one) => (one.status === 'fulfilled' ? [one.value.session] : [])); if (!ids.length) throw (begun[0] as PromiseRejectedResult).reason;
+    if (now !== mine) { for (const session of ids) void call('call.end', { garden: mine.garden, session }).catch(() => undefined); return; }
+    const talk = new Talk(mine.garden, ids, !mine.session, mine.video, self, mine.session ? mine.with.length : parts.reduce((sum, some, i) => sum + (begun[i].status === 'fulfilled' ? some.length : 0), 0)); set({ ...mine, talk, failed: null }); await talk.begin();
   } catch (reason) { const one = now; if (one && (one === mine || (one.garden === mine.garden && one.with === mine.with))) { set({ ...one, talk: null, failed: (reason as { code?: string }).code ?? 'error' }); void one.talk?.end(); } }
 }
 /** End it, or say no to it. */
 function hang() { const { talk, session, garden } = now ?? {}; set(null); if (talk) void talk.end(); else if (session) void call('call.say', { garden, session, word: 'no' }).then(() => call('call.end', { garden, session })).catch(() => undefined); }
 
 /** Somebody rings: the page is told by the app, or was opened by its notification. */
-export function rung(garden: string, ring: Pick<Ringing, 'session' | 'from' | 'with' | 'video'>, me: string | null) { if (now) return; const others = ring.with.filter((one) => one !== me); set({ garden, session: ring.session, from: ring.from, with: others, group: others.length > 1, video: ring.video, talk: null, failed: null }); open('call'); }
+export function rung(garden: string, ring: Pick<Ringing, 'session' | 'from' | 'with' | 'video'>, me: string | null) {
+  // Two who call each other at the same time are in one call: the one of whoever has the lower address. The other lets go of their own and is in it.
+  const both = !!now && !now.session && !now.group && ring.with.length <= 2 && now.garden === garden && now.with[0] === ring.from && now.talk?.state.state !== 'talking' && !past(now); const yields = both && !!me && ring.from < me; const video = now?.video === true;
+  if (now && !past(now) && !yields) return; const before = now?.talk; const others = ring.with.filter((one) => one !== me);
+  set({ garden, session: ring.session, from: ring.from, with: others, group: others.length > 1, video: yields ? video : ring.video, talk: null, failed: null }); void before?.end(); open('call'); if (yields) void begin();
+}
 /** So long somebody rings: whoever has not answered by then was not there. */
 const RINGS = 45_000;
 /** While somebody rings it is heard whether they still wait: one who gave up, or whose phone went away, does not ring on here. */
@@ -71,6 +84,8 @@ function Seen({ canvas, className, label, shaped }: { canvas: HTMLCanvasElement;
 /** What somebody shows, which fills the whole screen when it is pressed, and no longer when it is pressed again. */
 function Shown({ canvas, name, large, screen, shaped }: { canvas: HTMLCanvasElement; name: string; large: string; screen: boolean; shaped: boolean }) { const button = useRef<HTMLButtonElement>(null); return <button ref={button} type="button" className={`stage-shown${screen ? ' is-screen' : ''}`} aria-label={`${name}: ${large}`} onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void button.current?.requestFullscreen?.().catch(() => undefined); }}><Seen canvas={canvas} className={`stage-picture${screen ? ' is-screen' : ''}`} label={name} shaped={shaped} /></button>; }
 
+/** So many stand there: whoever joins after them is heard, and is among the codes and the pictures. */
+const STAND = 14;
 /** Where they stand when they speak: two face each other, and more of them stand in a half circle with the tall ones behind. */
 function speakers(count: number, small: boolean, phone: boolean, rings: boolean) {
   return (width: number, height: number): Scene => {
@@ -85,7 +100,7 @@ export function OneCall() {
   const state = useTalk(talk); const [, tick] = useState(0); const talking = state.state === 'talking';
   useEffect(() => { if (!talking) return; const timer = window.setInterval(() => tick((n) => n + 1), 1000); return () => window.clearInterval(timer); }, [talking]);
   useEffect(() => { talk?.look(coded); return () => talk?.look(false); }, [talk, coded]);
-  const rings = mine !== null && mine.session !== undefined && !talk; const others = talk ? [...talk.others] : []; const pictured = others.filter(([, other]) => other.pictured); const screens = pictured.filter(([, other]) => other.screen); const faces = pictured.filter(([, other]) => !other.screen); const shares = screens.length > 0; const shown = screens[0] ?? faces[0]; const over = state.state === 'over'; const here_ = mine ? (rings ? [mine.from ?? mine.with[0]] : talking ? mine.with : []) : []; const crowd = mine?.group ? here_.filter((id) => rings || talk?.others.has(id)) : here_; const standing = over ? [] : rings ? crowd : [...crowd, me];
+  const rings = mine !== null && mine.session !== undefined && !talk; const others = talk ? [...talk.others] : []; const pictured = others.filter(([, other]) => other.pictured); const screens = pictured.filter(([, other]) => other.screen); const faces = pictured.filter(([, other]) => !other.screen); const shares = screens.length > 0; const shown = screens[0] ?? faces[0]; const over = state.state === 'over'; const here_ = mine ? (rings ? [mine.from ?? mine.with[0]] : talking ? mine.with : []) : []; const crowd = mine?.group ? (rings ? here_ : talking ? others.map(([id]) => id).slice(0, STAND) : []) : here_; const standing = over ? [] : rings ? crowd : [...crowd, me];
   const scene = useMemo(() => speakers(Math.max(standing.length, rings ? 1 : mine?.group ? standing.length : 2), shown !== undefined, here.plan.phone, rings), [standing.length, shown !== undefined, rings, mine?.group, here.plan.phone]);
   if (!mine) return <Tab name={t('tab.call')} title={null}><span /></Tab>;
   const people: Party[] = mine.with.map((address) => members.get(address) ?? { address }); const caller = members.get(mine.from ?? '') ?? people[0]; const group = mine.group && line; const name = group ? line.name : people.map(called).join(', '); const nameOf = (address: string) => called(members.get(address) ?? { address });

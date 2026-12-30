@@ -11,22 +11,34 @@
  * before that, several of them travel in one push and what came is asked for
  * twenty times a second. The last symbols that were sent, and the last ones of
  * each other member, are drawn in one picture while somebody looks at them.
+ *
+ * Not everybody of a call has a way to everybody else. Each says whom they hear
+ * themselves, and who hears two that do not hear each other passes on what they
+ * say and show (passing.ts). The app holds no more than eight in one session:
+ * whoever calls more than that holds several, and passes on between them who
+ * speaks and who shows something.
  */
 import { call, isLively, symbolsOf, type Symbol } from './local';
 import { bytesOf, CALL, hearNow, hexOf, holdNow, LOOKS, MISSED, sayNow, SYMBOL, waitsNow, WHOLE } from './now.ts';
 import { merge, show, TOGETHER } from './scene';
+import { carries, HEARD, Shown, type Link } from './passing.ts';
+import { canTake, picturesOf, soundOf } from './take.ts';
 
 const SOUND = 0; const KEY_PICTURE = 1; const PICTURE = 2; const KEY_SCREEN = 3; const SCREEN = 4;
 /** What the others say of what came: how far they are, in this phone's own time, and whose they mean. */
 const SEEN = 5;
 /** Nothing is shown any more; a picture of somebody cannot be seen until the next whole one, and whose; and a word, as it is said in the call. */
 const NONE = 6; const LOST = 7; const WORD = 8;
+/** Something of somebody else: whose (32), its kind (1), when it was said there (4), and what it is. And whom one hears oneself, eight bytes each. A page from before knows neither and leaves them. */
+const PASSED = 9; const HEARS = 10;
 /** How often what was made is pushed and what came is asked for where the app is from before, how often on the new way, and how often it is still asked for there: words come that way too, and everything of somebody whose app is from before. */
 const PUSH_MS = 60; const PULL_MS = 50; const FLUSH_MS = 20; const ASK_MS = 400;
 /** How long sound waits before it plays, so a late frame is still in time: at first, at least and at most, and what is added each time it was not enough. */
 const PATIENCE = 0.08; const HASTE = 0.05; const MOST_PATIENCE = 0.3; const MORE_PATIENCE = 0.04;
 /** A picture that stands still is sent again after so long, and gets sharper; one that nothing was heard of for so long is no longer shown. */
 const STILL_MS = 900; const GONE_MS = 7000;
+/** Somebody of whom nothing at all is heard for so long is not in the call any more. */
+const SILENT_MS = 25_000;
 /** Whether this device has a lens and a battery of a phone: more than so many steps it does not do well. */
 const small = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches; const PHONE_STEPS = 4;
 /** The most one push carries: the app takes no longer piece. */
@@ -49,12 +61,10 @@ const EVEN = 160; const LATE = 520; const WELL = 2600;
 /** A word is as clear as opus has it, and so it stays: a voice needs little. */
 const VOICE = 64_000;
 
-type Track = MediaStreamTrack;
-declare class MediaStreamTrackProcessor<T> { constructor(init: { track: Track }); readable: ReadableStream<T>; }
 export type Frame = { from: string; media?: string; scene?: string; word?: 'ring' | 'here' | 'no' | 'mute' | 'unmute' | 'bye' };
 
 /** Whether this browser can code sound by itself. */
-export const canTalk = () => typeof window !== 'undefined' && 'AudioEncoder' in window && 'MediaStreamTrackProcessor' in window && !!navigator.mediaDevices;
+export const canTalk = () => typeof window !== 'undefined' && 'AudioEncoder' in window && canTake() && !!navigator.mediaDevices;
 
 const toBase64url = (bytes: Uint8Array) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 const fromBase64url = (text: string) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
@@ -77,6 +87,8 @@ const loud = (samples: Float32Array) => { let sum = 0; for (let i = 0; i < sampl
 /** What was loud a moment ago is not at once quiet. */
 const fading = (level: number, at: number) => level * Math.exp(-(performance.now() - at) / 180);
 
+/** A voice, one's own or one that is passed on. */
+const voice = (part: { kind: number; bytes: Uint8Array }) => part.kind === SOUND || (part.kind === PASSED && part.bytes[32] === SOUND);
 function pack(parts: { kind: number; at: number; bytes: Uint8Array }[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((n, part) => n + 9 + part.bytes.length, 0));
   const view = new DataView(out.buffer); let at = 0;
@@ -96,7 +108,7 @@ function* unpack(bytes: Uint8Array) {
 /** One other member in the call: what they say, and their picture when they show one. */
 class Other {
   private decoder: AudioDecoder | null = null; private pictures: VideoDecoder | null = null; private next = 0; private ready = false; private patience = PATIENCE;
-  readonly canvas = document.createElement('canvas'); readonly scene = new Stream(); private heard = 0; private heardAt = 0;
+  readonly canvas = document.createElement('canvas'); readonly scene = new Stream(); private heard = 0; private heardAt = 0; /** When they last said something loud enough to be a word. */ spoke = -1e9; /** When anything of them came, and over whom, when it was not from themselves. */ came = performance.now(); via: string | null = null;
   private readonly room: AudioContext; private readonly onPicture: () => void; private readonly onLost: () => void;
   constructor(room: AudioContext, onPicture: () => void, onLost: () => void) { this.room = room; this.onPicture = onPicture; this.onLost = onLost; }
   /** How loud they are right now. */
@@ -111,7 +123,7 @@ class Other {
   }
   private play(data: AudioData) {
     const buffer = this.room.createBuffer(1, data.numberOfFrames, data.sampleRate);
-    data.copyTo(buffer.getChannelData(0), { planeIndex: 0, format: 'f32-planar' }); data.close(); this.heard = Math.max(this.level, loud(buffer.getChannelData(0))); this.heardAt = performance.now();
+    data.copyTo(buffer.getChannelData(0), { planeIndex: 0, format: 'f32-planar' }); data.close(); this.heard = Math.max(this.level, loud(buffer.getChannelData(0))); this.heardAt = performance.now(); if (this.heard > 0.2) this.spoke = this.heardAt;
     const now = this.room.currentTime;
     // It did not come in time, or there was a silence: it begins again a little later than now, and waits a little longer from then on.
     if (this.next < now) { if (now - this.next < 0.5) this.patience = Math.min(MOST_PATIENCE, this.patience + MORE_PATIENCE); this.next = now + this.patience; }
@@ -148,6 +160,7 @@ class Other {
   end() { for (const one of [this.decoder, this.pictures]) if (one && one.state !== 'closed') one.close(); }
 }
 
+type Part = { kind: number; at: number; bytes: Uint8Array; /** The one session it is for. */ to?: string };
 export type TalkState = { state: 'ringing' | 'talking' | 'over'; why: 'no' | 'bye' | 'silence' | 'microphone' | null; muted: boolean; /** What this phone shows of itself. */ picture: 'face' | 'screen' | null; quiet: string[]; since: number };
 
 /** One call, from the first ring to the end. */
@@ -158,7 +171,7 @@ export class Talk {
   get level() { return this.state.muted ? 0 : fading(this.said, this.saidAt); }
   private watchers = new Set<() => void>();
   private room: AudioContext | null = null; private streams: MediaStream[] = [];
-  private queue: { kind: number; at: number; bytes: Uint8Array }[] = [];
+  private queue: Part[] = [];
   /** Which step the picture goes at, since when all goes well, the quickest there was, and what the app has not taken yet. */
   private step = BEGINS; private well = 0; private least = Infinity; private flying = 0; private fell = 0; private again = false;
   /** How far each of the others is, to be told to them. */
@@ -168,10 +181,13 @@ export class Talk {
   /** The way for what is worth something only now, when the app has it; what lets go of it; whether somebody looks at the codes; and whose pictures were asked for anew. */
   private readonly lively = isLively(); private lets: (() => void)[] = []; private looks = false; private asked = new Map<string, number>(); private awake: { release: () => Promise<void> } | null = null;
 
-  readonly garden: string; readonly session: string; readonly mine: boolean; readonly video: boolean;
-  private readonly me: string; constructor(garden: string, session: string, mine: boolean, video: boolean, me: string) { this.me = me; this.garden = garden; this.session = session; this.mine = mine; this.video = video; }
-  /** The call as the app knows it. */
-  private get which() { return { garden: this.garden, session: this.session }; }
+  readonly garden: string; readonly sessions: readonly string[]; readonly mine: boolean; readonly video: boolean; private readonly many: number;
+  /** Who is there, who said no, and in each session who is heard and whom they hear; and who is shown to the other sessions. */
+  private readonly there = new Set<string>(); private readonly noes = new Set<string>(); private readonly links: Map<string, Map<string, Link>>; private readonly shown = new Shown(); private listed = 0; private mic: MediaStream | null = null; private asks = false;
+  /** `many` are called, in as many sessions as that takes. */
+  private readonly me: string; constructor(garden: string, sessions: readonly string[], mine: boolean, video: boolean, me: string, many = 1) { this.me = me; this.garden = garden; this.sessions = sessions; this.mine = mine; this.video = video; this.many = many; this.links = new Map(sessions.map((one) => [one, new Map<string, Link>()])); }
+  /** Something of the call, to the app: once for each session. */
+  private async each(method: string, more: Record<string, unknown> = {}) { const all = await Promise.allSettled(this.sessions.map((session) => call(method, { garden: this.garden, session, ...more }))); const wrong = all.find((one) => one.status === 'rejected'); if (wrong && all.every((one) => one.status === 'rejected')) throw wrong.reason; }
   watch = (on: () => void) => { this.watchers.add(on); return () => { this.watchers.delete(on); }; };
   private set(change: Partial<TalkState>) { this.state = { ...this.state, ...change }; this.watchers.forEach((on) => on()); }
   private clock = () => Math.round(performance.now() - this.began);
@@ -180,26 +196,26 @@ export class Talk {
   async begin(): Promise<void> { try { await this.starts(); } catch (wrong) { this.over = true; this.release(); throw wrong; } }
   private async starts(): Promise<void> {
     this.room = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
-    void this.room.resume();
+    void this.room.resume(); /* Something else on the phone took the sound: it goes on as soon as it may. */ this.room.onstatechange = () => { if (!this.over && this.room?.state !== 'running' && this.room?.state !== 'closed') void this.room?.resume().catch(() => undefined); };
     if (this.lively) this.open();
-    if (!this.mine) { await call('call.say', { ...this.which, word: 'here' }); if (this.over) return; void this.talk(); this.word('here'); }
-    this.timers.push(window.setInterval(() => this.push(), this.lively ? FLUSH_MS : PUSH_MS), window.setInterval(() => { this.tell(); this.others.forEach((other) => other.still()); }, 500)); void this.ask();
+    if (!this.mine) { await this.each('call.say', { word: 'here' }); if (this.over) return; void this.talk(); this.word('here'); }
+    this.timers.push(window.setInterval(() => this.push(), this.lively ? FLUSH_MS : PUSH_MS), window.setInterval(() => { this.tell(); this.others.forEach((other) => other.still()); this.misses(); }, 500)); void this.ask();
     if (this.mine) this.timers.push(window.setTimeout(() => { if (this.state.state === 'ringing') void this.end('silence'); }, 45_000));
   }
 
   private open() {
-    const session = bytesOf(this.session, 32); const ours = (body: Uint8Array, garden: string) => garden === this.garden && session.every((byte, i) => body[i] === byte);
+    const raw = this.sessions.map((one) => [one, bytesOf(one, 32)] as const); const ours = (body: Uint8Array, garden: string) => (garden === this.garden ? raw.find(([, session]) => session.every((byte, i) => body[i] === byte))?.[0] : undefined);
     this.lets = [
-      holdNow(() => { sayNow(LOOKS, this.garden, session, Uint8Array.of(Number(this.looks))); this.again = true; }),
-      hearNow(CALL, (body, garden) => { if (body.length < 68 || !ours(body, garden)) return; const long = new DataView(body.buffer, body.byteOffset).getUint32(64); this.came(hexOf(body.subarray(32, 64)), body.subarray(68, 68 + long), body.subarray(68 + long)); }),
-      hearNow(SYMBOL, (body, garden) => { if (ours(body, garden)) this.scene.add(body.subarray(32)); }),
+      holdNow(() => { for (const [, session] of raw) sayNow(LOOKS, this.garden, session, Uint8Array.of(Number(this.looks))); this.again = true; }),
+      hearNow(CALL, (body, garden) => { const session = body.length < 68 ? undefined : ours(body, garden); if (!session) return; const long = new DataView(body.buffer, body.byteOffset).getUint32(64); this.came(session, hexOf(body.subarray(32, 64)), body.subarray(68, 68 + long), body.subarray(68 + long)); }),
+      hearNow(SYMBOL, (body, garden) => { if (ours(body, garden) === this.sessions[0]) this.scene.add(body.subarray(32)); }),
       // Somebody could not be told all of it: they get a whole picture, and a smaller one.
       hearNow(WHOLE, (body, garden) => { if (ours(body, garden)) { this.again = true; this.worse(); } }),
       hearNow(MISSED, () => this.others.forEach((other) => other.lost())),
     ];
   }
   /** Somebody looks at the codes, or does no longer: nobody draws what nobody sees. */
-  look(on: boolean) { this.looks = on; if (this.lively) sayNow(LOOKS, this.garden, bytesOf(this.session, 32), Uint8Array.of(Number(on))); }
+  look(on: boolean) { this.looks = on; if (this.lively) for (const session of this.sessions) sayNow(LOOKS, this.garden, bytesOf(session, 32), Uint8Array.of(Number(on))); }
   /** Say a word of the call on the quick way as well. */
   private word(word: NonNullable<Frame['word']>) { if (!this.lively) return; this.queue.push({ kind: WORD, at: this.clock(), bytes: new TextEncoder().encode(word) }); this.push(true); }
 
@@ -208,28 +224,39 @@ export class Talk {
     this.set({ state: 'talking', since: Date.now() });
     // A screen that goes dark takes the call with it.
     const wake = (navigator as { wakeLock?: { request: (kind: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock; void wake?.request('screen').then((lock) => { if (this.over) void lock.release(); else this.awake = lock; }).catch(() => undefined);
+    const had = await this.listens(); if (this.over) return;
+    // The user said no. Where there is only no microphone they hear and see the others all the same.
+    if (had === 'no') { void this.end('microphone'); return; } if (had === 'none') { this.set({ muted: true }); this.word('mute'); }
+    // Showing lasts as long as the picture does: nothing here waits for it.
+    if (this.video) void this.show('face');
+  }
+
+  /** Take the microphone. */
+  private async listens(): Promise<'yes' | 'no' | 'none'> {
+    if (this.asks) return 'none'; this.asks = true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       // Whoever hung up while the browser still asked is not listened to.
-      if (this.over) { stream.getTracks().forEach((track) => track.stop()); return; } this.streams.push(stream); void this.speak(stream.getAudioTracks()[0]);
-      // Showing lasts as long as the picture does: nothing here waits for it.
-      if (this.video) void this.show('face');
-    } catch { void this.end('microphone'); }
+      if (this.over) { stream.getTracks().forEach((track) => track.stop()); return 'yes'; } this.streams.push(stream); this.mic = stream; void this.speak(stream); return 'yes';
+    } catch (wrong) { return ['NotFoundError', 'NotReadableError', 'OverconstrainedError'].includes((wrong as DOMException)?.name) ? 'none' : 'no'; } finally { this.asks = false; }
   }
 
-  private async speak(track: Track) {
-    const encoder = new AudioEncoder({
-      output: (chunk) => { const bytes = new Uint8Array(chunk.byteLength); chunk.copyTo(bytes); this.queue.push({ kind: SOUND, at: this.clock(), bytes }); },
-      error: () => void this.end('microphone'),
-    });
-    const reader = new MediaStreamTrackProcessor<AudioData>({ track }).readable.getReader();
-    while (!this.over) {
-      const { value, done } = await reader.read(); if (done || !value) break;
-      if (encoder.state === 'unconfigured') encoder.configure({ codec: 'opus', sampleRate: value.sampleRate, numberOfChannels: value.numberOfChannels, bitrate: VOICE });
-      if (!this.state.muted && encoder.state === 'configured') { encoder.encode(value); const part = new Float32Array(value.numberOfFrames); value.copyTo(part, { planeIndex: 0, format: 'f32-planar' }); this.said = Math.max(this.level, loud(part)); this.saidAt = performance.now(); }
+  private async speak(stream: MediaStream) {
+    const [track] = stream.getAudioTracks(); let wrong = 0; let set = '';
+    const make = () => new AudioEncoder({ output: (chunk) => { const bytes = new Uint8Array(chunk.byteLength); chunk.copyTo(bytes); this.queue.push({ kind: SOUND, at: this.clock(), bytes }); }, error: () => { wrong += 1; set = ''; } }); let encoder = make();
+    const pieces = soundOf(track);
+    while (!this.over && wrong < 5) {
+      const { value, done } = await pieces.read(); if (done || !value) break;
+      try {
+        // Another microphone took its place, as when a headset is put on: it has a pace of its own.
+        const wants = `${value.sampleRate} ${value.numberOfChannels}`; if (encoder.state === 'closed') encoder = make(); if (set !== wants) { encoder.configure({ codec: 'opus', sampleRate: value.sampleRate, numberOfChannels: value.numberOfChannels, bitrate: VOICE }); set = wants; }
+        if (!this.state.muted) { encoder.encode(value); const part = new Float32Array(value.numberOfFrames); value.copyTo(part, { planeIndex: 0, format: 'f32-planar' }); this.said = Math.max(this.level, loud(part)); this.saidAt = performance.now(); }
+      } catch { wrong += 1; set = ''; }
       value.close();
     }
-    if (encoder.state !== 'closed') encoder.close();
+    pieces.end(); if (encoder.state !== 'closed') encoder.close(); if (this.over || this.mic !== stream) return; track.stop(); this.mic = null;
+    // It was pulled out, or something else took it: the next one is taken, and until there is one nobody is spoken for.
+    if (wrong >= 5) { void this.end('microphone'); return; } for (let i = 0; i < 3 && !this.over && !this.mic; i++) { if (await this.listens() === 'yes') return; await new Promise((wait) => { window.setTimeout(wait, 700); }); } if (!this.over && !this.mic) { this.set({ muted: true }); this.word('mute'); }
   }
 
   /** Show this phone's own face, its screen, or neither. One takes the place of the other. */
@@ -246,19 +273,20 @@ export class Talk {
     if (this.over || turn !== this.shows) { stream.getTracks().forEach((track) => track.stop()); return; }
     this.streams.push(stream); this.set({ picture: what });
     const track = stream.getVideoTracks()[0]; let last = 0; let count = 0; const [key, more] = what === 'face' ? [KEY_PICTURE, PICTURE] : [KEY_SCREEN, SCREEN];
-    const encoder = new VideoEncoder({
+    /* What this device cannot code at this size it may at a smaller one. */ let wrong = 0; let set = '';
+    const make = () => new VideoEncoder({
       output: (chunk) => { const bytes = new Uint8Array(chunk.byteLength); chunk.copyTo(bytes); this.queue.push({ kind: chunk.type === 'key' ? key : more, at: this.clock(), bytes }); },
-      error: () => track.stop(),
-    });
+      error: () => { wrong += 1; set = ''; this.step = Math.max(0, this.step - 1); this.fell += 1; this.well = performance.now(); if (wrong > 4) track.stop(); },
+    }); let encoder = make();
     if (what === 'screen') track.contentHint = 'detail';
-    const reader = new MediaStreamTrackProcessor<VideoFrame>({ track }).readable.getReader(); const paper = document.createElement('canvas'); const brush = paper.getContext('2d', { alpha: false }); let set = ''; let drew = 0; let left = 0; let made = 0; let stamp = 0;
+    const pieces = picturesOf(track); const paper = document.createElement('canvas'); const brush = paper.getContext('2d', { alpha: false }); let drew = 0; let left = 0; let made = 0; let stamp = 0;
     /* On the new way a whole picture is asked for when one is missing; before it one came every four seconds, in case. */ const whole = this.lively ? 12 : 4;
     const encode = (often: number) => { if (encoder.state !== 'configured') return; stamp = Math.max(stamp + 1, Math.round(performance.now() * 1000)); const frame = new VideoFrame(paper, { timestamp: stamp }); if (this.again) { this.again = false; count = 0; } encoder.encode(frame, { keyFrame: count++ % (often * whole) === 0 }); frame.close(); drew = performance.now(); };
     // Nothing comes from a screen on which nothing moves: what is there is sent again, for whoever came later and to become sharp.
     const stands = window.setInterval(() => { if (track.readyState === 'live' && !track.muted && drew && performance.now() - drew > (this.again ? 120 : STILL_MS) && encoder.encodeQueueSize < 2) encode(1); }, 150);
     while (!this.over && track.readyState === 'live') {
-      const { value, done } = await reader.read(); if (done || !value) break;
-      const now = performance.now(); const [side, often, bits] = steps[Math.min(this.step, steps.length - 1)];
+      const { value, done } = await pieces.read(); if (done || !value) break;
+      if (encoder.state === 'closed') encoder = make(); const now = performance.now(); const [side, often, bits] = steps[Math.min(this.step, steps.length - 1)];
       if (now - last >= 1000 / often - 4 && brush) {
         // What the app has not taken yet is not made longer: the next picture is a newer one. And what this device cannot make in time is made smaller.
         const full = encoder.encodeQueueSize >= 2; made += 1; if (full) left += 1; if (made >= often * 2) { if (left > made / 3) this.worse(); made = 0; left = 0; }
@@ -270,26 +298,31 @@ export class Talk {
       }
       value.close();
     }
-    window.clearInterval(stands);
+    window.clearInterval(stands); pieces.end();
     if (encoder.state !== 'closed') encoder.close();
     // Whoever stops it in the browser's own bar stops it here as well.
     if (this.state.picture === what && !this.streams.some((one) => one !== stream && one.getVideoTracks().some((other) => other.readyState === 'live'))) { this.set({ picture: null }); this.queue.push({ kind: NONE, at: this.clock(), bytes: new Uint8Array() }); }
   }
 
-  mute(muted: boolean) { this.set({ muted }); this.word(muted ? 'mute' : 'unmute'); void call('call.say', { ...this.which, word: muted ? 'mute' : 'unmute' }).catch(() => undefined); }
+  /** Whoever had no microphone is asked for one when they want to be heard. */
+  mute(muted: boolean) { if (!muted && !this.mic) { void this.listens().then((had) => { if (had === 'yes' && !this.over) this.mutes(false); }); return; } this.mutes(muted); }
+  private mutes(muted: boolean) { this.set({ muted }); this.word(muted ? 'mute' : 'unmute'); void this.each('call.say', { word: muted ? 'mute' : 'unmute' }).catch(() => undefined); }
 
   private push(anyway = false) {
     if (!this.queue.length || (this.state.state !== 'talking' && !anyway)) return;
     // A voice goes first, whatever else waits.
-    const all = this.queue.sort((a, b) => Number(a.kind !== SOUND) - Number(b.kind !== SOUND)); this.queue = []; let some: typeof all = []; let long = 0;
-    const go = () => { const piece = pack(some); some = []; long = 0; if (this.lively && sayNow(CALL, this.garden, bytesOf(this.session, 32), piece)) return; const media = toBase64url(piece); this.flying += 1; void call<{ scene?: string }>('call.push', { ...this.which, media }).then(({ scene }) => { if (scene && this.looks) this.scene.add(fromBase64url(scene)); }).catch(() => { this.again = true; this.worse(); }).finally(() => { this.flying -= 1; }); };
-    for (const part of all) { if (some.length && long + part.bytes.length > PIECE) go(); some.push(part); long += part.bytes.length + 9; } if (some.length) go();
+    const all = this.queue.sort((a, b) => Number(voice(b)) - Number(voice(a))); this.queue = [];
+    for (const session of this.sessions) {
+      let some: Part[] = []; let long = 0;
+      const go = () => { const piece = pack(some); some = []; long = 0; if (this.lively && sayNow(CALL, this.garden, bytesOf(session, 32), piece)) return; const media = toBase64url(piece); this.flying += 1; void call<{ scene?: string }>('call.push', { garden: this.garden, session, media }).then(({ scene }) => { if (scene && this.looks && session === this.sessions[0]) this.scene.add(fromBase64url(scene)); }).catch(() => { this.again = true; this.worse(); }).finally(() => { this.flying -= 1; }); };
+      for (const part of all) { if (part.to && part.to !== session) continue; if (some.length && long + part.bytes.length > PIECE) go(); some.push(part); long += part.bytes.length + 9; } if (some.length) go();
+    }
     if (this.flying > 8) this.worse();
   }
 
   /** Every now and then the others hear how far this phone is with what they send. */
   private tell() {
-    if (this.state.state !== 'talking') return;
+    if (this.state.state !== 'talking') return; this.lists();
     for (const [from, { at, came }] of this.heard) this.queue.push({ kind: SEEN, at: Math.round(at + performance.now() - came), bytes: new TextEncoder().encode(from) }); this.heard.clear();
     // Whoever says nothing of it is on a page from before: it stays as it began.
     if (!this.state.picture || !this.late.size) return; const now = performance.now(); const late = Math.max(...this.late.values()); if (late < this.least) this.least = late;
@@ -302,24 +335,52 @@ export class Talk {
   private async ask() {
     while (!this.over) { const much = await this.pull(); const often = !this.lively || much ? PULL_MS : ASK_MS; await new Promise((wait) => { this.waits = window.setTimeout(wait, often); }); }
   }
+  /** Once in a second everybody hears whom this phone hears itself. */
+  private lists() {
+    const now = performance.now(); if (now - this.listed < 950) return; this.listed = now;
+    for (const [to, links] of this.links) { const heard = [...links].filter(([, link]) => now - link.at < HEARD).map(([from]) => bytesOf(from, 32).subarray(0, 8)); const bytes = new Uint8Array(heard.length * 8); heard.forEach((one, i) => bytes.set(one, i * 8)); this.queue.push({ kind: HEARS, at: 0, bytes, to }); }
+  }
+  /** Whoever says every second that they are there, and has not for so long, is not: their phone was switched off, or has no way left. */
+  private misses() { const now = performance.now(); for (const [from, other] of [...this.others]) if (now - other.came > SILENT_MS && (other.via || [...this.links.values()].some((links) => links.get(from)?.hears))) this.hears(from, 'bye'); }
   /** Somebody of the call said something of it. */
   hears(from: string, word: NonNullable<Frame['word']>) {
-    if (word === 'here') { this.again = true; void this.talk(); }
-    else if (word === 'no') { if (this.state.state === 'ringing') void this.end('no'); }
-    else if (word === 'bye') { this.others.get(from)?.end(); this.others.delete(from); if (this.others.size === 0) void this.end('bye'); else this.set({}); }
+    if (word === 'here') { this.there.add(from); this.again = true; void this.talk(); }
+    // One of several who does not come leaves the others ringing.
+    else if (word === 'no') { this.noes.add(from); this.there.delete(from); if (this.state.state === 'ringing' && this.noes.size >= this.many) void this.end('no'); }
+    else if (word === 'bye') { this.others.get(from)?.end(); this.others.delete(from); this.there.delete(from); for (const links of this.links.values()) links.delete(from); if (this.state.state === 'ringing' && this.many > 1) this.hears(from, 'no'); else if (this.others.size === 0 && this.there.size === 0) void this.end('bye'); else this.set({}); }
     else if (word === 'mute' || word === 'unmute') this.set({ quiet: word === 'mute' ? [...new Set([...this.state.quiet, from])] : this.state.quiet.filter((who) => who !== from) });
   }
+  /** What came from somebody themselves, or over somebody else. */
+  private came(session: string, from: string, media: Uint8Array | null, scene?: Uint8Array) {
+    if (!this.room || this.over) return; const parts = media ? [...unpack(media)] : []; const links = this.links.get(session); if (!links) return; const now = performance.now(); const link = links.get(from) ?? { at: now, hears: null }; link.at = now; links.set(from, link);
+    const own: typeof parts = [];
+    for (const part of parts) {
+      if (part.kind === HEARS) { const hears = new Set<string>(); for (let i = 0; i + 8 <= part.bytes.length; i += 8) hears.add(hexOf(part.bytes.subarray(i, i + 8)).slice(2)); link.hears = hears; const other = this.others.get(from); if (other) other.came = now; continue; }
+      if (part.kind !== PASSED) { own.push(part); this.passes(session, from, part); continue; }
+      if (part.bytes.length < 37) continue; const whose = hexOf(part.bytes.subarray(0, 32)); if (whose === this.me) continue;
+      // They are heard themselves, or over somebody else already.
+      if ([...this.links.values()].some((all) => now - (all.get(whose)?.at ?? -1e9) < HEARD)) continue; const had = this.others.get(whose); if (had?.via && had.via !== from && now - had.came < 600) continue;
+      const view = new DataView(part.bytes.buffer, part.bytes.byteOffset); this.takes(whose, [{ kind: part.bytes[32], at: view.getUint32(33), bytes: part.bytes.subarray(37) }], from);
+    }
+    if (own.length || scene?.length || !media) this.takes(from, own, null, scene);
+  }
+  /** Say on what somebody said, to those who do not hear it. */
+  private passes(session: string, from: string, part: { kind: number; at: number; bytes: Uint8Array }) {
+    const to: string[] = []; const links = this.links.get(session); if (links && carries(this.me, from, links, performance.now())) to.push(session);
+    if (this.sessions.length > 1) { const kind = part.kind === SOUND ? 'sound' : part.kind <= SCREEN ? 'picture' : 'word'; if (part.kind === NONE) this.shown.none(from); if (kind === 'word' || this.shown.may(kind, from, this.others.get(from)?.spoke ?? -1e9, performance.now(), part.kind >= KEY_SCREEN)) to.push(...this.sessions.filter((one) => one !== session)); }
+    if (!to.length) return; const bytes = new Uint8Array(37 + part.bytes.length); bytes.set(bytesOf(from, 32)); bytes[32] = part.kind; new DataView(bytes.buffer).setUint32(33, part.at); bytes.set(part.bytes, 37); for (const one of to) this.queue.push({ kind: PASSED, at: 0, bytes, to: one });
+  }
   /** A piece of somebody: what they say, what they show, and what they say of what came. */
-  private came(from: string, media: Uint8Array | null, scene?: Uint8Array) {
-    if (!this.room || this.over) return;
-    let other = this.others.get(from);
-    const parts = media ? [...unpack(media)] : [];
-    if (!other) { if (parts.length && parts.every((part) => part.kind === WORD)) { for (const part of parts) this.hears(from, new TextDecoder().decode(part.bytes) as NonNullable<Frame['word']>); return; } other = new Other(this.room, () => this.set({}), () => this.anew(from)); this.others.set(from, other); this.again = true; this.set({}); }
+  private takes(from: string, parts: readonly { kind: number; at: number; bytes: Uint8Array }[], via: string | null, scene?: Uint8Array) {
+    if (!this.room || this.over) return; let other = this.others.get(from);
+    if (!other) { if (parts.length && parts.every((part) => part.kind === WORD)) { for (const part of parts) this.hears(from, new TextDecoder().decode(part.bytes) as NonNullable<Frame['word']>); return; } other = new Other(this.room, () => this.set({}), () => this.anew(from)); this.others.set(from, other); this.there.add(from); this.again = true; this.set({}); }
+    // Between two ways something is missing.
+    if (other.via !== via) { other.via = via; other.lost(); } other.came = performance.now();
     if (this.looks) other.scene.add(scene);
     for (const part of parts) {
       if (part.kind === SEEN) { if (new TextDecoder().decode(part.bytes) === this.me) this.late.set(from, Math.max(0, this.clock() - part.at)); continue; }
       if (part.kind === LOST) { if (new TextDecoder().decode(part.bytes) === this.me) this.again = true; continue; }
-      if (part.kind === WORD) { this.hears(from, new TextDecoder().decode(part.bytes) as NonNullable<Frame['word']>); continue; }
+      if (part.kind === WORD) { this.hears(from, new TextDecoder().decode(part.bytes) as NonNullable<Frame['word']>); if (this.over) return; continue; }
       if (part.at >= (this.heard.get(from)?.at ?? 0)) this.heard.set(from, { at: part.at, came: performance.now() });
       if (part.kind === SOUND) other.hear(part.at, part.bytes); else if (part.kind === NONE) other.none(); else if (part.kind <= SCREEN) other.see(part.kind, part.at, part.bytes);
     }
@@ -331,13 +392,16 @@ export class Talk {
   private async pull(): Promise<boolean> {
     if (this.pulling || this.over) return false;
     this.pulling = true; let much = false;
-    try {
-      const { frames } = await call<{ frames: Frame[] }>('call.next', this.which);
-      for (const frame of frames) {
-        if (frame.word) this.hears(frame.from, frame.word);
-        else if (frame.media || frame.scene) { much = true; this.came(frame.from, frame.media ? fromBase64url(frame.media) : null, frame.scene ? fromBase64url(frame.scene) : undefined); }
-      }
-    } catch { /* The app is away for a moment; the call goes on when it answers. */ } finally { this.pulling = false; }
+    for (const session of this.sessions) {
+      try {
+        const { frames } = await call<{ frames: Frame[] }>('call.next', { garden: this.garden, session });
+        for (const frame of frames) {
+          if (frame.word) this.hears(frame.from, frame.word);
+          else if (frame.media || frame.scene) { much = true; this.came(session, frame.from, frame.media ? fromBase64url(frame.media) : null, frame.scene ? fromBase64url(frame.scene) : undefined); }
+        }
+      } catch { /* The app is away for a moment; the call goes on when it answers. */ }
+    }
+    this.pulling = false;
     return much;
   }
 
@@ -345,7 +409,7 @@ export class Talk {
     if (this.over) return;
     this.word(this.state.state === 'ringing' && !this.mine ? 'no' : 'bye'); this.over = true; this.release();
     this.set({ state: 'over', why });
-    await call('call.end', this.which).catch(() => undefined);
+    await this.each('call.end').catch(() => undefined);
   }
   /** Nothing of it is held any more. */
   private release() {

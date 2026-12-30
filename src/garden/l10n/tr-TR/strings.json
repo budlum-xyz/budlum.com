@@ -192,7 +192,7 @@
   "call.silence": "Yanıt yok",
   "call.over": "Bitti",
   "call.microphone": "Tarayıcı mikrofonu vermedi",
-  "call.cannot": "Arama yalnız Android'de Chrome ile olur",
+  "call.cannot": "Bu tarayıcı arama yapamaz. Güncel bir Chrome yapabilir",
   "call.ownPicture": "Senin gösterdiğin",
   "call.large": "Büyüt",
   "found.name": "Grubun adı",

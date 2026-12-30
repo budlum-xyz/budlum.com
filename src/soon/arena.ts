@@ -33,6 +33,8 @@ export const KINS = ['lubo', 'bordo', 'green', 'white'] as const satisfies reado
 /** How far a card can be thrown at the most. */ const FURTHEST = 1200; /** How far away Lubo builds; how long he holds the floor before he does, if his hand stays where it is; and how long it takes until his wall is one block higher. */ const FAR = 330; const TAKES = 0.22; const GROWS = 0.2; /** So many cubes of the floor he goes over at once, at the most. */ const LONGEST = 120;
 type Look = { across: V3; upward: V3; ahead: V3; eye: V3 };
 /** Everything of this picture that it needs. */
+/** So many of the others stand in the list of who has how much life. */
+const LINES = 12;
 export type Now = { t: number; dt: number; there: boolean; still: boolean; walker: Walker; who: number; hand: ReturnType<Hands['read']>; look: Look | null; company: Company | null; town: Town; meadow: Meadow; ground: Ground; signs: Signs; eyes: Eyes; /** Somebody turns towards a place for a while. */ faces: (to: () => readonly [number, number], until: number) => void; /** They turn once round themselves in the air. */ twirls: () => void };
 type Task = { at: number; act: () => void; /** Whoever began it has to be there still. */ of: Walker | null }; /** Where his hand went over the floor since he took hold of it, and what was there before. */ type Stroke = { at: number; on: boolean; last: readonly [number, number] | null; cells: { c: number; r: number; at: number; had: number }[] };
 /** Somebody that this page sees run where they are not. */
@@ -187,7 +189,7 @@ export class Arena {
 
   /** What is told to the others. */
   told(t: number, walker: Walker): Duel { return this.duel.told(t, walker.carries, walker.held ? walker.tries : 0, this.raised.told(t)); }
-  lines(company: Company | null): Line[] { if (!company || !this.guests) return []; const { guests } = this; return [{ id: guests.me, name: guests.nameOf(guests.me), life: this.duel.life, own: true }, ...company.list.map((one) => ({ id: one.id, name: guests.nameOf(one.id), life: one.state.duel?.life ?? null, own: false }))]; }
+  lines(company: Company | null): Line[] { if (!company || !this.guests) return []; const { guests } = this; return [{ id: guests.me, name: guests.nameOf(guests.me), life: this.duel.life, own: true }, ...company.list.slice(0, LINES).map((one) => ({ id: one.id, name: guests.nameOf(one.id), life: one.state.duel?.life ?? null, own: false })), /* The nearest of a crowd, and how many more there are. */ ...(company.many > LINES ? [{ id: '', name: `+${guests.count?.(company.many - LINES) ?? company.many - LINES}`, life: undefined, own: false }] : [])]; }
 
   /** Hands everything to the painters: the cards, and the vines that hold somebody. */
   give(cards: Cards, bed: Flowerbed, t: number, walker: Walker, bare: boolean, company: Company | null) {

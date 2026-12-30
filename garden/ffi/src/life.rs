@@ -479,6 +479,10 @@ struct Chat {
     talk: bool,
     /// How a call rings, for a page that is opened by its notification.
     rung: Option<Value>,
+    /// Since when it is known that somebody calls here, while the word that
+    /// says how it rings has not come yet: over a slow way it comes later than
+    /// the call itself.
+    unheard: Option<Instant>,
     opener: String,
     /// Links in all its parties' chains: it moves when anything is said.
     links: u64,
@@ -514,6 +518,16 @@ impl Chat {
             .map(|m| (m.sender.clone(), m.seq))
             .collect()
     }
+}
+
+/// How a call that came rings.
+enum Rings {
+    /// It does, and this is what the page is told of it.
+    Now(Value),
+    /// It did, while this phone was away.
+    Before,
+    /// Nobody has said yet.
+    Unheard,
 }
 
 /// The parties of a session at most, the node's own bound.
@@ -1503,7 +1517,16 @@ impl Life {
             chat.parties = parties.iter().map(|p| text_of(p, "address")).collect();
             if chat.call {
                 if new && chat.opener != self.me {
-                    chat.rung = self.ring(&session, &chat);
+                    chat.unheard = Some(Instant::now());
+                }
+                let waits = |at: &Instant| at.elapsed() < Duration::from_secs(RING_SECS);
+                chat.unheard = chat.unheard.filter(waits);
+                if chat.unheard.is_some() {
+                    match self.ring(&session, &chat) {
+                        Rings::Now(ring) => (chat.rung, chat.unheard) = (Some(ring), None),
+                        Rings::Before => chat.unheard = None,
+                        Rings::Unheard => {}
+                    }
                 }
             } else if said {
                 let new = self.read_chat(&session, &mut chat);
@@ -1633,7 +1656,7 @@ impl Life {
 
     /// Someone opened a call with this phone: its first frame says so and
     /// when. An old one is not rung. Returns how it rings.
-    fn ring(&self, session: &str, chat: &Chat) -> Option<Value> {
+    fn ring(&self, session: &str, chat: &Chat) -> Rings {
         for _ in 0..10 {
             let frames = self.call_frames(session, 1).unwrap_or_default();
             for frame in frames {
@@ -1659,14 +1682,14 @@ impl Life {
                                 text: String::new(),
                             });
                         }
-                        return Some(ring);
+                        return Rings::Now(ring);
                     }
-                    return None;
+                    return Rings::Before;
                 }
             }
             self.pause(Duration::from_millis(200));
         }
-        None
+        Rings::Unheard
     }
 
     // Planting.
@@ -3625,8 +3648,10 @@ impl Life {
         self.lanes.leave();
     }
 
-    /// Say a piece of a call: to each phone on its own way when all of them
-    /// have one, and in the call's session where one has none.
+    /// Say a piece of a call: to each phone on its own way. Whoever has none
+    /// at this moment misses it, and holds up nobody else. Only where somebody
+    /// is from before there were such ways it goes in the call's session, which
+    /// waits for all of them.
     fn show_now(&self, raw: &Member, session: &str, media: &[u8]) {
         let others = self.others_in(session);
         self.lanes.want(&others);
@@ -3635,7 +3660,7 @@ impl Life {
             return;
         }
         let looked = self.looked(session);
-        let symbol = if self.lanes.open(&others) {
+        let symbol = if let Some(open) = self.lanes.ways(&others, &self.near()) {
             let mut lives = self.lives.lock().unwrap_or_else(PoisonError::into_inner);
             let own = lives.entry((session.to_string(), self.me.clone()));
             let live = own.or_default();
@@ -3648,7 +3673,7 @@ impl Life {
             let last = pieces.last().filter(|_| looked);
             let symbol = last.and_then(|piece| live.draw(piece).ok());
             drop(lives);
-            self.lanes.send(&others, raw, &pieces);
+            self.lanes.send(&open, raw, &pieces);
             symbol.map(|s| crate::film::packed(&s))
         } else {
             let Ok(shown) = self.show(session, media) else {

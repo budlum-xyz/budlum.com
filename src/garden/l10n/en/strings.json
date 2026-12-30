@@ -192,7 +192,7 @@
   "call.silence": "No answer",
   "call.over": "Ended",
   "call.microphone": "The browser did not give the microphone",
-  "call.cannot": "Only Chrome on Android can call",
+  "call.cannot": "This browser cannot call. An up-to-date Chrome can",
   "call.ownPicture": "What you show",
   "call.large": "Make it large",
   "found.name": "Name of the group",

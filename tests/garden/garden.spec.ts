@@ -903,6 +903,53 @@ test('garden_call_that_was_let_in_is_not_ended_by_what_was_asked_before', async 
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+/** What the app answers to one thing a call asks it, while the test has something else to say than the stand-in. */
+const answers = (page: Page, says: (method: string, params: { session?: string; word?: string; with?: string[] }) => object | null | undefined) => page.route('**/v1/call', async (route) => { const { method, params } = route.request().postDataJSON() ?? {}; const result = says(method, params ?? {}); if (!result) { await route.continue(); return; } const response = await route.fetch(); await route.fulfill({ response, json: { ...(await response.json() as object), result } }).catch(() => undefined); });
+test('garden_call_goes_where_the_browser_does_not_hand_over_sound_and_pictures', async ({ page }) => {
+  await page.addInitScript(() => { Reflect.deleteProperty(window, 'MediaStreamTrackProcessor'); const heard = window as unknown as { heard: number }; heard.heard = 0; const start = AudioBufferSourceNode.prototype.start; AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, ...at: []) { heard.heard += 1; return start.apply(this, at); }; });
+  await pair(page); const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Video', exact: true }).click(); const call = tab(page, 'call');
+  await expect(call.locator('.call-picture canvas').first()).toBeVisible(); await expect.poll(() => page.evaluate(() => (window as unknown as { heard: number }).heard)).toBeGreaterThan(20); await call.getByRole('button', { name: 'End', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0);
+});
+test('garden_who_has_no_microphone_is_in_the_call_all_the_same', async ({ page }) => {
+  await page.addInitScript(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('none', 'NotFoundError')); });
+  await pair(page); const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Call', exact: true }).click(); const call = tab(page, 'call');
+  await expect(call.locator('.bar')).toContainText(/00:0[2-9]/); await expect(call.getByRole('button', { name: 'Unmute', exact: true })).toBeVisible(); await call.getByRole('button', { name: 'End', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0);
+});
+test('garden_one_who_says_no_does_not_end_the_call_of_a_group', async ({ page }) => {
+  await control({ version: '1.2.1' }); await pair(page); const { chain } = await phone(); let called: string[] = []; const words: object[] = [];
+  await answers(page, (method, params) => { if (method === 'call.start') called = params.with ?? []; return method === 'call.next' ? { frames: words.splice(0) } : null; });
+  await open(page, `group=${chain}`); await tab(page, 'group').getByRole('button', { name: 'Call', exact: true }).click(); const call = tab(page, 'call'); await expect.poll(() => called.length).toBeGreaterThan(1);
+  words.push({ from: called[0], word: 'no' }); await page.waitForTimeout(1200); await expect(call.locator('.waits-for')).toBeVisible(); words.push({ from: called[1], word: 'here' }); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+test('garden_two_who_call_each_other_at_once_are_in_one_call', async ({ page }) => {
+  await control({ version: '1.2.1' }); await pair(page); const { chain, chat: id, milo, rosa } = await phone(); const theirs = `0x${'ef'.repeat(32)}`; let own = ''; const said: string[] = []; let ended = false;
+  await answers(page, (method, params) => { if (method === 'call.say' && params.word === 'here') said.push(params.session ?? ''); if (method === 'call.end' && params.session !== theirs) ended = true; if (method === 'call.push') own = params.session ?? ''; return method === 'call.next' ? { frames: params.session === theirs && said.includes(theirs) ? [{ from: milo, word: 'here' }] : [] } : null; });
+  await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Call', exact: true }).click(); const call = tab(page, 'call'); await expect(call.locator('.waits-for')).toBeVisible(); await expect.poll(asked).toContain('call.start');
+  await control({ event: { type: 'ring', garden: chain, session: theirs, from: milo, with: [rosa, milo], video: false } });
+  // Both know which of the two calls it is: the one of whoever has the lower address.
+  if (milo < rosa) { await expect(call.locator('.bar')).toContainText(/00:0[1-9]/); expect(said).toContain(theirs); expect(own).toBe(theirs); await expect.poll(() => ended).toBe(true); } else { await page.waitForTimeout(1200); await expect(call.locator('.waits-for')).toBeVisible(); expect(said).toEqual([]); expect(ended).toBe(false); }
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('garden_two_without_a_way_to_each_other_are_seen_over_the_third', async ({ page, browser }) => {
+  // Three pages of one garden, each told that it is somebody else. Milo reaches both of the others, and they reach nobody but Milo.
+  test.slow(); await control({ version: '1.2.1' }); await pair(page); const { chain, milo, rosa, theo } = await phone(); const session = `0x${'ef'.repeat(32)}`; const waits = new Map<string, object[]>([[rosa, []], [milo, []], [theo, []]]); const ways: Record<string, string[]> = { [rosa]: [milo], [theo]: [milo], [milo]: [rosa, theo] };
+  const as = async (who: string, one: Page) => one.route('**/v1/call', async (route) => {
+    const { method, params } = route.request().postDataJSON() ?? {}; const say = (frame: object) => { for (const to of ways[who]) waits.get(to)?.push({ from: who, ...frame }); };
+    if (!String(method).startsWith('call.')) { const response = await route.fetch(); const text = await response.text(); await route.fulfill({ response, body: who === rosa ? text : text.replaceAll(rosa, 'WHO').replaceAll(who, rosa).replaceAll('WHO', who) }).catch(() => undefined); return; }
+    if (method === 'call.push') say({ media: params.media }); if (method === 'call.say') say({ word: params.word }); if (method === 'call.end') say({ word: 'bye' });
+    await route.fulfill({ json: { id: route.request().postDataJSON().id, result: method === 'call.start' ? { session } : method === 'call.next' ? { frames: waits.get(who)?.splice(0, 32) } : {} } }).catch(() => undefined);
+  });
+  const [third, middle] = [await (await browser.newContext()).newPage(), await (await browser.newContext()).newPage()]; await as(rosa, page); await as(theo, third); await as(milo, middle); await pair(third); await pair(middle); await open(third, 'chats'); await open(page, 'chats'); await open(middle, `group=${chain}`);
+  await tab(middle, 'group').getByRole('button', { name: 'Call', exact: true }).click(); await expect(tab(middle, 'call')).toBeVisible(); await control({ event: { type: 'ring', garden: chain, session, from: milo, with: [rosa, milo, theo], video: false } });
+  for (const one of [page, third]) { await one.bringToFront(); await tab(one, 'call').getByRole('button', { name: 'Answer', exact: true }).click(); await expect(tab(one, 'call').locator('.bar')).toContainText(/00:0[1-9]/); }
+  await tab(third, 'call').getByRole('button', { name: 'Show yourself', exact: true }).click(); await page.bringToFront(); await expect(tab(page, 'call').locator('.stage-faces canvas')).toHaveCount(1);
+  // The third goes, and is not seen any more.
+  await tab(third, 'call').getByRole('button', { name: 'End', exact: true }).click(); await expect(tab(page, 'call').locator('.stage-faces canvas')).toHaveCount(0); await expect(tab(page, 'call').locator('.bar')).toContainText(/00:/);
+  for (const one of [page, third, middle]) await one.unrouteAll({ behavior: 'ignoreErrors' }); for (const one of [third, middle]) await one.context().close();
+});
+
 test('garden_call_is_flowers_that_talk', async ({ page }) => {
   await pair(page); const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Call', exact: true }).click(); const call = tab(page, 'call');
   // Two flowers, and nothing of a camera; it rings, then somebody is there.
