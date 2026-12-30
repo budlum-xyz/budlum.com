@@ -595,6 +595,28 @@ def main():
         until("what she wrote alone went when he came", lambda: all("Written with nobody here" in p.feed() for p in (milo, ines)), 200)
         rosa.switch_on()
         until("and Rosa has it too", lambda: "Written with nobody here" in rosa.feed(), 200)
+
+        # Milo has a new phone, made from his words: nothing is in it of what
+        # he said and heard. It hears it from Rosa, and he speaks to her. What
+        # he says to all waits neither for Ines, who is away, nor in the place
+        # of anything he said before.
+        before = rosa.talk()
+        ines.switch_off()
+        milo.switch_off()
+        shutil.rmtree(os.path.join(milo.dir, "gardens", hers[2:], "node", "chain.db"))
+        milo.switch_on()
+        until("Milo's new phone finds the garden", lambda: milo.open() and milo.names() == ["Ines", "Milo", "Rosa"], 200)
+        rosa.ask("chat.send", session=chat, text="Is it a new one")
+        until("and has what was said to him, from the beginning", lambda: milo.chat_ending_in("Is it a new one") == chat and milo.said(chat) == rosa.said(chat), 120)
+        milo.ask("chat.send", session=chat, text="It is")
+        until("she reads him", lambda: rosa.said(chat)[-1] == "It is", 60)
+        rosa.ask("chat.send", group=True, text="He has a new phone")
+        until("he has what was said to all as well", lambda: milo.talk() == [*before, "He has a new phone"], 120)
+        milo.ask("chat.send", group=True, text="I am here again")
+        until("and says something to all while Ines is away", lambda: rosa.talk()[-1] == "I am here again", 30)
+        ines.switch_on()
+        until("which she has when she is back", lambda: ines.talk() == milo.talk() == rosa.talk() == [*before, "He has a new phone", "I am here again"], 200)
+        until("and it waits for nobody", lambda: not any(m["waiting"] for p in PHONES for m in p.ask("talk")["messages"]), 120)
         assert all(p.app.poll() is None for p in PHONES)
         print("three phones, one garden: done")
     finally:
