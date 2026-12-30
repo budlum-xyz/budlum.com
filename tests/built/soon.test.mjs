@@ -23,7 +23,7 @@ test('it brings everything it needs, names no other host and stays light', async
   for (const who of ['lubo', 'bordo', 'green', 'white']) for (const kind of [`${who}-[\\w-]{8}\\.gz`, `${who}-[\\w-]{8}\\.webp`, `${who}-small-[\\w-]{8}\\.webp`]) assert.equal(files.filter((name) => new RegExp(`^${kind}$`).test(name)).length, 1, kind);
   for (const name of files.filter((one) => /\.(js|css)$/.test(one))) for (const match of (await readFile(`${dist}soon/assets/${name}`, 'utf8')).matchAll(/\b(?:https?|wss?):\/\/([a-z0-9.-]+)/gi)) assert.equal(match[1], 'www.w3.org', `${name} names ${match[0]}`);
   // What the first picture needs, and all of it together. The code of the ground and its places is a tenth of that, and comes packed to less than half.
-  const first = (await size(/\.(js|css|woff2)$/)) + (await size(/^(lubo-small|cube|earth|eyes|lines|meteor|painting|petal|signs|sparkles|star|stones|valley)-/)) + (await size(/^lubo-[\w-]{8}\.gz$/)); assert.ok(first < 1_210_000, `${first} bytes`); assert.ok((await size(/./)) < 2_720_000);
+  const first = (await size(/\.(js|css|woff2)$/)) + (await size(/^(lubo-small|cube|eyes|lines|meteor|painting|petal|signs|sparkles|star|stones|valley)-/)) + (await size(/^lubo-[\w-]{8}\.gz$/)); assert.ok(first < 1_200_000, `${first} bytes`); assert.ok((await size(/./)) < 2_660_000);
   // What the painter is told is sent without the remarks that explain it, and on one line.
   for (const name of files.filter((one) => one.endsWith('.js'))) { const script = await readFile(`${dist}soon/assets/${name}`, 'utf8'); assert.ok([...script.matchAll(/gl_Position=/g)].length > 10); assert.doesNotMatch(script, /[;{}]\s*\/\/ [A-Z]|\n\s*(?:in|out|uniform|float|vec[234]|if|for|void) /); }
 });

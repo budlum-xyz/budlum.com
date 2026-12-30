@@ -15,6 +15,7 @@ import { marked, plan, read } from '../../src/soon/figure.ts';
 import { DASH, HEAVEN, MANNERS, REACHES, RUN, STRAIGHT, Streak, WALK, Walker } from '../../src/soon/gait.ts';
 import { Keys } from '../../src/soon/keys.ts';
 import { Arm, ARM, BENDS, BONE, BONES, LEG, Leg } from '../../src/soon/limb.ts';
+import { Land } from '../../src/soon/land.ts';
 import { Stir } from '../../src/soon/light.ts';
 import { degreesOf, FIRST, floorOf, following, GROUNDS, hueAt, inkOf, kindsOf, lookOf, petals, RING, skyOf, STEP } from '../../src/soon/look.ts';
 import { chance, put, RAD, still } from '../../src/soon/math.ts';
@@ -206,6 +207,15 @@ const roamers = (meadow) => everybody(meadow).filter((one) => one.roams && !one.
 test('nobody walks through the ground or over it: up and down small steps, over what is flat, and onto a cube that rises, their feet are on it', () => {
   for (const name of NAMES) { const walker = walkerOf(name); const high = (x, z) => (z < 40 ? 0 : z < 160 ? Math.floor((z - 40) / 12 + 1) * CELL : z < 190 ? 10 * CELL : z < 310 ? (10 - Math.floor((z - 190) / 12) - 1) * CELL : 0); walker.floors = high; walker.place(0, 0, 0); let [off, in_, n] = [0, 0, 0]; go(walker, 9.5, () => { walker.base = Math.max(high(0, walker.z + 3), high(0, walker.z - 3)); return { x: 0, z: WALK }; }, () => { for (const f of walker.feet) if (f.down && !walker.air) { n += 1; const under = Math.max(high(f.x, f.z - 3), high(f.x, f.z + 3)); if (f.on - under > 1.2) off += 1; if (under - f.on > CELL + 1.2) in_ += 1; } }); assert.ok(walker.z > 330, `${name} got to ${walker.z.toFixed(0)}`); assert.ok(off / n < 0.03 && in_ / n < 0.03, `${name}: ${off} over it and ${in_} in it of ${n}`); }
   const walker = walkerOf('lubo'); let up = 0; walker.floors = () => up; walker.place(0, 0, 0); go(walker, 4, () => { up = Math.min(30, up + 0.2); walker.base = up; return { x: 0, z: 0 }; }, () => { assert.ok(Math.abs(walker.y - up) < 0.6); }); assert.ok(!walker.air);
+});
+test('the floor lies flat where nothing is the matter, and somebody walks over a garden as over everything else', () => {
+  for (const one of [...BED, ...PLACES]) assert.ok(!('high' in one)); const land = new Land(); land.begin(1, 1, 0, 0); for (let r = -40; r <= 40; r += 5) for (let c = -40; c <= 40; c += 5) { assert.equal(land.top(c, r), 0); assert.ok(land.whole(c, r)); } land.gather(0, 0, () => true); assert.equal(land.cubes, 0, 'and no cube of it has sides'); assert.ok(land.many < 1100, `${land.many} pieces`);
+  const floor = readFileSync(`${root}src/soon/cubes.ts`, 'utf8'); assert.match(floor, /vec4\(p\.x, \.05, p\.y, 1\.\)/, 'and what is written on it lies on it');
+  const walker = walkerOf('lubo'); const [x, z] = middle(0, 0); walker.place(x, z - SPAN, 0); go(walker, 9, { x: 0, z: WALK }, () => { assert.equal(walker.y, 0); });
+});
+
+test('where a cube is higher the ground has a side, somebody stands on it, and it never leaps', () => {
+  let goal = 0; const live = Int32Array.from([0, 0]); const spot = { name: 'one', c: 0, r: 0, round: 6, lies: () => 0, live, goes: () => goal }; const land = new Land(null, () => [spot]); let t = 0; const next = () => { t += 1 / 60; land.begin(t, t, 0, 0); }; next(); assert.equal(land.top(0, 0), 0); goal = 30; let was = 0; let most = 0; for (let i = 0; i < 240; i++) { next(); const now = land.top(0, 0); most = Math.max(most, now); assert.ok(Math.abs(now - was) <= 100 / 60, `${now - was}`); was = now; } assert.ok(most < 33, `${most}`); assert.ok(Math.abs(was - 30) < 0.02); assert.equal(land.top(1, 0), 0); const [x, z] = [CELL / 2, CELL / 2]; assert.ok(Math.abs(land.floor(x, z, 30) - 30) < 0.02); assert.ok(land.hit(x + CELL, z, 0, 5)); land.gather(0, 0, () => true); assert.ok(land.cubes > 0);
 });
 
 test('a garden is the sparkle in cubes, the same on both sides, and the few flowers in it have room', () => {
