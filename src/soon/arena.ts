@@ -97,7 +97,7 @@ export class Arena {
     if (target && id) { this.steps = { id, until: t + (does === 'fist' ? 0.5 : 0.24) }; this.later(t + LANDS[does], () => this.sparks(now, target.heart, does === 'fist' ? 14 : 7)); if (does === 'fist' && this.duel.moved(2)) this.seizes(now, 1.5); }
   }
   /** Lubo pressed on the floor and let go at once: whoever stands close to him is struck. False when nobody does. */
-  knocks(now: Now): boolean { const { walker, there } = now; if (KINS[now.who] !== 'lubo' || !there || walker.held || walker.down || this.duel.lost || this.caught > now.t || !this.close(now)) return false; this.wishes = []; this.strikes(now, 'lubo'); return true; }
+  knocks(now: Now): boolean { const { walker, there } = now; if (KINS[now.who] !== 'lubo' || !there || walker.held || walker.down || this.duel.lost || this.caught > now.t || !this.close(now)) return false; this.stroke = null; this.strikes(now, 'lubo'); return true; }
   private sparks({ signs, still }: Now, [x, y, z]: V3, many: number) { signs.burst(this.nowAt, x, y, z, still ? 0 : many, 34, 0.6, 1); }
   /** The same to whom they mean, or else to the nearest it can be done to: nobody has to look at them for it. */
   private strongest(now: Now, kin: Kin, meant: string | null): boolean { const { company, walker } = now; const far = ({ x, z }: Walker) => Math.hypot(x - walker.x, z - walker.z); const all = (company?.list ?? []).flatMap((one) => (one.walker && one.state.duel?.life !== 0 ? [{ id: one.id, far: one.id === meant ? -1 : far(one.walker) }] : [])).sort((a, b) => a.far - b.far); return all.some(({ id }) => this.strong(now, kin, id)); }
