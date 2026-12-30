@@ -114,8 +114,9 @@ export class Meadow {
   /** The one that is held comes to the middle of a cube, one hop after another and round whoever stands at `by`. Says whether it is there. */
   comes(t: number, x: number, z: number, by: readonly [number, number]): boolean {
     const { held } = this; if (!held || held.rig.until > t) return false; const { rig } = held; const [px, pz] = [rig.x.end, rig.z.end]; const [dx, dz] = [x - px, z - pz]; const far = Math.hypot(dx, dz); if (far < 0.5) return true; if (t < held.goes) return false; const [near, wide] = [far <= LEAP + 0.1, Math.min(far, LEAP)];
-    // Not through them, and not onto anybody else.
-    const clear = (qx: number, qz: number) => { const [ex, ez] = [qx - px, qz - pz]; const k = clamp(((by[0] - px) * ex + (by[1] - pz) * ez) / (ex * ex + ez * ez || 1)); return Math.hypot(by[0] - px - ex * k, by[1] - pz - ez * k) > 9; };
+    // Not through them, and not onto anybody else: not much nearer than where it is to stand.
+    const room = Math.min(9, Math.hypot(by[0] - x, by[1] - z) - 2.2, Math.hypot(by[0] - px, by[1] - pz) - 0.2);
+    const clear = (qx: number, qz: number) => { const [ex, ez] = [qx - px, qz - pz]; const k = clamp(((by[0] - px) * ex + (by[1] - pz) * ez) / (ex * ex + ez * ez || 1)); return Math.hypot(by[0] - px - ex * k, by[1] - pz - ez * k) > room; };
     for (const turn of [0, 0.5, -0.5, 1, -1, 1.5, -1.5]) { const a = Math.atan2(dx, dz) + turn; const [qx, qz] = near && !turn ? [x, z] : [px + Math.sin(a) * wide, pz + Math.cos(a) * wide]; if (!clear(qx, qz) || !this.free(qx, qz, held, CELL * 0.9)) continue; const land = this.go(held, t, qx, qz, { high: 2.8 + wide * 0.1, yaw: Math.atan2(by[0] - qx, by[1] - qz) }); held.goes = land + 0.2; return false; } held.goes = t + 0.5; return false;
   }
   /** How high the floor is under one of them now: where nobody says so, as high as the waves that go through it. */ over: (x: number, z: number) => number = (x, z) => this.stir.heave(x, z);

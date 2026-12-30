@@ -7,7 +7,7 @@
  * cubes of the floor as well. Every page works out the same from what is said:
  * a card flies on each of them, and only the one it hits says that it did.
  */
-import { juggled, kept, LANDS, LETS_FLY, plays, ROPE, ROW, RESTED, DECK, STROKED, type ActName } from './acts.ts';
+import { juggled, kept, LANDS, LETS_FLY, plays, ROPE, ROW, DECK, HEALED, type ActName } from './acts.ts';
 import { flight, laid, STAYS as CARDS_STAY, Throws, turned, WIDE, type Cards, type Flight } from './cards.ts';
 import type { Company, Guests } from './company.ts';
 import { ANEW, ASTRAY, CLOSE, COSTS, DIM, DIMS, Duelist, FAN, LATE, later, nextAstray, over, REACH, RESTS, SOON, STRONG, STROKES, TOO_FAR, TUGS, type Kin } from './duel.ts';
@@ -50,6 +50,7 @@ export class Arena {
   private solid(town: Town, p: V3): boolean { return this.land.inside(p[0], p[1], p[2]) || town.inside(p[0], p[1], p[2]); }
   get petals() { return this.duel.life; }
   /** Whether nothing else should come over them now. */
+  /** Nobody else is left, and they are. */ get won(): boolean { return this.overAt !== null && !this.duel.lost; }
   get busy(): boolean { return this.arm !== null || this.charge !== null || this.wishes.length > 0 || this.ropes !== null || this.binds !== null || this.duel.lost || this.caught > this.nowAt; }
   /** How often they have pulled at what holds them, or nothing. */
   get tries(): number | null { return this.held; }
@@ -149,7 +150,7 @@ export class Arena {
     // Whoever stops pulling begins anew; and whoever fell from the last blow sits down as soon as they are on the floor.
     if (this.binds && (!walker.held || walker.acts !== this.binds.does)) this.binds = null; if (this.binds && walker.tries && walker.tries < TUGS && t - this.pulled > SOON) walker.tries = 0; this.held = this.binds && walker.held ? walker.tries : null; if (this.falling && !walker.air) { this.falling = false; walker.falls(); } if (this.duel.lost && !this.falling && !walker.air && walker.acts !== 'lost') walker.falls();
     // Flowers do them good.
-    const does = walker.acts; if (does !== 'pet' && does !== 'lie') this.healed = null; else if (this.healed !== does && walker.since > (does === 'pet' ? STROKED : RESTED)) { this.healed = does; if (this.duel.heal(does === 'pet' ? STROKES : RESTS)) { const [x, y, z] = walker.heart; signs.pop('heart', t); signs.burst(t, x, y, z, still ? 0 : 10, 18, 1.1, 0.8); } }
+    const does = walker.acts; if (!does || !(does in HEALED)) this.healed = null; else if (this.healed !== does && walker.since > HEALED[does as keyof typeof HEALED]) { this.healed = does; if (this.duel.heal(does === 'lie' ? RESTS : STROKES)) { const [x, y, z] = walker.heart; signs.pop('heart', t); signs.burst(t, x, y, z, still ? 0 : 10, 18, 1.1, 0.8); } }
     this.throws.step(t, (p) => this.solid(town, p), (one, a, b) => this.meets(now, one, a, b), (p) => { const floor = this.land.at(p[0], p[2]); if (p[1] < floor + 1 && p[1] > floor - 4) ground.cubes.step(p[0], p[2], t, 0.9); signs.burst(t, p[0], p[1] + 0.6, p[2], still ? 0 : 5, 16, 0.6, 0.6); });
     // When only one is left the game is over, and after a while everybody begins anew.
     const lives = [...(company?.list ?? [])].flatMap((one) => (one.state.duel ? [one.state.duel.life] : [])); if (over([this.duel.life, ...lives])) { this.overAt ??= t; if (t - this.overAt > ANEW) this.renews(now, Math.max(this.duel.round, ...(company?.list ?? []).map((one) => one.state.duel?.round ?? 0)) + 1); } else this.overAt = null; if (!lives.length && this.duel.life < 40) { this.aloneAt ??= t; if (t - this.aloneAt > 6) this.renews(now, this.duel.round); } else this.aloneAt = null;

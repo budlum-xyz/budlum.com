@@ -117,7 +117,7 @@ const slaps = (t: number) => { const u = (t - 0.62) * 2.7; return u < 0 ? 0 : t 
 /** When whoever waits grows sleepy. What they see until then. And how somebody sleeps on their feet. */
 export const DOZES = 25; const FOLDS_SEES: Glances = [[0, 0, 0], [2.2, 0.6, 0.1], [4.6, 0, 0], [7.4, -0.65, 0.05], [9.5, -0.2, 0.6], [11.4, 0, 0], [14.5, 0, -0.7], [16.2, 0.55, 0], [18.8, 0, 0], [21.2, -0.5, 0.2], [23.4, 0, -0.1], [25.2, 0, -0.5]]; const SLEEPS = { nod: 15, low: -7 } as const;
 /** How deep they bow for each thing they do with a flower, in degrees and in the measure of the figures. */
-export const SNIFFS = { nod: 56, low: 20, ahead: -3 } as const; export const KISSES = { nod: 30, low: 21.5, ahead: -2.5 } as const; export const WALTZES = { nod: 17, low: 15, ahead: 1 } as const; export const CROWNS = { nod: 32, low: 11, ahead: 0 } as const;
+export const SNIFFS = { nod: 54, low: 14.4, ahead: -4 } as const; export const KISSES = { nod: 36, low: 15.4, ahead: -3.5 } as const; export const WALTZES = { nod: 17, low: 15, ahead: 1 } as const; export const CROWNS = { nod: 32, low: 11, ahead: 0 } as const;
 const bows = (t: number) => smooth(0, 1.15, t) * smooth(5.1, 3.9, t); /** When the nose of whoever smells at one is in it, and out again; when a kiss is given; how a waltz sways and when the flower goes round; and when one comes up onto the book, and leaves it. */
 export const SMELLS = [1.25, 3.2] as const; export const KISSED = 1.4; const SWAYS = 0.55; export const TWIRLS = 4.6; export const sways = (t: number) => smooth(0.9, 1.5, t) * smooth(TWIRLS, TWIRLS - 0.5, t) * wave(t - 0.9, SWAYS) + 0.7 * smooth(TWIRLS + 1.3, TWIRLS + 1.5, t) * smooth(6.9, 6.3, t) * wave(t - TWIRLS - 1.3, SWAYS); export const PERCH = { leaves: 0.95, up: 1.6, down: 6.9 } as const;
 /** When a flower has done them good, for each thing they do with one. */
@@ -258,31 +258,37 @@ export const LETS_GO = 0.38; export const LEANS = 0.5;
 export type ActName = keyof typeof ACTS;
 
 /** Where somebody is and what goes on round them. Every look and every act has something here that it is for. */
-export type Scene = { t: number; rest: number; /** How many flowers stand close, and how many have come along; and whether there is one they could stroke. */ close: number; along: number; flower: boolean; /** A wall they could lean against, and whether the floor behind them is free. */ lean: boolean; floor: boolean; /** Something falls through the sky, and whether somebody looks up. */ falls: boolean; sky: boolean; /** What stands near, and whether Bud is glad. */ wall: 'budlum' | 'bud' | 'heart' | null; glad: boolean; /** How long they had been running. */ ran: number; /** Nobody looks at them from outside. */ alone: boolean; /** How much of their life is gone, from nothing to one: flowers do them good. */ hurt?: number };
-const WALLS: Record<'budlum' | 'bud' | 'heart', readonly ActName[]> = { budlum: ['wonder', 'read', 'write'], bud: ['hello', 'laugh', 'wink'], heart: ['love', 'dance'] };
-const TOGETHER: readonly ActName[] = ['pet', 'love', 'laugh', 'dance', 'hello', 'wink']; const OWN: readonly ActName[] = ['think', 'read', 'wonder', 'wink', 'write', 'yawn'];
-/** What they feel like. */
+export type Scene = { t: number; rest: number; /** How many flowers stand close, and how many have come along; and whether there is one they could stroke. */ close: number; along: number; flower: boolean; /** A wall they could lean against, and whether the floor behind them is free. */ lean: boolean; floor: boolean; /** Something falls through the sky, and whether somebody looks up. */ falls: boolean; sky: boolean; /** What stands near, and whether Bud is glad. */ wall: 'budlum' | 'bud' | 'heart' | null; glad: boolean; /** How long they had been running. */ ran: number; /** Nobody looks at them from outside. */ alone: boolean; /** How much of their life is gone, from nothing to one: flowers do them good. */ hurt?: number; /** Something has just happened that one has to laugh at, or that startles them; how many others stand near; and whether they have won. */ fun?: boolean; shock?: boolean; near?: number; won?: boolean };
+const WALLS: Record<'budlum' | 'bud' | 'heart', readonly ActName[]> = { budlum: ['wonder', 'read', 'write'], bud: ['hello', 'love', 'wink'], heart: ['love', 'dance'] };
+const TOGETHER: readonly ActName[] = ['love', 'dance', 'wink']; const OWN: readonly ActName[] = ['cards', 'think', 'read', 'wonder', 'write', 'yawn']; const LAUGHS: readonly ActName[] = ['laugh', 'roar', 'skyward'];
+/** Who waits crosses their arms after so long; and between two things that come to their mind by themselves is at least so long. */
+export const FOLDS = 14; export const CALM = 20;
+/** What they feel like. Whoever stands somewhere mostly just stands there: for everything they do there is a reason. */
 export class Mood {
-  private next = 2.4; private last: ActName | null = null; private met = 0; private turn = 0; private wall: string | null = null; /** When they may stroke one again before anything else, lean against a wall, and sit down. */ private strokes = 0; private leans = 0; private sits = 0; private lies = 0; /** When they take out their cards again. */ private deals = 0; private readonly luck: () => number;
+  private next = 2.4; private last: ActName | null = null; private met = 0; private wall: string | null = null; /** How many others they have seen beside them, and when they greet again; when they laugh again; and whether they know that they have won. */ private knows = 0; private greets = 0; private laughs = 0; private won = false; private laughed: ActName | null = null; /** Before then nothing comes to their mind by itself. */ private calm = 0; /** Their arms are crossed, or they sleep: only a reason ends that. */ private folded = false; /** When they may go to a flower again before anything else, lean against a wall, and sit down. */ private strokes = 0; private leans = 0; private sits = 0; private lies = 0; private readonly luck: () => number;
   constructor(luck: () => number) { this.luck = luck; }
   /** Somebody walks on: the next thing begins from the beginning. */
-  reset() { this.next = 1.3 + this.luck() * 1.1; this.turn = 0; }
+  reset() { this.next = 1.3 + this.luck() * 1.1; this.folded = false; }
   /** Whatever they did took as long as it took: so long they do nothing else. */
   waits(rest: number, long: number) { this.next = Math.max(this.next, rest + long); }
+  /** It could not be: they may think of something else soon. */
+  fails(t: number, rest: number) { this.calm = t + 1.5; this.next = rest + 0.4; this.strokes = Math.min(this.strokes, t + 7); this.leans = Math.min(this.leans, t + 12); }
   /** What comes over them now, if anything does. */
-  step({ t, rest, close, along, flower, lean, floor, falls, sky, wall, glad, ran, alone, hurt = 0 }: Scene): ActName | null {
-    if (rest < 0.12) { this.met = Math.min(this.met, along); if (!wall) this.wall = null; return null; } const say = (one: ActName, after: number): ActName => { this.last = one; this.next = rest + ACTS_LONG[one] + after; return one; };
+  step({ t, rest, close, along, flower, lean, floor, falls, sky, wall, glad, ran, alone, hurt = 0, fun = false, shock = false, near = 0, won = false }: Scene): ActName | null {
+    if (rest < 0.12) { this.met = Math.min(this.met, along); this.knows = Math.min(this.knows, near); this.folded = false; if (!wall) this.wall = null; return null; } const say = (one: ActName, after: number): ActName => { this.last = one; this.folded = false; this.next = rest + ACTS_LONG[one] + after; return one; };
     if (ran > 3.5 && rest < 0.5) return say('pant', 0.8); if (rest < 0.5) return null; if (sky) return say('gaze', 0); if (falls) return say('awe', 1.5);
+    // What has just happened comes first: a prize, a scare, or something to laugh at, and never in the same way twice.
+    if (won !== this.won) { this.won = won; if (won) return say(this.luck() < 0.5 ? 'dance' : 'skyward', 2); } if (shock && t > this.laughs) { this.laughs = t + 9; return say('surprise', 1); } if (fun && t > this.laughs) { this.laughs = t + 9; const all = LAUGHS.filter((one) => one !== this.laughed); this.laughed = all[Math.floor(this.luck() * all.length)]; return say(this.laughed, 1.5); }
     if (wall && this.wall !== wall && rest > 0.6) { this.wall = wall; const all = WALLS[wall]; return say(glad ? 'laugh' : all[Math.floor(this.luck() * all.length)], 2); }
-    if (along > this.met + 1 && rest > 1.1) { this.met = along; return say(this.luck() < 0.5 ? 'hello' : 'love', 2.4); } if (rest < this.next || alone) return null; this.turn += 1; if (this.turn > 8 && rest > 42) return say('sleep', 0);
-    // Whoever has a flower beside them strokes it, before anything else comes to their mind.
-    if (flower && t > this.strokes) { this.strokes = t + (hurt ? 9 : 34) + this.luck() * (hurt ? 8 : 26); return say('pet', hurt ? 0.9 : 1.8); }
+    if (near > this.knows && rest > 0.8) { this.knows = near; if (t > this.greets) { this.greets = t + 25; return say(this.luck() < 0.7 ? 'hello' : 'wink', 2); } } if (near < this.knows) this.knows = near;
+    if (along > this.met + 1 && rest > 1.1) { this.met = along; return say(this.luck() < 0.5 ? 'hello' : 'love', 2.4); } if (rest < this.next || alone || this.folded) return null;
+    // Whoever has a flower beside them goes to it, before anything else comes to their mind; and sooner again when something hurts.
+    const own = (one: ActName): ActName => { this.calm = t + ACTS_LONG[one] + CALM; return say(one, 1.6); }; if (flower && t > this.strokes && (hurt || t > this.calm)) { this.strokes = t + (hurt ? 9 : 34) + this.luck() * (hurt ? 8 : 26); return own('pet'); }
     // Among the flowers they lie down, and sooner when something hurts.
-    if (floor && close >= 3 && rest > (hurt ? 4 : 11) && t > this.lies) { this.lies = t + (hurt ? 20 : 60) + this.luck() * 20; return say('lie', 1.6); }
-    if (lean && t > this.leans) { this.leans = t + 40 + this.luck() * 30; return say('lean', 1.6); }
-    // Whoever waits hands their cards from one hand to the other.
-    if (t > this.deals) { this.deals = t + 19 + this.luck() * 9; return say('cards', 1.2); } if (floor && rest > 13 && t > this.sits) { this.sits = t + 46 + this.luck() * 30; return say('sit', 2); }
-    const from = close >= 4 && this.luck() < 0.72 ? TOGETHER : OWN; for (let k = 0; k < 6; k++) { const one = from[Math.floor(this.luck() * from.length)]; if (one === this.last || (one === 'pet' && !flower) || (one === 'yawn' && rest < 16) || (one === 'hello' && rest > 14)) continue; return say(one, 1.8 + this.luck() * 3); } return null;
+    if (floor && close >= 3 && rest > (hurt ? 4 : 11) && t > this.lies && (hurt || t > this.calm)) { this.lies = t + (hurt ? 20 : 90) + this.luck() * 20; return own('lie'); }
+    if (t < this.calm) return null; if (lean && t > this.leans) { this.leans = t + 60 + this.luck() * 30; return own('lean'); } if (rest < FOLDS) return null; if (floor && t > this.sits) { this.sits = t + 80 + this.luck() * 30; return own('sit'); }
+    // Now and then something comes to their mind. And whoever only waits crosses their arms, until sleep comes.
+    if (this.last !== 'folds' && this.luck() < (close >= 4 ? 0.6 : 0.35)) { const all = (close >= 4 && this.luck() < 0.6 ? TOGETHER : OWN).filter((one) => one !== this.last && (one !== 'yawn' || rest > 24)); return own(all[Math.floor(this.luck() * all.length)]); } this.calm = t + CALM; say('folds', 0); this.folded = true; return 'folds';
   }
   /** How somebody looks while they are on their way: at flowers with love. */
   look({ close, wall }: Pick<Scene, 'close' | 'wall'>, inside: number): MienName | null { return inside > 0.5 ? 'love' : wall ? 'joy' : close >= 5 ? 'joy' : null; }
