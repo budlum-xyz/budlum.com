@@ -53,7 +53,7 @@ class Other {
     // They go as fast as they said, and a little more or less to be where they are; and what is left of the way they are carried.
     let [x, z] = [s * fast + ex * 2.2, c * fast + ez * 2.2]; const wish = Math.hypot(x, z); if (fast < 2) { if (off < 3.5) [x, z] = [0, 0]; else { const k = Math.min(WALK * 1.3, off * 3) / off; [x, z] = [ex * k, ez * k]; } } else if (wish > DASH) { x *= DASH / wish; z *= DASH / wish; }
     if (this.faces && t > this.faces.until) this.faces = null; const to = this.faces?.to(); const face = to ? Math.atan2(to[0] - w.x, to[1] - w.z) : state.yaw; const leap = this.leaping > 0 && (!w.air || w.aloft > 0.22); if (leap) this.leaping -= 1;
-    w.step(dt, { x, z, leap, held: state.held, ...(Math.hypot(x, z) < 1 ? { face } : {}) }); const carried = ease(fast > 2 ? 1.1 : 0.7, dt); w.x += ex * carried; w.z += ez * carried; if (w.air && state.air) w.y = Math.max(w.base + 0.1, w.y + (state.y - w.y) * ease(3, dt));
+    w.step(dt, { x, z, leap, held: state.held, told: true, ...(Math.hypot(x, z) < 1 ? { face } : {}) }); const carried = ease(fast > 2 ? 1.1 : 0.7, dt); w.x += ex * carried; w.z += ez * carried; if (w.air && state.air) w.y = Math.max(w.base + 0.1, w.y + (state.y - w.y) * ease(3, dt));
     // Whoever lies on the floor gets up before anything else, as they have done there.
     if (w.acts === 'rope') w.y = Math.max(w.base, state.y); if ((w.down || w.held) && (this.deeds !== state.deeds || (fast > 2 && state.act === null))) w.stop();
     else if (this.deeds !== state.deeds) { this.deeds = state.deeds; const name = state.act === null ? null : DEEDS[state.act]; if (name) w.do(name); else w.stop(); }
