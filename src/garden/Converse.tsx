@@ -20,7 +20,7 @@ import { messagePath, call, isOffline, LocalError } from './local';
 import { plant, tooLarge } from './media';
 import { pictured } from './Picture';
 import { called, Face, flowerOf, useContent, useGarden, useKnown, useMe, useMembers } from './People';
-import { foresee, hear, use, useEvents, useSession } from './session';
+import { foresee, hear, settled, use, useEvents, useSession } from './session';
 import { Bubble, Composer, DayLine, Writing } from './Speak';
 import { Press, Tab, useHere } from './Tab';
 import { pair, renamed } from './tabs';
@@ -89,7 +89,7 @@ function Conversing({ garden, session, group, over, title, sub, name, face, sign
   const send = async (one: Flying, turn = 1): Promise<void> => {
     let at = session; const looks = window.setInterval(() => { if (group || at) void look(at); }, LOOKS); let wrong: unknown = null;
     try {
-      if (begins) { at = await chatWith(garden, begins.with); begins.on(at); } const where = { ...(group ? { garden, group: true } : { garden, session: at }), ...(one.to ? { to: one.to } : {}) };
+      await settled(garden); if (begins) { at = await chatWith(garden, begins.with); begins.on(at); } const where = { ...(group ? { garden, group: true } : { garden, session: at }), ...(one.to ? { to: one.to } : {}) };
       // Where a chat only begins here, it may be there all the same: its list is not here yet. What was said in it is not what is said now.
       if (!compared(one.key)) { const was = await call<Conversation>('chat.messages', { garden, session: at }).catch((reason: unknown) => { if (isOffline(reason)) throw reason; return BEGINS; }); change(one.key, { before: new Set(was.messages.map((message) => message.id)) }); }
       if (one.file) { const seed = await plant(one.file); await call('chat.attach', { ...where, upload: seed.upload, kind: one.kind, type: seed.type, name: one.kind === 'voice' ? '' : one.text }, asks(one.key)); } else await call('chat.send', { ...where, text: one.text }, asks(one.key));
@@ -148,7 +148,7 @@ const FragmentOf = ({ day, children }: { day: string | null; children: ReactNode
 export function OneChat({ garden, session }: { garden: string; session: string }) { return session.startsWith('@') ? <NoChat garden={garden} address={session.slice(1)} /> : <TwoChat garden={garden} session={session} />; }
 /** The chat with somebody one has not written to: it is there with the first word, and nobody hears of it before. */
 function NoChat({ garden, address }: { garden: string; address: string }) {
-  const { t } = useWords(); const here = useHere(); const members = useMembers(garden); const known = members.get(address); const name = known ? called(known) : t('tab.chat'); const { data } = use<{ chats: { session: string; with: { address: string }[] }[] }>('chats', { garden }, (event) => event.type === 'chats'); const had = data?.chats.find((one) => one.with.length === 1 && one.with[0].address === address)?.session; const draft = `@${pair(garden, address)}`; useFlying(draft); const waits = onWay(draft) > 0;
+  const { t } = useWords(); const here = useHere(); const members = useMembers(garden); const known = members.get(address); const name = known ? called(known) : t('tab.chat'); const { data } = use<{ chats: { session: string; with: { address: string }[] }[] }>('chats', { garden }, (event) => event.type === 'chats' || event.type === 'chat'); const had = data?.chats.find((one) => one.with.length === 1 && one.with[0].address === address)?.session; const draft = `@${pair(garden, address)}`; useFlying(draft); const waits = onWay(draft) > 0;
   // The chat is there once everything that was said before it is in it. What was begun here, and what did not go, goes on there; and whoever closed the tab meanwhile is not led back.
   const [opened, setOpened] = useState<string | null>(null); const there = had ?? opened; useEffect(() => { if (!there || waits) return; const rest = pair(garden, there); goOn(draft, there); goAlong(draft, there); goesBy(here.tab, { kind: 'chat', rest }); renamed(here.tab, rest); }, [there, waits]);
   return <Conversing garden={garden} session={null} group={false} draft={draft} begins={{ with: address, there, on: setOpened }} name={name} title={name} sub={known?.here === false ? t('member.away') : undefined} face={known && <Whose who={known} size={30} garden={garden} />} onTitle={() => here.open('person', pair(garden, address))} signs={<Calling garden={garden} address={address} />} />;

@@ -594,13 +594,21 @@ def main():
         milo.switch_on()
         until("what she wrote alone went when he came", lambda: all("Written with nobody here" in p.feed() for p in (milo, ines)), 200)
         rosa.switch_on()
+        # Written the moment it is on, before it has looked at anything: it
+        # goes, and where they speak already.
+        one = milo.ask("status")["address"]
+        assert rosa.ask("chat.open", **{"with": [one]})["session"] == chat, "a second chat with him"
+        rosa.ask("chat.send", session=chat, text="I am only just on")
+        rosa.ask("chat.send", group=True, text="And so I am for all")
+        until("what she says at once is heard", lambda: milo.said(chat)[-1] == "I am only just on" and all(p.talk()[-1] == "And so I am for all" for p in (milo, ines)), 120)
         until("and Rosa has it too", lambda: "Written with nobody here" in rosa.feed(), 200)
 
         # Milo has a new phone, made from his words: nothing is in it of what
         # he said and heard. It hears it from Rosa, and he speaks to her. What
         # he says to all waits neither for Ines, who is away, nor in the place
         # of anything he said before.
-        before = rosa.talk()
+        until("they have heard the same", lambda: rosa.talk() == milo.talk() == ines.talk(), 60)
+        before = ines.talk()
         ines.switch_off()
         milo.switch_off()
         shutil.rmtree(os.path.join(milo.dir, "gardens", hers[2:], "node", "chain.db"))

@@ -60,6 +60,8 @@ const LOOK_IDLE: Duration = Duration::from_secs(6);
 const LOOK_SOON: Duration = Duration::from_millis(400);
 /// And after another phone has knocked.
 const LOOK_KNOCKED: Duration = Duration::from_millis(100);
+/// How long what is said waits for a node that is only being started.
+const NODE_COMES: Duration = Duration::from_secs(20);
 /// How long a phone that asks to be let in hears nothing before it says so.
 const ASKED_LONG: Duration = Duration::from_secs(90);
 /// The longest title of a post, in characters.
@@ -1451,22 +1453,16 @@ impl Life {
     /// news for the user when `news` holds. False while the node does not
     /// answer.
     fn listen(&self, news: bool) -> bool {
-        let Some(listed) = self
-            .operator
-            .call_sync("bud_partyList", json!([]))
-            .ok()
-            .and_then(|v| v.get("sessions")?.as_array().cloned())
-        else {
+        // One that is opened meanwhile is not in the list, and stays.
+        let known: BTreeSet<String> = self.lock().chats.keys().cloned().collect();
+        let Ok(sessions) = self.sessions() else {
             return false;
         };
-        let sessions: Vec<String> = listed
-            .iter()
-            .filter_map(|s| s.get("session")?.as_str().map(str::to_string))
-            .collect();
         {
             let mut st = self.lock();
             let before = st.chats.len();
-            st.chats.retain(|id, _| sessions.contains(id));
+            st.chats
+                .retain(|id, _| sessions.contains(id) || !known.contains(id));
             if st.chats.len() != before {
                 drop(st);
                 self.tell(&json!({ "type": "chats" }));
@@ -1476,92 +1472,144 @@ impl Life {
             if self.ended() {
                 return true;
             }
-            // What this phone says is read into the chat by another thread,
-            // and neither puts back what the other has just found.
-            let reading = self.read_alone();
-            let Ok(status) = self.operator.call_sync("bud_partyStatus", json!([session])) else {
-                continue;
-            };
-            let parties = status
-                .get("parties")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            // What is here before the key to it cannot be read yet: it counts,
-            // and is read, once that has come as well.
-            let opens = status.get("has_secret").and_then(Value::as_bool) != Some(false);
-            let count = |field: &str| -> u64 {
-                let all = parties.iter().filter_map(|p| p.get(field)?.as_u64());
-                all.filter(|_| opens).sum()
-            };
-            let (links, withdrawn) = (count("objects"), count("withdrawn"));
-            // What one of them has not taken waits, however many have not. Who
-            // has left the garden is waited for no more.
-            let waits_from = {
-                let st = self.lock();
-                parties
-                    .iter()
-                    .filter(|p| {
-                        st.members.is_empty() || st.members.contains(&text_of(p, "address"))
-                    })
-                    .filter_map(|p| p.get("waits_from")?.as_u64())
-                    .min()
-            };
-            let is_call = status.get("kind").and_then(Value::as_str) == Some("call");
-            let reading = (!is_call).then_some(reading);
-            let lost = status.get("lost").and_then(Value::as_bool) == Some(true);
-            let known = self.lock().chats.get(&session).cloned();
-            let new = known.is_none();
-            if let Some(known) = &known {
-                if known.call && known.touched.is_some_and(|at| at.elapsed() > CALL_OVER) {
-                    // Nobody is in it any more: what was said in it goes.
-                    self.forget_call(&session);
-                    continue;
-                }
-                if known.links == links
-                    && known.waits_from == waits_from
-                    && known.withdrawn == withdrawn
-                    && known.lost == lost
-                {
-                    continue;
-                }
-            }
-            let mut chat = known.unwrap_or_default();
-            let said = chat.links != links || chat.withdrawn != withdrawn || new;
-            chat.links = links;
-            chat.waits_from = waits_from;
-            chat.lost = lost;
-            chat.withdrawn = withdrawn;
-            chat.touched.get_or_insert_with(Instant::now);
-            chat.call = is_call;
-            chat.opener = text_of(&status, "opener");
-            chat.parties = parties.iter().map(|p| text_of(p, "address")).collect();
-            if chat.call {
-                if new && chat.opener != self.me {
-                    chat.rung = self.ring(&session, &chat);
-                }
-            } else if said {
-                let new = self.read_chat(&session, &mut chat);
-                if news {
-                    self.notice(&session, &new);
-                }
-            }
-            let call = chat.call;
-            let gone: Vec<String> = {
-                let mut st = self.lock();
-                let before = st.chats.insert(session.clone(), chat);
-                let carried = before.into_iter().flat_map(|chat| chat.messages);
-                let carried = carried.filter_map(|m| Some(m.kept?.0));
-                let carried: Vec<String> = carried.collect();
-                carried.into_iter().filter(|o| !is_named(&st, o)).collect()
-            };
-            drop(reading);
-            self.let_go(&gone);
-            if !call {
-                self.said_in(&session);
-            }
+            self.hear(&session, news);
         }
         true
+    }
+
+    /// The sessions the node has.
+    fn sessions(&self) -> Result<Vec<String>, String> {
+        let listed = self.operator.call_sync("bud_partyList", json!([]))?;
+        let listed = listed.get("sessions").and_then(Value::as_array);
+        let listed = listed.ok_or_else(|| String::from("sessions"))?;
+        let name = |s: &Value| s.get("session")?.as_str().map(str::to_string);
+        Ok(listed.iter().filter_map(name).collect())
+    }
+
+    /// The sessions the node has, once it is there and has said who is in the
+    /// garden: what is said on a phone that is only being switched on waits a
+    /// moment, and is not refused.
+    fn node_is_there(&self) -> Result<Vec<String>, Refusal> {
+        let began = Instant::now();
+        loop {
+            let sessions = self.sessions();
+            let comes = sessions.is_err() || self.lock().members.is_empty();
+            if !comes || self.ended() || began.elapsed() > NODE_COMES {
+                return sessions.map_err(|e| refuse("node", e));
+            }
+            self.pause(LOOK_KNOCKED);
+        }
+    }
+
+    /// Before something is said to `with`: know the chats there are with them.
+    /// A phone that was only just switched on has not looked yet, and a chat
+    /// it does not know of would begin a second time.
+    fn hear_of(&self, with: &dyn Fn(&BTreeSet<String>) -> bool) -> Result<(), Refusal> {
+        for session in self.node_is_there()? {
+            if self.lock().chats.contains_key(&session) {
+                continue;
+            }
+            let status = self.operator.call_sync("bud_partyStatus", json!([session]));
+            let Ok(status) = status else { continue };
+            if status.get("kind").and_then(Value::as_str) == Some("call") {
+                continue;
+            }
+            let parties = status.get("parties").and_then(Value::as_array);
+            let parties = parties.into_iter().flatten().map(|p| text_of(p, "address"));
+            if with(&parties.filter(|p| *p != self.me).collect()) {
+                self.hear(&session, false);
+            }
+        }
+        Ok(())
+    }
+
+    /// Look at one session.
+    fn hear(&self, session: &str, news: bool) {
+        // What this phone says is read into the chat by another thread,
+        // and neither puts back what the other has just found.
+        let reading = self.read_alone();
+        let Ok(status) = self.operator.call_sync("bud_partyStatus", json!([session])) else {
+            return;
+        };
+        let parties = status
+            .get("parties")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        // What is here before the key to it cannot be read yet: it counts,
+        // and is read, once that has come as well.
+        let opens = status.get("has_secret").and_then(Value::as_bool) != Some(false);
+        let count = |field: &str| -> u64 {
+            let all = parties.iter().filter_map(|p| p.get(field)?.as_u64());
+            all.filter(|_| opens).sum()
+        };
+        let (links, withdrawn) = (count("objects"), count("withdrawn"));
+        // What one of them has not taken waits, however many have not. Who
+        // has left the garden is waited for no more.
+        let waits_from = {
+            let st = self.lock();
+            parties
+                .iter()
+                .filter(|p| st.members.is_empty() || st.members.contains(&text_of(p, "address")))
+                .filter_map(|p| p.get("waits_from")?.as_u64())
+                .min()
+        };
+        let is_call = status.get("kind").and_then(Value::as_str) == Some("call");
+        let reading = (!is_call).then_some(reading);
+        let lost = status.get("lost").and_then(Value::as_bool) == Some(true);
+        let known = self.lock().chats.get(session).cloned();
+        let new = known.is_none();
+        if let Some(known) = &known {
+            if known.call && known.touched.is_some_and(|at| at.elapsed() > CALL_OVER) {
+                // Nobody is in it any more: what was said in it goes.
+                self.forget_call(session);
+                return;
+            }
+            if known.links == links
+                && known.waits_from == waits_from
+                && known.withdrawn == withdrawn
+                && known.lost == lost
+            {
+                return;
+            }
+        }
+        let mut chat = known.unwrap_or_default();
+        let said = chat.links != links || chat.withdrawn != withdrawn || new;
+        chat.links = links;
+        chat.waits_from = waits_from;
+        chat.lost = lost;
+        chat.withdrawn = withdrawn;
+        chat.touched.get_or_insert_with(Instant::now);
+        chat.call = is_call;
+        chat.opener = text_of(&status, "opener");
+        chat.parties = parties.iter().map(|p| text_of(p, "address")).collect();
+        if chat.call {
+            if new && chat.opener != self.me {
+                chat.rung = self.ring(session, &chat);
+            }
+        } else if said {
+            let new = self.read_chat(session, &mut chat);
+            if news {
+                self.notice(session, &new);
+            }
+        }
+        let call = chat.call;
+        let gone: Vec<String> = {
+            let mut st = self.lock();
+            let before = st.chats.insert(session.to_string(), chat);
+            let carried = before.into_iter().flat_map(|chat| chat.messages);
+            let carried = carried.filter_map(|m| Some(m.kept?.0));
+            let carried: Vec<String> = carried.collect();
+            carried.into_iter().filter(|o| !is_named(&st, o)).collect()
+        };
+        drop(reading);
+        self.let_go(&gone);
+        if !call {
+            self.said_in(session);
+            if new {
+                self.tell(&json!({ "type": "chats" }));
+            }
+        }
     }
 
     /// To bring a chat up to its session, one at a time.
@@ -3178,6 +3226,8 @@ impl Life {
         }
         // Two first words at once are said in one chat.
         let _alone = self.opening.lock().unwrap_or_else(PoisonError::into_inner);
+        let others: BTreeSet<String> = wanted.iter().filter(|p| **p != self.me).cloned().collect();
+        self.hear_of(&|parties| *parties == others)?;
         let known = {
             let st = self.lock();
             st.chats
@@ -3200,6 +3250,16 @@ impl Life {
     /// are are used again, and what is missing is opened.
     fn talk_sessions(&self, without: &[String]) -> Result<Vec<String>, Refusal> {
         let _alone = self.opening.lock().unwrap_or_else(PoisonError::into_inner);
+        self.hear_of(&|parties| {
+            let st = self.lock();
+            let others = |m: &&String| **m != self.me && !without.contains(m);
+            let left: BTreeSet<String> = st.members.iter().filter(others).cloned().collect();
+            if left.len() < MOST_PARTIES {
+                *parties == left
+            } else {
+                !parties.is_empty() && parties.is_subset(&left)
+            }
+        })?;
         let (mut sessions, left) = {
             let st = self.lock();
             let mut left: BTreeSet<&String> = st
@@ -3276,6 +3336,7 @@ impl Life {
     ///
     /// The node's refusal.
     pub fn say(&self, session: &str, message: &[u8]) -> Result<(), Refusal> {
+        self.node_is_there()?;
         let hand = self.hand(session);
         let video = crate::film::film(message, hand).map_err(|e| refuse("coding", e))?;
         let sent = self

@@ -189,11 +189,25 @@ test('garden_what_lies_far_away_does_not_hold_up_what_is_said', async ({ page })
   await expect(group.locator('.flies')).toHaveCount(0); await here.click(); await group.locator('.acts').getByRole('button', { name: 'Show as QR codes' }).click(); await expect(group.locator('.codes-film.is-plays canvas')).toBeVisible();
 });
 
+test('garden_what_is_said_to_an_app_that_only_just_began_goes_into_the_chat_there_is', async ({ page }) => {
+  // It answers before it has looked at its chats: it knows of none then, and whoever asks for one gets another.
+  const { chain, chat, milo } = await phone(); let looked = false; const early: string[] = [];
+  await page.route('**/v1/call', async (route) => {
+    const { method } = route.request().postDataJSON() as { method: string }; if (looked || !['chats', 'chat.open', 'chat.send'].includes(method)) { await route.fallback(); return; }
+    if (method !== 'chats') early.push(method); const headers = { 'Access-Control-Allow-Origin': await route.request().headerValue('origin') ?? '*' };
+    await (method === 'chats' ? route.fulfill({ headers, json: { result: { chats: [] } } }) : route.fulfill({ status: 422, headers, json: { error: { code: 'node', message: 'Connection refused' } } }));
+  });
+  await pair(page); setTimeout(() => { looked = true; }, 1200); await open(page, `chat=${chain}.@${milo}`);
+  const it = tab(page, 'chat'); await it.getByLabel('Write', { exact: true }).fill('Early'); await it.getByRole('button', { name: 'Send', exact: true }).click(); await expect(said(it, 'Early')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => location.hash)).toContain(chat); await expect(said(it, 'Early')).toHaveCount(1); await expect(it.locator('.is-warning')).toHaveCount(0); expect(await it.locator('.said').count()).toBeGreaterThan(1); expect(early).toEqual([]);
+});
+
 test('garden_what_did_not_go_is_not_taken_for_what_was_said_long_ago', async ({ page }) => {
   // The list of chats is not here yet: one that is there already looks as if it only began now.
   await pair(page); const { chain, theo } = await phone(); let refuses = false; await between(page, 'chat.send', async ({ go, refuse }) => { if (refuses) await refuse(); else await go(); });
   const chat = tab(page, 'chat'); const says = async () => { await chat.getByLabel('Write', { exact: true }).fill('Yes'); await chat.getByRole('button', { name: 'Send', exact: true }).click(); };
   await open(page, `chat=${chain}.@${theo}`); await says(); await expect(chat.locator('.said.is-own')).toHaveCount(1); await expect.poll(() => page.evaluate(() => location.hash)).not.toMatch(/@|%40/);
-  const come = later(); await between(page, 'chats', async ({ go }) => { await come.when; await go(); }); refuses = true; await open(page, `chat=${chain}.@${theo}`); await says();
+  // A new page, which was told of no chat before.
+  await page.goto('about:blank'); const come = later(); await between(page, 'chats', async ({ go }) => { await come.when; await go(); }); await pair(page); refuses = true; await open(page, `chat=${chain}.@${theo}`); await says(); expect(await page.evaluate(() => location.hash)).toMatch(/@|%40/);
   const again = chat.locator('.is-warning'); await expect(again).toBeVisible(); come.say(); refuses = false; await again.click(); await expect(again).toHaveCount(0); await expect(chat.locator('.said.is-own')).toHaveCount(2);
 });
