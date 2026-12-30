@@ -61,6 +61,7 @@ export const KEPT = 512; export const BLOCK = 16; const BLOCKS = KEPT / BLOCK; c
 /** What hangs further over somebody's feet than this is over their head. */ const HEAD = 42;
 /** The shadow of something as high as this is as long as a cube is wide. */ export const SHADES = CELL / 0.6;
 /** How far the ground goes on. */ const FAR = 3400;
+/** How the ground comes when somebody lands where none was yet: so far it is after so many seconds, one ring after another; and how long a cube of it takes. */ export const dawned = (late: number) => (late < 0 ? 0 : 20 + 120 * late + 92 * late * late); const DAWNS = 0.62; const RISES = 9 * CELL; const RING = 420;
 /** So many numbers are said of each piece that is painted. */ export const TOLD = 14;
 /** How heavy a cube is: how hard it is drawn to where it belongs, how soon it is quiet there, and from how far it is drawn as hard as ever. */ const DRAWN = 92; const QUIET = 13.4; const PULL = 9;
 /** Further than this from whoever looks a square is looked through again only every third time. */ const DISTANT = 46;
@@ -76,7 +77,7 @@ function say(to: Told, c: number, r: number, wide: number, long: number, left: n
 type Part = { cubes: Told; flat: Told; low: number; high: number };
 
 export class Land {
-  /** What the clock says that everybody has in common, in seconds, and that of this page. */ w = 0; t = -1; private readonly stir: Stir | null; /** Who stands where. */ readonly weights: Weight[] = []; /** What somebody has built on it. */ raised: Raisings | null = null;
+  /** What the clock says that everybody has in common, in seconds, and that of this page. */ w = 0; t = -1; private readonly stir: Stir | null; /** Who stands where. */ readonly weights: Weight[] = []; /** What somebody has built on it. */ raised: Raisings | null = null; /** Where and when it began for this user, on the time of this page; and nothing as soon as all of it is there. */ dawn: { x: number; z: number; t: number } | null = null;
   private readonly plan: Plan; private readonly lay: Lay; private readonly bare: Bare; private readonly known = new Map<string, readonly Spot[]>(); private spots: readonly Spot[] = []; private now: Moment = { t: 0, dt: 0, people: [], calm: false };
   /** For every cube of the window: how high it is, how high the light passes over its far edge, how fast it goes, where it belongs, and how hard it is drawn there. */ private readonly high = new Float32Array(ALL); private readonly edge = new Float32Array(ALL); private readonly fast = new Float32Array(ALL); private readonly goal = new Float32Array(ALL); private readonly pull = new Float32Array(ALL).fill(PULL); private readonly alive = new Set<number>(); /** Which cube each place of the sheet stands for now. */ private readonly own = new Int32Array(ALL * 2);
   /** What goes over it just now besides, for those that somebody asked for in this picture. */ private readonly asked = new Int32Array(ALL); private readonly more = new Float32Array(ALL); private count = 0; private stirs = false;
@@ -99,8 +100,10 @@ export class Land {
   /** What goes over it just now: a wave from where somebody came down, whoever stands on it, and that Lubo has taken it. */
   private over(c: number, r: number, base: number): number {
     const i = at(c, r); const held = this.holds(c, r); if (held && this.asked[i] === this.count) return this.more[i]; const [x, z] = [(c + 0.5) * CELL, (r + 0.5) * CELL]; let h = 0;
-    if (base > -30) { if (this.stirs && this.stir) h += this.stir.heave(x, z); for (const { x: wx, z: wz, hard } of this.weights) { const d = Math.hypot(x - wx, z - wz); if (d < CELL * 2.4) h -= hard * (1 - d / (CELL * 2.4)) ** 2; } } const gone = this.raised?.gone(c, r) ?? 0; if (gone > 0) h -= (this.raised as Raisings).deep * gone; if (held) { this.more[i] = h; this.asked[i] = this.count; } return h;
+    if (base > -30) { if (this.stirs && this.stir) h += this.stir.heave(x, z); for (const { x: wx, z: wz, hard } of this.weights) { const d = Math.hypot(x - wx, z - wz); if (d < CELL * 2.4) h -= hard * (1 - d / (CELL * 2.4)) ** 2; } } if (this.dawn) h -= RISES * this.comes(x, z); const gone = this.raised?.gone(c, r) ?? 0; if (gone > 0) h -= (this.raised as Raisings).deep * gone; if (held) { this.more[i] = h; this.asked[i] = this.count; } return h;
   }
+  /** How far a cube still is from its place while the ground begins: it comes up a little too far, as whatever is heavy. */
+  private comes(x: number, z: number): number { const { dawn } = this; if (!dawn) return 0; const d = Math.hypot(x - dawn.x, z - dawn.z); if (d < 20 || d > RING) return 0; const began = (Math.sqrt(120 * 120 + 4 * 92 * (d - 20)) - 120) / (2 * 92); const u = clamp((this.t - dawn.t - began) / DAWNS); return (1 - u) ** 3 - 0.1 * Math.sin(Math.PI * u) * u; }
   /** How high a cube is, without what somebody has built on it. */
   low(c: number, r: number): number { const base = this.self(c, r); return base + this.over(c, r, base); }
   /** And with that. */
@@ -132,7 +135,7 @@ export class Land {
   }
   /** A new picture: `t` is the time of this page, `w` that of everybody, and `people` are all who are there. */
   begin(t: number, w: number, x: number, z: number, people: readonly One[] = [], calm = false) {
-    const dt = this.t < 0 ? 0.016 : clamp(t - this.t, 0, 0.1); this.t = t; this.w = w; this.count += 1; this.stirs = !!this.stir?.moves(x, z, 1700); const fresh = this.follow(x, z); this.now = { t: w, dt, people, calm }; if (fresh) { for (let k = 0; k < 3; k++) this.goes({ ...this.now, dt: 1e-4 }, x, z); for (const i of this.alive) { this.fast[i] = 0; this.write(i, this.own[i * 2], this.own[i * 2 + 1], this.goal[i]); } this.alive.clear(); } else this.goes(this.now, x, z); this.shade(); this.cast(x, z);
+    const dt = this.t < 0 ? 0.016 : clamp(t - this.t, 0, 0.1); this.t = t; this.w = w; this.count += 1; this.stirs = !!this.stir?.moves(x, z, 1700); if (this.dawn && dawned(t - this.dawn.t - DAWNS) > RING) this.dawn = null; const fresh = this.follow(x, z); this.now = { t: w, dt, people, calm }; if (fresh) { for (let k = 0; k < 3; k++) this.goes({ ...this.now, dt: 1e-4 }, x, z); for (const i of this.alive) { this.fast[i] = 0; this.write(i, this.own[i * 2], this.own[i * 2 + 1], this.goal[i]); } this.alive.clear(); } else this.goes(this.now, x, z); this.shade(); this.cast(x, z);
   }
   /** Everything goes on for a moment, round whoever walks. */
   private goes(now: Moment, x: number, z: number) {
@@ -206,7 +209,7 @@ export class Land {
   } private readonly cell_ = plain();
   private static add(to: Told, from: Told) { if (!from.many) return; const long = (to.many + from.many) * TOLD; if (long > to.data.length) { const more = new Float32Array(Math.max(long, to.data.length * 2)); more.set(to.data.subarray(0, to.many * TOLD)); to.data = more; } to.data.set(from.data.subarray(0, from.many * TOLD), to.many * TOLD); to.many += from.many; }
   /** Whether something goes on in a square that is over again in the next picture. */
-  private busy(c0: number, r0: number, x: number, z: number, half: number): boolean { if (this.under[((r0 & LAST) >> 4) * BLOCKS + ((c0 & LAST) >> 4)]) return true; if (this.stirs && this.stir?.moves(x, z, half * 1.42)) return true; if (this.raised?.any(c0, r0, BLOCK)) return true; for (const one of this.weights) if (Math.abs(one.x - x) < half + CELL * 3 && Math.abs(one.z - z) < half + CELL * 3) return true; return false; }
+  private busy(c0: number, r0: number, x: number, z: number, half: number): boolean { if (this.under[((r0 & LAST) >> 4) * BLOCKS + ((c0 & LAST) >> 4)]) return true; if (this.stirs && this.stir?.moves(x, z, half * 1.42)) return true; if (this.dawn) { const d = Math.hypot(x - this.dawn.x, z - this.dawn.z); const late = this.t - this.dawn.t; if (d - half * 1.42 < Math.min(RING, dawned(late)) && d + half * 1.42 > dawned(late - DAWNS - 0.05)) return true; } if (this.raised?.any(c0, r0, BLOCK)) return true; for (const one of this.weights) if (Math.abs(one.x - x) < half + CELL * 3 && Math.abs(one.z - z) < half + CELL * 3) return true; return false; }
   private readonly were = new Uint8Array(BLOCKS * BLOCKS);
   /** What is to be painted for somebody who sees what `sees` says: every cube by itself where the ground is not flat, and where it is as few pieces as there can be. Those that have sides come first. */
   gather(x: number, z: number, sees: (x: number, y: number, z: number, r: number) => boolean) {

@@ -89,7 +89,7 @@ Cube cubeAt(vec2 cell) {
   if (distance(mid, eye.xz) < 390.) { vec4 l = texelFetch(lit, ivec2(mod(cell, ${KEPT}.)), 0); k.lit = l.r; k.size = max(.05, l.g * 1.275); if (l.b > k.flower) { k.flower = l.b; k.near = max(k.near, .8); if (l.a > 0.) k.kind = int(l.a * 255. + .5) - 1; } } return k;
 }
 void main() {
-  vec2 c = at.xz / ${C}; bool alone = box.z < 1.5; vec2 cell = alone ? box.xy : floor(c); vec2 f = c - cell; vec2 dx = dFdx(c), dy = dFdy(c); vec3 way = at - eye; float d = length(way); vec2 mid = (cell + .5) * ${C};
+  vec2 c = at.xz / ${C}; bool alone = box.z < 1.5; vec2 cell = alone ? box.xy : floor(c); vec2 f = c - cell; vec2 dx = dFdx(c), dy = dFdy(c); vec3 way = at - eye; float d = length(way); vec2 mid = (cell + .5) * ${C}; /* Where nobody has come yet nothing is there but light. */ if (distance(mid, from) > grown) discard;
   // When the floor gets another colour, one cube after another turns over, from where somebody stands to the horizon.
   float over = step(distance(mid, turn.xy) + noted(ivec2(cell), 5) * 14., turn.z); vec4 ground = mix(then_[0], now_[0], over), line = mix(then_[1], now_[1], over), opened = mix(then_[2], now_[2], over), shade = mix(then_[3], now_[3], over), glow = mix(then_[4], now_[4], over);
   float px = max(length(dx), length(dy)); float fine = 1. - smoothstep(.16, .62, px); vec3 g = ground.rgb; float n = seenAt(at.xz);

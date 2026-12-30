@@ -14,10 +14,10 @@ import type { V3 } from './math.ts';
 import { CELL } from './plan.ts';
 
 const C = CELL.toFixed(2);
-const V = `${PIECE_IN} uniform mat4 view; uniform vec3 eye; out vec3 at; out vec2 f; flat out vec3 n; flat out ivec2 cell; flat out vec4 how; flat out float low;
+const V = `${PIECE_IN} uniform mat4 view; uniform vec3 eye, begun; out vec3 at; out vec2 f; flat out vec3 n; flat out ivec2 cell; flat out vec4 how; flat out float low;
 void main() {
   int side = gl_VertexID / 4; vec2 q = vec2(gl_VertexID % 2, (gl_VertexID / 2) % 2); bool across = side < 2; float d = float(side % 2); low = across ? (side == 0 ? aBy.x : aBy.y) : (side == 2 ? aBy.z : aBy.w); vec2 from = aBox.xy * ${C}, size = aBox.zw * ${C}; float at_ = across ? from.x + d * size.x : from.y + d * size.y; float sees = ((across ? eye.x : eye.z) - at_) * (d * 2. - 1.);
-  if (low > aHigh.x - .02 || sees <= 0.) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  if (low > aHigh.x - .02 || sees <= 0. || distance((aBox.xy + .5) * ${C}, begun.xy) > begun.z) { gl_Position = vec4(2., 2., 2., 1.); return; }
   n = across ? vec3(d * 2. - 1., 0., 0.) : vec3(0., 0., d * 2. - 1.); float y = mix(low, aHigh.x, q.y); at = across ? vec3(at_, y, from.y + q.x * size.y) : vec3(from.x + q.x * size.x, y, at_); f = vec2(across ? at.z : at.x, aHigh.x - y) / ${C}; cell = ivec2(aBox.xy); how = aHow; gl_Position = view * vec4(at, 1.);
 }`;
 const F = `in vec3 at; in vec2 f; flat in vec3 n; flat in ivec2 cell; flat in vec4 how; flat in float low; out vec4 colour; uniform vec3 eye; uniform sampler2D petals, lines; uniform vec4 now_[5];
@@ -39,7 +39,8 @@ const SIDES = new Uint16Array([0, 1, 2, 3].flatMap((k) => [0, 1, 2, 1, 3, 2].map
 export class Crust {
   private readonly gl: GL; private readonly walls: Program; private readonly mesh: WebGLVertexArrayObject; private readonly ground: Ground;
   constructor(gl: GL, ground: Ground) { this.gl = gl; this.ground = ground; this.walls = program(gl, V, F); this.mesh = form(gl, [[ground.told, piecesIn]], SIDES); }
-  paint(view: M44Like, eye: V3, light: Light, floor: Floor, land: Land) {
-    if (!land.cubes) return; const { gl, walls: p, ground } = this; p.use(); gl.bindVertexArray(this.mesh); show(gl, 0, ground.petals, p.at('petals')); show(gl, 1, ground.lines, p.at('lines')); ground.lights(p, floor, 2); gl.uniformMatrix4fv(p.at('view'), false, view); gl.uniform3f(p.at('eye'), eye[0], eye[1], eye[2]); gl.uniform4fv(p.at('now_'), [floor.ground, floor.line, floor.open, floor.shade, floor.glows[1]].flat()); shine(gl, p, light); gl.drawElementsInstanced(gl.TRIANGLES, SIDES.length, gl.UNSIGNED_SHORT, 0, land.cubes);
+  /** `begun` says from where the ground has come, and how far. */
+  paint(view: M44Like, eye: V3, light: Light, floor: Floor, land: Land, begun: readonly [x: number, z: number, far: number]) {
+    if (!land.cubes) return; const { gl, walls: p, ground } = this; p.use(); gl.bindVertexArray(this.mesh); show(gl, 0, ground.petals, p.at('petals')); show(gl, 1, ground.lines, p.at('lines')); ground.lights(p, floor, 2); gl.uniformMatrix4fv(p.at('view'), false, view); gl.uniform3f(p.at('eye'), eye[0], eye[1], eye[2]); gl.uniform3f(p.at('begun'), begun[0], begun[1], begun[2]); gl.uniform4fv(p.at('now_'), [floor.ground, floor.line, floor.open, floor.shade, floor.glows[1]].flat()); shine(gl, p, light); gl.drawElementsInstanced(gl.TRIANGLES, SIDES.length, gl.UNSIGNED_SHORT, 0, land.cubes);
   }
 }
