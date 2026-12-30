@@ -119,7 +119,7 @@ void main() {
   }
   // A light goes along with whoever walks, and their shadow.
   float by_ = max(0., 1. - distance(at.xz, pool.xy) / pool.z); g = mix(g, glow.rgb, pool.w * by_ * by_ * (3. - 2. * by_)); g = mix(g, shade.rgb, shade.a * fellOn(at));
-  g = mix(ground.rgb, g, mix(.55, 1., n)); g = aired(g, way); g += (noted(ivec2(gl_FragCoord.xy), 77) - .5) / 255. * 1.6; colour = vec4(g, 1.);
+  g = mix(ground.rgb, g, mix(.55, 1., n)); g = lamped(g, at, vec3(0., 1., 0.)); g = aired(g, way); g += (noted(ivec2(gl_FragCoord.xy), 77) - .5) / 255. * 1.6; colour = vec4(g, 1.);
 }`;
 /** Shadows and pools of light that lie on the floor: one soft round each. */
 const SPOT_V = `layout(location=0) in vec4 aAt; layout(location=1) in vec4 aColour; uniform mat4 view; out vec2 p; out vec4 c; void main() { p = vec2(gl_VertexID % 2, gl_VertexID / 2) * 2. - 1.; c = aColour; gl_Position = view * vec4(aAt.x + p.x * aAt.w, aAt.y, aAt.z + p.y * aAt.w, 1.); gl_Position.z -= .0002 * gl_Position.w; }`;

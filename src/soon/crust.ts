@@ -33,7 +33,7 @@ void main() {
   else { bool deep = how.x > 1.5 || f.y > stone; g = earthen(f, dx, dy, deep ? 1. : 0.); g *= mix(.80, 1.10, lit); /* Under a cube it is a little darker, and where the soil ends as well. */ float under = deep ? f.y - stone : f.y - 1.; g *= mix(.62, 1., smoothstep(0., .55, how.x > .5 ? 1. : under)); }
   // Where it meets what lies lower it has less light, and the deeper it is the less.
   g *= mix(.58, 1., smoothstep(0., 9., at.y - low)); g *= mix(.55, 1., smoothstep(-70., 0., at.y)); float edge = min(u.x, 1. - u.x); float w = fwidth(f.x); g *= 1. - .22 * (1. - smoothstep(w * .6, w * 1.6 + .03, edge)) * fine; g = mix(g, mix(line.rgb, opened.rgb, .5), .5 * lit * (1. - smoothstep(px * .5, px * 1.4 + .05, f.y)) * fine); g = mix(g, opened.rgb, clamp(how.w, 0., 1.) * exp(-f.y * 1.3) * .7);
-  g = mix(g, shade.rgb, shade.a * .8 * fellOn(at)); g = mix(ground.rgb, g, mix(.6, 1., seenAt(at.xz))); colour = vec4(aired(g, way), 1.);
+  g = mix(g, shade.rgb, shade.a * .8 * fellOn(at)); g = mix(ground.rgb, g, mix(.6, 1., seenAt(at.xz))); colour = vec4(aired(lamped(g, at, n), way), 1.);
 }`;
 const SIDES = new Uint16Array([0, 1, 2, 3].flatMap((k) => [0, 1, 2, 1, 3, 2].map((i) => k * 4 + i)));
 export class Crust {

@@ -44,7 +44,7 @@ void main() {
   } else { float deep = look.x > 1.5 ? 1. : 0.; vec2 p = f * size.xy / ${CELL.toFixed(2)} + vec2(floor(dice * 37.), floor(dice * 91.)) * .25; g = earthen(p, dx, dy, deep) * mix(.72, 1.12, lit); }
   // Its edges are rounded a little: what looks up has light on it, and between two of them it is dark.
   float seam = 1. - smoothstep(px * .4, px * 1.2 + .035, edge); float rim = smoothstep(.03, .05, edge) * (1. - smoothstep(.05, .085 + px, edge)) * fine; g *= 1. - .42 * seam * mix(.5, 1., fine); g = mix(g, mix(full, vec3(1.), .4), .20 * rim * lit * open);
-  g *= 1. - .3 * smoothstep(.25, -1., n.y); g = mix(g, mix(full, vec3(1.), .5), clamp(look.w, 0., 1.) * .75); g = mix(g, shade.rgb, shade.a * .8 * fellOn(at)); g = mix(ground.rgb, g, mix(.6, 1., seenAt(at.xz))); colour = vec4(aired(g, way), 1.);
+  g *= 1. - .3 * smoothstep(.25, -1., n.y); g = mix(g, mix(full, vec3(1.), .5), clamp(look.w, 0., 1.) * .75); g = mix(g, shade.rgb, shade.a * .8 * fellOn(at)); g = mix(ground.rgb, g, mix(.6, 1., seenAt(at.xz))); colour = vec4(aired(lamped(g, at, n), way), 1.);
 }`;
 const FACES = new Uint16Array([0, 1, 2, 3, 4, 5].flatMap((k) => [0, 1, 2, 1, 3, 2].map((i) => k * 4 + i)));
 /** So many numbers are said of each of them. */

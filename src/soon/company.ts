@@ -94,10 +94,12 @@ export class Company {
     }
   }
   /** Tell the others where this user is: ten times a second while something happens, and now and then when nothing does. */
-  tell(t: number, own: Walker, who: number, held: boolean, rests = false, more: Pick<State, 'duel' | 'writes' | 'pair'> = {}) {
+  tell(t: number, own: Walker, who: number, held: boolean, rests = false, more: Pick<State, 'duel' | 'writes' | 'pair' | 'clock'> = {}) {
     const busy = own.speed > 1 || own.air || own.acts !== null || own.carries > 0; if (t < this.due && !rests) return; this.due = t + (busy ? 0.1 : 0.4); const act = own.acts ? DEEDS.indexOf(own.acts) : -1;
     this.guests.say(write_(own, { who, held: held && !rests, leaps: this.leaps, act: act < 0 ? null : act, speed: rests ? 0 : own.speed, gifts: this.gifts, ...more }));
   }
+  /** What time it is for the ground: whoever's address is the lowest of all says it. Nothing where that is this user. */
+  first(t: number): number | null { let best: Other | null = null; for (const one of this.all.values()) if (one.state.clock !== undefined && one.short < (best?.short ?? this.me)) best = one; return best ? (best.state.clock as number) + t - best.came : null; }
   /** Something happened that nobody should hear of late. */
   soon() { this.due = 0; }
   /** So many coins for somebody. */
@@ -127,4 +129,4 @@ export class Company {
   under(x: number, y: number): string | null { let found: string | null = null; let far = Infinity; for (const one of this.all.values()) { const at = one.box; if (!at || one.far > far) continue; if (Math.abs(x - at[0]) < at[2] && y > at[1] - 16 && y < at[1] + at[3] + 6) { found = one.id; far = one.far; } } return found; }
   end() { for (const one of [...this.all.values()]) one.name.remove(); this.all.clear(); this.layer.remove(); }
 }
-const write_ = (own: Walker, more: Pick<State, 'who' | 'held' | 'leaps' | 'act' | 'speed' | 'gifts' | 'duel' | 'writes' | 'pair'>) => write({ ...more, air: own.air, x: own.x, y: own.y, z: own.z, yaw: own.yaw, deeds: own.deeds });
+const write_ = (own: Walker, more: Pick<State, 'who' | 'held' | 'leaps' | 'act' | 'speed' | 'gifts' | 'duel' | 'writes' | 'pair' | 'clock'>) => write({ ...more, air: own.air, x: own.x, y: own.y, z: own.z, yaw: own.yaw, deeds: own.deeds });
