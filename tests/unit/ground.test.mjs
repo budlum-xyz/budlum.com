@@ -131,3 +131,16 @@ test('whoever comes down on something opens what they stand on, as far as it goe
   /* On what Lubo has built as well, and beside it nothing. */ const all = new Raisings(); const land = new Land(); land.raised = all; let t = 0; for (const k of [0, 1, 2, 3]) all.draw(t, k, 0, 99); for (let i = 0; i < 180; i++) { t += 1 / 60; all.step(t, 1 / 60); } land.begin(t, t, 0, 0); const on = land.spreads(1.5 * CELL, 0.5 * CELL, all.top(1, 0), 7); assert.deepEqual(on.map((one_) => one_.c).sort(), [0, 1, 2, 3]); assert.ok(on.every(({ up, r: row }) => up && row === 0));
   /* A wave lifts only what is as high as where it began. */ const stir = new Stir(); stir.wave(0, 0, 0, 1, 60); stir.step(0.15); assert.ok(stir.heave(3, 3, 60) > 0.2); assert.equal(stir.heave(3, 3, 0), 0);
 });
+
+test('the crown stands where the floor is not done, also when somebody comes to it, and one gets up there and away again', () => {
+  const [c, r] = FIRSTS.crown; for (const [i, j] of [[6, -6], [0, -14], [20, 0], [0, 15]]) { const { land, places } = page().goes(3, [one(c + i, r + j)]); const shut = places.crown.lies(c + i, r + j); assert.ok(shut > 0); assert.ok(Math.abs(land.top(c + i, r + j) - shut * CELL) < 0.1, `${i} ${j}: ${land.top(c + i, r + j)}`); assert.equal(land.lies((c + i + 0.5) * CELL, (r + j + 0.5) * CELL), shut * CELL); }
+  for (const [seconds, rests] of [[3, false], [9, true]]) { const { land, places } = page().goes(seconds, [one(c, r)]); if (rests) assert.ok(places.crown.open.x > 0.9); assert.ok(reached(land, [c, r], (x, z) => places.crown.lies(x, z) === null && Math.hypot(x - c, z - r) > 14), 'nobody is shut in'); }
+});
+
+test('up on the stair it is a garden, and what hangs there is painted as one', () => {
+  const here = page(); const { stair } = here.places; const [c, r] = FIRSTS.stair; const [, y] = stair.top; here.goes(3, [one(c, r, { y })]).land.gather(c * CELL, r * CELL, () => true); const { data, cubes } = here.land; let n = 0; for (let i = 0; i < cubes; i++) if (Math.abs(data[i * TOLD + 8] - y) < 0.1) { n += 1; const out = { cover: 0, open: -1, flower: -1, kind: -1, glow: 0 }; stair.look(data[i * TOLD], data[i * TOLD + 1], y, out); assert.ok(Math.abs(data[i * TOLD + 11] - out.open) < 1e-6 && Math.abs(data[i * TOLD + 12] - out.flower - 2 * (out.kind + 1)) < 1e-5, `${[...data.slice(i * TOLD, i * TOLD + TOLD)]}`); } assert.ok(n > 40, `${n}`);
+});
+
+test('whatever hangs loose is a card as large as a cube of the floor, and no block', () => {
+  let n = 0; for (const [c, r] of [FIRSTS.rift, FIRSTS.stair, FIRSTS.rising, FIRSTS.edge, FIRSTS.crown, [0, 560]]) { const { land } = page().goes(4, [one(c, r)]); for (const { size, made } of land.shown(c * CELL, r * CELL).loose) { n += 1; assert.equal(made, 2); assert.ok(size <= CELL + 1e-9, `${size}`); } } assert.ok(n > 300, `${n}`);
+});

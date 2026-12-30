@@ -157,6 +157,8 @@ export class Sky {
   drop(t: number, ahead: V3) { const { luck } = this; const a = Math.atan2(ahead[0], ahead[2]) / RAD + (luck() - 0.5) * 56; const e = clamp(Math.asin(clamp(ahead[1], -1, 1)) / RAD + 16 + luck() * 16, 26, 70); const side = luck() < 0.5 ? 1 : -1; const more = luck() < 0.34 ? 3 : 1; for (let i = 0; i < more; i++) this.falling.push({ from: t + i * (0.22 + luck() * 0.3), long: 1.7 + luck() * 0.9, at: toward(a + (i ? (luck() - 0.5) * 34 : 0), e + (i ? (luck() - 0.5) * 16 : 0)), side, far: 0.8 + luck() * 0.4, size: (i ? 0.035 : 0.07) + luck() * 0.035 }); this.next = t + 70 + luck() * 120; }
   /** One of them comes down to the ground there, and says when it will be there. */
   land(t: number, x: number, z: number, from: V3, long = 1.5): number { this.lands = { t: t + long, long, x, z, from }; return t + long; }
+  /** It does not come down after all. */
+  spares() { this.lands = null; }
   /** What comes down now, between the ground and somebody. */
   comes(watch: Watch, t: number, colours: Colours) {
     const one = this.lands; if (!one) return; const u = 1 - (one.t - t) / one.long; if (u >= 1.35) { this.lands = null; return; } if (u < 0) return; const { gl, art } = this; const { eye, view } = watch; gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);

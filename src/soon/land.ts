@@ -240,6 +240,6 @@ export class Land {
   }
   /** What hangs has an upper side like any ground, and sides as deep as it is. Its lowest cube is a block, and painted with those. */
   private hung(sees: (x: number, y: number, z: number, r: number) => boolean) {
-    const lit = this.cell_; for (const one of this.hanging) { const { c, r, low, high } = one; if (one.own || high - low < CELL * 1.5 || !sees((c + 0.5) * CELL, (low + high) / 2, (r + 0.5) * CELL, CELL + (high - low) / 2)) continue; const side = (i: number, j: number) => { let to = low + CELL; for (const two of this.slabsAt(c + i, r + j)) if (two.high > to && two.low < high) to = Math.min(high, two.low > to ? to : two.high); return to; }; this.dress(c, r, high, [], lit); say(this.out, c, r, 1, 1, side(-1, 0), side(1, 0), side(0, -1), side(0, 1), high, HANGS, lit); }
+    const lit = this.cell_; for (const one of this.hanging) { const { c, r, low, high } = one; if (one.own || high - low < CELL * 1.5 || !sees((c + 0.5) * CELL, (low + high) / 2, (r + 0.5) * CELL, CELL + (high - low) / 2)) continue; const side = (i: number, j: number) => { let to = low + CELL; for (const two of this.slabsAt(c + i, r + j)) if (two.high > to && two.low < high) to = Math.min(high, two.low > to ? to : two.high); return to; }; this.dress(c, r, high, this.near(c, r), lit); say(this.out, c, r, 1, 1, side(-1, 0), side(1, 0), side(0, -1), side(0, 1), high, HANGS, lit); }
   }
 }
