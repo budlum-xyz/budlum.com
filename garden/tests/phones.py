@@ -507,6 +507,28 @@ def main():
         until("one who wants to hear nothing is not rung", lambda: any(n["text"] == "Found one" for n in rosa.notices) and milo.talk()[-1] == "Found one", 60)
         assert not any(n["text"] == "Found one" for n in milo.notices)
 
+        # Ines walks away and nobody knows it yet. What is said to all of them
+        # is said at once, and is with whoever is there at once: neither whoever
+        # says it nor the others wait until it is clear that she is gone. The
+        # same goes for the first word in a chat with her.
+        def waits():
+            return rosa.ask("talk")["messages"][-1]["waiting"]
+        until("nobody waits for anything", lambda: not any(m["waiting"] for p in PHONES for m in p.ask("talk")["messages"]), 60)
+        sh("ip", "link", "set", "gv3", "down")
+        began = time.time()
+        rosa.ask("chat.send", group=True, text="It is in the shed")
+        alone = rosa.ask("chat.open", **{"with": [ines.ask("status")["address"]]})["session"]
+        rosa.ask("chat.send", session=alone, text="Where are you")
+        assert time.time() - began < 6, f"Rosa's words were held up for {time.time() - began:.1f} s"
+        assert rosa.said(alone) == ["Where are you"] and waits()
+        until("Ines walks away, and Milo reads at once what is said to all", lambda: milo.talk()[-1] == "It is in the shed", 8)
+        rosa.ask("chat.send", session=chat, text="She is gone")
+        until("and what is said to him", lambda: milo.said(chat)[-1] == "She is gone", 8)
+        assert waits(), "what Ines has not got is said to be there"
+        sh("ip", "link", "set", "gv3", "up")
+        until("she has it all when she is back", lambda: ines.talk()[-1] == "It is in the shed" and ines.chat_ending_in("Where are you"), 120)
+        until("and it waits no more", lambda: not waits(), 30)
+
         # Milo's phone lives in his own garden as well, whichever was opened
         # last: each is asked by its name.
         milo.ask("post", garden=his, text="Only for me")
@@ -572,7 +594,37 @@ def main():
         milo.switch_on()
         until("what she wrote alone went when he came", lambda: all("Written with nobody here" in p.feed() for p in (milo, ines)), 200)
         rosa.switch_on()
+        # Written the moment it is on, before it has looked at anything: it
+        # goes, and where they speak already.
+        one = milo.ask("status")["address"]
+        assert rosa.ask("chat.open", **{"with": [one]})["session"] == chat, "a second chat with him"
+        rosa.ask("chat.send", session=chat, text="I am only just on")
+        rosa.ask("chat.send", group=True, text="And so I am for all")
+        until("what she says at once is heard", lambda: milo.said(chat)[-1] == "I am only just on" and all(p.talk()[-1] == "And so I am for all" for p in (milo, ines)), 120)
         until("and Rosa has it too", lambda: "Written with nobody here" in rosa.feed(), 200)
+
+        # Milo has a new phone, made from his words: nothing is in it of what
+        # he said and heard. It hears it from Rosa, and he speaks to her. What
+        # he says to all waits neither for Ines, who is away, nor in the place
+        # of anything he said before.
+        until("they have heard the same", lambda: rosa.talk() == milo.talk() == ines.talk(), 60)
+        before = ines.talk()
+        ines.switch_off()
+        milo.switch_off()
+        shutil.rmtree(os.path.join(milo.dir, "gardens", hers[2:], "node", "chain.db"))
+        milo.switch_on()
+        until("Milo's new phone finds the garden", lambda: milo.open() and milo.names() == ["Ines", "Milo", "Rosa"], 200)
+        rosa.ask("chat.send", session=chat, text="Is it a new one")
+        until("and has what was said to him, from the beginning", lambda: milo.chat_ending_in("Is it a new one") == chat and milo.said(chat) == rosa.said(chat), 120)
+        milo.ask("chat.send", session=chat, text="It is")
+        until("she reads him", lambda: rosa.said(chat)[-1] == "It is", 60)
+        rosa.ask("chat.send", group=True, text="He has a new phone")
+        until("he has what was said to all as well", lambda: milo.talk() == [*before, "He has a new phone"], 120)
+        milo.ask("chat.send", group=True, text="I am here again")
+        until("and says something to all while Ines is away", lambda: rosa.talk()[-1] == "I am here again", 30)
+        ines.switch_on()
+        until("which she has when she is back", lambda: ines.talk() == milo.talk() == rosa.talk() == [*before, "He has a new phone", "I am here again"], 200)
+        until("and it waits for nobody", lambda: not any(m["waiting"] for p in PHONES for m in p.ask("talk")["messages"]), 120)
         assert all(p.app.poll() is None for p in PHONES)
         print("three phones, one garden: done")
     finally:

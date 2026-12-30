@@ -9,16 +9,21 @@ import { useGoing } from '../own/going.ts';
 import { Duo, Sign, Thinks } from '../own/Sign.tsx';
 import { clock, Wave } from './bits';
 import { keepDraft, useDraftOf, wentOn, writesIn } from './drafts';
+import { useHeld, useHeldAround } from './held';
 import { recorder } from './media';
 import { Press } from './Tab';
 import { useWords } from './words';
 
-type Bubble = { own: boolean; /** Whose it is, where there are several; it stands under the last of what they said. */ face?: ReactNode; /** Whether there are others at all. */ among?: boolean; children: ReactNode; /** What it answers to. */ quote?: { name: string; text: string } | null; kind?: 'text' | 'voice' | 'picture' | 'file' | 'codes'; acts?: ReactNode; note?: ReactNode; onTouch?: () => void; label?: string; id?: string; close?: boolean; /** Whether it was said while one looks on. */ fresh?: boolean };
-/** One thing somebody said. A touch brings out what can be done with it, from behind it. */
-export function Bubble({ own, face, among = false, children, quote, kind = 'text', acts, note, onTouch, label, id, close = false, fresh = false }: Bubble) {
-  const going = useGoing(Boolean(acts), 360); const were = useRef(acts); if (acts) were.current = acts;
+type Bubble = { own: boolean; /** Whose it is, where there are several; it stands under the last of what they said. */ face?: ReactNode; /** Whether there are others at all. */ among?: boolean; children: ReactNode; /** What it answers to. */ quote?: { name: string; text: string } | null; kind?: 'text' | 'voice' | 'picture' | 'file' | 'codes'; acts?: ReactNode; note?: ReactNode; onTouch?: () => void; /** It was held. */ onHold?: () => void; label?: string; id?: string; close?: boolean; /** Whether it was said while one looks on. */ fresh?: boolean };
+/**
+ * One thing somebody said. What can be done with it comes out from behind it:
+ * of words with a touch, and of everything when it is held. A picture opens
+ * with a touch, a file is fetched and a voice is heard: those are held.
+ */
+export function Bubble({ own, face, among = false, children, quote, kind = 'text', acts, note, onTouch, onHold, label, id, close = false, fresh = false }: Bubble) {
+  const going = useGoing(Boolean(acts), 360); const were = useRef(acts); if (acts) were.current = acts; const words = useHeld(onTouch, onHold ?? onTouch); const around = useHeldAround(onHold ?? onTouch);
   const inside = <>{quote && <span className="quote"><strong>{quote.name}</strong><span>{quote.text}</span></span>}{children}</>; const bare = kind === 'picture' || kind === 'codes';
-  return <li className={`said${own ? ' is-own' : ''}${among ? ' is-among' : ''}${close ? ' is-close' : ''}${fresh ? ' is-fresh' : ''}`} data-said={id}><span className="said-line">{among && !own && <span className="said-face">{face}</span>}{onTouch && !bare && kind !== 'voice' && kind !== 'file' ? <button type="button" className={`bubble is-${kind}`} aria-expanded={acts !== undefined && acts !== null} aria-label={label} onClick={onTouch}>{inside}</button> : <span className={`${bare ? 'shown' : 'bubble'} is-${kind}`} onClick={(event) => { if (onTouch && !(event.target instanceof Element && event.target.closest('button, a, input'))) onTouch(); }}>{inside}</span>}{going && <span className={`acts${going === 'goes' ? ' is-going' : ''}`} inert={going === 'goes'}>{acts || were.current}</span>}</span>{note && <span className="said-note">{note}</span>}</li>;
+  return <li className={`said${own ? ' is-own' : ''}${among ? ' is-among' : ''}${close ? ' is-close' : ''}${fresh ? ' is-fresh' : ''}`} data-said={id}><span className="said-line">{among && !own && <span className="said-face">{face}</span>}{onTouch && !bare && kind !== 'voice' && kind !== 'file' ? <button type="button" className={`bubble is-${kind}`} aria-expanded={acts !== undefined && acts !== null} aria-label={label} {...words}>{inside}</button> : <span className={`${bare ? 'shown' : 'bubble'} is-${kind}`} {...around} onClick={(event) => { if (onTouch && !(event.target instanceof Element && event.target.closest('button, a, input, video'))) onTouch(); }}>{inside}</span>}{going && <span className={`acts${going === 'goes' ? ' is-going' : ''}`} inert={going === 'goes'}>{acts || were.current}</span>}</span>{note && <span className="said-note">{note}</span>}</li>;
 }
 /** Somebody is writing: their bubble is there already, and in it Bud's four petals open and close. */
 export const Writing = ({ face, among = false, label }: { face?: ReactNode; among?: boolean; label: string }) => <li className={`said is-fresh is-writing${among ? ' is-among' : ''}`}><span className="said-line">{among && <span className="said-face">{face}</span>}<span className="bubble" role="status" aria-label={label}><Thinks size={18} /></span></span></li>;

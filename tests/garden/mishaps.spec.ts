@@ -4,6 +4,7 @@
  * what was begun in it is over. Nothing written is lost by it, nothing is done
  * twice, and nothing waits for good.
  */
+import { createHash } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 import { asked, between, control, key, later, open, pair, phone, said, seen, tab, withApp } from './page';
 
@@ -139,4 +140,74 @@ test('garden_the_next_posts_are_asked_for_before_the_end_is_seen', async ({ page
   await pair(page); await control({ older: 60 }); await key(page, 'Blender').click(); const mix = tab(page, 'mix'); await expect(mix.locator('.post').first()).toBeVisible(); const feeds = async () => mix.locator('.post').count(); const had = await feeds();
   // Whoever reads towards the end has more of it before they are there.
   const near = await mix.evaluate((place) => { const body = place.querySelector('.body') as HTMLElement; const end = place.querySelector('.end') as HTMLElement; const scroller = body.scrollHeight > body.clientHeight + 4 ? body : document.scrollingElement as HTMLElement; scroller.scrollTop += end.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientHeight - 320; return Math.round(end.getBoundingClientRect().top - scroller.getBoundingClientRect().bottom); }); expect(near).toBeGreaterThan(200); await expect.poll(feeds).toBeGreaterThan(had);
+});
+
+test('garden_what_the_app_has_is_said_although_somebody_far_away_still_gets_it', async ({ page }) => {
+  // An app answers only after it has tried everybody, and that takes long where a phone is away or on a slow way. The message is there meanwhile.
+  await pair(page); const { chain, chat: id } = await phone(); await control({ keeps: 'chat.send' }); await open(page, `chat=${chain}.${id}`); const chat = tab(page, 'chat'); const field = chat.getByLabel('Write', { exact: true });
+  const send = async (text: string) => { await field.fill(text); await chat.getByRole('button', { name: 'Send', exact: true }).click(); };
+  // More of them than a browser asks one address at a time: each goes, and none stands in the way of the next.
+  for (let i = 1; i <= 9; i++) { await send(`Word ${i}`); await expect(chat.locator('.said.is-own').filter({ has: page.getByRole('button', { name: new RegExp(`Word ${i}$`) }) })).toHaveCount(1); } await expect(chat.locator('.said canvas.codes')).toHaveCount(0); await expect(chat.locator('.is-warning')).toHaveCount(0); expect(await times('chat.send')).toBe(9);
+});
+
+test('garden_an_answer_that_is_lost_does_not_lose_the_message_nor_double_it', async ({ page }) => {
+  await pair(page); const { chain, chat: id } = await phone(); const chat = tab(page, 'chat'); const field = chat.getByLabel('Write', { exact: true }); const send = async (text: string) => { await field.fill(text); await chat.getByRole('button', { name: 'Send', exact: true }).click(); };
+  await between(page, 'chat.send', async ({ n, params, go, quiet, cut, refuse }) => {
+    // One is there although it is said that it did not go; the answer to another is cut off, as when a phone goes from one network to the next; and the last is cut off before the app has it.
+    if (params.text === 'Said no') { await quiet(); await refuse('node'); } else if (params.text === 'Cut after') await cut(true); else if (params.text === 'Cut before' && n < 4) await cut(); else await go();
+  });
+  await open(page, `chat=${chain}.${id}`); for (const text of ['Said no', 'Cut after', 'Cut before']) { await send(text); await expect(said(chat, text)).toHaveCount(1); await expect(said(chat, text).getByRole('button', { name: new RegExp(`${text}$`) })).toBeVisible(); }
+  await page.waitForTimeout(4000); await expect(chat.locator('.is-warning')).toHaveCount(0); await expect(chat.locator('.said.is-own').filter({ hasText: /^(?:Said no|Cut after|Cut before)$/ })).toHaveCount(3); expect(await times('chat.send')).toBe(3);
+});
+
+test('garden_what_was_said_while_the_app_was_gone_goes_when_it_is_back', async ({ page }) => {
+  await pair(page); const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); const chat = tab(page, 'chat'); await expect(chat.locator('.said').first()).toBeVisible(); await control({ mode: 'gone', cut: 'Are you there?' });
+  await chat.getByLabel('Write', { exact: true }).fill('I am here'); await chat.getByRole('button', { name: 'Send', exact: true }).click(); await expect(said(chat, 'I am here').locator('.is-warning')).toHaveText('The app cannot be reached.', { timeout: 15_000 });
+  await control({ mode: 'ready' }); await expect(chat.locator('.is-warning')).toHaveCount(0, { timeout: 20_000 }); await expect(said(chat, 'I am here')).toHaveCount(1); await expect(said(chat, 'I am here').getByRole('button', { name: /I am here$/ })).toBeVisible(); expect(await times('chat.send')).toBe(1);
+});
+
+test('garden_a_first_word_waits_for_nobody_who_is_away', async ({ page }) => {
+  // The chat is there before the other phone has answered: the app tells of it, and what was said goes into it, once for each.
+  await pair(page); const { chain, theo } = await phone(); await between(page, 'chat.open', async ({ go }) => { void go(); await new Promise((done) => setTimeout(done, 400)); await control({ event: { type: 'chat', session: `0x${createHash('sha256').update(theo).digest('hex')}`, garden: chain } }); }); await control({ keeps: 'chat.open' }); await open(page, `chat=${chain}.@${theo}`);
+  const chat = tab(page, 'chat'); const field = chat.getByLabel('Write', { exact: true }); await expect(chat.getByRole('button', { name: 'Send', exact: true })).toBeVisible(); for (const text of ['Hello', 'It is me']) { await field.fill(text); await chat.getByRole('button', { name: 'Send', exact: true }).click(); }
+  await expect.poll(() => page.evaluate(() => location.hash)).not.toMatch(/@|%40/); await expect(chat.locator('.said.is-own')).toHaveCount(2); await expect(chat.locator('.is-warning')).toHaveCount(0); expect(await times('chat.open')).toBe(1);
+});
+
+test('garden_it_is_said_who_a_message_waits_for_and_only_where_it_does', async ({ page }) => {
+  await pair(page); const { chain, chat: id } = await phone(); const send = async (place: ReturnType<typeof tab>, text: string) => { await place.getByLabel('Write', { exact: true }).fill(text); await place.getByRole('button', { name: 'Send', exact: true }).click(); await expect(said(place, text).getByRole('button', { name: new RegExp(`${text}$`) })).toBeVisible(); };
+  // Somebody who is there gets it in a moment: nothing says that it waits, and after a while only that it is on its way.
+  await control({ waits: true }); await open(page, `chat=${chain}.${id}`); const chat = tab(page, 'chat'); await send(chat, 'Quick'); await expect(chat.locator('.said-note')).toHaveCount(0); await expect(said(chat, 'Quick').locator('.said-note')).toHaveText('On its way');
+  // Whoever is away gets it when they are on; and of a group only they do not have it yet.
+  await control({ away: 'milo' }); await expect(said(chat, 'Quick').locator('.said-note')).toHaveText('Goes when Milo is on'); await open(page, `group=${chain}`); const group = tab(page, 'group'); await send(group, 'To all'); await expect(said(group, 'To all').locator('.said-note')).toHaveText('Goes to the others when they are on');
+});
+
+test('garden_what_lies_far_away_does_not_hold_up_what_is_said', async ({ page }) => {
+  // Pictures that are still on other phones take their time. A browser asks one address six things at once: some room is left for what is written.
+  await pair(page); const { chain } = await phone(); await control({ pictures: 9, keeps: 'pictures' }); let waits = 0; page.on('request', (request) => { if (request.url().includes('/v1/chat/')) waits += 1; }); await open(page, `group=${chain}`); const group = tab(page, 'group'); await expect.poll(() => waits).toBeGreaterThan(2); await page.waitForTimeout(500); expect(waits).toBeLessThan(5);
+  await group.getByLabel('Write', { exact: true }).fill('Still here'); await group.getByRole('button', { name: 'Send', exact: true }).click(); const here = said(group, 'Still here').getByRole('button', { name: /Still here$/ }); await expect(here).toBeVisible();
+  // Nor its codes, which are on this phone.
+  await expect(group.locator('.flies')).toHaveCount(0); await here.click(); await group.locator('.acts').getByRole('button', { name: 'Show as QR codes' }).click(); await expect(group.locator('.codes-film.is-plays canvas')).toBeVisible();
+});
+
+test('garden_what_is_said_to_an_app_that_only_just_began_goes_into_the_chat_there_is', async ({ page }) => {
+  // It answers before it has looked at its chats: it knows of none then, and whoever asks for one gets another.
+  const { chain, chat, milo } = await phone(); let looked = false; const early: string[] = [];
+  await page.route('**/v1/call', async (route) => {
+    const { method } = route.request().postDataJSON() as { method: string }; if (looked || !['chats', 'chat.open', 'chat.send'].includes(method)) { await route.fallback(); return; }
+    if (method !== 'chats') early.push(method); const headers = { 'Access-Control-Allow-Origin': await route.request().headerValue('origin') ?? '*' };
+    await (method === 'chats' ? route.fulfill({ headers, json: { result: { chats: [] } } }) : route.fulfill({ status: 422, headers, json: { error: { code: 'node', message: 'Connection refused' } } }));
+  });
+  await pair(page); setTimeout(() => { looked = true; }, 1200); await open(page, `chat=${chain}.@${milo}`);
+  const it = tab(page, 'chat'); await it.getByLabel('Write', { exact: true }).fill('Early'); await it.getByRole('button', { name: 'Send', exact: true }).click(); await expect(said(it, 'Early')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => location.hash)).toContain(chat); await expect(said(it, 'Early')).toHaveCount(1); await expect(it.locator('.is-warning')).toHaveCount(0); expect(await it.locator('.said').count()).toBeGreaterThan(1); expect(early).toEqual([]);
+});
+
+test('garden_what_did_not_go_is_not_taken_for_what_was_said_long_ago', async ({ page }) => {
+  // The list of chats is not here yet: one that is there already looks as if it only began now.
+  await pair(page); const { chain, theo } = await phone(); let refuses = false; await between(page, 'chat.send', async ({ go, refuse }) => { if (refuses) await refuse(); else await go(); });
+  const chat = tab(page, 'chat'); const says = async () => { await chat.getByLabel('Write', { exact: true }).fill('Yes'); await chat.getByRole('button', { name: 'Send', exact: true }).click(); };
+  await open(page, `chat=${chain}.@${theo}`); await says(); await expect(chat.locator('.said.is-own')).toHaveCount(1); await expect.poll(() => page.evaluate(() => location.hash)).not.toMatch(/@|%40/);
+  // A new page, which was told of no chat before.
+  await page.goto('about:blank'); const come = later(); await between(page, 'chats', async ({ go }) => { await come.when; await go(); }); await pair(page); refuses = true; await open(page, `chat=${chain}.@${theo}`); await says(); expect(await page.evaluate(() => location.hash)).toMatch(/@|%40/);
+  const again = chat.locator('.is-warning'); await expect(again).toBeVisible(); come.say(); refuses = false; await again.click(); await expect(again).toHaveCount(0); await expect(chat.locator('.said.is-own')).toHaveCount(2);
 });

@@ -23,7 +23,7 @@ export type Session = { phase: Phase; status: Status | null; live: boolean };
 let state: Session = { phase: 'outside', status: null, live: false };
 const watchers = new Set<() => void>();
 const listeners = new Set<(event: Event) => void>();
-function set(change: Partial<Session>) { state = { ...state, ...change }; watchers.forEach((watch) => watch()); }
+function set(change: Partial<Session>) { state = { ...state, ...change }; wakes(); watchers.forEach((watch) => watch()); }
 
 export function useSession(): Session {
   return useSyncExternalStore(watch, () => state, () => state);
@@ -39,11 +39,29 @@ export function useEvents(on: (event: Event) => void) {
     return () => { listeners.delete(listener); };
   }, []);
 }
+/** The same for what is no column: it hears until it says that it does no more. */
+export function hear(on: (event: Event) => void): () => void { listeners.add(on); return () => { listeners.delete(on); }; }
 const tell = (event: Event) => listeners.forEach((listener) => listener(event));
 /** Things may have happened that nobody told this page of: whoever shows something asks for it anew. The app says it too, where more happened than it could tell. */
 export const ANEW = 'anew';
 /** Something only this phone knows changed by the page's own doing: a pin, a block. */
 export const changed = (type: string) => tell({ type });
+
+/** Up to this one an app that was only just switched on, or opened a garden, takes a chat it has not looked at yet for none: what is said in its first moment would begin a second one, or go nowhere. */
+const LOOKS_LATE = '1.3.1'; const FIRST_LOOK = 2000; const NEXT_LOOK = 1000; const LAST_LOOK = 15_000;
+/** Since when each garden is there, and until when it may still be looking: it tells of each chat it has found. */
+const wake = new Map<string, { since: number; until: number }>();
+function wakes() {
+  const there = new Set(state.live ? state.status?.gardens.filter((one) => one.runs !== false && one.state === 'open').map((one) => one.chain_id) : []);
+  for (const one of [...wake.keys()]) if (!there.has(one)) wake.delete(one);
+  for (const one of there) if (!wake.has(one)) wake.set(one, { since: Date.now(), until: Date.now() + FIRST_LOOK });
+}
+function looks({ type, garden }: Event) { if (type === 'chat' || type === 'talk') for (const [name, one] of wake) if ((!garden || garden === name) && Date.now() < one.until) one.until = Math.min(one.since + LAST_LOOK, Math.max(one.until, Date.now() + NEXT_LOOK)); }
+/** The app knows the chats of a garden, or has had time enough for it. One that is not there is not waited for. */
+export async function settled(garden: string): Promise<void> {
+  const last = Date.now() + LAST_LOOK; const looking = () => { const { live, status } = state; return live && status !== null && !newer(status.version, LOOKS_LATE) && status.gardens.some((one) => one.chain_id === garden) && Date.now() < Math.min(last, wake.get(garden)?.until ?? last); };
+  while (looking()) await new Promise((done) => { window.setTimeout(done, 100); });
+}
 
 let hangUp: (() => void) | null = null;
 let again: number | undefined;
@@ -64,6 +82,7 @@ function listen() {
     waiting = 500;
     // What was taken back leaves this page as it left the phone.
     if (event.type === 'gone' && event.object) letGo(objectPath(event.object));
+    looks(event);
     // What a group said last stands in what the app says about itself.
     if (['status', 'members', 'testnet', 'chats', 'chat', 'talk', ANEW].includes(event.type)) soon();
     tell(event);
@@ -183,12 +202,12 @@ const answers = new Map<string, unknown>();
 export function forgetAnswers() { answers.clear(); }
 
 /** What a tab will show is asked for before it is there, so that it shows it at once. */
-export async function foresee(method: string, params: Record<string, unknown>): Promise<void> { const what = JSON.stringify(params); try { answers.set(`${method} ${what}`, await askFor(method, what)); } catch { /* It asks for it itself. */ } }
+export async function foresee<T = unknown>(method: string, params: Record<string, unknown>): Promise<T | null> { const what = JSON.stringify(params); try { const answer = await askFor<T>(method, what); answers.set(`${method} ${what}`, answer); return answer; } catch { /* It asks for it itself. */ return null; } }
 
 /** What nothing changes that the app would tell of. */
 const never = () => false; const wants = (event: Event, on: (event: Event) => boolean) => (event.type === ANEW ? on !== never : on(event));
 
-export type Asked<T> = { data: T | null; error: string | null; loading: boolean; again: () => Promise<void> };
+export type Asked<T> = { data: T | null; error: string | null; loading: boolean; /** Asks anew, and says what it was told: nothing where there was no answer. */ again: () => Promise<T | null> };
 
 /** Ask the app, and ask again on every event `on` accepts. `null` asks nothing. */
 export function use<T>(method: string | null, params: Record<string, unknown> = {}, on: (event: Event) => boolean = never): Asked<T> {
@@ -198,14 +217,16 @@ export function use<T>(method: string | null, params: Record<string, unknown> = 
   const [loading, setLoading] = useState(true);
   const latest = useRef(key);
   latest.current = key;
-  const asks = useCallback(async (joins: boolean) => {
-    if (!method) return;
+  const asks = useCallback(async (joins: boolean): Promise<T | null> => {
+    if (!method) return null;
     try {
       const answer = await askFor<T>(method, key.slice(method.length + 1), joins);
       answers.set(key, answer);
       if (latest.current === key) { setError(null); draw((n) => n + 1); }
+      return answer;
     } catch (reason) {
       if (latest.current === key) setError(reason instanceof LocalError ? reason.code : 'error');
+      return null;
     } finally { if (latest.current === key) setLoading(false); }
   }, [method, key]); const again = useCallback(() => asks(false), [asks]);
   useEffect(() => { setLoading(true); setError(null); void asks(true); }, [asks]);

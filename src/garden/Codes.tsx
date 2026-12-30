@@ -11,7 +11,7 @@ import { calm } from '../own/paint.ts';
 import { curve, type Curve } from '../own/time.ts';
 import { film, type Symbol } from './local';
 import { apart, gathered, merge, OF_INK, show, TOGETHER, type Scene } from './scene';
-import { useWords } from './words';
+import { count, useWords } from './words';
 
 /** How long they need until they are one picture, in seconds. */
 export const JOINED = 1.7;
@@ -62,17 +62,23 @@ export function Gather({ words, size = 104, label, wait = 0, onJoined }: { words
 }
 
 type Of = { object: string } | { session: string; message: string };
-/** So long each picture stands. */
-const STANDS = 260; const AHEAD = 72;
-/** The film something travelled as: twenty-four codes in every picture, again from the beginning when it ends. */
+/** So long each picture stands. As much of a long film stays here: what was seen of it goes, and comes again when it begins anew. */
+const STANDS = 260; const AHEAD = 72; const KEEPS = 960;
+/** The film something travelled as: twenty-four codes in every picture, again from the beginning when it ends, and how many of them there are. */
 export function Codes({ of, size = 104, onTouch }: { of: Of; size?: number; onTouch?: () => void }) {
-  const { t } = useWords(); const place = useRef<HTMLCanvasElement>(null); const [found, setFound] = useState<'waits' | 'plays' | 'away'>('waits'); const name = JSON.stringify(of);
+  const { t, language } = useWords(); const place = useRef<HTMLCanvasElement>(null); const [found, setFound] = useState<'waits' | 'plays' | 'away'>('waits'); const [many, setMany] = useState(0); const name = JSON.stringify(of);
   useEffect(() => {
-    let over = false; let timer = 0; const known: Symbol[] = []; let total = 0; let asks = false; const which = JSON.parse(name) as Of; const more = async () => { if (asks || over || (total && known.length >= total)) return; asks = true; try { const next = await film(which, known.length); if (over) return; total = next.total; known.push(...next.symbols); } finally { asks = false; } };
-    let at = 0; const play = () => { if (over) return; const picture = merge(known.slice(at, at + TOGETHER)); if (picture && place.current) show(place.current, picture, 2); at += TOGETHER; if (at >= known.length) { if (total && known.length >= total) at = 0; else at = Math.max(0, at - TOGETHER); } if (known.length - at < AHEAD) void more().catch(() => undefined); if (total > TOGETHER) timer = window.setTimeout(play, STANDS); };
-    more().then(() => { if (!over && known.length) { setFound('plays'); play(); } }, () => { if (!over) setFound('away'); }); return () => { over = true; window.clearTimeout(timer); };
+    // What is here begins with the symbol `first` of the film, and `at` is which of it comes next.
+    let over = false; let timer = 0; let known: Symbol[] = []; let first = 0; let at = 0; let total = 0; let asks = false; const which = JSON.parse(name) as Of; setFound('waits'); setMany(0);
+    const more = async () => { const from = first + known.length; if (asks || over || (total && from >= total)) return; asks = true; try { const next = await film(which, from); if (over || from !== first + known.length) return; total = next.total; known.push(...next.symbols); } finally { asks = false; } };
+    const play = () => {
+      if (over) return; /* A picture stands until all of the next one is here. */ if (known.length >= at + TOGETHER || (known.length > at && first + known.length >= total)) { const picture = merge(known.slice(at, at + TOGETHER)); if (picture && place.current) show(place.current, picture, 2); at += TOGETHER; }
+      if (total && first + at >= total) { if (first) known = []; first = 0; at = 0; } else if (at > KEEPS) { known = known.slice(at); first += at; at = 0; }
+      if (known.length - at < AHEAD) void more().catch(() => undefined); if (total > TOGETHER) timer = window.setTimeout(play, STANDS);
+    };
+    more().then(() => { if (!over && known.length) { setFound('plays'); setMany(total); play(); } }, () => { if (!over) setFound('away'); }); return () => { over = true; window.clearTimeout(timer); };
   }, [name]);
-  const Box = onTouch ? 'button' : 'span'; return <Box className={`codes-film is-${found}`} style={{ width: size, height: size }} {...(onTouch ? { type: 'button', 'aria-label': t('film.hide'), title: t('film.hide'), onClick: onTouch } : {})}><canvas ref={place} className="codes" style={{ width: size, height: size }} role="img" aria-label={t('film.label')} />{found === 'waits' && <Thinks size={24} />}{found === 'away' && <span className="quiet">{t('media.away')}</span>}</Box>;
+  const Box = onTouch ? 'button' : 'span'; return <span className="codes-seen"><Box className={`codes-film is-${found}`} style={{ width: size }} {...(onTouch ? { type: 'button', 'aria-label': t('film.hide'), title: t('film.hide'), onClick: onTouch } : {})}><canvas ref={place} className="codes" role="img" aria-label={t('film.label')} />{found === 'waits' && <Thinks size={24} />}{found === 'away' && <span className="quiet">{t('media.away')}</span>}</Box>{many > 0 && <small>{t('film.count', { count: many, many: count(many, language) })}</small>}</span>;
 }
 /** A picture that is painted elsewhere: what a call sends right now. */
 export function Live({ canvas, size, label }: { canvas: HTMLCanvasElement; size: number; label: string }) { const place = useRef<HTMLSpanElement>(null); useEffect(() => { const box = place.current; if (!box) return; canvas.className = 'codes'; canvas.style.width = `${size}px`; canvas.style.height = `${size}px`; box.append(canvas); return () => canvas.remove(); }, [canvas, size]); return <span ref={place} className="live-codes" role="img" aria-label={label} />; }
