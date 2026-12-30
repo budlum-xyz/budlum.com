@@ -25,7 +25,7 @@ import { hands, Meet, meets, spots } from '../../src/soon/meet.ts';
 import { HEART, LEAF, PETAL } from '../../src/soon/shapes.ts';
 import { MOON } from '../../src/soon/sky.ts';
 import { coinsOf, read as heard, shortOf, write as said } from '../../src/soon/state.ts';
-import { Sharp, STEPS } from '../../src/soon/sharp.ts';
+import { BEHIND, Sharp, STEPS } from '../../src/soon/sharp.ts';
 import { Spring, Track } from '../../src/soon/time.ts';
 import { Town } from '../../src/soon/towers.ts';
 
@@ -268,6 +268,7 @@ test('pictures have fewer points only where that helps, and all of them again wh
   const saves = live(() => 1 / 30, 600); assert.equal(saves.now, 1, 'a phone that saves its power shows thirty a second either way'); assert.equal(saves.changes, 2, 'and it is tried once'); assert.equal(live((_, t) => (t > 5 && t < 10 ? 0.05 : 1 / 60), 30).now, 1);
   const busy = live((sharp, t) => shown((t > 5 && t < 15 ? 0.045 : 0.009) * sharp * sharp), 60); assert.ok(busy.low < 0.6, 'a card with too much to do gets less'); assert.equal(busy.now, 1, 'and all of it again afterwards');
   const slow = live((sharp) => shown(0.03 * sharp * sharp), 600); assert.ok(slow.now > 0.6 && slow.now < 0.8, `${slow.now}`); assert.ok(slow.changes < 20, `${slow.changes} changes in ten minutes`); assert.equal(live((sharp) => 0.1 + 0.5 * sharp * sharp, 30).now, STEPS.at(-1), 'also where a picture takes half a second');
+  assert.equal(live((sharp) => shown(0.15 * sharp * sharp), 60).low, 0.47, 'nobody sees the two coarsest where the world keeps up without them'); const weak = live((sharp) => 0.3 * sharp * sharp, 60); assert.ok(weak.now < 0.47 && 0.3 * weak.now ** 2 <= BEHIND, `${weak.now}: where it would fall behind, they keep it in time`);
 });
 
 test('one can stand on whatever is built of cubes, and from below nobody is on top of it', () => {

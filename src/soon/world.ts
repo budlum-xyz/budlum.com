@@ -47,7 +47,7 @@ import { Pixels } from './pixels.ts';
 import { Places, drifts, gaze, kept, lay, type Strike } from './places.ts';
 import { away, CELL, TIP } from './plan.ts';
 import { SIGNS } from './shapes.ts';
-import { Sharp } from './sharp.ts';
+import { BEHIND, Sharp } from './sharp.ts';
 import { Signs } from './signs.ts';
 import { MOON, Sky } from './sky.ts';
 import { curve } from './time.ts';
@@ -171,7 +171,7 @@ function begin(gl: WebGL2RenderingContext): World {
   function treads(x: number, z: number, y: number, part: number) { const [on] = land.spreads(x, z, y, 0.5); if (on) stage?.ground.cubes.step(x, z, t, part, on.up); }
   let nowOf: Now | null = null; let lastWatch: { across: V3; upward: V3; ahead: V3; eye: V3 } | null = null;
 
-  function step(now: number) { if (signal.aborted) return; frame = requestAnimationFrame(step); const since = last ? (now - last) / 1000 : 0; last = now; tick(Math.min(since || 0.016, 0.05)); if (since) sharp.step(since); }
+  function step(now: number) { if (signal.aborted) return; frame = requestAnimationFrame(step); const since = last ? (now - last) / 1000 : 0; last = now; tick(Math.min(since || 0.016, BEHIND)); if (since) sharp.step(since); }
 
   function tick(dt: number) {
     if (!stage || !walker || !meadow || !figures[who]) return; t += dt; const { ground, crust, sky, bed, signs, towers, coins } = stage; stir.step(t); land.weights.length = 0; if (landed >= 0 && !walker.air) land.weights.push({ x: walker.x, z: walker.z, hard: 0.5 }); if (company) for (const one of company.list) if (one.walker && !one.walker.air && one.far < 400) land.weights.push({ x: one.walker.x, z: one.walker.z, hard: 0.5 }); { /* Everything the ground does follows from the time that all have, and from who is where. */ const first = company?.first(t) ?? null; if (first !== null) clock.hear(first, dt); const those: One[] = landed < 0 ? [] : [walker, ...(company?.list ?? []).flatMap((one) => (one.walker ? [one] : []))].map((one) => { /* How high the others are they know best themselves. */ const w = 'state' in one ? (one.walker as Walker) : one; const { y, air } = 'state' in one ? one.state : one; return { x: w.x, z: w.z, y, fast: w.speed, rest: w.rest, flies: air }; }); land.begin(t, clock.time, walker.x, walker.z, those, calm.matches); } resize(); const density = canvas.width / innerWidth; const aspect = canvas.width / canvas.height; const still = calm.matches; meadow.calm = still; const hand = hands.read(); meet.hears(t, hand); for (const tap of hand.taps) tapped(...tap); if (hand.talk) { const one = company?.by; if (one) guests?.talks(one.id); } if (eyes.view === 'front') hand.ahead = -hand.ahead; /* Forwards is where they look: here that is towards whoever watches them. */ mixTone();

@@ -6,10 +6,10 @@
  * step after another; how long that waits grows with every time it was too much.
  */
 
-/** Of the points each way there are so many: every step has about a quarter less of them to paint than the one before. */
-export const STEPS = [1, 0.86, 0.74, 0.64, 0.55, 0.47] as const;
+/** Of the points each way there are so many: every step has about a quarter less of them to paint than the one before. The last two are for a card that is so slow that the world itself would fall behind the time. */
+export const STEPS = [1, 0.86, 0.74, 0.64, 0.55, 0.47, 0.38, 0.3] as const; /** The last one before those two. */ const FAIR = 5;
 /** In seconds: so long a picture may take, and so long it should once something was done about it. */
-const LONG = 0.024; const AIM = 0.014;
+const LONG = 0.024; const AIM = 0.014; /** Of a picture that takes longer than this the world only goes on by as much: everybody becomes slow. */ export const BEHIND = 0.05;
 /** So long they are looked at before anything is said about them, and how many of them there have to be. */
 const LOOK = 1; const FEW = 6;
 /** So long it waits before it tries to be sharper, at first and at the most. */
@@ -29,8 +29,8 @@ export class Sharp {
     if (was && this.at > was.at && took > was.took * 0.85) { this.at = was.at; this.vain = was.took; this.slow = 0; return; }
     if (took <= LONG) { this.slow = 0; this.vain = 0; this.quick += time; if (this.at && this.quick > this.waits) { this.quick = 0; this.was = { at: this.at, took }; this.at -= 1; } return; }
     this.quick = 0; if (was && this.at < was.at) { this.at = was.at; this.waits = Math.min(MOST, this.waits * 2); return; }
-    this.slow += 1; if (this.slow < 2 || this.at === STEPS.length - 1 || took < this.vain * 1.3) return;
+    this.slow += 1; if (this.slow < 2 || this.at === STEPS.length - 1 || (this.at >= FAIR && took <= BEHIND) || took < this.vain * 1.3) return;
     // As many steps at once as it needs, if all of the time goes into its points.
-    const aim = this.now * Math.sqrt(AIM / took); let to = this.at + 1; while (to < STEPS.length - 1 && STEPS[to] > aim) to += 1; this.was = { at: this.at, took }; this.at = to; this.slow = 0; this.waits = Math.min(MOST, this.waits * 2);
+    const aim = this.now * Math.sqrt(AIM / took); const least = this.now * Math.sqrt(BEHIND / took); let to = this.at + 1; while (to < STEPS.length - 1 && STEPS[to] > (to < FAIR ? aim : least)) to += 1; this.was = { at: this.at, took }; this.at = to; this.slow = 0; this.waits = Math.min(MOST, this.waits * 2);
   }
 }
