@@ -35,10 +35,6 @@ export function dress(gl: GL, { repeat = false, small = true, sharp = false, lea
 }
 export function picture(gl: GL, source: TexImageSource, kept: Kept = {}): WebGLTexture { const made = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, made); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, kept.thin ?? false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); dress(gl, kept); return made; }
 export function sheet(gl: GL, width: number, height: number, data: Uint8Array | null, kept: Kept = {}): WebGLTexture { const made = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, made); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); dress(gl, kept); return made; }
-/** Surfaces that go on without an end, one under another in one picture: each is folded over where it ends. */
-export function layers(gl: GL, source: TexImageSource & { width: number; height: number }): WebGLTexture {
-  const T = gl.TEXTURE_2D_ARRAY; const made = gl.createTexture(); const wide = source.width; const many = Math.round(source.height / wide); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(T, made); gl.texImage3D(T, 0, gl.RGBA8, wide, wide, many, 0, gl.RGBA, gl.UNSIGNED_BYTE, source); for (const way of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(T, way, gl.MIRRORED_REPEAT); gl.texParameteri(T, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.generateMipmap(T); return made;
-}
 /** A picture that is painted here before it is used. */
 export type Easel = { sheet: WebGLTexture; frame: WebGLFramebuffer; width: number; height: number };
 export function easel(gl: GL, width: number, height: number, { depth = false, repeat = false } = {}): Easel {
@@ -46,6 +42,6 @@ export function easel(gl: GL, width: number, height: number, { depth = false, re
   if (depth) { const deep = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, deep); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, width, height); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, deep); }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); return { sheet: made, frame, width, height };
 }
-export function show(gl: GL, unit: number, one: WebGLTexture, place: WebGLUniformLocation | null, layered = false) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(layered ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D, one); gl.uniform1i(place, unit); }
+export function show(gl: GL, unit: number, one: WebGLTexture, place: WebGLUniformLocation | null) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, one); gl.uniform1i(place, unit); }
 /** One triangle that covers everything. */
 export const WHOLE = 'out vec2 at; void main() { vec2 p = vec2(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1.); at = p; gl_Position = vec4(p, 1., 1.); }';

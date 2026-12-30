@@ -24,7 +24,7 @@ import { CELL } from './plan.ts';
 import type { Raisings } from './raise.ts';
 
 /** What a cube shows on its upper side: itself, the soil, the stone, the grass of the land, or the light under all of it. And one that Lubo has drawn out is a cube all the way down: by that one knows his from those that moved by themselves. */
-export const COVER = { cube: 0, soil: 1, stone: 2, grass: 3, light: 4, drawn: 5 } as const; export type Cover = (typeof COVER)[keyof typeof COVER];
+export const COVER = { cube: 0, plain: 1 } as const; export type Cover = (typeof COVER)[keyof typeof COVER];
 /** How one cube looks now: what it shows, how far it is open and in flower as in a garden, less than nothing for as it would be by itself; and how much light comes out of it. */
 export type Cell = { cover: Cover; open: number; flower: number; kind: number; glow: number };
 /** Somebody who is there: where, how high their feet are, how fast they go, and how long they have stood still. */
@@ -33,7 +33,7 @@ export type Moment = { /** The clock everybody has. */ readonly t: number; reado
 /** Something of the ground that hangs free: from where to where it reaches, over one cube. */
 export type Slab = { c: number; r: number; low: number; high: number; /** Its place shows it by itself, as a cube that has come there. */ own?: boolean };
 /** A stone in the air, a thread of light between two places, a cube that is not at its place yet, and light that something gives. */
-export type Stone = { at: V3; size: number; yaw: number; tip: number; /** Which of the brand's stones it is, or the star itself. */ cut: number }; export type Thread = { from: V3; to: V3; there: number }; export type Loose = { at: V3; size: number; /** Round which way it is turned, and how far. */ axis: V3; turn: number; kind: number; /** How far its petals are open, how much light is in it, and what it is made of. */ open: number; glow: number; made?: 0 | 1 | 2 | 3 }; export type Lamp = { at: V3; round: number; there: number; /** Which of the brand's four colours. */ kind: number };
+export type Stone = { at: V3; size: number; yaw: number; tip: number; /** Which of the brand's stones it is, or the star itself. */ cut: number }; export type Thread = { from: V3; to: V3; there: number }; export type Loose = { at: V3; size: number; /** Round which way it is turned, and how far. */ axis: V3; turn: number; kind: number; /** How far its petals are open, how much light is in it, and what it is made of. */ open: number; glow: number; made?: 0 | 1 | 2 }; export type Lamp = { at: V3; round: number; there: number; /** Which of the brand's four colours. */ kind: number };
 /** Something that is heard once: from there the crosses in the cubes open, so many cubes round, and that hard whoever is near feels it. */
 export type Heard = { x: number; z: number; far: number; hard: number };
 export type Shown = { stones: Stone[]; threads: Thread[]; loose: Loose[]; lamps: Lamp[]; heard: Heard[] };
@@ -115,7 +115,7 @@ export class Land {
   /** How high the ground is at a place: for somebody whose feet are at `y`, and otherwise the highest that is there. */
   at(x: number, z: number, y = 1e9): number { return this.upper(cellOf(x), cellOf(z), y); }
   /** How a cube looks now. */
-  private dress(c: number, r: number, high: number, spots: readonly Spot[], out: Cell): Cell { out.cover = 0; out.open = -1; out.flower = -1; out.kind = -1; out.glow = 0; for (const one of spots) one.look?.(c, r, high, out); if (this.raised && this.raised.gone(c, r) > 0) { if (out.cover === COVER.cube) out.cover = COVER.soil; out.flower = 0; out.open = 0; } return out; }
+  private dress(c: number, r: number, high: number, spots: readonly Spot[], out: Cell): Cell { out.cover = 0; out.open = -1; out.flower = -1; out.kind = -1; out.glow = 0; for (const one of spots) one.look?.(c, r, high, out); if (this.raised && this.raised.gone(c, r) > 0) { if (out.cover === COVER.cube) out.cover = COVER.plain; out.flower = 0; out.open = 0; } return out; }
   /** Whether the floor is there as it was laid: a cube, and not what is under one. */
   whole(c: number, r: number): boolean { return this.dress(c, r, this.self(c, r), this.near(c, r), this.one).cover === COVER.cube && !this.slabsAt(c, r).length; } private readonly one = plain();
 
@@ -198,8 +198,8 @@ export class Land {
   /** What is to be painted of a square whose first cube is this one. */
   private look(c0: number, r0: number, into: Part, moves: boolean): Part {
     const { cubes, flat, high, edge } = into === this.scratch ? { ...this.scratch, high: this.high, edge: this.edge } : { ...into, high: this.high, edge: this.edge }; cubes.many = 0; flat.many = 0; const spots = this.near(c0, r0).filter((one) => one.look); const lit = this.cell_; let [least, most] = [0, 0]; const get = moves ? (c: number, r: number) => this.low(c, r) : (c: number, r: number) => high[at(c, r)]; const built = moves && !!this.raised?.any(c0, r0, BLOCK); const { casts } = this;
-    /* Light that lies far down is painted in pieces of sixteen: nobody sees where one ends. */ const { wide_ } = this; wide_.fill(0); for (let r = r0; r < r0 + BLOCK; r += WIDE) for (let c = c0; c < c0 + BLOCK; c += WIDE) {
-      const own = get(c, r); if (own > -CELL * 8) continue; let whole = true; for (let k = 0; whole && k < WIDE * WIDE; k++) whole = get(c + (k % WIDE), r + Math.floor(k / WIDE)) === own; for (let k = 0; whole && k < WIDE * WIDE; k++) { this.dress(c + (k % WIDE), r + Math.floor(k / WIDE), own, spots, lit); whole = lit.cover === COVER.light && lit.open < 0 && !lit.glow; } if (!whole) continue;
+    /* Blocks that lie far down and are as high as each other are painted sixteen at a time. */ const { wide_ } = this; wide_.fill(0); for (let r = r0; r < r0 + BLOCK; r += WIDE) for (let c = c0; c < c0 + BLOCK; c += WIDE) {
+      const own = get(c, r); if (own > -CELL * 8) continue; let whole = true; for (let k = 0; whole && k < WIDE * WIDE; k++) whole = get(c + (k % WIDE), r + Math.floor(k / WIDE)) === own; for (let k = 0; whole && k < WIDE * WIDE; k++) { this.dress(c + (k % WIDE), r + Math.floor(k / WIDE), own, spots, lit); whole = lit.cover === COVER.plain; } if (!whole) continue;
       const round = [own, own, own, own]; for (let k = 0; k < WIDE; k++) { round[0] = Math.min(round[0], get(c - 1, r + k)); round[1] = Math.min(round[1], get(c + WIDE, r + k)); round[2] = Math.min(round[2], get(c + k, r - 1)); round[3] = Math.min(round[3], get(c + k, r + WIDE)); } wide_[((r - r0) / WIDE) * (BLOCK / WIDE) + (c - c0) / WIDE] = 1; say(cubes, c, r, WIDE, WIDE, round[0], round[1], round[2], round[3], own, -99, lit); least = Math.min(least, own);
     }
     for (let r = r0; r < r0 + BLOCK; r++) {

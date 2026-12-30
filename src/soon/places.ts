@@ -48,13 +48,13 @@ class Word {
   /** Whether somebody can stand on it. */ get holds(): boolean { return Math.abs(this.one.x) < 2.4; }
   /** Says whether it has just come to its place. */
   step(t: number, dt: number, wanted: boolean): boolean { const { one } = this; one.step(dt, wanted ? 0 : this.hangs); one.v = clamp(one.v, -150, 150); if (Math.abs(one.x) > 8) this.loose = true; else if (this.loose && Math.abs(one.x) < 0.7) { this.loose = false; this.rests = t; return true; } return false; }
-  show({ t, calm }: Moment, high: number, into: Shown, kind: number) {
+  show({ t, calm }: Moment, high: number, into: Shown, kind: number, made: 1 | 2 = 1) {
     const { away, dice: [p, q, s, u] } = this; const sways = calm ? 0 : away; const late = t - this.rests; const [x, z] = [(this.c + 0.5) * CELL + away * (p - 0.5) * 26 * this.wide + sways * 1.6 * Math.sin(t * 0.5 + p * 9), (this.r + 0.5) * CELL + away * (q - 0.5) * 26 * this.wide + sways * 1.6 * Math.cos(t * 0.43 + q * 9)];
-    into.loose.push({ at: [x, high - CELL / 2 + this.one.x + away * (s - 0.5) * 9 + sways * 1.8 * Math.sin(t * 0.7 + s * 20), z], size: CELL, axis: unit([p - 0.5, 0.35 + u, q - 0.5]), turn: away * (2 + 5 * u) + sways * t * (0.12 + 0.25 * p) * (s > 0.5 ? 1 : -1), kind, open: mix(0.34, 1, smooth(0.9, 0.1, away)), glow: Math.max(0.1 * away, late >= 0 && late < 2 ? 0.85 * Math.exp(-late * 3.4) : 0), made: 0 });
+    into.loose.push({ at: [x, high - CELL / 2 + this.one.x + away * (s - 0.5) * 9 + sways * 1.8 * Math.sin(t * 0.7 + s * 20), z], size: CELL, axis: unit([p - 0.5, 0.35 + u, q - 0.5]), turn: away * (2 + 5 * u) + sways * t * (0.12 + 0.25 * p) * (s > 0.5 ? 1 : -1), kind, /* Where it has come to lie in the floor it is a piece of that. */ open: smooth(0.5, 0, away), glow: late >= 0 && late < 2 ? 0.85 * Math.exp(-late * 3.4) : 0, made });
   }
 }
 
-/** A cleft in the floor. Its walls show what lies under the cubes: earth, and then stone, and under that light; stairs lead down along them. Over its middle a way is laid for whoever comes, word by word, and two stones see to it. */
+/** A cleft in the floor. Its walls are of the blocks that lie under the cubes, and go down by steps. Over its middle a way is laid for whoever comes, word by word, and two stones see to it. */
 export class Rift implements Spot {
   readonly name = 'rift'; readonly c: number; readonly r: number; readonly round: number; private readonly long: number; private readonly wide: number; readonly deep: number; private readonly flips: boolean; private readonly seed: number;
   /** The cubes of the way over it, each with how far along it lies. */ private readonly way: { word: Word; a: number; u: number }[] = []; private span = 0; private hung: Slab[] = []; private readonly stones: { at: V3; yaw: Spring; tip: Spring; sees: number }[] = []; private heard: Heard[] = []; /** Where both of them look. */ private goal: V3 | null = null; private readonly starts: number;
@@ -79,8 +79,7 @@ export class Rift implements Spot {
   }
   lies(c: number, r: number): number | null { const [a, b] = this.own(c, r); if (Math.abs(a) >= this.long || Math.abs(b) > this.wide + 15) return null; const deep = this.carved(a, b); return deep || (Math.abs(b) < this.wide + 6 && Math.abs(a) < this.long * 0.9) ? deep : null; }
   look(c: number, r: number, high: number, out: Cell) {
-    if (high > -CELL * 0.5) return; const [a, b] = this.own(c, r); if (Math.abs(a) >= this.long || Math.abs(b) > this.wide + 15) return; const deep = -high / CELL; const side = Math.abs(b + 0.5 - this.bend(a)); const dice = noted(c, r, 404);
-    /* What was cut first has grass on it again; further down there is only soil, then stone; and along the very bottom one sees what lies under all of it. */ out.cover = deep > 7 && side < 1.6 + 0.8 * Math.sin(a / 5 + this.seed) ? COVER.light : deep < 3 && dice < 0.82 ? COVER.grass : deep < 8 ? COVER.soil : COVER.stone; if (out.cover !== COVER.light && deep > 7) out.glow = 0.34 * smooth(5, 1.6, side); if (deep < 3 && dice > 0.95) { out.cover = COVER.cube; out.open = 1; }
+    if (high > -CELL * 0.5) return; const [a, b] = this.own(c, r); if (Math.abs(a) < this.long && Math.abs(b) <= this.wide + 15) out.cover = COVER.plain;
   }
   step(now: Moment) {
     const { t, dt, people } = now; this.heard = []; const at = people.map((one) => { const [a, b] = this.own(cells(one.x), cells(one.z)); return { a, u: b - this.starts, y: one.y, fast: one.fast }; }).filter((one) => one.y > -2.2 * CELL && Math.abs(one.a) < 16); const [here, there] = [at.some((one) => one.u < 3 && one.u > -14), at.some((one) => one.u > this.span - 3 && one.u < this.span + 14)];
@@ -93,7 +92,7 @@ export class Rift implements Spot {
   }
   slabs(): readonly Slab[] { return this.hung; }
   shows(now: Moment, into: Shown) {
-    const { t, calm } = now; into.heard.push(...this.heard); const [one, two] = this.stones; const bob = (i: number) => (calm ? 0 : 3.2 * Math.sin(t * 0.55 + i * 2.1)); for (const [i, { at, yaw, tip }] of this.stones.entries()) into.stones.push({ at: [at[0], at[1] + bob(i), at[2]], size: 23, yaw: yaw.x, tip: tip.x, cut: i ? 3 : 1 }); for (const { word } of this.way) word.show(now, 0, into, Math.floor(noted(word.c, word.r, 403) * 4));
+    const { t, calm } = now; into.heard.push(...this.heard); const [one, two] = this.stones; const bob = (i: number) => (calm ? 0 : 3.2 * Math.sin(t * 0.55 + i * 2.1)); for (const [i, { at, yaw, tip }] of this.stones.entries()) into.stones.push({ at: [at[0], at[1] + bob(i), at[2]], size: 23, yaw: yaw.x, tip: tip.x, cut: i ? 3 : 1 }); for (const { word } of this.way) word.show(now, 0, into, Math.floor(noted(word.c, word.r, 403) * 4), 2);
     const sees = Math.min(one.sees, two.sees); if (sees > 0.01 && this.goal) { for (const [i, { at }] of this.stones.entries()) into.threads.push({ from: [at[0], at[1] + bob(i), at[2]], to: this.goal, there: sees }); into.lamps.push({ at: [this.goal[0], this.goal[1] + 9, this.goal[2]], round: 74, there: 0.6 * sees, kind: 1 }); into.threads.push({ from: [one.at[0], one.at[1] + bob(0), one.at[2]], to: [two.at[0], two.at[1] + bob(1), two.at[2]], there: 0.35 * sees }); }
     /* Down there it is not dark. */ for (const a of [0, -0.38, 0.38]) { const far = Math.round(a * this.long); const [x, z] = this.back(far, Math.round(this.bend(far))); into.lamps.push({ at: [x * CELL, -this.deep * CELL + 24, z * CELL], round: a ? 170 : 200, there: a ? 0.6 : 0.8, kind: a < 0 ? 3 : a ? 1 : 0 }); }
     const [gx, gy, gz] = this.gem; const w = this.wakes; into.stones.push({ at: [gx, gy + mix(3, 21, w) + (calm ? 0 : 1.6 * w * Math.sin(t * 0.9)), gz], size: mix(6, 9, w), yaw: calm ? 0.4 : 0.4 + this.song * 0.5 * w, tip: mix(1.1, 0, w), cut: -1 }); into.lamps.push({ at: [gx, gy + 16, gz], round: mix(46, 170, w), there: mix(0.5, 1.2, w), kind: 1 }); if (w > 0.25) into.threads.push({ from: [gx, gy + 20, gz], to: [mix(gx, STAR[0], w), mix(gy, STAR[1], w), mix(gz, STAR[2], w)], there: smooth(0.25, 1, w) * 0.8 });
@@ -101,13 +100,13 @@ export class Rift implements Spot {
 }
 
 /** How high a garden goes that leaves the ground. */ const HIGHEST = 112;
-/** A garden that leaves the ground. Whoever stays in it for a while, among the flowers, is carried up with all of it: the cubes, the earth and the stone under them. It comes down again when nobody is on it. */
+/** A garden that leaves the ground. Whoever stays in it for a while, among the flowers, is carried up with all of it: the cubes, and the blocks under them. It comes down again when nobody is on it. */
 export class Rising implements Spot {
   readonly name = 'rising'; readonly c: number; readonly r: number; readonly round = TIP + 2; readonly live: Int32Array; private readonly thick: Float32Array; private readonly index: Map<number, number>; /** How far it is up, and how fast it goes. */ lift = 0; private v = 0; private closes = 0; private first = true; private last = -1e9; private hung: Slab[] = []; private heard: Heard[] = [];
   constructor(i: number, j: number) { this.c = (i + 0.5) * PERIOD; this.r = (j + 0.5) * PERIOD; const { list, deep } = cellsOf(this.c, this.r, TIP); this.live = list; this.index = indexed(list); this.thick = deep.map((d, k) => 2 + Math.floor(d * 1.15 + noted(list[k * 2], list[k * 2 + 1], 411) * 1.3)); }
   private in_(one: One, more = 0) { return deepIn(cells(one.x) - this.c - 0.5, cells(one.z) - this.r - 0.5, TIP) > -more; }
   lies(c: number, r: number): number | null { return deepIn(c - this.c, r - this.r, TIP) > -1 ? 0 : null; }
-  look(c: number, r: number, high: number, out: Cell) { if (high > -CELL * 0.4) return; const i = this.index.get(keyed(c, r)); if (i === undefined) return; const deep = this.thick[i]; out.cover = deep > 6 ? COVER.light : deep > 3 ? COVER.stone : COVER.soil; if (deep > 3) out.glow = 0.25; }
+  look(c: number, r: number, high: number, out: Cell) { if (high < -CELL * 0.4 && this.index.has(keyed(c, r))) out.cover = COVER.plain; }
   step({ t, dt, people, calm }: Moment) {
     /* Whoever comes when it is up already finds it there: those who stand on it say how high that is. */ if (Math.abs(t - this.last) > 2) this.first = true; this.last = t; if (this.first) { const there = people.filter((one) => this.in_(one, 0.6)); const up = Math.min(HIGHEST, Math.max(0, ...there.filter((one) => !one.flies && one.y > 14).map((one) => one.y))); if (there.length) this.first = false; if (up || !there.length) { this.lift = up; this.v = 0; } }
     this.heard = []; const on = people.filter((one) => this.in_(one, 0.6) && one.y > this.lift - 9); const under = people.filter((one) => this.in_(one, 2) && one.y <= this.lift - 9);
@@ -119,7 +118,7 @@ export class Rising implements Spot {
   slabs(): readonly Slab[] { return this.hung; }
   shows({ t, calm }: Moment, into: Shown) {
     into.heard.push(...this.heard); if (this.lift < 0.5) return; const up = smooth(1, 60, this.lift); const [x, z] = [this.c * CELL, this.r * CELL]; into.lamps.push({ at: [x, 6, z], round: 130, there: 1.1 * up, kind: 0 }, { at: [x, this.lift - 52, z], round: 90, there: 0.8 * up, kind: 1 });
-    /* What breaks off comes along, more and more slowly, and goes back to where it belongs. */ for (let i = 0; i < 26; i++) { const a = i * 2.4; const far = CELL * (3 + 7.5 * noted(i, this.c, 5)); const high = this.lift * (0.15 + 0.6 * noted(i, this.r, 6)); into.loose.push({ at: [x + Math.sin(a) * far, high - 9 + (calm ? 0 : 2 * Math.sin(t * 0.8 + i)), z + Math.cos(a) * far], size: (1.2 + 2.6 * noted(i, 3, 7)) * smooth(0, 0.3, up), axis: unit([noted(i, 1, 8) - 0.5, 0.6, noted(i, 2, 8) - 0.5]), turn: (calm ? 0 : t * 0.25) + i, kind: i % 4, open: 0.6, glow: 0, made: i % 5 === 0 ? 0 : i % 2 ? 1 : 2 }); }
+    /* What breaks off comes along, more and more slowly, and goes back to where it belongs. */ for (let i = 0; i < 26; i++) { const a = i * 2.4; const far = CELL * (3 + 7.5 * noted(i, this.c, 5)); const high = this.lift * (0.15 + 0.6 * noted(i, this.r, 6)); into.loose.push({ at: [x + Math.sin(a) * far, high - 9 + (calm ? 0 : 2 * Math.sin(t * 0.8 + i)), z + Math.cos(a) * far], size: (1.2 + 2.6 * noted(i, 3, 7)) * smooth(0, 0.3, up), axis: unit([noted(i, 1, 8) - 0.5, 0.6, noted(i, 2, 8) - 0.5]), turn: (calm ? 0 : t * 0.25) + i, kind: i % 4, open: 0.6, glow: 0, made: 1 }); }
     /* And stones that saw it hold it: four threads from its tips. */ for (let k = 0; k < 4; k++) { const a = (k * TAU) / 4; const at: V3 = [x + Math.sin(a) * 104, this.lift + 66 + 22 * (k % 2), z + Math.cos(a) * 104]; into.stones.push({ at, size: 9 * up, yaw: a + Math.PI, tip: -0.3, cut: k }); into.threads.push({ from: at, to: [x + Math.sin(a) * TIP * CELL * 0.92, this.lift, z + Math.cos(a) * TIP * CELL * 0.92], there: up * 0.8 }); }
   }
 }
@@ -134,7 +133,7 @@ export class Stair implements Spot {
   }
   /** Where the top of it is. */ get top(): V3 { return [this.c * CELL, (this.many + 1) * CELL, this.r * CELL]; }
   lies(c: number, r: number): number | null { return Math.hypot(c + 0.5 - this.c, r + 0.5 - this.r) < 16 ? 0 : null; }
-  look(c: number, r: number, high: number, out: Cell) { const far = Math.hypot(c + 0.5 - this.c, r + 0.5 - this.r); /* Up there it is a garden. */ if (high > this.many * CELL) { const dice = noted(c, r, 423); out.open = 1; out.flower = far < 1.5 ? 1 : dice < 0.3 ? 1 : dice < 0.66 ? 0.56 : 0; out.kind = far < 1.5 ? 1 : dice < 0.3 ? 3 : 0; return; } if (far < 1.5) out.cover = COVER.light; else if (far < 5) { out.open = smooth(5, 1.5, far); out.glow = 0.5 * smooth(5, 1.5, far); } }
+  look(c: number, r: number, high: number, out: Cell) { const far = Math.hypot(c + 0.5 - this.c, r + 0.5 - this.r); /* Up there it is a garden. */ if (high > this.many * CELL) { const dice = noted(c, r, 423); out.open = 1; out.flower = far < 1.5 ? 1 : dice < 0.3 ? 1 : dice < 0.66 ? 0.56 : 0; out.kind = far < 1.5 ? 1 : dice < 0.3 ? 3 : 0; return; } if (far < 5) { out.open = smooth(5, 1.5, far); out.glow = 0.5 * smooth(5, 1.5, far); } }
   /** Which step somebody is on, or nearest to. */
   private on(one: One): number | null { const [x, z] = [cells(one.x) - this.c, cells(one.z) - this.r]; const far = Math.hypot(x, z); if (far > 22) return null; const h = one.y / CELL - 1; if (h > this.many - 1.5 && far < 13) return this.many; if (h < 0.5) return 0; const round_ = TAU / this.turns; const a = (((Math.atan2(z, x) - this.begins) % TAU) + TAU) % TAU / this.turns; return a + round_ * Math.round((h - a) / round_); }
   step(now: Moment) {
@@ -200,7 +199,7 @@ export class Edge implements Spot {
     const d = this.far(c, r); if (d <= 0) return null; const dice = noted(c, r, 451); /* It thins out: first one cube is missing, and then most of them are. */ if (d < 16) { const gone = dice < (d / 16) ** 1.5; if (!gone) return dice > 0.985 ? 1 : 0; } else { /* Here and there somebody has begun already. */ const [a, b] = [c >> 3, r >> 3]; const isle = noted(a, b, 452); const [x, z] = [(c & 7) - 3.5, (r & 7) - 3.5]; if (isle < 0.09 && Math.hypot(x, z) < 2.2 + 2.2 * noted(a, b, 453) + dice) return Math.round((noted(a, b, 454) - 0.45) * 3); }
     /* Far down it lies in larger pieces: nobody sees more of it than its light. */ return -Edge.DEEP - Math.floor(6 * noted(c >> 2, r >> 2, 455));
   }
-  look(c: number, r: number, high: number, out: Cell) { if (high < -Edge.DEEP * CELL * 0.45) { out.cover = COVER.light; return; } if (Math.abs(high) < CELL * 0.4 && !this.had.has(keyed(c, r))) return; if (this.far(c, r) <= 0) return; const comes = smooth(-Edge.DEEP * 3, 0, high); if (high < -0.5) { out.open = comes; out.glow = 0.8 * (1 - comes); } else out.open = 0.7; }
+  look(c: number, r: number, high: number, out: Cell) { if (high < -Edge.DEEP * CELL * 0.45) { out.cover = COVER.plain; return; } if (Math.abs(high) < CELL * 0.4 && !this.had.has(keyed(c, r))) return; if (this.far(c, r) <= 0) return; const comes = smooth(-Edge.DEEP * 3, 0, high); if (high < -0.5) { out.open = comes; out.glow = 0.8 * (1 - comes); } else out.open = 0.7; }
   /** So far round somebody it is floor; and so far beyond that it comes up out of the light. */ private reach(one: One) { return 9 + one.fast * 0.085; } private static readonly LIP = 12;
   step({ people }: Moment) {
     this.people = people.filter((one) => this.far(cells(one.x), cells(one.z)) > -30); const now = new Map<number, readonly [number, number]>(); const list: number[] = []; const add = (c: number, r: number) => { const key = keyed(c, r); if (now.has(key)) return; now.set(key, [c, r]); list.push(c, r); };
@@ -222,7 +221,7 @@ export class Fallen implements Spot {
   readonly name = 'fallen'; readonly c: number; readonly r: number; readonly round = TILE * 0.78; live = new Int32Array(0); private readonly a: number; private readonly b: number; private hour = -1e9; private strikes: Strike[] = []; private whose = new Int32Array(0); private deep = new Float32Array(0); private index = new Map<number, number>(); private readonly free: (c: number, r: number) => boolean; private now = 0;
   constructor(a: number, b: number, free: (c: number, r: number) => boolean) { this.a = a; this.b = b; this.c = (a + 0.5) * TILE; this.r = (b + 0.5) * TILE; this.free = free; }
   lies(): number | null { return null; }
-  look(c: number, r: number, high: number, out: Cell) { if (!this.index.size || !high) return; const i = this.index.get(keyed(c, r)); if (i === undefined) return; const one = this.strikes[this.whose[i]]; if (high < 0) { out.cover = COVER.light; return; } out.open = 1; out.flower = smooth(0, 1, high / CELL) * (this.deep[i] > 2.6 ? 1 : 0.56); out.kind = (one.seed + (this.deep[i] > 2.6 ? 1 : 0)) % 4; out.glow = 0.6 * (1 - smooth(3, 24, this.now - one.at)); }
+  look(c: number, r: number, high: number, out: Cell) { if (!this.index.size || !high) return; const i = this.index.get(keyed(c, r)); if (i === undefined) return; const one = this.strikes[this.whose[i]]; if (high < 0) { out.cover = COVER.plain; return; } out.open = 1; out.flower = smooth(0, 1, high / CELL) * (this.deep[i] > 2.6 ? 1 : 0.56); out.kind = (one.seed + (this.deep[i] > 2.6 ? 1 : 0)) % 4; out.glow = 0.6 * (1 - smooth(3, 24, this.now - one.at)); }
   /** What came from the star glows for a while. */ fades(c: number, r: number, far: number): boolean { return this.strikes.some((one) => { const u = this.now - one.at; return u > 2 && u < 25 && Math.hypot(one.c - c, one.r - r) < SEVEN + far; }); }
   /** All that fell here and is still to be seen, and what falls next. */ get fell(): readonly Strike[] { return this.strikes; }
   step({ t }: Moment) { this.now = t; const hour = Math.floor(t / HOURS); if (hour === this.hour) return; this.hour = hour; this.strikes = []; for (let k = -2; k <= 1; k++) { const one = strikeOf(this.a, this.b, hour + k); if (one && this.free(one.c, one.r) && this.strikes.every((two) => Math.hypot(two.c - one.c, two.r - one.r) > 2 * SEVEN)) this.strikes.push(one); } const list: number[] = []; const whose: number[] = []; const deep: number[] = []; this.strikes.forEach((one, k) => { const made = cellsOf(one.c, one.r, SEVEN); list.push(...made.list); deep.push(...made.deep); for (let i = 0; i < made.deep.length; i++) whose.push(k); }); this.live = Int32Array.from(list); this.index = indexed(list); this.whose = Int32Array.from(whose); this.deep = Float32Array.from(deep); }
@@ -233,15 +232,15 @@ export class Fallen implements Spot {
 /**
  * A piece of land that never came to rest. It goes by high over the world, once
  * in a long while, in the same shape as every garden: whoever stands under it
- * sees what is under their own feet, the soil, the stone and the light.
+ * sees what is under their own feet.
  */
 export const RETURNS = 840; const PASSES_BY = 170; const LANE = 2400; const BIG = CELL * 2.2;
 export function driftOf(t: number, lane: number): { x: number; y: number; z: number; there: number } | null { const own = t + noted(lane, 0, 481) * RETURNS; const n = Math.floor(own / RETURNS); const u = (own - n * RETURNS) / PASSES_BY; if (u >= 1) return null; const way = noted(lane, n, 482) < 0.5 ? 1 : -1; return { x: way * mix(-2100, 2100, u), y: 205 + 12 * Math.sin(t * 0.21), z: (lane + 0.28 + 0.3 * noted(lane, n, 483)) * LANE, there: smooth(0, 0.12, u) * smooth(1, 0.88, u) }; }
-const DRIFT = (() => { const { list, deep } = cellsOf(0, 0, 9); return Array.from(deep).flatMap((d, i) => Array.from({ length: Math.min(4, 1 + Math.floor(d * 1.05)) }, (_, k) => ({ x: list[i * 2] + 0.5, z: list[i * 2 + 1] + 0.5, k, last: k === Math.min(4, 1 + Math.floor(d * 1.05)) - 1, dice: noted(i, k, 484) }))); })();
+const DRIFT = (() => { const { list, deep } = cellsOf(0, 0, 9); return Array.from(deep).flatMap((d, i) => Array.from({ length: Math.min(4, 1 + Math.floor(d * 1.05)) }, (_, k) => ({ x: list[i * 2] + 0.5, z: list[i * 2 + 1] + 0.5, k, dice: noted(i, k, 484) }))); })();
 /** What of it there is to be seen from a place. */
 export function drifts({ t, calm }: Moment, z: number, into: Shown) {
   if (calm) return; const lane = Math.floor(z / LANE); for (const one of [lane - 1, lane, lane + 1]) {
-    const at = driftOf(t, one); if (!at) continue; const a = t * 0.02; const [c, s] = [Math.cos(a), Math.sin(a)]; for (const { x, z: z_, k, last, dice } of DRIFT) into.loose.push({ at: [at.x + (x * c + z_ * s) * BIG, at.y - k * BIG, at.z + (z_ * c - x * s) * BIG], size: BIG * smooth(0, 0.5, at.there), axis: [0, 1, 0], turn: a, kind: Math.floor(dice * 4), open: 0.5, glow: last && k > 2 ? 0.7 : 0, made: k === 0 ? 1 : last && k > 2 ? 3 : 2 });
+    const at = driftOf(t, one); if (!at) continue; const a = t * 0.02; const [c, s] = [Math.cos(a), Math.sin(a)]; for (const { x, z: z_, k, dice } of DRIFT) into.loose.push({ at: [at.x + (x * c + z_ * s) * BIG, at.y - k * BIG, at.z + (z_ * c - x * s) * BIG], size: BIG * smooth(0, 0.5, at.there), axis: [0, 1, 0], turn: a, kind: Math.floor(dice * 4), open: 0.5, glow: 0, made: k === 0 ? 2 : 1 });
     for (let k = 0; k < 3; k++) { const b = t * 0.09 + (k * TAU) / 3; const p: V3 = [at.x + Math.sin(b) * 210, at.y + 70 + 18 * Math.sin(t * 0.4 + k * 2), at.z + Math.cos(b) * 210]; into.stones.push({ at: p, size: 12 * at.there, yaw: b, tip: 0.3, cut: k + 1 }); into.threads.push({ from: p, to: [at.x, at.y, at.z], there: at.there }); } into.lamps.push({ at: [at.x, 60, at.z], round: 170, there: 0.8 * at.there, kind: 1 });
   }
 }

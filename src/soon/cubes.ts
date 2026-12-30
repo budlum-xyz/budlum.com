@@ -63,21 +63,31 @@ void flower(inout vec3 c, vec2 p, float e, float s, vec3 full, vec3 foot, vec3 i
 
 /** What is told of each piece of the ground: its first cube, how wide and how long it is; how high the four beside it are, left, right, before and behind; how high it is and how high the shadow is over it; and what is on it. */
 export const PIECE_IN = `layout(location=0) in vec4 aBox; layout(location=1) in vec4 aBy; layout(location=2) in vec2 aHigh; layout(location=3) in vec4 aHow;`;
-/** What is under the cubes: soil, stone, and what grows on them, as the brand's own piece of land has them, in the light of this ground. */
-export const EARTH = `uniform sampler2DArray earth; uniform vec4 earthIs; uniform float earthLit;
-vec3 earthen(vec2 p, vec2 dx, vec2 dy, float layer) { vec3 c = textureGrad(earth, vec3(p * .25, layer), dx * .25, dy * .25).rgb; return mix(c, earthIs.rgb * dot(c, vec3(.5, .8, .3)), earthIs.a) * earthLit; }`;
+/**
+ * A block with nothing on it: everything under the floor is made of them, and
+ * they are of the colour of the floor. `f` is a place on one side of it, `n`
+ * where that side looks, and `s` and `u` which way `f` goes there. Its edges are
+ * rounded, and that and the light on it are all one sees of it.
+ */
+export const PLAIN = `vec3 plain(vec2 f, vec3 n, vec3 s, vec3 u, float px, float dice, vec3 ground, vec3 opened) {
+  float fine = 1. - smoothstep(.16, .62, px), dark = 1. - dot(ground, vec3(.3, .6, .1)); vec2 e = f - .5, b = smoothstep(.37, .5, abs(e)) * sign(e) * fine; float lit = .5 + .5 * dot(normalize(n + .75 * (b.x * s + b.y * u)), normalize(vec3(moon.x, .9, moon.z)));
+  vec3 c = (ground * mix(.68, .99, lit) + (1. - ground) * opened * (.07 + .17 * lit) * dark) * (.88 + .24 * dice); float edge = .5 - max(abs(e.x), abs(e.y)); return c * (1. - mix(.20, .62, dark) * (1. - smoothstep(px * .4, px * 1.2 + .035, edge)) * mix(.4, 1., fine));
+}`;
+/** When the ground gets another colour, one cube after another turns over, from where somebody stands to the horizon, and with each of them all that is under it: whether that at a place has. */
+export const TURNS = `uniform vec4 now_[5], then_[5]; uniform vec3 turn; float turned_(vec2 mid) { return step(distance(mid, turn.xy) + noted(ivec2(floor(mid / ${CELL.toFixed(2)})), 5) * 14., turn.z); }`;
 /** And how the shadow of whoever walks falls on it: on what is higher it lies nearer to the light. */
 export const FELL = `uniform sampler2D fell; uniform vec4 fellAt; uniform float stands; float fellOn(vec3 p) { vec2 q = (p.xz + vec2(.07, -.6) * (p.y - stands) - fellAt.xy) / fellAt.z + .5; return q.x > 0. && q.y > 0. && q.x < 1. && q.y < 1. ? texture(fell, q).r * fellAt.w : 0.; }`;
 const FLOOR_V = `${PIECE_IN} uniform mat4 view; out vec3 at; flat out vec4 box, by, how; flat out vec2 high; void main() { vec2 q = vec2(gl_VertexID % 2, gl_VertexID / 2); vec2 p = (aBox.xy + q * aBox.zw) * ${CELL.toFixed(2)} + (q - .5) * .06; at = vec3(p.x, aHigh.x, p.y); box = aBox; by = aBy; how = aHow; high = aHigh; gl_Position = view * vec4(at, 1.); }`;
 const SPARKLE = `float sparkle(vec2 p) { p = abs(p); if (p.x < p.y) p = p.yx; return p.x > .9163 ? length(p - vec2(.9163, 0.)) - .0837 : .8326 - length(p - .9163); }`;
 const [C, P] = [CELL.toFixed(2), PERIOD.toFixed(1)];
-const FLOOR_F = `in vec3 at; flat in vec4 box, by, how; flat in vec2 high; out vec4 colour; uniform vec3 eye; uniform sampler2D lines, lit, rest; uniform vec4 guest; uniform vec4 now_[5], then_[5]; uniform vec3 turn; uniform float t, grown, dusk; uniform vec2 from; uniform vec4 pool;
+const FLOOR_F = `in vec3 at; flat in vec4 box, by, how; flat in vec2 high; out vec4 colour; uniform vec3 eye; uniform sampler2D lines, lit, rest; uniform vec4 guest; uniform float t, grown, dusk; uniform vec2 from; uniform vec4 pool;
 ${NOTED}
 ${SPARKLE}
 ${LIGHT}
 ${FLOWER}
-${EARTH}
+${PLAIN}
 ${FELL}
+${TURNS}
 struct Cube { float open, flower, near, lit, size; int kind; };
 /** How far a cube is open, and how far it is in flower. */
 Cube cubeAt(vec2 cell) {
@@ -89,9 +99,8 @@ Cube cubeAt(vec2 cell) {
   if (distance(mid, eye.xz) < 390.) { vec4 l = texelFetch(lit, ivec2(mod(cell, ${KEPT}.)), 0); k.lit = l.r; k.size = max(.05, l.g * 1.275); if (l.b > k.flower) { k.flower = l.b; k.near = max(k.near, .8); if (l.a > 0.) k.kind = int(l.a * 255. + .5) - 1; } } return k;
 }
 void main() {
-  vec2 c = at.xz / ${C}; bool alone = box.z < 1.5; vec2 cell = alone ? box.xy : floor(c); vec2 f = c - cell; vec2 dx = dFdx(c), dy = dFdy(c); vec3 way = at - eye; float d = length(way); vec2 mid = (cell + .5) * ${C}; /* Where nobody has come yet nothing is there but light. */ if (distance(mid, from) > grown) discard;
-  // When the floor gets another colour, one cube after another turns over, from where somebody stands to the horizon.
-  float over = step(distance(mid, turn.xy) + noted(ivec2(cell), 5) * 14., turn.z); vec4 ground = mix(then_[0], now_[0], over), line = mix(then_[1], now_[1], over), opened = mix(then_[2], now_[2], over), shade = mix(then_[3], now_[3], over), glow = mix(then_[4], now_[4], over);
+  vec2 c = at.xz / ${C}; bool alone = box.z < 1.5, under = how.x > .5; vec2 cell = alone ? box.xy : floor(c); vec2 f = c - cell; vec2 dx = dFdx(c), dy = dFdy(c); vec3 way = at - eye; float d = length(way); vec2 mid = (cell + .5) * ${C}; /* Where nobody has come yet nothing is there but light. */ if (distance(mid, from) > grown) discard;
+  float over = turned_(mid); vec4 ground = mix(then_[0], now_[0], over), line = mix(then_[1], now_[1], over), opened = mix(then_[2], now_[2], over), shade = mix(then_[3], now_[3], over), glow = mix(then_[4], now_[4], over);
   float px = max(length(dx), length(dy)); float fine = 1. - smoothstep(.16, .62, px); vec3 g = ground.rgb; float n = seenAt(at.xz);
   // Close to a garden the ground is a little lighter, as in the corners of a page.
   vec2 b = (fract(at.xz / ${(PERIOD * CELL).toFixed(2)}) - .5) * ${(PERIOD / TIP).toFixed(5)}; float edge = sparkle(b) * ${(TIP * CELL).toFixed(2)}; float there = smoothstep(0., 26., grown - distance(mid, from)); g = mix(g, glow.rgb, glow.a * .8 * exp(-max(edge, 0.) / 34.) * there);
@@ -111,12 +120,11 @@ void main() {
       for (int i = 0; i < 2; i++) { if (lies[i] < 0. || (lies[i] > own) != (pass == 2)) continue; float e_ = smoothstep(.12, .55, side[i].flower); int j = side[i].kind * 3; flower(bloom, o - to[i], e_, smoothstep(.55, 1., side[i].flower), kinds[j].rgb, kinds[j + 1].rgb, kinds[j + 2].rgb, mix(low, 1., side[i].near) * (.90 + .16 * noted(ivec2(cell + to[i]), 33)), dx, dy); some = max(some, e_); } }
   }
   vec3 flat_ = mix(g, mix(kinds[k.kind * 3].rgb, kinds[k.kind * 3 + 1].rgb, .42) * mix(low, 1., k.near), .84 * e); g = mix(flat_, bloom, fine);
-  if (alone || how.x > 3.5) {
-    vec2 in_ = c - box.xy; /* The light under everything is a cube like all the others, only larger: one sees its petals and its lines in it. */ if (how.x > 3.5) { vec2 w = in_ / box.zw, wx = dx / box.zw, wy = dy / box.zw; vec3 light = mix(glow.rgb, vec3(1.), .5); float fine_ = 1. - smoothstep(.16, .62, px / box.z); g = mix(light * .56, light, mix(.46, textureGrad(petals, w, wx, wy).g, fine_)); g = mix(g, vec3(1.), .55 * mix(.17, textureGrad(lines, w, wx, wy).r, fine_)); }
-    else if (how.x > .5) g = earthen(c, dx, dy, how.x < 1.5 ? 2. : how.x < 2.5 ? 1. : 3.);
-    // What stands beside it takes some of its light, and more in a corner. And where it goes down beside it, it has an edge that is lit.
+  if (alone || under) {
+    vec2 in_ = c - box.xy; if (under) g = plain(f, vec3(0., 1., 0.), vec3(1., 0., 0.), vec3(0., 0., 1.), px, noted(ivec2(cell), 52), ground.rgb, opened.rgb) * mix(.55, 1., smoothstep(-110., 0., at.y));
+    // What stands beside it takes some of its light, and more in a corner.
     vec4 far = vec4(in_.x, box.z - in_.x, in_.y, box.w - in_.y); vec4 shut = smoothstep(vec4(.2), vec4(11.), by - high.x) * exp(-far * 2.4); g *= (1. - .5 * shut.x) * (1. - .5 * shut.y) * (1. - .5 * shut.z) * (1. - .5 * shut.w);
-    g = mix(g, shade.rgb, shade.a * .8 * smoothstep(-1.4, 1.4, high.y - far.w * ${(CELL / 0.6).toFixed(3)} - high.x)); vec4 rim = smoothstep(vec4(.25), vec4(4.), high.x - by) * (1. - smoothstep(vec4(px * .5), vec4(px * 1.4 + .035), far)); g = mix(g, mix(line.rgb, opened.rgb, .5), .62 * max(max(rim.x, rim.y), max(rim.z, rim.w)) * fine); g = mix(g, opened.rgb, clamp(how.w, 0., 1.) * mix(.45, full, .7));
+    g = mix(g, shade.rgb, shade.a * .8 * smoothstep(-1.4, 1.4, high.y - far.w * ${(CELL / 0.6).toFixed(3)} - high.x)); if (!under) g = mix(g, opened.rgb, clamp(how.w, 0., 1.) * mix(.45, full, .7));
   }
   // A light goes along with whoever walks, and their shadow.
   float by_ = max(0., 1. - distance(at.xz, pool.xy) / pool.z); g = mix(g, glow.rgb, pool.w * by_ * by_ * (3. - 2. * by_)); g = mix(g, shade.rgb, shade.a * fellOn(at));
@@ -137,24 +145,27 @@ const WORDS = 18;
 /** How what is told of a piece is read. */
 export const piecesIn = [{ at: 0, size: 4, step: TOLD * 4, each: true }, { at: 1, size: 4, step: TOLD * 4, from: 16, each: true }, { at: 2, size: 2, step: TOLD * 4, from: 32, each: true }, { at: 3, size: 4, step: TOLD * 4, from: 40, each: true }];
 export class Ground {
-  readonly cubes = new Cubes(); private readonly gl: GL; readonly earth: WebGLTexture; /** The pieces of the ground that are painted now. */ readonly told: WebGLBuffer; private room = 4096; private readonly pieces: WebGLVertexArrayObject; /** How high the ground is that somebody's shadow falls on. */ stands = 0; private readonly floor: Program; private readonly spots: Program; private readonly words: Program; private readonly blur: Program; readonly petals: WebGLTexture; readonly lines: WebGLTexture; private readonly lit: WebGLTexture; private readonly rest: WebGLTexture; private readonly none: WebGLVertexArrayObject; private readonly round: WebGLVertexArrayObject; private readonly roundOf: WebGLBuffer; private readonly wordForm: WebGLVertexArrayObject; private readonly wordOf: WebGLBuffer; private readonly letters: WebGLTexture;
+  readonly cubes = new Cubes(); private readonly gl: GL; /** The pieces of the ground that are painted now. */ readonly told: WebGLBuffer; private room = 4096; private readonly pieces: WebGLVertexArrayObject; /** How high the ground is that somebody's shadow falls on. */ stands = 0; private readonly floor: Program; private readonly spots: Program; private readonly words: Program; private readonly blur: Program; readonly petals: WebGLTexture; readonly lines: WebGLTexture; private readonly lit: WebGLTexture; private readonly rest: WebGLTexture; private readonly none: WebGLVertexArrayObject; private readonly round: WebGLVertexArrayObject; private readonly roundOf: WebGLBuffer; private readonly wordForm: WebGLVertexArrayObject; private readonly wordOf: WebGLBuffer; private readonly letters: WebGLTexture;
   /** The shadow of whoever walks: painted from where the light is, and then made soft. */ readonly cast: Easel; private readonly soft: Easel; castAt: [x: number, z: number, size: number, strength: number] = [0, 0, 1, 0]; /** The brand's four colours on this floor, each as its petal, its foot and its line. */ kinds: readonly number[] = [];
-  constructor(gl: GL, petals: WebGLTexture, lines: WebGLTexture, letters: WebGLTexture, earth: WebGLTexture) {
+  constructor(gl: GL, petals: WebGLTexture, lines: WebGLTexture, letters: WebGLTexture) {
     this.gl = gl; this.petals = petals; this.lines = lines; this.letters = letters; this.floor = program(gl, FLOOR_V, FLOOR_F); this.spots = program(gl, SPOT_V, SPOT_F); this.words = program(gl, WORD_V, WORD_F); this.blur = program(gl, WHOLE, BLUR);
     this.lit = sheet(gl, KEPT, KEPT, this.cubes.now, { small: false, sharp: true, repeat: true }); const o = new Uint8Array(PERIOD * PERIOD * 4); for (let i = 0; i < PERIOD * PERIOD; i++) o.set([Math.round(REST[i * 3] * 255), Math.round(REST[i * 3 + 1] * 255), REST[i * 3 + 2], 255], i * 4); this.rest = sheet(gl, PERIOD, PERIOD, o, { small: false, sharp: true, repeat: true }); this.none = form(gl, []);
-    const pair = (list: WebGLBuffer) => form(gl, [[list, [{ at: 0, size: 4, step: 32, each: true }, { at: 1, size: 4, step: 32, from: 16, each: true }]]]); this.roundOf = numbers(gl, 64, true); this.round = pair(this.roundOf); this.wordOf = numbers(gl, WORDS * 32, true); this.wordForm = pair(this.wordOf); this.cast = easel(gl, 384, 384, { depth: true }); this.soft = easel(gl, 384, 384); this.earth = earth; this.told = numbers(gl, 4096, true); this.pieces = form(gl, [[this.told, piecesIn]]);
+    const pair = (list: WebGLBuffer) => form(gl, [[list, [{ at: 0, size: 4, step: 32, each: true }, { at: 1, size: 4, step: 32, from: 16, each: true }]]]); this.roundOf = numbers(gl, 64, true); this.round = pair(this.roundOf); this.wordOf = numbers(gl, WORDS * 32, true); this.wordForm = pair(this.wordOf); this.cast = easel(gl, 384, 384, { depth: true }); this.soft = easel(gl, 384, 384); this.told = numbers(gl, 4096, true); this.pieces = form(gl, [[this.told, piecesIn]]);
   }
   /** Makes the shadow soft: twice along and twice across. */
   soften() { const { gl, blur } = this; blur.use(); gl.bindVertexArray(this.none); gl.disable(gl.DEPTH_TEST); gl.viewport(0, 0, 384, 384); for (const wide of [1.0, 1.9]) for (const [from, to, way] of [[this.cast, this.soft, [wide / 384, 0]], [this.soft, this.cast, [0, wide / 384]]] as const) { gl.bindFramebuffer(gl.FRAMEBUFFER, to.frame); show(gl, 0, from.sheet, blur.at('from')); gl.uniform2f(blur.at('way'), way[0], way[1]); gl.drawArrays(gl.TRIANGLES, 0, 3); } gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.enable(gl.DEPTH_TEST); }
   /** What is to be painted of the ground in this picture. */
   tell(land: Land) { const { gl } = this; const long = land.many * TOLD * 4; gl.bindBuffer(gl.ARRAY_BUFFER, this.told); if (long > this.room) { this.room = long * 2; gl.bufferData(gl.ARRAY_BUFFER, this.room, gl.DYNAMIC_DRAW); } gl.bufferSubData(gl.ARRAY_BUFFER, 0, land.data, 0, land.many * TOLD); }
-  /** In which light the ground is, with whatever is under it. */
-  lights(p: Program, colours: Colours, unit: number) { const { gl } = this; show(gl, unit, this.earth, p.at('earth'), true); show(gl, unit + 1, this.cast.sheet, p.at('fell')); gl.uniform4f(p.at('fellAt'), ...this.castAt); gl.uniform1f(p.at('stands'), this.stands); gl.uniform4f(p.at('earthIs'), ...colours.earth); gl.uniform1f(p.at('earthLit'), colours.lit); }
+  /** Whose shadow lies on the ground, and on whatever is under it. */
+  shaded(p: Program, unit: number) { const { gl } = this; show(gl, unit, this.cast.sheet, p.at('fell')); gl.uniform4f(p.at('fellAt'), ...this.castAt); gl.uniform1f(p.at('stands'), this.stands); }
+  /** Which colours the ground has, which it had before, and how far round where the new ones have come. */
+  colours(now: Colours, before: Colours, turn: readonly [number, number, number]) { const list = (c: Colours) => [c.ground, c.line, c.open, c.shade, c.glows[1]].flat(); this.now_ = [list(now), list(before), turn]; } private now_: readonly [readonly number[], readonly number[], readonly [number, number, number]] = [[], [], [0, 0, 0]];
+  turned(p: Program) { const { gl, now_: [now, before, turn] } = this; gl.uniform4fv(p.at('now_'), now); gl.uniform4fv(p.at('then_'), before); gl.uniform3f(p.at('turn'), ...turn); }
   /** The floor from here to the horizon. `grown` is how far the world has come up round `from`, and `dusk` how light the flowers are where nobody is. */
-  paint(view: M44Like, eye: V3, t: number, light: Light, colours: Colours, before: Colours, turn: readonly [number, number, number], from: readonly [number, number], grown: number, guest: Guest, dusk: number, land: Land) {
+  paint(view: M44Like, eye: V3, t: number, light: Light, from: readonly [number, number], grown: number, guest: Guest, dusk: number, land: Land) {
     const { gl, cubes, floor: p } = this; cubes.read(t); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.lit); if (cubes.fresh) { gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, KEPT, KEPT, gl.RGBA, gl.UNSIGNED_BYTE, cubes.now); cubes.fresh = false; }
-    p.use(); gl.bindVertexArray(this.pieces); show(gl, 0, this.petals, p.at('petals')); show(gl, 1, this.lines, p.at('lines')); show(gl, 2, this.lit, p.at('lit')); show(gl, 3, this.rest, p.at('rest')); this.lights(p, colours, 4); gl.uniform4f(p.at('guest'), guest.x, guest.z, guest.ring, guest.on); gl.uniform4f(p.at('pool'), ...guest.pool); gl.uniform4fv(p.at('kinds'), this.kinds); gl.uniform1f(p.at('dusk'), dusk); gl.uniformMatrix4fv(p.at('view'), false, view); gl.uniform3f(p.at('eye'), eye[0], eye[1], eye[2]); gl.uniform1f(p.at('t'), t); gl.uniform2f(p.at('from'), from[0], from[1]); gl.uniform1f(p.at('grown'), grown); shine(gl, p, light);
-    const list = (c: Colours) => [c.ground, c.line, c.open, c.shade, c.glows[1]].flat(); gl.uniform4fv(p.at('now_'), list(colours)); gl.uniform4fv(p.at('then_'), list(before)); gl.uniform3f(p.at('turn'), ...turn); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, land.many);
+    p.use(); gl.bindVertexArray(this.pieces); show(gl, 0, this.petals, p.at('petals')); show(gl, 1, this.lines, p.at('lines')); show(gl, 2, this.lit, p.at('lit')); show(gl, 3, this.rest, p.at('rest')); this.shaded(p, 4); gl.uniform4f(p.at('guest'), guest.x, guest.z, guest.ring, guest.on); gl.uniform4f(p.at('pool'), ...guest.pool); gl.uniform4fv(p.at('kinds'), this.kinds); gl.uniform1f(p.at('dusk'), dusk); gl.uniformMatrix4fv(p.at('view'), false, view); gl.uniform3f(p.at('eye'), eye[0], eye[1], eye[2]); gl.uniform1f(p.at('t'), t); gl.uniform2f(p.at('from'), from[0], from[1]); gl.uniform1f(p.at('grown'), grown); shine(gl, p, light);
+    this.turned(p); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, land.many);
   }
   /** What is written on it. `of` is how many words the sheet has. */
   write(view: M44Like, list: readonly Word[], of: number, ink: readonly number[]) { const { gl, words: p } = this; const seen = list.filter((one) => one.there > 0.01).slice(0, WORDS); if (!seen.length) return; p.use(); gl.bindVertexArray(this.wordForm); gl.bindBuffer(gl.ARRAY_BUFFER, this.wordOf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(seen.flatMap((w) => [w.x, w.z, w.wide, w.long, w.which, w.there, w.pressed, of]))); show(gl, 0, this.letters, p.at('letters')); gl.uniform4f(p.at('ink'), ink[0], ink[1], ink[2], 1); gl.uniformMatrix4fv(p.at('view'), false, view); gl.enable(gl.BLEND); gl.depthMask(false); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, seen.length); gl.depthMask(true); gl.disable(gl.BLEND); }
