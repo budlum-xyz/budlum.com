@@ -69,6 +69,18 @@ test('a garden goes up with whoever rests in it, and does not come down on anybo
   const below = [one(c, r, { y: here.land.floor(c * CELL, r * CELL, 0) })]; here.goes(14, below); assert.ok(here.places.rising.lift > below[0].y + 104, `${here.places.rising.lift}`); here.goes(16, [one(c, r + 40)]); assert.equal(here.places.rising.lift, 0); assert.equal(here.land.top(c, r), 0);
 });
 
+test('whoever comes while a garden is up finds it up, and it stops well over the head of whoever is under it', () => {
+  const { c, r } = new Places().rising; const far = one(c - 60, r); const late = page(); late.goes(1, [far]); const up = one(c, r, { y: 90 }); late.goes(0.1, [far, up]); assert.ok(late.places.rising.lift > 85, `${late.places.rising.lift}`); assert.ok(late.land.floor(c * CELL, r * CELL, 90) > 85); const flying = page().goes(0.1, [far, one(c, r, { y: 90, flies: true })]); assert.ok(flying.places.rising.lift < 1, 'whoever flies by says nothing of it');
+  const thick = Math.max(...late.land.slabsAt(c, r).map(({ low, high }) => high - low)); const under = one(c, r, { y: -thick }); let least = 1e9; late.goes(20, [far, under], false, () => { least = Math.min(least, ...late.land.slabsAt(c, r).map(({ low }) => low)); }); assert.ok(least - under.y > 42, `${least - under.y} over their feet`); late.goes(20, [far]); assert.equal(late.places.rising.lift, 0);
+});
+
+test('where the clock goes on by a leap nothing of before is left, and what fell from the star does not glow for ever', () => {
+  let found = null; for (let b = -3; b <= 3 && !found; b++) for (let a = -3; a <= 3 && !found; a++) for (let hour = 1; hour < 6 && !found; hour++) { const it = strikeOf(a, b, hour); if (!it) continue; const here = page(it.at - 1).goes(0.5, [one(it.c - 30, it.r)]); const next = here.places.next(it.at - 1, it.x, it.z, 20); if (next && next.at === it.at) found = it; } assert.ok(found);
+  const from = [one(found.c - 30, found.r)]; const here = page(found.at + 6).goes(4, from); const key = [Math.floor(found.x / CELL), Math.floor(found.z / CELL)]; const glows = () => { here.land.gather(from[0].x, from[0].z, () => true); const { data, many } = here.land; for (let i = 0; i < many; i++) if (data[i * TOLD] === key[0] && data[i * TOLD + 1] === key[1]) return data[i * TOLD + 13]; return 0; };
+  assert.ok(here.land.top(...key) > CELL); const bright = glows(); assert.ok(bright > 0.1, `${bright}`); let last = bright; here.goes(20, from, false, () => { last = glows(); }); assert.ok(last < 0.02, `${last} is left of ${bright}`);
+  here.w = found.at + 9000; here.goes(15, from); assert.equal(here.land.top(...key), page(here.w).goes(0.2, from).land.top(...key));
+});
+
 test('a cube is heavy: it does not jump, and it comes to rest a little too far', () => {
   const here = page().goes(1, [one(0, -90)]); const [c, r] = [0, FIRSTS.well[1]]; let was = here.land.top(c, r); let most = 0; let over = 0; here.goes(6, [one(c, r)], false, () => { const now = here.land.top(c, r); most = Math.max(most, Math.abs(now - was)); over = Math.min(over, now); was = now; }); assert.ok(most < 2.4, `${most}`); assert.ok(was < -8 * CELL && over < was + 0.01);
 });

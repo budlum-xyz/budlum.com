@@ -28,7 +28,7 @@ export const COVER = { cube: 0, soil: 1, stone: 2, grass: 3, light: 4, drawn: 5 
 /** How one cube looks now: what it shows, how far it is open and in flower as in a garden, less than nothing for as it would be by itself; and how much light comes out of it. */
 export type Cell = { cover: Cover; open: number; flower: number; kind: number; glow: number };
 /** Somebody who is there: where, how high their feet are, how fast they go, and how long they have stood still. */
-export type One = { readonly x: number; readonly z: number; readonly y: number; readonly fast: number; readonly rest: number };
+export type One = { readonly x: number; readonly z: number; readonly y: number; readonly fast: number; readonly rest: number; /** Whether they are in the air. */ readonly flies?: boolean };
 export type Moment = { /** The clock everybody has. */ readonly t: number; readonly dt: number; readonly people: readonly One[]; /** Somebody asked for less that moves. */ readonly calm: boolean };
 /** Something of the ground that hangs free: from where to where it reaches, over one cube. */
 export type Slab = { c: number; r: number; low: number; high: number; /** Its place shows it by itself, as a cube that has come there. */ own?: boolean };
@@ -42,7 +42,7 @@ export type Spot = {
   readonly name: string; /** Its middle, and how far it reaches from there. */ readonly c: number; readonly r: number; readonly round: number;
   /** How high a cube lies there when nobody is near, in cubes, or nothing where this place ends. */ lies(c: number, r: number): number | null;
   /** The cubes of it that move, if any: and how high each of them should be now. */ readonly live?: Int32Array; goes?(c: number, r: number, i: number, now: Moment): number; /** How hard they are drawn there, if they have to be there in time. */ readonly haste?: number;
-  /** How a cube of it looks at the height it has now. It changes what is in `out`, and nothing else. */ look?(c: number, r: number, high: number, out: Cell): void;
+  /** How a cube of it looks at the height it has now. It changes what is in `out`, and nothing else. */ look?(c: number, r: number, high: number, out: Cell): void; /** Whether something that lies still looks different from moment to moment within so far of a cube. */ fades?(c: number, r: number, far: number): boolean;
   /** Once a moment, before anything else is asked of it. */ step?(now: Moment): void;
   /** What hangs free over it. */ slabs?(): readonly Slab[]; /** And what else there is to be seen. */ shows?(now: Moment, into: Shown): void;
 };
@@ -83,7 +83,7 @@ export class Land {
   /** For every cube of the window: how high it is, how high the light passes over its far edge, how fast it goes, where it belongs, and how hard it is drawn there. */ private readonly high = new Float32Array(ALL); private readonly edge = new Float32Array(ALL); private readonly fast = new Float32Array(ALL); private readonly goal = new Float32Array(ALL); private readonly pull = new Float32Array(ALL).fill(PULL); private readonly alive = new Set<number>(); /** Which cube each place of the sheet stands for now. */ private readonly own = new Int32Array(ALL * 2);
   /** What goes over it just now besides, for those that somebody asked for in this picture. */ private readonly asked = new Int32Array(ALL); private readonly more = new Float32Array(ALL); private count = 0; private stirs = false;
   /** The first cube of the window, and whether there is one yet. */ private c0 = 0; private r0 = 0; private begun = false; /** Which squares have to be looked through again, and what there is to be painted of each. */ private readonly stale = new Uint8Array(BLOCKS * BLOCKS).fill(1); private readonly parts: Part[] = Array.from({ length: BLOCKS * BLOCKS }, () => ({ cubes: told(1), flat: told(1), low: 0, high: 0 }));
-  private readonly shades = { from: new Int32Array(KEPT).fill(-1e9), to: new Int32Array(KEPT).fill(1e9) }; private free_ = new Map<number, Slab[]>(); /** What hangs free now. */ hanging: Slab[] = []; /** On which cubes the shadow of something lies that hangs over them, and in which squares those are. */ private readonly casts = new Set<number>(); private readonly under = new Uint8Array(BLOCKS * BLOCKS);
+  private readonly shades = { from: new Int32Array(KEPT).fill(-1e9), to: new Int32Array(KEPT).fill(1e9) }; private free_ = new Map<number, Slab[]>(); /** Which cubes of each place moved a moment ago. */ private readonly lived = new WeakMap<Spot, Int32Array>(); /** What hangs free now. */ hanging: Slab[] = []; /** On which cubes the shadow of something lies that hangs over them, and in which squares those are. */ private readonly casts = new Set<number>(); private readonly under = new Uint8Array(BLOCKS * BLOCKS);
   /** What is painted: for each piece its first cube, how wide and how long it is, how high the four beside it are, how high it is itself, how high the shadow over it, what is on it, and how much of it. */ private readonly out = told(4096); private readonly flat = told(1024); private readonly scratch: Part = { cubes: told(256), flat: told(256), low: 0, high: 0 }; /** How many of them there are, and how many of those are cubes that have sides. */ many = 0; cubes = 0;
   get data(): Float32Array { return this.out.data; }
   /** How many cubes move now. */ get moves(): number { return this.alive.size; }
@@ -142,7 +142,8 @@ export class Land {
   private goes(now: Moment, x: number, z: number) {
     const { alive, goal, fast, high, own, pull } = this; const [c, r] = [cellOf(x), cellOf(z)]; const hanging: Slab[] = []; this.free_.clear();
     for (const one of this.spots) {
-      if (Math.hypot(one.c - c, one.r - r) > one.round + 190) continue; one.step?.(now); const { live, goes } = one;
+      if (Math.hypot(one.c - c, one.r - r) > one.round + 190) continue; one.step?.(now); const { live, goes } = one; const had = this.lived.get(one);
+      /* Where the clock has gone on by a leap other cubes move than before: the others go home. */ if (had && had !== live) for (let i = 0; i < had.length; i += 2) { const [a, b] = [had[i], had[i + 1]]; if (!this.holds(a, b)) continue; const k = at(a, b); const home = this.lies((a + 0.5) * CELL, (b + 0.5) * CELL); if (goal[k] !== home) { goal[k] = home; pull[k] = PULL; alive.add(k); } } if (live) this.lived.set(one, live);
       if (live && goes) for (let i = 0; i < live.length; i += 2) { const [a, b] = [live[i], live[i + 1]]; if (!this.holds(a, b)) continue; const k = at(a, b); const to = goes.call(one, a, b, i >> 1, now); if (Math.abs(to - goal[k]) > 0.004) { goal[k] = to; pull[k] = one.haste ?? PULL; alive.add(k); } }
       for (const slab of one.slabs?.() ?? []) { hanging.push(slab); const k = at(slab.c, slab.r); const had = this.free_.get(k); if (had) had.push(slab); else this.free_.set(k, [slab]); }
     }
@@ -220,7 +221,7 @@ export class Land {
   gather(x: number, z: number, sees: (x: number, y: number, z: number, r: number) => boolean) {
     const { out, flat, parts, stale, were } = this; out.many = 0; flat.many = 0; const half = (BLOCK * CELL) / 2; const [oc, or] = [cellOf(x), cellOf(z)];
     for (let j = 0; j < BLOCKS; j++) for (let i = 0; i < BLOCKS; i++) {
-      const [c0, r0] = [this.c0 + i * BLOCK, this.r0 + j * BLOCK]; const k = ((r0 & LAST) >> 4) * BLOCKS + ((c0 & LAST) >> 4); const [mx, mz] = [c0 * CELL + half, r0 * CELL + half]; const part = parts[k]; const busy = this.busy(c0, r0, mx, mz, half); const near = Math.max(Math.abs(c0 + BLOCK / 2 - oc), Math.abs(r0 + BLOCK / 2 - or));
+      const [c0, r0] = [this.c0 + i * BLOCK, this.r0 + j * BLOCK]; const k = ((r0 & LAST) >> 4) * BLOCKS + ((c0 & LAST) >> 4); const [mx, mz] = [c0 * CELL + half, r0 * CELL + half]; const part = parts[k]; const busy = this.busy(c0, r0, mx, mz, half); if (!stale[k] && (this.count + k) % 4 === 0) for (const one of this.near(c0, r0)) if (one.fades?.(c0 + BLOCK / 2, r0 + BLOCK / 2, BLOCK * 0.71)) stale[k] = 1; const near = Math.max(Math.abs(c0 + BLOCK / 2 - oc), Math.abs(r0 + BLOCK / 2 - or));
       if (!sees(mx, (part.low + part.high) / 2, mz, half * 1.42 + (part.high - part.low) / 2 + (stale[k] || busy ? 60 : 8))) continue; let now = part;
       if (busy) { now = this.look(c0, r0, this.scratch, true); were[k] = 1; } else if (stale[k] && (near < DISTANT || were[k] || part.flat.many + part.cubes.many === 0 || (this.count + k) % 3 === 0)) { this.look(c0, r0, part, false); stale[k] = 0; were[k] = 0; }
       Land.add(out, now.cubes); Land.add(flat, now.flat);
