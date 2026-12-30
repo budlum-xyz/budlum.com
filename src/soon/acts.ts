@@ -272,7 +272,7 @@ export const ACTS = {
     hold: (t) => { const u = flown(t); const k = smooth(0.02, 0.16, t) * smooth(FLIP.long, 0.96, t); const wide = k * smooth(1, 0.86, u); return { openS: 100 * k, outS: 58 * k + 60 * wide, bendS: -6 * wide, curlS: -8 * wide, up: 3 * wide, outB: 60 * k + 70 * wide, bendB: -10 * wide, curlB: -8 * wide, low: -3 * once(t, FLIP.lands - 0.02, FLIP.long), front: 7 * wide, back: 12 * wide }; } },
   /* Out of the air, head first; and what comes down there rolls on. `up` says how far they are on their way to the floor. */
   dive: { long: 3, moves: true, mien: (_, m = NO_MORE) => (m.up < 0.72 ? 'will' : 'shut'), thrown: (_, high, m = NO_MORE) => { const { up: u } = m; const end = rolled(ROLL.touch, high, m); const a = sweeps(u, 0, -end.tip, 1.1 * -end.tip, 0.5 * -end.tip); const leg = (late: number): Limb => [-8 * smooth(0, 0.4, u) + 98 * smooth(0.36 + late, 1.06, u), 9, 0.98 - 0.2 * smooth(0.4, 1, u), smooth(0, 0.3, u)]; return { tip: -a, y: mix(high, end.y, u * u * (2 - u)), z: mix(0, end.z, smooth(0, 1, u)), feet: FLAT, splay: 14, limbs: [leg(0), leg(0.12)] }; },
-    hold: (_, m = NO_MORE) => { const k = smooth(0, 0.22, m.up); return { openS: 100 * k, outS: 14 * k, outB: 10 * k, swingS: 168 * k, swingB: 168 * k, foreS: 4 * k, foreB: 4 * k, front: -8 * k, back: 5 * k * smooth(1, 0.6, m.up) }; } },
+    hold: (_, m = NO_MORE) => { const k = smooth(0, 0.22, m.up); return { openS: 100 * k, outS: 112 * k, outB: 128 * k, swingS: (54 + 56 * m.up) * k, swingB: (54 + 56 * m.up) * k, foreS: 4 * k, foreB: 4 * k, front: -8 * k, back: 5 * k * smooth(1, 0.6, m.up) }; } },
 } satisfies Record<string, Act>;
 /** Their names in their order: in the shared garden one says a number. */
 export const DEEDS = Object.keys(ACTS) as ActName[];
