@@ -39,6 +39,8 @@ export function useEvents(on: (event: Event) => void) {
     return () => { listeners.delete(listener); };
   }, []);
 }
+/** The same for what is no column: it hears until it says that it does no more. */
+export function hear(on: (event: Event) => void): () => void { listeners.add(on); return () => { listeners.delete(on); }; }
 const tell = (event: Event) => listeners.forEach((listener) => listener(event));
 /** Things may have happened that nobody told this page of: whoever shows something asks for it anew. The app says it too, where more happened than it could tell. */
 export const ANEW = 'anew';
@@ -183,12 +185,12 @@ const answers = new Map<string, unknown>();
 export function forgetAnswers() { answers.clear(); }
 
 /** What a tab will show is asked for before it is there, so that it shows it at once. */
-export async function foresee(method: string, params: Record<string, unknown>): Promise<void> { const what = JSON.stringify(params); try { answers.set(`${method} ${what}`, await askFor(method, what)); } catch { /* It asks for it itself. */ } }
+export async function foresee<T = unknown>(method: string, params: Record<string, unknown>): Promise<T | null> { const what = JSON.stringify(params); try { const answer = await askFor<T>(method, what); answers.set(`${method} ${what}`, answer); return answer; } catch { /* It asks for it itself. */ return null; } }
 
 /** What nothing changes that the app would tell of. */
 const never = () => false; const wants = (event: Event, on: (event: Event) => boolean) => (event.type === ANEW ? on !== never : on(event));
 
-export type Asked<T> = { data: T | null; error: string | null; loading: boolean; again: () => Promise<void> };
+export type Asked<T> = { data: T | null; error: string | null; loading: boolean; /** Asks anew, and says what it was told: nothing where there was no answer. */ again: () => Promise<T | null> };
 
 /** Ask the app, and ask again on every event `on` accepts. `null` asks nothing. */
 export function use<T>(method: string | null, params: Record<string, unknown> = {}, on: (event: Event) => boolean = never): Asked<T> {
@@ -198,14 +200,16 @@ export function use<T>(method: string | null, params: Record<string, unknown> = 
   const [loading, setLoading] = useState(true);
   const latest = useRef(key);
   latest.current = key;
-  const asks = useCallback(async (joins: boolean) => {
-    if (!method) return;
+  const asks = useCallback(async (joins: boolean): Promise<T | null> => {
+    if (!method) return null;
     try {
       const answer = await askFor<T>(method, key.slice(method.length + 1), joins);
       answers.set(key, answer);
       if (latest.current === key) { setError(null); draw((n) => n + 1); }
+      return answer;
     } catch (reason) {
       if (latest.current === key) setError(reason instanceof LocalError ? reason.code : 'error');
+      return null;
     } finally { if (latest.current === key) setLoading(false); }
   }, [method, key]); const again = useCallback(() => asks(false), [asks]);
   useEffect(() => { setLoading(true); setError(null); void asks(true); }, [asks]);

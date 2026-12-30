@@ -131,7 +131,7 @@ export function answer(g, method, params, tell = () => {}) {
   const chatOf = (one, session) => one.chats.find((chat) => chat.session === session) ?? refuse('no_chat');
   /** Where something is said: a chat of two, or the talk of the whole garden. */
   const placeOf = (one, session) => (one.talk.session === session ? one.talk : chatOf(one, session)); const told = (one, session) => say({ type: one.talk.session === session ? 'talk' : 'chat', session }, one);
-  const speak = (one, session, more) => { const place = placeOf(one, session); const other = one.talk === place ? null : place.with[0]; place.messages.push({ id: `${g.rosa.address.slice(2)}-${place.messages.length + 100}`, sender: g.rosa.address, mine: true, at: NOW + place.messages.length * 1000, kind: 'text', text: '', type: '', bytes: 0, object: null, away: false, to: null, waiting: other ? !other.here : false, ...more }); told(one, session); return {}; };
+  const speak = (one, session, more) => { const place = placeOf(one, session); const other = one.talk === place ? null : place.with[0]; place.messages.push({ id: `${g.rosa.address.slice(2)}-${place.messages.length + 100}`, sender: g.rosa.address, mine: true, at: NOW + place.messages.length * 1000, kind: 'text', text: '', type: '', bytes: 0, object: null, away: false, to: null, waiting: g.waits || (other ? !other.here : place === one.talk && one.people.some((who) => !who.here)), ...more }); told(one, session); return {}; };
   switch (method) {
     case 'status': { const now = phone().find((one) => one.chain === g.current); return {
       version: g.version ?? '1.3.1', address: g.rosa.address, testnet: testnet(), settings: { ...g.settings }, wide: { around: 42, relays: 2, reachable: false }, current: now?.chain ?? null,
@@ -243,6 +243,9 @@ async function serve() {
       if (next.older) { const [one] = g.gardens; const all = Array.from({ length: next.older }, (_, i) => ({ id: 1000 - i, object: hex(`post ${1000 - i}`), author: g.theo, mine: false, at: NOW - (2000 + i) * minute, title: '', text: `Older ${i + 1}`, media: [], lists: [6], marks: { sum: 0, count: 0, mine: 0, given: false }, words: 0 })); one.posts.push(...all); one.lists[0].posts.push(...all.map((post) => post.id)); tell({ type: 'posts', garden: one.chain }); }
       if (next.cut) { for (const page of pages) page.close(); pages.clear(); said(next.cut, false); }
       if (next.gives === 'up') { g.call = { session: `0x${hex('a call of milo')}`, from: g.milo.address, frames: [{ from: g.milo.address, word: 'bye' }] }; g.ringing = null; }
+      if (next.waits !== undefined) g.waits = next.waits;
+      /* It does what it is asked and does not come to say so, as while it still tries somebody who is away. */ if (next.keeps !== undefined) g.keeps = next.keeps;
+      if (next.pictures) { const one = g.gardens[0]; for (let i = 0; i < next.pictures; i++) one.talk.messages.push({ id: `${g.ines.address.slice(2)}-${200 + i}`, sender: g.ines.address, mine: false, at: NOW + i, kind: 'image', text: `far ${i}.webp`, type: 'image/webp', bytes: bed.length, object: null, away: true, to: null, waiting: false }); tell({ type: 'talk', session: one.talk.session, garden: one.chain }); }
       if (next.asks !== undefined) g.asks = next.asks;
       if (next.says && g.asked) { g.asked.said = next.says; tell({ type: 'answered' }); }
       if (next.message) said(next.message, false);
@@ -269,6 +272,7 @@ async function serve() {
     const [bare, pass] = request.url.split('?pass='); if (pass) { const found = g.objects.get(decodeURIComponent(bare.replace(/^\/v1\/(?:object|chat)\//, ''))); if (pass !== hex(`pass ${bare}`)) send(401, {}); else if (found) send(200, found[1], found[0]); else send(404, {}); return; }
     if (request.headers.authorization !== `Bearer ${SECRET}`) { send(401, {}); return; }
     if (path.startsWith('/v1/object/')) { const found = g.objects.get(path.slice(11)); if (found) send(200, found[1], found[0]); else send(404, { error: { code: 'away', message: 'its holders are away' } }); return; }
+    if (path.startsWith('/v1/chat/') && g.keeps === 'pictures') return;
     if (path.startsWith('/v1/chat/')) { const found = g.objects.get(decodeURIComponent(path.slice(9))); if (found) send(200, found[1], found[0]); else send(404, { error: { code: 'gone', message: 'no such message' } }); return; }
     if (path.startsWith('/v1/film/')) { const [of, which] = path.slice(9).split('/'); const [message, from] = which.includes(':') ? which.split(':') : [null, which]; const text = message && g.gardens.flatMap((one) => [one.talk, ...one.chats]).flatMap((place) => place.messages).find((one) => one.id === decodeURIComponent(message))?.kind === 'text'; send(200, film(message ?? of, Number(from), text ? 1 : FILM), 'application/octet-stream'); return; }
     if (path === '/v1/pass') { send(200, { result: { pass: hex(`pass ${JSON.parse(body.toString()).path}`) } }); return; }
@@ -278,7 +282,7 @@ async function serve() {
     if (mode === 'slow' && method !== 'status') return;
     if (mode === 'broken' && method !== 'status') { send(422, { error: { code: 'slow', message: 'a test' } }); return; }
     if (mode === 'empty' && method !== 'status') { const none = { feed: { posts: [], more: false, unread: 0, pending: [] }, chats: { chats: [] }, lists: { lists: [], growing: [] }, words: { words: [] }, talk: { session: null, with: [], messages: [], muted_until: 0 } }; if (none[method]) { send(200, { result: none[method] }); return; } }
-    try { send(200, { result: answer(g, method, params, tell) }); } catch (error) { send(422, { error: { code: error.code ?? 'error', message: error.message } }); }
+    try { const result = answer(g, method, params, tell); if (g.keeps !== method) send(200, { result }); } catch (error) { send(422, { error: { code: error.code ?? 'error', message: error.message } }); }
   });
   /** The way for what is worth something only now: whoever is called says back what they hear, and some of the group walk about in the game. */
   const lively = new Set(); let walkers = []; let writing = null; let looks = false; const bytes = (hex_) => Buffer.from(hex_.replace(/^0x/, ''), 'hex'); const now = (kind, chain, ...parts) => { for (const page of lively) page.send(Buffer.concat([Buffer.from([kind]), chain, ...parts])); };

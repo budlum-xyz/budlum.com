@@ -55,7 +55,7 @@ export function Post({ garden, post, whole = false }: Placed & { whole?: boolean
   const seen = post.media.filter((one) => /^(image|video)\//.test(one.type)); const rest = post.media.filter((one) => !seen.includes(one)); const back = () => { setWrong(null); void call('post.remove', { garden, id: post.id }).then(() => { if (says) close({ kind: 'words', rest: at }); }).catch((failed) => setWrong(failed instanceof LocalError ? failed.code : 'error')); };
   const words = <><Written title={post.title} text={post.text} whole={whole} />{rest.map((one) => <Shown key={one.object} media={one} />)}</>;
   const up = useHeldPost();
-  return <article className={`post${open ? ' is-open' : ''}${seen.length && !codes ? ' has-picture' : ''}${up?.post.id === post.id && up.garden === garden ? ' is-held' : ''}`} data-post={post.id} onPointerDown={(event) => takeUp(event, { garden, post })}>
+  return <article className={`post${open ? ' is-open' : ''}${seen.length && !codes ? ' has-picture' : ''}${up?.post.id === post.id && up.garden === garden ? ' is-held' : ''}`} data-post={post.id} onPointerDown={(event) => takeUp(event, { garden, post }, setAsked)}>
     <div className="post-top"><By garden={garden} author={post.author} at={post.at} /><div ref={signs} className="post-signs">
       {going && <Doings post={post} goes={going === 'goes'} codes={codes} onCodes={() => setCodes(!codes)} onList={() => here.open('pick', at)} onDone={() => more(false)} onBack={back} />}
       <button type="button" className="press is-more" aria-label={t('post.more')} title={t('post.more')} aria-expanded={open} onClick={() => more(!open)}><Dots on={open} /></button>

@@ -53,12 +53,12 @@ export async function stand(page: Page, ground: string, ink: string) {
 }
 
 /** One question to the app on its way: it goes on, waits, or is refused before it comes there. */
-export type Asks = { /** Which time it is asked, from one on. */ n: number; params: Record<string, unknown>; go: () => Promise<void>; refuse: (code?: string, status?: number) => Promise<void> };
+export type Asks = { /** Which time it is asked, from one on. */ n: number; params: Record<string, unknown>; go: () => Promise<void>; /** The app gets it and does it, and its answer is kept back. */ quiet: () => Promise<void>; /** The way is cut off: with `after` the app had it by then. */ cut: (after?: boolean) => Promise<void>; refuse: (code?: string, status?: number) => Promise<void> };
 /** What the page asks the app for under this name goes through `how` first. */
 export async function between(page: Page, method: string, how: (asks: Asks) => Promise<void>) {
   let n = 0; await page.route('**/v1/call', async (route) => {
     const said = route.request().postDataJSON() as { method?: string; params?: Record<string, unknown> } | null; if (said?.method !== method) { await route.fallback(); return; }
-    const origin = await route.request().headerValue('origin') ?? '*'; await how({ n: ++n, params: said.params ?? {}, go: () => route.continue(), refuse: (code = 'node', status = 422) => route.fulfill({ status, headers: { 'Access-Control-Allow-Origin': origin }, json: { error: { code, message: 'a test' } } }) }).catch(() => undefined);
+    const origin = await route.request().headerValue('origin') ?? '*'; const quiet = async () => { await route.fetch(); }; await how({ n: ++n, params: said.params ?? {}, go: () => route.continue(), quiet, cut: async (after = false) => { if (after) await quiet(); await route.abort('connectionreset'); }, refuse: (code = 'node', status = 422) => route.fulfill({ status, headers: { 'Access-Control-Allow-Origin': origin }, json: { error: { code, message: 'a test' } } }) }).catch(() => undefined);
   });
 }
 /** Something that is waited for until it is said. */

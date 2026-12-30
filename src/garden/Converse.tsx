@@ -13,14 +13,14 @@ import { startCall } from './Call';
 import { Codes, Gather } from './Codes';
 import { goesBy } from './columns';
 import { goOn } from './drafts';
-import { change, fly, goAlong, letGoOf, onWay, unseen, useFlying, type Flying } from './flying';
+import { arrived, asks, became, change, flies, fly, flyingIn, goAlong, letGoOf, onWay, unseen, useFlying, type Flying } from './flying';
 import { isGame, play, usePlaying } from './game';
 import { useHeld } from './held';
-import { messagePath, call, LocalError } from './local';
+import { messagePath, call, isOffline, LocalError } from './local';
 import { plant, tooLarge } from './media';
 import { pictured } from './Picture';
 import { called, Face, flowerOf, useContent, useGarden, useKnown, useMe, useMembers } from './People';
-import { foresee, use, useEvents } from './session';
+import { foresee, hear, use, useEvents, useSession } from './session';
 import { Bubble, Composer, DayLine, Writing } from './Speak';
 import { Press, Tab, useHere } from './Tab';
 import { pair, renamed } from './tabs';
@@ -31,6 +31,13 @@ import { useWriting, writes, wrote } from './writes';
 
 /** How long a word is still a word before it becomes its codes, in seconds. */
 const FLIES = 0.5;
+/** How large the codes of a message are: a few words need less room than a picture, a film or a file. */
+const FEW = 150; const LARGE = 240;
+/** So often it is looked whether what was sent is there already, where nothing tells of it, and how long after its way was cut off, in milliseconds. So often it is sent anew by itself. */
+const LOOKS = 3000; const CUT = [500, 1000, 1500]; const TURNS = 2;
+/** What still waits after so long is said to be on its way. */
+const LASTS = 5000;
+const pause = (long: number) => new Promise((done) => { window.setTimeout(done, long); });
 const LINK = /(https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]])/g;
 /** Words, and the addresses in them as links. */
 const said = (text: string): ReactNode => { const parts = text.split(LINK); return parts.length === 1 ? text : parts.map((part, i) => (i % 2 ? <a key={i} href={part} target="_blank" rel="noopener noreferrer">{part.replace(/^https?:\/\//, '')}</a> : part)); };
@@ -45,27 +52,58 @@ function Carried({ message, session, onOpen }: { message: Message; session: stri
   return null;
 }
 
+const opening = new Map<string, Promise<string>>();
+/**
+ * The chat with somebody, which comes to be with the first word: once, however
+ * much is said at the same time. The app has it before the other phone has
+ * answered, and tells of it: for that one, which may be away or on a slow way,
+ * nobody waits here.
+ */
+function chatWith(garden: string, address: string): Promise<string> {
+  const name = pair(garden, address); const before = opening.get(name); if (before) return before;
+  const now = new Promise<string>((done, no) => {
+    const deaf = hear((event) => { const { session } = event; if (event.type !== 'chat' || !session || (event.garden && event.garden !== garden)) return; call<Conversation>('chat.messages', { garden, session }).then((all) => { if (all.with.length === 1 && all.with[0].address === address) done(session); }, () => undefined); });
+    call<{ session: string }>('chat.open', { garden, with: [address] }).then(({ session }) => done(session), no).finally(deaf);
+  });
+  const over = () => { opening.delete(name); }; opening.set(name, now); now.then(over, over); return now;
+}
+/** Whether something has been the same for so long. */
+function useLasting(what: string | null, long: number): boolean { const [lasts, setLasts] = useState<string | null>(null); useEffect(() => { if (what === null) return; const timer = window.setTimeout(() => setLasts(what), long); return () => window.clearTimeout(timer); }, [what, long]); return what !== null && lasts === what; }
+
 /** A chat in which nobody has said anything. */
 const BEGINS: Conversation = { with: [], messages: [] };
-type Props = { garden: string; /** The session of two; a group has one for whoever is there now. */ session: string | null; group: boolean; /** What stands over it. */ over?: ReactNode; title: ReactNode; sub?: ReactNode; name: string; face?: ReactNode; signs: ReactNode; onTitle?: () => void; onSaid?: (message: Message) => void; draft: string; /** Nothing was said yet: with whom it begins, and who is told what it is called then. */ begins?: { with: string; on: (session: string) => void } };
+type Props = { garden: string; /** The session of two; a group has one for whoever is there now. */ session: string | null; group: boolean; /** What stands over it. */ over?: ReactNode; title: ReactNode; sub?: ReactNode; name: string; face?: ReactNode; signs: ReactNode; onTitle?: () => void; onSaid?: (message: Message) => void; draft: string; /** Nothing was said yet: with whom it begins, and who is told what it is called then. */ begins?: { with: string; /** The chat, once the app has it. */ there: string | null; on: (session: string) => void } };
 function Conversing({ garden, session, group, over, title, sub, name, face, signs, onTitle, onSaid, draft, begins }: Props) {
-  const { t, language } = useWords(); const reason = useReason(); const here = useHere(); const known = useKnown(); const members = useMembers(garden); const me = useMe(); const { here: writers, alone } = useWriting(garden, session, !begins); const playing = usePlaying(garden, alone); const scroller = useRef<HTMLDivElement>(null); const flying = useFlying(draft); const [touched, setTouched] = useState<string | null>(null); const [codes, setCodes] = useState<string | null>(null); const [answers, setAnswers] = useState<Message | null>(null);
-  const { data: had, error, loading, again } = use<Conversation>(begins ? null : group ? 'talk' : 'chat.messages', group ? { garden } : { garden, session }, (event) => (event.type === 'chat' || event.type === 'talk') && (group ? !event.garden || event.garden === garden : event.session === session)); const data = begins ? BEGINS : had; const messages = data?.messages ?? []; const people = new Map((data?.with ?? []).map((one) => [one.address, one])); const who = (address: string): Person => members.get(address) ?? people.get(address) ?? known.get(address) ?? { address, name: null, about: '', avatar: null };
+  const { t, language } = useWords(); const reason = useReason(); const here = useHere(); const known = useKnown(); const members = useMembers(garden); const me = useMe(); const { here: writers, alone } = useWriting(garden, session, !begins); const playing = usePlaying(garden, alone); const scroller = useRef<HTMLDivElement>(null); const flying = useFlying(draft); const [touched, setTouched] = useState<string | null>(null); const [codes, setCodes] = useState<string | null>(null); const [answers, setAnswers] = useState<Message | null>(null); const { live } = useSession(); const place = session ?? begins?.there ?? null;
+  const { data: had, error, loading, again } = use<Conversation>(group ? 'talk' : place ? 'chat.messages' : null, group ? { garden } : { garden, session: place }, (event) => (event.type === 'chat' || event.type === 'talk') && (group ? !event.garden || event.garden === garden : event.session === place)); const data = begins ? BEGINS : had; const messages = data?.messages ?? BEGINS.messages; const people = new Map((data?.with ?? []).map((one) => [one.address, one])); const who = (address: string): Person => members.get(address) ?? people.get(address) ?? known.get(address) ?? { address, name: null, about: '', avatar: null };
   // What was there when one came is not new.
   const old = useRef<Set<string> | null>(null); if (data && !old.current) old.current = new Set(data.messages.map((message) => message.id));
   const at = (message: Message) => message.session;
-  // What flies is there already when the app has it: it is shown once.
-  const hidden = useMemo(() => { const out = new Set<string>(); for (const one of flying) { const found = messages.find((message) => message.mine && !one.before.has(message.id) && !out.has(message.id) && message.kind === one.kind && (one.kind !== 'text' || message.text === one.text)); if (found) out.add(found.id); } return out; }, [flying, messages]);
+  // What flies is there already when the app has it: it is shown once. From then on it is said, whatever comes of the question it was sent with: that one is answered only after everybody was tried, and somebody may be away.
+  const come = useMemo(() => became(flying, had?.messages ?? BEGINS.messages), [flying, had]); useEffect(() => { for (const [key, { id, sure }] of come) if (sure) arrived(key, id); }, [come]); const hidden = new Set(flying.filter((one) => !one.failed || come.get(one.key)?.sure).map((one) => come.get(one.key)?.id));
   const shown = messages.filter((message) => !hidden.has(message.id));
   // What still flies when the tab goes is sent all the same.
   useEffect(() => () => unseen(draft), [draft]);
-  const send = async (one: Flying) => {
+  /** What the app has now. Whatever of it was still flying has arrived. */
+  const look = async (at: string | null) => { const all = group || session ? await again() : at ? await foresee<Conversation>('chat.messages', { garden, session: at }) : null; if (all) for (const [key, { id, sure }] of became(flyingIn(draft), all.messages)) if (sure) arrived(key, id); return all !== null; };
+  const send = async (one: Flying, turn = 1): Promise<void> => {
+    let at = session; const looks = window.setInterval(() => { if (group || at) void look(at); }, LOOKS); let wrong: unknown = null;
     try {
-      const answered = one.to ? { to: one.to } : {}; const opened = begins ? (await call<{ session: string }>('chat.open', { garden, with: [begins.with] })).session : session; if (begins && opened) begins.on(opened); const where = group ? { garden, group: true } : { garden, session: opened };
-      if (one.file) { const seed = await plant(one.file); await call('chat.attach', { ...where, upload: seed.upload, kind: one.kind, type: seed.type, name: one.kind === 'voice' ? '' : one.text, ...answered }); } else await call('chat.send', { ...where, text: one.text, ...answered });
-      await (begins ? foresee('chat.messages', { garden, session: opened }) : again()); change(one.key, { sent: true });
-    } catch (wrong) { change(one.key, { failed: wrong instanceof LocalError ? wrong.code : 'error', joined: true }); }
+      if (begins) { at = await chatWith(garden, begins.with); begins.on(at); } const where = { ...(group ? { garden, group: true } : { garden, session: at }), ...(one.to ? { to: one.to } : {}) };
+      if (one.file) { const seed = await plant(one.file); await call('chat.attach', { ...where, upload: seed.upload, kind: one.kind, type: seed.type, name: one.kind === 'voice' ? '' : one.text }, asks(one.key)); } else await call('chat.send', { ...where, text: one.text }, asks(one.key));
+      await look(at); change(one.key, { sent: true });
+    } catch (reason) { wrong = reason; } finally { window.clearInterval(looks); }
+    if (!wrong || !flies(one.key)) return;
+    // It may be there all the same: the app keeps it first and brings it to the others then, and only its answer may have come to nothing.
+    let hears = await look(at); const cut = isOffline(wrong); if (cut) for (const long of CUT) { if (!flies(one.key)) return; await pause(long); hears = await look(at); }
+    if (!flies(one.key)) return;
+    // Another network cuts off what is under way, the way to the app on the same device as well. The app is there and does not have it: it goes once more.
+    if (cut && hears && turn < TURNS) return send(one, turn + 1);
+    change(one.key, { failed: wrong instanceof LocalError ? wrong.code : 'error', joined: true });
   };
+  const anew = (one: Flying) => { change(one.key, { failed: null, joined: false }); void send(one); };
+  // What did not go because the app was not there goes when it is again.
+  useEffect(() => { if (!live) return; const some = flyingIn(draft).filter((one) => one.failed === 'offline'); if (some.length) void look(place).then(() => { for (const one of some) if (flies(one.key)) anew(one); }); }, [live, draft]);
   const say = (kind: Message['kind'], text: string, file: File | Blob | null) => {
     const large = file && tooLarge(file); const one = fly(draft, { kind, text, before: new Set(messages.map((message) => message.id)), failed: large ? 'too_large' : null, to: answers?.id ?? null, file }); setAnswers(null); setTouched(null); if (!large) void send(one);
   };
@@ -78,10 +116,10 @@ function Conversing({ garden, session, group, over, title, sub, name, face, sign
   const last = messages.at(-1); const heard = useRef<string | null>(null); useEffect(() => { if (!last) return; if (!last.mine) wrote(garden, last.sender); if (heard.current !== null && heard.current !== last.id) onSaid?.(last); heard.current = last.id; }, [last?.id]); useEffect(() => { if (data && heard.current === null) heard.current = ''; }, [data]);
   /* Whoever closes the chat writes in it no more. */ useEffect(() => () => writes(garden, session, false), [garden, session]);
   const acts = (message: Message) => <>
-    <Press sign="word" label={t('words.answer')} size={19} onClick={() => { setAnswers(message); setTouched(null); }} /><Press sign={<Duo name="take" on={codes === message.id} size={19} />} label={t('film.show')} onClick={() => { setCodes(message.id); setTouched(null); }} />
+    <Press sign="word" label={t('words.answer')} size={19} onClick={() => { setAnswers(message); setTouched(null); }} /><Press sign={<Duo name="take" on={codes === message.id} size={19} />} label={t(codes === message.id ? 'film.hide' : 'film.show')} on={codes === message.id} onClick={() => { setCodes(codes === message.id ? null : message.id); setTouched(null); }} />
     {message.kind === 'text' && isGame(message.text) && !here.floats && <Press sign="game" label={t('chat.join')} size={19} onClick={() => { setTouched(null); enter(); }} />}{message.kind === 'text' && !isGame(message.text) && <Press sign="copy" label={t('copy')} size={19} onClick={() => { void navigator.clipboard?.writeText(message.text); setTouched(null); }} />}{message.mine && <Press sign="cross" label={t('chat.unsay')} size={19} onClick={() => { setTouched(null); void call('chat.unsay', { garden, session: at(message), id: message.id }).then(again).catch(() => undefined); }} />}</>;
   const quoteOf = (message: Message) => { const to = message.to ? messages.find((one) => one.id === message.to) : undefined; return message.to ? { name: to ? (to.mine ? t('member.you') : called(who(to.sender))) : t('chat.goneOne'), text: to ? (to.kind === 'text' ? to.text : t(`chat.${to.kind}`)) : '' } : null; };
-  const waits = shown.filter((message) => message.mine && message.waiting).at(-1); const other = data?.with.filter((one) => !members.get(one.address)?.here)[0] ?? data?.with[0]; const pictures = shown.filter((message) => message.kind === 'image' && !message.type.startsWith('video/'));
+  const waits = shown.filter((message) => message.mine && message.waiting).at(-1); const lasts = useLasting(waits?.id ?? null, LASTS); const away = (data?.with ?? []).filter((one) => !(members.get(one.address)?.here ?? one.here)); /* Who is there gets it in a moment. In a group some have it already, and only who is away does not. */ const waitsFor = !waits ? null : away.length ? (group ? t('chat.waitsOthers') : t('chat.waits', { name: called(who(away[0].address)) })) : lasts && !group ? t('chat.waiting') : null; const pictures = shown.filter((message) => message.kind === 'image' && !message.type.startsWith('video/'));
   /** Whether whoever said that they are in the game still is. */ const plays = (message: Message) => (message.mine ? here.floats === true : playing.has(message.sender));
   const own = me ? members.get(me) : undefined; const enter = () => play(garden, t('chat.plays', { name: own?.name ?? (own ? called(own) : t('member.you')) }), group ? null : session);
   const foot = <Composer draft={draft} placeholder={t('chat.placeholder')} onSay={(text) => say('text', text, null)} onFile={files} onVoice={(sound) => say('voice', '', sound)} onGame={here.floats || begins ? undefined : enter} onType={begins ? undefined : (some) => writes(garden, session, some)} to={answers ? { name: answers.mine ? t('member.you') : called(who(answers.sender)), onStop: () => setAnswers(null) } : null} disabled={!data} />;
@@ -89,11 +127,11 @@ function Conversing({ garden, session, group, over, title, sub, name, face, sign
     <div className="talk">{over}{!data && loading && !over && <Waits />}{!data && error && <Nothing again={t('again')} onAgain={() => void again()}>{reason(error)}</Nothing>}{data && !messages.length && !flying.length && !over && <p className="quiet talk-empty">{t('chat.begin')}</p>}
       <ol className="talk-list" aria-live="polite" onKeyDown={(event) => { if (event.key === 'Escape' && (touched || codes)) { event.preventDefault(); setTouched(null); setCodes(null); } }}>{shown.map((message, i) => {
         const before = shown[i - 1]; const next = shown[i + 1]; const first = !before || !sameDay(before.at, message.at); const goesOn = next && next.sender === message.sender && sameDay(next.at, message.at) && next.at - message.at < 600_000; const from = who(message.sender); const open = touched === message.id;
-        return <FragmentOf key={message.id} day={first && !(over && i === 0 && sameDay(message.at, Date.now())) ? dayOf(message.at, language, t) : null}><Bubble id={message.id} fresh={!old.current?.has(message.id)} own={message.mine} among={group} close={goesOn} face={goesOn ? null : <Whose who={from} size={23} garden={garden} />} quote={quoteOf(message)} kind={codes === message.id ? 'codes' : message.kind === 'image' ? 'picture' : message.kind} label={`${message.mine ? t('member.you') : called(from)}, ${clockOf(message.at, language)}: ${message.kind === 'text' ? message.text : t(`chat.${message.kind}`)}`} acts={open ? acts(message) : null} onTouch={() => { if (codes === message.id) setCodes(null); else setTouched(open ? null : message.id); }}
-          note={open ? <time dateTime={new Date(message.at).toISOString()}>{wholeDate(message.at, language)}</time> : waits?.id === message.id && other ? <><Sign name="clock" size={15} />{t('chat.waits', { name: called(other) })}</> : undefined}>
-          {codes === message.id ? <Codes of={{ session: at(message), message: message.id }} onTouch={() => setCodes(null)} /> : message.kind === 'text' ? (isGame(message.text) ? <span className="plays"><Duo name="game" on={plays(message)} size={19} />{t(plays(message) ? 'chat.plays' : 'chat.played', { name: called(from) })}</span> : said(message.text)) : <Carried message={message} session={at(message)} onOpen={(ratio) => here.open('picture', pictured(garden, { session: at(message) }, pictures.filter((one) => at(one) === at(message)).map((one) => ({ name: one.id, title: one.text, ...(one.id === message.id && ratio ? { ratio } : {}) })), message.id))} />}</Bubble></FragmentOf>;
-      })}{flying.map((one) => <Bubble key={one.key} own kind={one.failed ? 'text' : one.sent && one.joined ? (one.kind === 'text' ? 'text' : 'file') : 'codes'} note={one.failed ? <button type="button" className="link is-warning" title={t('again')} onClick={() => { const next = { ...one, failed: null, joined: false }; setTouched(null); change(one.key, next); void send(next); }}>{reason(one.failed)}</button> : undefined}
-        onTouch={one.failed ? () => setTouched(touched === `${one.key}` ? null : `${one.key}`) : undefined} acts={one.failed && touched === `${one.key}` ? <Press sign="cross" label={t('post.drop')} size={19} onClick={() => { setTouched(null); letGoOf(one.key); }} /> : null}>
+        return <FragmentOf key={message.id} day={first && !(over && i === 0 && sameDay(message.at, Date.now())) ? dayOf(message.at, language, t) : null}><Bubble id={message.id} fresh={!old.current?.has(message.id)} own={message.mine} among={group} close={goesOn} face={goesOn ? null : <Whose who={from} size={23} garden={garden} />} quote={quoteOf(message)} kind={codes === message.id ? 'codes' : message.kind === 'image' ? 'picture' : message.kind} label={`${message.mine ? t('member.you') : called(from)}, ${clockOf(message.at, language)}: ${message.kind === 'text' ? message.text : t(`chat.${message.kind}`)}`} acts={open ? acts(message) : null} onTouch={() => { if (codes === message.id) setCodes(null); else setTouched(open ? null : message.id); }} onHold={() => setTouched(open ? null : message.id)}
+          note={open ? <time dateTime={new Date(message.at).toISOString()}>{wholeDate(message.at, language)}</time> : waits?.id === message.id && waitsFor ? <><Sign name="clock" size={15} />{waitsFor}</> : undefined}>
+          {codes === message.id ? <Codes of={{ session: at(message), message: message.id }} size={message.kind === 'text' ? FEW : LARGE} onTouch={() => setCodes(null)} /> : message.kind === 'text' ? (isGame(message.text) ? <span className="plays"><Duo name="game" on={plays(message)} size={19} />{t(plays(message) ? 'chat.plays' : 'chat.played', { name: called(from) })}</span> : said(message.text)) : <Carried message={message} session={at(message)} onOpen={(ratio) => here.open('picture', pictured(garden, { session: at(message) }, pictures.filter((one) => at(one) === at(message)).map((one) => ({ name: one.id, title: one.text, ...(one.id === message.id && ratio ? { ratio } : {}) })), message.id))} />}</Bubble></FragmentOf>;
+      })}{flying.map((one) => <Bubble key={one.key} own kind={one.failed ? 'text' : one.sent && one.joined ? (one.kind === 'text' ? 'text' : 'file') : 'codes'} note={one.failed ? <button type="button" className="link is-warning" title={t('again')} onClick={() => { setTouched(null); anew(one); }}>{reason(one.failed)}</button> : undefined}
+        onTouch={one.failed ? () => setTouched(touched === `${one.key}` ? null : `${one.key}`) : undefined} onHold={one.failed ? () => setTouched(touched === `${one.key}` ? null : `${one.key}`) : undefined} acts={one.failed && touched === `${one.key}` ? <Press sign="cross" label={t('post.drop')} size={19} onClick={() => { setTouched(null); letGoOf(one.key); }} /> : null}>
         {one.failed || (one.sent && one.joined) ? one.text || t(`chat.${one.kind}`) : <span className="flies"><Gather words={one.text || one.kind} label={t('chat.waiting')} wait={one.kind === 'text' ? FLIES : 0} onJoined={() => window.setTimeout(() => change(one.key, { joined: true }), 380)} />{one.kind === 'text' && !calm() && <span className="bubble" aria-hidden="true">{one.text}</span>}</span>}</Bubble>)}{writers.filter((address) => address !== me && !members.get(address)?.blocked).slice(0, 4).map((address) => <Writing key={`writes ${address}`} among={group} face={<Whose who={who(address)} size={23} garden={garden} />} label={t('chat.writes', { name: called(who(address)) })} />)}</ol></div>
   </Tab>;
 }
@@ -111,7 +149,7 @@ function NoChat({ garden, address }: { garden: string; address: string }) {
   const { t } = useWords(); const here = useHere(); const members = useMembers(garden); const known = members.get(address); const name = known ? called(known) : t('tab.chat'); const { data } = use<{ chats: { session: string; with: { address: string }[] }[] }>('chats', { garden }, (event) => event.type === 'chats'); const had = data?.chats.find((one) => one.with.length === 1 && one.with[0].address === address)?.session; const draft = `@${pair(garden, address)}`; useFlying(draft); const waits = onWay(draft) > 0;
   // The chat is there once everything that was said before it is in it. What was begun here, and what did not go, goes on there; and whoever closed the tab meanwhile is not led back.
   const [opened, setOpened] = useState<string | null>(null); const there = had ?? opened; useEffect(() => { if (!there || waits) return; const rest = pair(garden, there); goOn(draft, there); goAlong(draft, there); goesBy(here.tab, { kind: 'chat', rest }); renamed(here.tab, rest); }, [there, waits]);
-  return <Conversing garden={garden} session={null} group={false} draft={draft} begins={{ with: address, on: setOpened }} name={name} title={name} sub={known?.here === false ? t('member.away') : undefined} face={known && <Whose who={known} size={30} garden={garden} />} onTitle={() => here.open('person', pair(garden, address))} signs={<Calling garden={garden} address={address} />} />;
+  return <Conversing garden={garden} session={null} group={false} draft={draft} begins={{ with: address, there, on: setOpened }} name={name} title={name} sub={known?.here === false ? t('member.away') : undefined} face={known && <Whose who={known} size={30} garden={garden} />} onTitle={() => here.open('person', pair(garden, address))} signs={<Calling garden={garden} address={address} />} />;
 }
 /** Call somebody, and show them one's face as well. */
 function Calling({ garden, address }: { garden: string; address: string }) { const { t } = useWords(); const here = useHere(); if (!canTalk()) return null; const to = (video: boolean) => void startCall({ garden, with: [address], video, group: false }).then(() => here.open('call')); return <><Press sign="phone" label={t('call.sound')} onClick={() => to(false)} /><Press sign="camera" label={t('call.picture')} onClick={() => to(true)} /></>; }

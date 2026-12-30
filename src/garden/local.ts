@@ -195,10 +195,10 @@ function bearer(): string {
   return `Bearer ${secret}`;
 }
 
-/** Call `method` on the paired app. */
-export async function call<T = Record<string, never>>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+/** Call `method` on the paired app. With `stop` nobody waits for the answer any more: what was asked is done all the same. */
+export async function call<T = Record<string, never>>(method: string, params: Record<string, unknown> = {}, stop?: AbortSignal): Promise<T> {
   return ask<T>('/v1/call', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: bearer() }, body: JSON.stringify({ method, params }),
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: bearer() }, body: JSON.stringify({ method, params }), signal: stop,
   });
 }
 
@@ -214,6 +214,17 @@ export async function upload(file: Blob): Promise<{ upload: string; bytes: numbe
  */
 const shown = new Map<string, Promise<string>>(); const weighs = new Map<string, number>();
 const SHOWN = 160; const HELD = 256 * 1024 * 1024;
+/**
+ * A browser asks one address six things at a time, and the next one waits. A
+ * picture that still lies on another phone takes one of the six until it is
+ * there: a few of them, and nothing that is said would leave the page. So this
+ * many are fetched at once, and the last one that was wanted is the next.
+ */
+const FETCHES = 4; let fetches = 0; const inLine: (() => void)[] = [];
+async function fetched<T>(gets: () => Promise<T>): Promise<T> {
+  if (fetches >= FETCHES) await new Promise<void>((next) => { inLine.push(next); }); else fetches += 1;
+  try { return await gets(); } finally { const next = inLine.pop(); if (next) next(); else fetches -= 1; }
+}
 /** Let go of the oldest, but not of what has only just come or is still to: whoever asked for it has not seen it yet. */
 function makeRoom(come: string) {
   let all = 0; for (const bytes of weighs.values()) all += bytes;
@@ -222,7 +233,7 @@ function makeRoom(come: string) {
 export function content(path: string): Promise<string> {
   const known = shown.get(path);
   if (known) { shown.delete(path); shown.set(path, known); return known; }
-  const wanted = (async () => {
+  const wanted = fetched(async () => {
     let response: Response;
     try { response = await fetchLoopback(LOCAL_ORIGIN + path, { method: 'GET', headers: { Authorization: bearer() } }); }
     catch { throw new LocalError('offline', 'The app does not answer.'); }
@@ -232,7 +243,7 @@ export function content(path: string): Promise<string> {
     }
     const blob = await response.blob(); if (shown.has(path)) { weighs.set(path, blob.size); makeRoom(path); }
     return URL.createObjectURL(blob);
-  })();
+  });
   shown.set(path, wanted); makeRoom(path);
   wanted.catch(() => { if (shown.get(path) === wanted) shown.delete(path); });
   return wanted;
@@ -274,11 +285,13 @@ export function symbolsOf(bytes: Uint8Array, from = 0): Symbol[] {
  */
 export async function film(of: { object: string } | { session: string; message: string }, from: number): Promise<{ total: number; symbols: Symbol[] }> {
   const path = 'object' in of ? `/v1/film/${of.object.replace(/^0x/, '')}/${from}` : `/v1/film/${of.session}/${of.message}:${from}`;
-  let response: Response;
-  try { response = await fetchLoopback(LOCAL_ORIGIN + path, { method: 'GET', headers: { Authorization: bearer() } }); }
-  catch { throw new LocalError('offline', 'The app does not answer.'); }
-  if (!response.ok) throw new LocalError('away', 'It cannot be read now.');
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const bytes = await fetched(async () => {
+    let response: Response;
+    try { response = await fetchLoopback(LOCAL_ORIGIN + path, { method: 'GET', headers: { Authorization: bearer() } }); }
+    catch { throw new LocalError('offline', 'The app does not answer.'); }
+    if (!response.ok) throw new LocalError('away', 'It cannot be read now.');
+    return new Uint8Array(await response.arrayBuffer());
+  });
   const total = Number(new DataView(bytes.buffer).getBigUint64(0));
   return { total, symbols: symbolsOf(bytes, 8) };
 }
