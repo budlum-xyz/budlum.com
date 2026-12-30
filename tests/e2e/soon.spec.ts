@@ -2,9 +2,9 @@ import { expect as sure, test, type Page } from '@playwright/test';
 import { plan } from '../../src/garden/tabs';
 
 /** The world is painted by a graphics card, and here there is none: it is small and slow, and where there is no WebGL 2 at all the page says so. */
-test.use({ viewport: { width: 400, height: 300 }, deviceScaleFactor: 1 }); test.describe.configure({ timeout: 120_000 }); const expect = sure.configure({ timeout: 25_000 });
+test.use({ viewport: { width: 400, height: 300 }, deviceScaleFactor: 1 }); test.describe.configure({ timeout: 300_000 }); /** Everything there goes on by the pictures, and one machine paints three times as many of them as another. */ const expect = sure.configure({ timeout: 75_000 });
 const place = (page: Page) => page.locator('#soon');
-async function arrive(page: Page): Promise<boolean> { const wrong: string[] = []; page.on('pageerror', (error) => wrong.push(error.message)); page.on('console', (message) => { if (message.type() === 'error') wrong.push(message.text()); }); await page.goto('soon/'); await expect(place(page)).toHaveAttribute('data-state', /there|missing/, { timeout: 25_000 }); expect(wrong).toEqual([]); return (await place(page).getAttribute('data-state')) === 'there'; }
+async function arrive(page: Page): Promise<boolean> { const wrong: string[] = []; page.on('pageerror', (error) => wrong.push(error.message)); page.on('console', (message) => { if (message.type() === 'error') wrong.push(message.text()); }); await page.goto('soon/'); await expect(place(page)).toHaveAttribute('data-state', /there|missing/, { timeout: 75_000 }); expect(wrong).toEqual([]); return (await place(page).getAttribute('data-state')) === 'there'; }
 
 test('somebody falls out of the sparkle into the garden, walks where the keys say, and jumps twice', async ({ page }) => {
   if (!(await arrive(page))) { await expect(page.getByText('This place needs WebGL 2')).toBeVisible(); return; }
@@ -56,22 +56,22 @@ test('whoever has no keys has buttons: a card, and a book that rolls; and nobody
 
 test('who drags with the right button looks round and up into the sky, and nothing is kept for the next time', async ({ page }) => {
   if (!(await arrive(page))) return; const up = async () => Number(await place(page).getAttribute('data-up')); await expect.poll(up).toBeLessThan(10); await page.mouse.move(150, 60); await page.mouse.down({ button: 'right' }); await page.mouse.move(150, 160, { steps: 3 }); await page.mouse.move(150, 280, { steps: 3 }); await page.mouse.up({ button: 'right' }); await expect.poll(up).toBeGreaterThan(20); await expect(place(page)).toHaveAttribute('data-cards', '0');
-  expect(await page.evaluate(() => [document.cookie, Object.keys(window.localStorage).length, Object.keys(window.sessionStorage).length])).toEqual(['', 0, 0]); await page.reload(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 25_000 }); await expect.poll(up).toBeLessThan(10);
+  expect(await page.evaluate(() => [document.cookie, Object.keys(window.localStorage).length, Object.keys(window.sessionStorage).length])).toEqual(['', 0, 0]); await page.reload(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 75_000 }); await expect.poll(up).toBeLessThan(10);
 });
 
 test('while the world is on its way the sparkle fills, step by step, and then it stands in the sky', async ({ page }) => {
   let come = () => {}; const held = new Promise<void>((done) => { come = done; }); await page.route(/stones-[\w-]+\.webp$/, async (route) => { await held; await route.continue(); }); await page.goto('soon/', { waitUntil: 'domcontentloaded' }); if (await page.getByText('This place needs WebGL 2').isVisible()) return;
-  await expect(place(page)).toHaveAttribute('aria-busy', 'true'); await expect(page.locator('.fills')).toHaveAttribute('data-step', '1'); await expect(page.locator('.fills')).toHaveCSS('opacity', '1'); come(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 25_000 }); await expect(page.locator('.fills')).toHaveCount(0); await expect(place(page)).not.toHaveAttribute('aria-busy', 'true');
+  await expect(place(page)).toHaveAttribute('aria-busy', 'true'); await expect(page.locator('.fills')).toHaveAttribute('data-step', '1'); await expect(page.locator('.fills')).toHaveCSS('opacity', '1'); come(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 75_000 }); await expect(page.locator('.fills')).toHaveCount(0); await expect(place(page)).not.toHaveAttribute('aria-busy', 'true');
 });
 
 test('where something does not come the page says so, and tries again', async ({ page }) => {
   await page.route(/stones-[\w-]+\.webp$/, (route) => route.abort()); await page.goto('soon/'); await expect(place(page)).toHaveAttribute('data-state', 'missing'); if (await page.getByText('This place needs WebGL 2').isVisible()) return;
-  await expect(page.getByRole('alert')).toContainText('This place could not be loaded.'); await page.unroute(/stones-[\w-]+\.webp$/); await page.getByRole('button', { name: 'Try again' }).click(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 25_000 });
+  await expect(page.getByRole('alert')).toContainText('This place could not be loaded.'); await page.unroute(/stones-[\w-]+\.webp$/); await page.getByRole('button', { name: 'Try again' }).click(); await expect(place(page)).toHaveAttribute('data-state', 'there', { timeout: 75_000 });
 });
 
 test('the word in the last corner of the first page leads there, and the colours come along', async ({ page }) => {
   await page.goto('./?look=light-276'); const word = page.getByRole('contentinfo').getByRole('link', { name: 'Soon' }); await word.scrollIntoViewIfNeeded(); await expect(word).toBeVisible(); await word.click(); await expect(page).toHaveURL(/\/soon\/\?look=light-276$/);
-  await expect(place(page)).toHaveAttribute('data-state', /there|missing/, { timeout: 25_000 }); if (await page.getByText('This place needs WebGL 2').isVisible()) return; await expect(place(page)).toHaveAttribute('data-state', 'there'); await expect(place(page)).toHaveAttribute('data-floor', 'light'); await expect(place(page)).toHaveAttribute('data-sky', 'light'); await expect(place(page)).toHaveAttribute('data-hue', '276');
+  await expect(place(page)).toHaveAttribute('data-state', /there|missing/, { timeout: 75_000 }); if (await page.getByText('This place needs WebGL 2').isVisible()) return; await expect(place(page)).toHaveAttribute('data-state', 'there'); await expect(place(page)).toHaveAttribute('data-floor', 'light'); await expect(place(page)).toHaveAttribute('data-sky', 'light'); await expect(place(page)).toHaveAttribute('data-hue', '276');
 });
 
 test.describe('for whoever likes things that move', () => {

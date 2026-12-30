@@ -53,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     # The world of the game is painted without a graphics card here, and that
     # alone takes half an hour.
-    timeout-minutes: 80
+    timeout-minutes: 120
     permissions:
       contents: read
       pages: read

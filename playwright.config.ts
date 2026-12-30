@@ -8,7 +8,8 @@ export default defineConfig({
   testDir: './tests',
   testMatch: ['e2e/**/*.spec.ts', 'garden/**/*.spec.ts'],
   timeout: 30_000,
-  expect: { timeout: 10_000 },
+  // The machines of GitHub are not equally fast, and the game takes all there is of one.
+  expect: { timeout: process.env.CI ? 30_000 : 10_000 },
   fullyParallel: false,
   workers: 1,
   // One that fails is tried once more on GitHub, and named as flaky if it passes then: a slow runner alone does not hold the site back.
