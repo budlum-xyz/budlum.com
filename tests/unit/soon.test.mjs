@@ -109,10 +109,62 @@ test('hair holds the pages: whoever has some opens a little in front and never b
 
 test('whoever runs straight ahead becomes faster and faster, and runs as before once they turn', () => {
   const streak = new Streak(); const run = (seconds, way, holds) => { let fast = 0; for (let i = 0; i < seconds * 60; i++) fast = streak.step(1 / 60, way, holds); return fast; };
-  assert.equal(run(0.8, 0), RUN); const some = run(1.6, 0); assert.ok(some > RUN && some < DASH); assert.ok(run(3, 0) > DASH - 0.1); assert.ok(run(0.1, STRAIGHT * 0.8) > DASH - 0.1, 'a little to the side is still straight'); assert.ok(run(0.1, -STRAIGHT * 0.8) > DASH - 0.1); assert.equal(run(0.1, 40 * RAD), RUN); assert.ok(run(5, 40 * RAD) > DASH - 0.1, 'and it begins again'); assert.equal(run(0.02, null), RUN);
+  assert.equal(run(0.8, 0), RUN); const some = run(1.6, 0); assert.ok(some > RUN && some < DASH); assert.ok(run(3, 0) > DASH - 0.1); assert.ok(run(0.1, STRAIGHT * 0.8) > DASH - 0.1, 'a little to the side is still straight'); assert.ok(run(0.1, -STRAIGHT * 0.8) > DASH - 0.1); assert.equal(run(0.1, 70 * RAD), RUN, 'that is another way'); assert.ok(run(5, 70 * RAD) > DASH - 0.1, 'and it begins again'); assert.equal(run(0.02, null), RUN);
   const steps = new Streak(); const gears = []; for (let i = 0; i < 400; i++) { steps.step(1 / 60, 0); if (steps.gear !== gears.at(-1)) gears.push(steps.gear); } assert.deepEqual(gears, [0, 1, 2, 3], 'one step after another');
-  assert.ok(Math.abs(STRAIGHT - 30 * RAD) < 1e-6); run(5, Math.PI - 0.02); assert.ok(run(0.1, -Math.PI + 0.02) > DASH - 0.1, 'round the back it is the same way'); run(0.1, 0); assert.equal(run(3, 0, true), RUN, 'nobody becomes faster in the air');
+  assert.ok(Math.abs(STRAIGHT - 0.3 * Math.PI) < 1e-6, 'three tenths of half a turn, to either side'); for (const side of [-1, 1]) { const one = new Streak(); let fast = 0; const on = (seconds, way) => { for (let i = 0; i < seconds * 60; i++) fast = one.step(1 / 60, way(i / 60)); return fast; }; on(5, () => 0); let least = DASH; on(3, () => { least = Math.min(least, fast); return side * 45 * RAD; }); assert.ok(Math.min(least, fast) > DASH - 0.1, 'a second key beside the first one'); on(12, (t) => { least = Math.min(least, fast); return side * (45 * RAD + 0.5 * t); }); assert.ok(Math.min(least, fast) > DASH - 0.1, 'nor is a long curve a turn'); assert.equal(on(0.05, () => side * (45 * RAD + 6 + 70 * RAD)), RUN, 'but this is one'); } run(5, Math.PI - 0.02); assert.ok(run(0.1, -Math.PI + 0.02) > DASH - 0.1, 'round the back it is the same way'); run(0.1, 0); assert.equal(run(3, 0, true), RUN, 'nobody becomes faster in the air');
   const walker = walkerOf('lubo'); go(walker, 3, { x: 0, z: DASH }); assert.ok(Math.abs(walker.speed - DASH) < 0.5); go(walker, 1, { x: 0, z: RUN }); assert.ok(Math.abs(walker.speed - RUN) < 0.5);
+});
+
+const OVER = ['roll', 'flip', 'back', 'star', 'dive'];
+/** The eight corners of the book, in the world. */ const cornersOf = (walker) => { const { book } = walker.build; const body = bone(walker, 'body'); return book.x.flatMap((x) => book.y.flatMap((y) => [book.back, book.front].map((z) => world(walker, put(body, [x, y, z]))))); };
+/** Somebody runs, or stands, and the key is pressed at `at` for the first time and then as often as `again` says so. */ const tumbling = (walker, seconds, want, again, see) => { const names = []; let was = null; go(walker, seconds, want, (t) => { if (again(t, walker)) walker.rolls(); see?.(t); const { acts } = walker; if (acts !== was || (acts && walker.since < 1 / 120)) names.push(acts); was = acts; }); return names.filter((name) => OVER.includes(name)); };
+
+test('whoever runs, leaps or rolls on and on becomes slower, and has it all back after a rest', () => {
+  for (const name of NAMES) {
+    const runs = (fast, seconds) => { const walker = walkerOf(name); let felt = null; go(walker, seconds, { x: 0, z: fast }, (t) => { if (felt === null && t > 3 && walker.speed < fast * 0.97) felt = t; }); return { walker, felt }; };
+    const run = runs(RUN, 50); assert.ok(run.felt > 25, `${name} runs for ${run.felt} s`); assert.ok(run.walker.speed > RUN * 0.6 && run.walker.speed < RUN * 0.7, `${name} ${run.walker.speed}`); const dash = runs(DASH, 40); assert.ok(dash.felt > 8.5 && dash.felt < 14, `${name} dashes for ${dash.felt} s`); assert.ok(dash.walker.speed < RUN * 0.7);
+    const spent = run.walker; let whole = null; assert.ok(spent.tired > 0.95); assert.equal(spent.rolls(), false, 'there is nothing left to roll with'); go(spent, 10, { x: 0, z: 0 }, (t) => { if (whole === null && spent.tired < 0.05) whole = t; }); assert.ok(whole > 5.5 && whole < 9, `${name} rests for ${whole} s`); go(spent, 1.5, { x: 0, z: RUN }); assert.ok(Math.abs(spent.speed - RUN) < 0.5, 'and is as before');
+    const walks = walkerOf(name); go(walks, 30, { x: 0, z: WALK }); assert.ok(walks.tired < 0.01, 'nobody becomes tired of walking'); const told = walkerOf(name); go(told, 40, { x: 0, z: DASH, told: true }); assert.ok(Math.abs(told.speed - DASH) < 1, 'somebody else goes as fast as their own page says');
+    const leaps = walkerOf(name); const tops = []; let top = 0; go(leaps, 26, (t) => ({ x: 0, z: 0, leap: !leaps.air && Math.round(t * 60) % 6 === 0 }), () => { top = Math.max(top, leaps.y); if (leaps.landed) { tops.push(top); top = 0; } }); for (let i = 1; i < 8; i++) assert.ok(tops[i] > tops[0] - 1, `${name} leap ${i}: ${tops[i]}`); assert.ok(tops.at(-1) < tops[0] * 0.85, `${name} ${tops.at(-1)} after ${tops[0]}`);
+  }
+});
+
+test('one press is one roll: it costs them ground, and they run on as fast as before', () => {
+  for (const name of NAMES) {
+    const walker = walkerOf(name); go(walker, 1.5, { x: 0, z: RUN }); const from = walker.z; let end = null; const did = tumbling(walker, 3, { x: 0, z: RUN }, (t) => t < 1 / 120, () => { if (end === null && !walker.tumbles) end = walker.z; }); assert.deepEqual(did, ['roll'], name); assert.ok(end - from > 40 && end - from < 90, `${name} ${end - from}`); assert.ok(Math.abs(walker.speed - RUN) < 1); assert.ok(Math.abs(walker.x) < 0.5, 'straight ahead');
+    const slow = walkerOf(name); go(slow, 1.5, { x: 0, z: WALK * 0.5 }); const was = slow.z; slow.rolls(); go(slow, 1.2, { x: 0, z: WALK * 0.5 }); assert.ok(slow.z - was < end - from, `${name}: less from a slow walk`); assert.equal(slow.acts, null);
+    const mashed = walkerOf(name); go(mashed, 1.5, { x: 0, z: RUN }); const often = tumbling(mashed, 0.55, { x: 0, z: RUN }, () => true); assert.deepEqual(often, ['roll'], 'whoever presses on and on does not begin anew in the middle of it');
+    const stands = walkerOf(name); go(stands, 0.5, { x: 0, z: 0 }); assert.deepEqual(tumbling(stands, 3, { x: 0, z: 0 }, (t) => t < 1 / 120), ['star'], 'on one spot there is nowhere to roll to'); assert.ok(Math.hypot(stands.x, stands.z) < 12, `${name} ${stands.x} ${stands.z}`); assert.ok(stands.feet.every((f) => f.down));
+  }
+});
+
+test('pressed again at the end of a roll it becomes a somersault, and then one backward; much too early or too late it is none', () => {
+  for (const name of NAMES) {
+    const late = (at) => { const walker = walkerOf(name); go(walker, 1.5, { x: 0, z: RUN }); let pressed = 0; return tumbling(walker, 6, { x: 0, z: RUN }, (t, w) => { if (pressed === 0) { pressed = 1; return true; } if (pressed < 3 && w.tumbles && w.since > at && !w.pressed_) { w.pressed_ = w.acts; pressed++; return true; } if (w.pressed_ !== w.acts) w.pressed_ = null; return false; }); };
+    assert.deepEqual(late(0.72), ['roll', 'flip', 'back'], name); assert.deepEqual(late(0.66), ['roll', 'flip', 'back'], `${name}: a little too early is kept`); assert.deepEqual(late(0.15), ['roll'], `${name}: much too early is not`);
+    const again = walkerOf(name); go(again, 1.5, { x: 0, z: RUN }); assert.deepEqual(tumbling(again, 4, { x: 0, z: RUN }, (t) => t < 1 / 120 || Math.abs(t - 2.5) < 1 / 120), ['roll', 'roll'], `${name}: after a while it begins with a roll again`);
+  }
+});
+
+test('in the air the key sends them down head first, and they roll on without a stop; close to the floor it waits for it', () => {
+  for (const name of NAMES) {
+    const walker = walkerOf(name); go(walker, 1.5, { x: 0, z: RUN }); go(walker, 0.34, (t) => ({ x: 0, z: RUN, leap: t < 0.02, held: true })); assert.ok(walker.air && walker.y > 15, `${name} ${walker.y}`); let least = 1e9; let falls = 0; let was = walker.y; const did = tumbling(walker, 2, { x: 0, z: RUN }, (t) => t < 1 / 120, () => { if (walker.tumbles) least = Math.min(least, walker.speed); falls = Math.max(falls, (was - walker.y) * 60); was = walker.y; }); assert.deepEqual(did, ['dive', 'roll'], name); assert.ok(falls > 100, `${name} falls ${falls}`); assert.ok(!walker.air && walker.acts === null && Math.abs(walker.speed - RUN) < 1);
+    const low = walkerOf(name); go(low, 1.5, { x: 0, z: RUN }); low.step(1 / 60, { x: 0, z: RUN, leap: true }); let down = false; for (let i = 0; i < 90 && !down; i++) { const { y } = low; low.step(1 / 60, { x: 0, z: RUN }); down = low.air && low.y < y && low.y < 8; } assert.ok(down && low.air, name); assert.deepEqual(tumbling(low, 2, { x: 0, z: RUN }, (t) => t < 1 / 120), ['roll'], `${name}: from so low nobody dives`);
+  }
+});
+
+test('they are books: over their edges they go, no corner of them is ever in the ground, and at the end they stand on their feet', () => {
+  const grounds = { flat: null, stairs: (z) => 3.8 * Math.floor(z / 12), down: (z) => -3.8 * Math.floor(z / 12), hill: (z) => 10 * Math.sin(z * 0.04) };
+  for (const [kind, high] of Object.entries(grounds)) for (const name of NAMES) for (const act of OVER) for (const fast of act === 'star' ? [0] : [RUN, DASH]) {
+    const walker = walkerOf(name); const at = (z) => high?.(z) ?? 0; if (high) walker.ground = (_, z) => at(z); let touched = 0; let turned = 0; const stood = [0, 0]; const step = (t, want) => { if (high) walker.base = at(walker.z); walker.step(1 / 60, want); }; const what = `${name} ${act} ${kind} ${fast}`;
+    if (high) { walker.base = at(0); walker.y = walker.base; } for (let i = 0; i < 90; i++) step(i, { x: 0, z: fast }); if (act === 'dive') for (let i = 0; i < 24; i++) step(i, { x: 0, z: fast, leap: i === 0, held: true }); walker.do(act); assert.equal(walker.acts, act, what);
+    for (let i = 0; i < 200; i++) { step(i, { x: 0, z: i < 60 ? fast : 0 }); const corners = cornersOf(walker).map((p) => p[1] - at(p[2])); assert.ok(Math.min(...corners) > -0.05, `${what} ${i}: ${Math.min(...corners)}`); if (Math.min(...corners) < 0.3) touched++; const body = bone(walker, 'body'); if (body[5] < -0.8) turned++; if (i >= (high ? 120 : 180)) walker.feet.forEach((f, k) => { if (f.down) stood[k]++; }); }
+    assert.ok(turned > 3, `${what} is over once: ${turned}`); if (act === 'roll' || act === 'dive') assert.ok(touched > 9, `${what} lies on the ground: ${touched}`); else if (!high) assert.equal(touched, 0, `${what} is free of it`); assert.equal(walker.acts, null, what); assert.ok(stood.every((n) => n > (high ? 0 : 19)), `${what} stands: ${stood}`); assert.ok(!walker.air && bone(walker, 'body')[5] > 0.97, what);
+  }
+});
+
+test('nobody rolls against a wall: where there is no room they go over backward, and where there is none at all they turn on the spot', () => {
+  for (const name of NAMES) for (const [front, behind, does] of [[25, -400, 'back'], [25, -25, 'star'], [400, -400, 'roll']]) { const walker = walkerOf(name); walker.ground = (_, z) => (z > front || z < behind ? 40 : 0); go(walker, 0.4, { x: 0, z: 14 }); walker.rolls(); assert.equal(walker.acts, does, `${name} ${front}`); go(walker, 1.6, { x: 0, z: 0 }, () => assert.ok(walker.z < front && walker.z > behind, `${name} ${does} ${walker.z}`)); }
 });
 
 test('the arm at the open side goes along the layer and never leaves it, and the other one stays below', () => {
