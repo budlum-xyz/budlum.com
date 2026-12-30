@@ -15,6 +15,7 @@ import { marked, plan, read } from '../../src/soon/figure.ts';
 import { DASH, HEAVEN, MANNERS, REACHES, RUN, STRAIGHT, Streak, WALK, Walker } from '../../src/soon/gait.ts';
 import { Keys } from '../../src/soon/keys.ts';
 import { Arm, ARM, BENDS, BONE, BONES, LEG, Leg } from '../../src/soon/limb.ts';
+import { HURRY, Land } from '../../src/soon/land.ts';
 import { Stir } from '../../src/soon/light.ts';
 import { degreesOf, FIRST, floorOf, following, GROUNDS, hueAt, inkOf, kindsOf, lookOf, petals, RING, skyOf, STEP } from '../../src/soon/look.ts';
 import { chance, put, RAD, still } from '../../src/soon/math.ts';
@@ -203,9 +204,14 @@ const live = (meadow, from, seconds, who, each) => { let t = from; for (let i = 
 const everybody = (meadow) => meadow['minds']; const garden = (taken = () => false) => { const meadow = new Meadow(new Cubes(), new Stir(), 700, taken); meadow.begin(1, 0, 0, 0); return meadow; };
 const roamers = (meadow) => everybody(meadow).filter((one) => one.roams && !one.leaving); const bits = (list) => [...list].reduce((n, v) => n + v.toString(2).replaceAll('0', '').length, 0);
 
-test('the floor is flat: nothing on it has a height, and somebody walks over a garden as over everything else', () => {
-  for (const one of [...BED, ...PLACES]) assert.ok(!('high' in one)); const floor = readFileSync(`${root}src/soon/cubes.ts`, 'utf8'); assert.match(floor, /at = vec3\(eye\.x \+ p\.x \* reach, 0\., eye\.z \+ p\.y \* reach\)/); assert.match(floor, /vec4\(p\.x, \.05, p\.y, 1\.\)/, 'and what is written on it lies on it');
+test('the floor lies flat where nothing is the matter, and somebody walks over a garden as over everything else', () => {
+  for (const one of [...BED, ...PLACES]) assert.ok(!('high' in one)); const land = new Land(); land.begin(1, 1, 0, 0); for (let r = -40; r <= 40; r += 5) for (let c = -40; c <= 40; c += 5) { assert.equal(land.top(c, r), 0); assert.ok(land.whole(c, r)); } land.gather(0, 0, () => true); assert.equal(land.cubes, 0, 'and no cube of it has sides'); assert.ok(land.many < 400, `${land.many} pieces`);
+  const floor = readFileSync(`${root}src/soon/cubes.ts`, 'utf8'); assert.match(floor, /at = vec3\(p\.x, aHigh\.x, p\.y\)/, 'each cube is as high as it is'); assert.match(floor, /vec4\(p\.x, \.05, p\.y, 1\.\)/, 'and what is written on it lies on it');
   const walker = walkerOf('lubo'); const [x, z] = middle(0, 0); walker.place(x, z - SPAN, 0); go(walker, 9, { x: 0, z: WALK }, () => { assert.equal(walker.y, 0); });
+});
+
+test('where a cube is higher the ground has a side, somebody stands on it, and it never leaps', () => {
+  const land = new Land(); let goal = 0; land.provinces.push({ x: 0, z: 0, reach: 40, peak: 30, pit: 0, cell: (c, r, x, z, far, w, out) => { if (c === 0 && r === 0) out.high = goal; } }); let t = 0; const next = () => { t += 1 / 60; land.begin(t, t, 0, 0); }; next(); assert.equal(land.top(0, 0), 0); goal = 30; let was = 0; for (let i = 0; i < 60; i++) { next(); const now = land.top(0, 0); assert.ok(now >= was && now - was <= HURRY / 60 + 1e-3); was = now; } assert.equal(was, 30); assert.equal(land.top(1, 0), 0); const [x, z] = [CELL / 2, CELL / 2]; assert.equal(land.floor(x, z, 30), 30); assert.ok(land.hit(x + CELL, z, 0, 5)); land.gather(0, 0, () => true); assert.ok(land.cubes > 0);
 });
 
 test('a garden is the sparkle in cubes, the same on both sides, and the few flowers in it have room', () => {
@@ -579,8 +585,9 @@ test('one word on the first page leads to the world at /soon/ and nothing else d
 });
 
 test('nothing here is drawn anew: every picture is one that came out of the design file', () => {
+  /* The earth is cut out of the soil, the stone and the grass of the brand's piece of land. */ for (const name of ['soil', 'stone', 'grass']) assert.ok(existsSync(`${root}public/assets/land-${name}.webp`));
   const pictures = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src/soon'], { cwd: root, encoding: 'utf8' }).split('\n').filter((name) => /\.(webp|png|jpe?g|svg|avif)$/.test(name) && existsSync(root + name)).map((name) => name.replace('src/soon/', '')).sort();
-  assert.deepEqual(pictures, [...['cube', 'eyes', 'lines', 'meteor', 'painting', 'petal', 'signs', 'sparkles', 'star', 'stones', 'valley'].map((name) => `art/${name}.webp`), ...NAMES.toSorted().flatMap((name) => [`figures/${name}-small.webp`, `figures/${name}.webp`]), 'ring.webp']); const code = readFileSync(`${root}src/soon/world.ts`, 'utf8'); for (const name of pictures.filter((one) => one.startsWith('art/'))) assert.ok(code.includes(`'./${name}?url'`), `${name} is used`);
+  assert.deepEqual(pictures, [...['cube', 'earth', 'eyes', 'lines', 'meteor', 'painting', 'petal', 'signs', 'sparkles', 'star', 'stones', 'valley'].map((name) => `art/${name}.webp`), ...NAMES.toSorted().flatMap((name) => [`figures/${name}-small.webp`, `figures/${name}.webp`]), 'ring.webp']); const code = readFileSync(`${root}src/soon/world.ts`, 'utf8'); for (const name of pictures.filter((one) => one.startsWith('art/'))) assert.ok(code.includes(`'./${name}?url'`), `${name} is used`);
 });
 
 test('what somebody says of themselves in a shared garden is small, comes out as it went in, and nothing else is taken for it', () => {

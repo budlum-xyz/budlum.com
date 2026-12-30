@@ -31,7 +31,7 @@ export const PIECE = 8; const PIECES = 9; /** So many cubes each way are kept in
 /** So far over their feet somebody gets onto something without a leap. */ export const STEP = 5;
 /** Nothing that somebody can stand on goes up or down faster than this, whatever is heard and however late: it carries whoever is on it, and never comes over them. */ export const HURRY = 84;
 /** The shadow of something as high as this is as long as a cube is wide. */ const SHADES = CELL / 0.6; const SHADED = 7;
-/** How far the ground goes on. */ const FAR = 3400;
+/** How far the ground goes on. */ const FAR = 3400; /** No wall that somebody built is higher than this. */ const WALLS = 44;
 /** So many numbers are said of each piece that is painted. */ export const TOLD = 14;
 /** What somebody weighs who stands there: a cube gives a little under them, and those beside it hear of it. */
 export type Weight = { x: number; z: number; hard: number };
@@ -79,7 +79,7 @@ export class Land {
   /** Where somebody who looks along a way from an eye sees the ground: how far that is, and which cube it is. */
   seen(eye: V3, way: V3, most: number, bare = false): { far: number; c: number; r: number; at: V3 } | null {
     let [c, r] = [Math.floor(eye[0] / CELL), Math.floor(eye[2] / CELL)]; const [sc, sr] = [way[0] < 0 ? -1 : 1, way[2] < 0 ? -1 : 1]; const next = (k: 0 | 2, i: number, s: number) => (Math.abs(way[k]) < 1e-9 ? Infinity : ((i + (s > 0 ? 1 : 0)) * CELL - eye[k]) / way[k]); let from = 0;
-    /* Over what is far below them they go at once. */ const roof = Math.max(4, ...this.near.map((one) => one.peak)) + 4; if (eye[1] > roof) { if (way[1] >= 0) return null; from = (roof - eye[1]) / way[1]; if (from > most) return null; [c, r] = [Math.floor((eye[0] + way[0] * from) / CELL), Math.floor((eye[2] + way[2] * from) / CELL)]; }
+    /* Over what is far below them they go at once. */ const roof = Math.max(!bare && this.raised?.size ? WALLS : 4, ...this.near.map((one) => one.peak)) + 4; if (eye[1] > roof) { if (way[1] >= 0) return null; from = (roof - eye[1]) / way[1]; if (from > most) return null; [c, r] = [Math.floor((eye[0] + way[0] * from) / CELL), Math.floor((eye[2] + way[2] * from) / CELL)]; }
     for (let i = 0; i < 700 && from < most; i++) { const [tx, tz] = [next(0, c, sc), next(2, r, sr)]; const to = Math.min(tx, tz, most); const top = bare ? this.low(c, r) : this.top(c, r); const low = eye[1] + way[1] * to; if (low <= top) { const far = eye[1] + way[1] * from <= top ? from : (top - eye[1]) / way[1]; return { far, c, r, at: [eye[0] + way[0] * far, top, eye[2] + way[2] * far] }; } if (to >= most) return null; from = to; if (tx < tz) c += sc; else r += sr; } return null;
   }
 
@@ -100,5 +100,5 @@ export class Land {
     for (const [c, r, wide, long] of [[mc - most, mr - most, most * 2, r0 - mr + most], [mc - most, r1, most * 2, mr + most - r1], [mc - most, r0, c0 - mc + most, r1 - r0], [c1, r0, mc + most - c1, r1 - r0]]) this.put(c, r, wide, long, level, 0, -99, null);
   }
   private readonly lit = cell();
-  private bounds(x: number, z: number, half: number, c0: number, r0: number): [number, number] { let [low, high] = [-3, this.raised?.any(c0, r0, PIECE) ? 44 : 4]; for (const one of this.near) if (Math.abs(one.x - x) < one.reach + half && Math.abs(one.z - z) < one.reach + half) { low = Math.min(low, one.pit); high = Math.max(high, one.peak); } return [low, high]; }
+  private bounds(x: number, z: number, half: number, c0: number, r0: number): [number, number] { let [low, high] = [-3, this.raised?.any(c0, r0, PIECE) ? WALLS : 4]; for (const one of this.near) if (Math.abs(one.x - x) < one.reach + half && Math.abs(one.z - z) < one.reach + half) { low = Math.min(low, one.pit); high = Math.max(high, one.peak); } return [low, high]; }
 }
