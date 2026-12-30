@@ -1487,8 +1487,12 @@ impl Life {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
+            // What is here before the key to it cannot be read yet: it counts,
+            // and is read, once that has come as well.
+            let opens = status.get("has_secret").and_then(Value::as_bool) != Some(false);
             let count = |field: &str| -> u64 {
-                parties.iter().filter_map(|p| p.get(field)?.as_u64()).sum()
+                let all = parties.iter().filter_map(|p| p.get(field)?.as_u64());
+                all.filter(|_| opens).sum()
             };
             let (links, withdrawn) = (count("objects"), count("withdrawn"));
             // What one of them has not taken waits, however many have not. Who

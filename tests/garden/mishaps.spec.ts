@@ -188,3 +188,12 @@ test('garden_what_lies_far_away_does_not_hold_up_what_is_said', async ({ page })
   // Nor its codes, which are on this phone.
   await expect(group.locator('.flies')).toHaveCount(0); await here.click(); await group.locator('.acts').getByRole('button', { name: 'Show as QR codes' }).click(); await expect(group.locator('.codes-film.is-plays canvas')).toBeVisible();
 });
+
+test('garden_what_did_not_go_is_not_taken_for_what_was_said_long_ago', async ({ page }) => {
+  // The list of chats is not here yet: one that is there already looks as if it only began now.
+  await pair(page); const { chain, theo } = await phone(); let refuses = false; await between(page, 'chat.send', async ({ go, refuse }) => { if (refuses) await refuse(); else await go(); });
+  const chat = tab(page, 'chat'); const says = async () => { await chat.getByLabel('Write', { exact: true }).fill('Yes'); await chat.getByRole('button', { name: 'Send', exact: true }).click(); };
+  await open(page, `chat=${chain}.@${theo}`); await says(); await expect(chat.locator('.said.is-own')).toHaveCount(1); await expect.poll(() => page.evaluate(() => location.hash)).not.toMatch(/@|%40/);
+  const come = later(); await between(page, 'chats', async ({ go }) => { await come.when; await go(); }); refuses = true; await open(page, `chat=${chain}.@${theo}`); await says();
+  const again = chat.locator('.is-warning'); await expect(again).toBeVisible(); come.say(); refuses = false; await again.click(); await expect(again).toHaveCount(0); await expect(chat.locator('.said.is-own')).toHaveCount(2);
+});

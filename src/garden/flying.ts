@@ -7,7 +7,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Message } from './types';
 
-export type Flying = { key: number; kind: Message['kind']; text: string; /** What was there before it. */ before: ReadonlySet<string>; /** Its codes have become one picture. */ joined: boolean; sent: boolean; /** Why it did not go. */ failed: string | null; /** What it answers to. */ to: string | null; file: File | Blob | null };
+export type Flying = { key: number; kind: Message['kind']; text: string; /** What was there before it, or null while nobody has looked: it has not been sent then. */ before: ReadonlySet<string> | null; /** Its codes have become one picture. */ joined: boolean; sent: boolean; /** Why it did not go. */ failed: string | null; /** What it answers to. */ to: string | null; file: File | Blob | null };
 /** A chat nobody has written in has no name of its own yet, but the one of whoever it is with. */
 const begins = (place: string) => place.startsWith('@');
 const NONE: readonly Flying[] = []; const all = new Map<string, readonly Flying[]>(); const watchers = new Set<() => void>(); let numbered = 0;
@@ -19,7 +19,8 @@ export const useFlying = (place: string): readonly Flying[] => useSyncExternalSt
 export function became(some: readonly Flying[], messages: readonly Message[]): Map<number, { id: string; sure: boolean }> {
   const found = new Map<number, { id: string; sure: boolean }>(); const taken = new Set<string>();
   for (const one of some) {
-    const could = messages.filter((message) => message.mine && message.kind === one.kind && !one.before.has(message.id) && !taken.has(message.id) && (message.to ?? null) === one.to); const same = could.find((message) => alike(one.kind, message.text, one.text)); const it = one.kind === 'text' ? same : same ?? could[0];
+    const { before } = one; if (!before) continue;
+    const could = messages.filter((message) => message.mine && message.kind === one.kind && !before.has(message.id) && !taken.has(message.id) && (message.to ?? null) === one.to); const same = could.find((message) => alike(one.kind, message.text, one.text)); const it = one.kind === 'text' ? same : same ?? could[0];
     if (it) { taken.add(it.id); found.set(one.key, { id: it.id, sure: same !== undefined && (one.kind === 'text' || some.filter((other) => other.kind === one.kind && other.to === one.to && alike(one.kind, other.text, one.text)).length === 1) }); }
   }
   return found;
@@ -30,12 +31,14 @@ const alike = (kind: Message['kind'], one: string, other: string) => (kind === '
 /** What ends the question one of them is still asked with: the browser has room for a few at a time, and what is there needs none. */
 const asking = new Map<number, AbortController>();
 export function asks(key: number): AbortSignal { const stop = new AbortController(); asking.set(key, stop); return stop.signal; }
+/** Whether somebody has looked what was there before one of them. */
+export const compared = (key: number): boolean => [...all.values()].some((some) => some.some((one) => one.key === key && one.before !== null));
 /** Whether one of them is still to go. */
 export const flies = (key: number): boolean => [...all.values()].some((some) => some.some((one) => one.key === key && !one.sent));
 /** The app has it: it is that message, and none that flies beside it is. */
 export function arrived(key: number, id: string): void {
   if (!flies(key)) return;
-  for (const [place, some] of all) if (some.some((one) => one.key === key)) put(place, some.map((one) => (one.key === key ? one : { ...one, before: new Set([...one.before, id]) })));
+  for (const [place, some] of all) if (some.some((one) => one.key === key)) put(place, some.map((one) => (one.key === key ? one : { ...one, before: one.before && new Set([...one.before, id]) })));
   change(key, { sent: true, failed: null }); asking.get(key)?.abort(); asking.delete(key);
 }
 /** How many of them are still on their way, or seen on it. */
