@@ -59,7 +59,7 @@ export class Rift implements Spot {
   readonly name = 'rift'; readonly c: number; readonly r: number; readonly round: number; private readonly long: number; private readonly wide: number; readonly deep: number; private readonly flips: boolean; private readonly seed: number;
   /** The cubes of the way over it, each with how far along it lies. */ private readonly way: { word: Word; a: number; u: number }[] = []; private span = 0; private hung: Slab[] = []; private readonly stones: { at: V3; yaw: Spring; tip: Spring; sees: number }[] = []; private heard: Heard[] = []; /** Where both of them look. */ private goal: V3 | null = null; private readonly starts: number;
   /** Down there, a long way along, lies something of the star; how much it is awake, and how far its song has gone. */ readonly gem: V3; private wakes = 0; private song = -1; private last = -1;
-  constructor(c: number, r: number, { long = 150, wide = 17, deep = 16, flips = false, seed = 0 } = {}) {
+  constructor(c: number, r: number, { long = 150, wide = 22, deep = 14, flips = false, seed = 0 } = {}) {
     this.c = c; this.r = r; this.round = long + 6; this.long = long; this.wide = wide; this.deep = deep; this.flips = flips; this.seed = seed;
     const list: { a: number; b: number }[] = []; for (let a = -4; a < 4; a++) for (let b = -wide - 16; b < wide + 16; b++) if (this.carved(a, b) < 0) list.push({ a, b }); const from = Math.min(...list.map(({ b }) => b)); this.starts = from; this.span = Math.max(...list.map(({ b }) => b)) - from + 1;
     for (const { a, b } of list) { const [x, z] = this.back(a, b); this.way.push({ word: new Word(x, z, -(30 + 36 * noted(x, z, 401 + seed)), 402), a, u: b - from }); }
@@ -73,9 +73,8 @@ export class Rift implements Spot {
   /** How deep it is there, in cubes; `a` goes along it and `b` across. */
   private carved(a: number, b: number): number {
     const far = Math.abs(a); if (far >= this.long) return 0; const half = this.wide * (1 - smooth(this.long * 0.52, this.long, far)); const d = half - Math.abs(b + 0.5 - this.bend(a)); if (d <= 0) return 0;
-    const most = Math.min(this.deep, Math.floor(half * 1.1)); const ledges = d < 1.6 ? 1 : d < 4.4 ? 6 : d < 7.6 ? 11 : 16; let deep = Math.min(ledges, most);
-    /* Every so often a stair goes down along the wall, to both sides, and opens at its foot. */ let step = 1e9; for (const at of [-0.56, -0.2, 0.2, 0.56]) step = Math.min(step, Math.abs(a - Math.round(at * this.long))); if (step <= most + 1) { if (d < 4.4) deep = Math.min(most, Math.max(0, step - 1)); } else if (step < most + 9) deep = most;
-    return -deep;
+    /* Its walls are steps, one cube each, so that whoever goes on straight goes down and up again; and between them there is a ledge every now and then. */
+    return -Math.ceil(Math.min(this.deep, Math.min(d, 5) + clamp(d - 7.5, 0, 4) + Math.max(0, d - 14)));
   }
   lies(c: number, r: number): number | null { const [a, b] = this.own(c, r); if (Math.abs(a) >= this.long || Math.abs(b) > this.wide + 15) return null; const deep = this.carved(a, b); return deep || (Math.abs(b) < this.wide + 6 && Math.abs(a) < this.long * 0.9) ? deep : null; }
   look(c: number, r: number, high: number, out: Cell) {
@@ -259,7 +258,7 @@ export class Places {
   /** One of the parts of the world out there, and what is in it. */
   private wild(a: number, b: number): Spot | null {
     const key = `${a} ${b}`; const had = this.far.get(key); if (had !== undefined) return had; let made: Spot | null = null; const [c, r] = [Math.round((a + 0.3 + 0.4 * noted(a, b, 491)) * PARTS / PERIOD) * PERIOD, Math.round((b + 0.3 + 0.4 * noted(a, b, 492)) * PARTS / PERIOD) * PERIOD];
-    if (Math.hypot(c, r) > 330 && !(Math.abs(c) < 330 && r > 0 && r < 760 + this.later)) { const kind = Math.floor(noted(a, b, 493) * 6); const seed = noted(a, b, 494) * 6; made = kind === 0 ? new Rift(c, r, { long: 74, wide: 14, deep: 13, flips: noted(a, b, 495) < 0.5, seed }) : kind === 1 ? new Stair(c, r, 20 + Math.floor(seed * 2)) : kind === 2 ? new Tide(c, r, 34) : kind === 3 ? new Well(c, r, 22, 9) : kind === 4 ? new Crown(c, r, 26) : new Edge(c, r, 78, 70); if (this.bare(c * CELL, r * CELL, made.round * CELL)) made = null; } this.far.set(key, made); if (this.far.size > 160) this.far.delete(this.far.keys().next().value as string); return made;
+    if (Math.hypot(c, r) > 330 && !(Math.abs(c) < 330 && r > 0 && r < 760 + this.later)) { const kind = Math.floor(noted(a, b, 493) * 6); const seed = noted(a, b, 494) * 6; made = kind === 0 ? new Rift(c, r, { long: 74, wide: 18, deep: 10, flips: noted(a, b, 495) < 0.5, seed }) : kind === 1 ? new Stair(c, r, 20 + Math.floor(seed * 2)) : kind === 2 ? new Tide(c, r, 34) : kind === 3 ? new Well(c, r, 22, 9) : kind === 4 ? new Crown(c, r, 26) : new Edge(c, r, 78, 70); if (this.bare(c * CELL, r * CELL, made.round * CELL)) made = null; } this.far.set(key, made); if (this.far.size > 160) this.far.delete(this.far.keys().next().value as string); return made;
   }
   private rises(i: number, j: number): Rising | null { const key = `${i} ${j}`; const had = this.risings.get(key); if (had !== undefined) return had; const [c, r] = [(i + 0.5) * PERIOD, (j + 0.5) * PERIOD]; const made = gardenOf(i, j) === 0 && noted(i, j, 496) < 0.22 && !(i >= -1 && i <= 0 && j >= -1 && j <= 0) && this.clear(c, r, TIP) ? new Rising(i, j) : null; this.risings.set(key, made); return made; }
   /** Whether nothing else is there. */

@@ -58,7 +58,7 @@ export type Weight = { x: number; z: number; hard: number };
 /** So many cubes each way are kept in mind, and they are looked after in squares of so many. */
 export const KEPT = 512; export const BLOCK = 16; const BLOCKS = KEPT / BLOCK; const LAST = KEPT - 1; const ALL = KEPT * KEPT;
 /** So many cubes each way a piece of the light far down is wide. */ const WIDE = 4;
-/** So far over their feet somebody gets onto something without a leap: one cube, and a little. */ export const STEP = CELL + 0.7;
+/** So far over their feet somebody gets onto something without a leap: one cube, and as much more as one that is on its way may be too high. */ export const STEP = CELL * 1.5 + 0.7;
 /** What hangs further over somebody's feet than this is over their head. */ const HEAD = 42;
 /** The shadow of something as high as this is as long as a cube is wide. */ export const SHADES = CELL / 0.6;
 /** How far the ground goes on. */ const FAR = 3400;
