@@ -10,7 +10,7 @@ import type { Blow, BlowKind, Duel, Raised, Stuck } from './state.ts';
 
 export type Kin = 'lubo' | 'bordo' | 'green' | 'white';
 /** A whole life, in petals; and what each blow costs: a card one cube, and the rest what whoever strikes is able to. */
-export const WHOLE = 40; export const COSTS: Record<BlowKind, number> = { card: 4, strike: 1, pen: 2, fist: 4, claw: 1, rope: 8 };
+export const WHOLE = 40; export const COSTS: Record<BlowKind, number> = { card: 4, strike: 1, pen: 2, fist: 4, claw: 2, rope: 8 };
 /** What flowers give back: to whoever strokes one, and to whoever lies among them. */
 export const STROKES = 2; export const RESTS = 4;
 /** How somebody strikes who stands close. */
@@ -51,5 +51,11 @@ export const later = (a: number, b: number) => { const d = (a - b) & 255; return
 export const over = (lives: readonly number[]) => lives.length > 1 && lives.filter((life) => life > 0).length <= 1;
 /** When Ebysa sees somebody next who is not there, so many seconds from now; and how long. */
 const AFTER = [12, 18, 6, 40, 36, 24, 9, 30] as const; export const ASTRAY = 4; export const nextAstray = (luck: number) => AFTER[Math.floor(luck * AFTER.length) % AFTER.length];
-/** Whoever is further than this is too far for Stella's eyes. So often it becomes dark for her then, and so long. */
-export const TOO_FAR = 190; export const DIMS = 10; export const DIM = 3.2;
+/** Stella does not see what is far from her: up to the first of these everything is as it is, and from the last on it is nothing but large points. How large those become, of the height of the picture. */
+export const FAR_SIGHT = [110, 145, 195] as const; export const POINT = 1 / 60;
+/** How large a point is for somebody's eyes, so far away from them: nothing where they see everything. Every step is twice as large as the one before, so that the small ones lie in the large ones. */
+export const pointOf = (kin: Kin, far: number) => (kin !== 'green' || far < FAR_SIGHT[0] ? 0 : far < FAR_SIGHT[1] ? POINT / 4 : far < FAR_SIGHT[2] ? POINT / 2 : POINT);
+/** So long somebody has to look at one of the others until a card flies straight at them; so long they may slip off; and so long it takes until it is forgotten. */
+export const FOCUS = 1.8; export const SLIPS = 0.6; export const FORGETS = 2.4;
+/** How far to the side a card flies, for somebody who has looked at whom they mean for so long. */
+export const bends = (luck: number, focus: number) => (0.62 + 0.3 * luck) * (1 - 0.95 * focus);

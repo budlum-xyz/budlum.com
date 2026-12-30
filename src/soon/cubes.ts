@@ -132,7 +132,7 @@ const BLUR = `in vec2 at; out vec4 colour; uniform sampler2D from; uniform vec2 
 /** Something written on the floor: where it begins, how wide and how long it is, which word of the sheet, how much of it is there, and how far it is pressed. */
 export type Word = { x: number; z: number; wide: number; long: number; which: number; there: number; pressed: number };
 export type Guest = { x: number; z: number; /** How far round them the floor is in flower. */ ring: number; /** How much of them is on the floor. */ on: number; /** The light that goes along with them: where it is, how wide, and how strong. */ pool: readonly [x: number, z: number, wide: number, strong: number] };
-const WORDS = 12;
+const WORDS = 18;
 /** How what is told of a piece is read. */
 export const piecesIn = [{ at: 0, size: 4, step: TOLD * 4, each: true }, { at: 1, size: 4, step: TOLD * 4, from: 16, each: true }, { at: 2, size: 2, step: TOLD * 4, from: 32, each: true }, { at: 3, size: 4, step: TOLD * 4, from: 40, each: true }];
 export class Ground {
