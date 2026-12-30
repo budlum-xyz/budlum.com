@@ -111,10 +111,11 @@ void main() {
       for (int i = 0; i < 2; i++) { if (lies[i] < 0. || (lies[i] > own) != (pass == 2)) continue; float e_ = smoothstep(.12, .55, side[i].flower); int j = side[i].kind * 3; flower(bloom, o - to[i], e_, smoothstep(.55, 1., side[i].flower), kinds[j].rgb, kinds[j + 1].rgb, kinds[j + 2].rgb, mix(low, 1., side[i].near) * (.90 + .16 * noted(ivec2(cell + to[i]), 33)), dx, dy); some = max(some, e_); } }
   }
   vec3 flat_ = mix(g, mix(kinds[k.kind * 3].rgb, kinds[k.kind * 3 + 1].rgb, .42) * mix(low, 1., k.near), .84 * e); g = mix(flat_, bloom, fine);
-  if (alone) {
-    if (how.x > .5 && how.x < 4.5) g = how.x > 3.5 ? mix(glow.rgb, vec3(1.), .5) : earthen(c, dx, dy, how.x < 1.5 ? 2. : how.x < 2.5 ? 1. : 3.);
+  if (alone || how.x > 3.5) {
+    vec2 in_ = c - box.xy; /* The light under everything is a cube like all the others, only larger: one sees its petals and its lines in it. */ if (how.x > 3.5) { vec2 w = in_ / box.zw, wx = dx / box.zw, wy = dy / box.zw; vec3 light = mix(glow.rgb, vec3(1.), .5); float fine_ = 1. - smoothstep(.16, .62, px / box.z); g = mix(light * .56, light, mix(.46, textureGrad(petals, w, wx, wy).g, fine_)); g = mix(g, vec3(1.), .55 * mix(.17, textureGrad(lines, w, wx, wy).r, fine_)); }
+    else if (how.x > .5) g = earthen(c, dx, dy, how.x < 1.5 ? 2. : how.x < 2.5 ? 1. : 3.);
     // What stands beside it takes some of its light, and more in a corner. And where it goes down beside it, it has an edge that is lit.
-    vec4 far = vec4(f.x, 1. - f.x, f.y, 1. - f.y); vec4 shut = smoothstep(vec4(.2), vec4(11.), by - high.x) * exp(-far * 2.4); g *= (1. - .5 * shut.x) * (1. - .5 * shut.y) * (1. - .5 * shut.z) * (1. - .5 * shut.w);
+    vec4 far = vec4(in_.x, box.z - in_.x, in_.y, box.w - in_.y); vec4 shut = smoothstep(vec4(.2), vec4(11.), by - high.x) * exp(-far * 2.4); g *= (1. - .5 * shut.x) * (1. - .5 * shut.y) * (1. - .5 * shut.z) * (1. - .5 * shut.w);
     g = mix(g, shade.rgb, shade.a * .8 * smoothstep(-1.4, 1.4, high.y - far.w * ${(CELL / 0.6).toFixed(3)} - high.x)); vec4 rim = smoothstep(vec4(.25), vec4(4.), high.x - by) * (1. - smoothstep(vec4(px * .5), vec4(px * 1.4 + .035), far)); g = mix(g, mix(line.rgb, opened.rgb, .5), .62 * max(max(rim.x, rim.y), max(rim.z, rim.w)) * fine); g = mix(g, opened.rgb, clamp(how.w, 0., 1.) * mix(.45, full, .7));
   }
   // A light goes along with whoever walks, and their shadow.

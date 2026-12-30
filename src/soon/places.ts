@@ -196,7 +196,7 @@ export class Edge implements Spot {
   private far(c: number, r: number): number { const x = (c - this.c) / this.wide; const z = (r - this.r) / this.long; return (1 - Math.hypot(x, z)) * this.long + 5 * Math.sin(c / 17) + 3 * Math.sin(c / 7 + r / 23); }
   lies(c: number, r: number): number | null {
     const d = this.far(c, r); if (d <= 0) return null; const dice = noted(c, r, 451); /* It thins out: first one cube is missing, and then most of them are. */ if (d < 16) { const gone = dice < (d / 16) ** 1.5; if (!gone) return dice > 0.985 ? 1 : 0; } else { /* Here and there somebody has begun already. */ const [a, b] = [c >> 3, r >> 3]; const isle = noted(a, b, 452); const [x, z] = [(c & 7) - 3.5, (r & 7) - 3.5]; if (isle < 0.09 && Math.hypot(x, z) < 2.2 + 2.2 * noted(a, b, 453) + dice) return Math.round((noted(a, b, 454) - 0.45) * 3); }
-    return -Edge.DEEP - Math.floor(6 * dice);
+    /* Far down it lies in larger pieces: nobody sees more of it than its light. */ return -Edge.DEEP - Math.floor(6 * noted(c >> 2, r >> 2, 455));
   }
   look(c: number, r: number, high: number, out: Cell) { if (high < -Edge.DEEP * CELL * 0.45) { out.cover = COVER.light; return; } if (Math.abs(high) < CELL * 0.4 && !this.had.has(keyed(c, r))) return; if (this.far(c, r) <= 0) return; const comes = smooth(-Edge.DEEP * 3, 0, high); if (high < -0.5) { out.open = comes; out.glow = 0.8 * (1 - comes); } else out.open = 0.7; }
   /** So far round somebody it is floor; and so far beyond that it comes up out of the light. */ private reach(one: One) { return 9 + one.fast * 0.085; } private static readonly LIP = 12;

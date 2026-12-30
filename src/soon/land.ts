@@ -57,6 +57,7 @@ export type Weight = { x: number; z: number; hard: number };
 
 /** So many cubes each way are kept in mind, and they are looked after in squares of so many. */
 export const KEPT = 512; export const BLOCK = 16; const BLOCKS = KEPT / BLOCK; const LAST = KEPT - 1; const ALL = KEPT * KEPT;
+/** So many cubes each way a piece of the light far down is wide. */ const WIDE = 4;
 /** So far over their feet somebody gets onto something without a leap: one cube, and a little. */ export const STEP = CELL + 0.7;
 /** What hangs further over somebody's feet than this is over their head. */ const HEAD = 42;
 /** The shadow of something as high as this is as long as a cube is wide. */ export const SHADES = CELL / 0.6;
@@ -196,9 +197,13 @@ export class Land {
   /** What is to be painted of a square whose first cube is this one. */
   private look(c0: number, r0: number, into: Part, moves: boolean): Part {
     const { cubes, flat, high, edge } = into === this.scratch ? { ...this.scratch, high: this.high, edge: this.edge } : { ...into, high: this.high, edge: this.edge }; cubes.many = 0; flat.many = 0; const spots = this.near(c0, r0).filter((one) => one.look); const lit = this.cell_; let [least, most] = [0, 0]; const get = moves ? (c: number, r: number) => this.low(c, r) : (c: number, r: number) => high[at(c, r)]; const built = moves && !!this.raised?.any(c0, r0, BLOCK); const { casts } = this;
+    /* Light that lies far down is painted in pieces of sixteen: nobody sees where one ends. */ const { wide_ } = this; wide_.fill(0); for (let r = r0; r < r0 + BLOCK; r += WIDE) for (let c = c0; c < c0 + BLOCK; c += WIDE) {
+      const own = get(c, r); if (own > -CELL * 8) continue; let whole = true; for (let k = 0; whole && k < WIDE * WIDE; k++) whole = get(c + (k % WIDE), r + Math.floor(k / WIDE)) === own; for (let k = 0; whole && k < WIDE * WIDE; k++) { this.dress(c + (k % WIDE), r + Math.floor(k / WIDE), own, spots, lit); whole = lit.cover === COVER.light && lit.open < 0 && !lit.glow; } if (!whole) continue;
+      const round = [own, own, own, own]; for (let k = 0; k < WIDE; k++) { round[0] = Math.min(round[0], get(c - 1, r + k)); round[1] = Math.min(round[1], get(c + WIDE, r + k)); round[2] = Math.min(round[2], get(c + k, r - 1)); round[3] = Math.min(round[3], get(c + k, r + WIDE)); } wide_[((r - r0) / WIDE) * (BLOCK / WIDE) + (c - c0) / WIDE] = 1; say(cubes, c, r, WIDE, WIDE, round[0], round[1], round[2], round[3], own, -99, lit); least = Math.min(least, own);
+    }
     for (let r = r0; r < r0 + BLOCK; r++) {
       let runs: number | null = null; for (let c = c0; c <= c0 + BLOCK; c++) {
-        let bare = false; if (c < c0 + BLOCK) {
+        let bare = false; if (c < c0 + BLOCK && !wide_[Math.floor((r - r0) / WIDE) * (BLOCK / WIDE) + Math.floor((c - c0) / WIDE)]) {
           const i = at(c, r); const own = get(c, r); const [left, right, back, front] = [get(c - 1, r), get(c + 1, r), get(c, r - 1), get(c, r + 1)]; let dark = edge[i]; if (built) for (let k = 1; k <= 5; k++) dark = Math.max(dark, this.top(c, r + k) - (k - 1) * SHADES); if (moves && casts.has(i)) dark = 1e3; this.dress(c, r, own, spots, lit);
           bare = own === 0 && !left && !right && !back && !front && dark <= 0.01 && lit.cover === 0 && lit.open < 0 && lit.flower < 0 && !lit.glow; if (!bare) { say(cubes, c, r, 1, 1, left, right, back, front, own, dark, lit); least = Math.min(least, own); most = Math.max(most, own); }
         }
@@ -206,7 +211,7 @@ export class Land {
       }
     }
     if (!cubes.many) { flat.many = 0; say(flat, c0, r0, BLOCK, BLOCK, 0, 0, 0, 0, 0, -99, null); } into.low = least; into.high = most; return into;
-  } private readonly cell_ = plain();
+  } private readonly cell_ = plain(); private readonly wide_ = new Uint8Array((BLOCK / WIDE) ** 2);
   private static add(to: Told, from: Told) { if (!from.many) return; const long = (to.many + from.many) * TOLD; if (long > to.data.length) { const more = new Float32Array(Math.max(long, to.data.length * 2)); more.set(to.data.subarray(0, to.many * TOLD)); to.data = more; } to.data.set(from.data.subarray(0, from.many * TOLD), to.many * TOLD); to.many += from.many; }
   /** Whether something goes on in a square that is over again in the next picture. */
   private busy(c0: number, r0: number, x: number, z: number, half: number): boolean { if (this.under[((r0 & LAST) >> 4) * BLOCKS + ((c0 & LAST) >> 4)]) return true; if (this.stirs && this.stir?.moves(x, z, half * 1.42)) return true; if (this.dawn) { const d = Math.hypot(x - this.dawn.x, z - this.dawn.z); const late = this.t - this.dawn.t; if (d - half * 1.42 < Math.min(RING, dawned(late)) && d + half * 1.42 > dawned(late - DAWNS - 0.05)) return true; } if (this.raised?.any(c0, r0, BLOCK)) return true; for (const one of this.weights) if (Math.abs(one.x - x) < half + CELL * 3 && Math.abs(one.z - z) < half + CELL * 3) return true; return false; }
