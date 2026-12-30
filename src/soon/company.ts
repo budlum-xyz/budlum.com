@@ -66,7 +66,7 @@ class Other {
 type Floor = (x: number, z: number, y: number) => number;
 
 export class Company {
-  private readonly all = new Map<string, Other>(); private readonly guests: Guests; readonly layer: HTMLElement; /** Something may stand on the floor that one can stand on. */ floor: Floor = () => 0; private readonly make: (who: number, was: Walker | null) => Walker | null; follows: string | null = null; private due = 0; private readonly me: string;
+  private readonly all = new Map<string, Other>(); private readonly guests: Guests; readonly layer: HTMLElement; /** Something may stand on the floor that one can stand on. */ floor: Floor = () => 0; /** The same under one of their feet. */ land: Floor | null = null; private readonly make: (who: number, was: Walker | null) => Walker | null; follows: string | null = null; private due = 0; private readonly me: string;
   /** What this user has done that the others have to hear of. */ leaps = 0; private readonly gifts: State['gifts'][number][] = []; private given = 0;
   /** `make` gives a walker of one of the four, once they are there. */
   constructor(guests: Guests, make: (who: number, was: Walker | null) => Walker | null) { this.guests = guests; this.make = make; this.me = shortOf(guests.me); this.layer = document.createElement('div'); this.layer.className = 'names'; }
@@ -86,7 +86,7 @@ export class Company {
   step(dt: number, t: number, own: Walker) {
     for (const one of this.all.values()) {
       if (t - one.came > GONE || this.guests.hidden(one.id)) { this.left(one.id); continue; } if (one.who !== one.state.who) { const made = this.make(one.state.who, one.walker); if (made) { const first = !one.walker; if (first) { made.place(one.state.x, one.state.z, one.state.yaw); if (one.state.air) made.drop(one.state.y); } one.walker = made; one.who = one.state.who; one.deeds = one.state.deeds; /* Whoever sleeps when one comes is asleep. */ const does = one.state.act === null ? null : DEEDS[one.state.act]; const act: Act | null = does && ACTS[does]; if (does && act?.stays) made.do(does); } }
-      const w = one.walker; if (!w) continue; one.step(dt, t, this.floor); const [dx, dz] = [own.x - w.x, own.z - w.z]; one.far = Math.hypot(dx, dz); one.away = Math.hypot(one.far, Math.max(0, Math.abs(own.y - w.y) - LEAP)); if (one.far < 21 && Math.abs(own.y - w.y) < 40 && own.acts !== 'rope' && w.acts !== 'rope') { const k = (21 - one.far) * ease(9, dt); const [nx, nz] = one.far > 0.1 ? [dx / one.far, dz / one.far] : [1, 0]; own.x += nx * k; own.z += nz * k; }
+      const w = one.walker; if (!w) continue; if (this.land) w.land = this.land; one.step(dt, t, this.floor); const [dx, dz] = [own.x - w.x, own.z - w.z]; one.far = Math.hypot(dx, dz); one.away = Math.hypot(one.far, Math.max(0, Math.abs(own.y - w.y) - LEAP)); if (one.far < 21 && Math.abs(own.y - w.y) < 40 && own.acts !== 'rope' && w.acts !== 'rope') { const k = (21 - one.far) * ease(9, dt); const [nx, nz] = one.far > 0.1 ? [dx / one.far, dz / one.far] : [1, 0]; own.x += nx * k; own.z += nz * k; }
     }
   }
   /** Tell the others where this user is: ten times a second while something happens, and now and then when nothing does. */
