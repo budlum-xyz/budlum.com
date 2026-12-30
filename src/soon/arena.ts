@@ -49,8 +49,8 @@ export class Arena {
   floor(town: Town, x: number, z: number, y: number): number { const on = town.floor(x, z, y, STEP); const ground = this.land.floor(x, z, y); return on > 0 ? Math.max(on, ground) : ground; }
   private solid(town: Town, p: V3): boolean { return this.land.inside(p[0], p[1], p[2]) || town.inside(p[0], p[1], p[2]); }
   get petals() { return this.duel.life; }
-  /** Whether nothing else should come over them now. */
   /** Nobody else is left, and they are. */ get won(): boolean { return this.overAt !== null && !this.duel.lost; }
+  /** Whether nothing else should come over them now. */
   get busy(): boolean { return this.arm !== null || this.charge !== null || this.stroke !== null || this.ropes !== null || this.binds !== null || this.duel.lost || this.caught > this.nowAt; }
   /** How often they have pulled at what holds them, or nothing. */
   get tries(): number | null { return this.held; }
@@ -111,7 +111,7 @@ export class Arena {
   }
 
   /** Which cube of the floor is there, where somebody points, if he can reach it. What he has built hides nothing from him. */
-  finds({ look, walker, town }: Now, x: number, y: number): [number, number] | null { if (!look) return null; const seen = this.land.seen(look.eye, this.ray(look, x, y), 900, true); if (!seen) return null; const at: [number, number] = [seen.c, seen.r]; const [px, pz] = [(at[0] + 0.5) * CELL, (at[1] + 0.5) * CELL]; return Math.hypot(px - walker.x, pz - walker.z) > FAR || town.taken(px, pz) ? null : at; }
+  finds({ look, walker, town }: Now, x: number, y: number): [number, number] | null { if (!look) return null; const seen = this.land.seen(look.eye, this.ray(look, x, y), 900, true); /* On what hangs in the air he builds nothing. */ if (!seen || seen.hangs) return null; const at: [number, number] = [seen.c, seen.r]; const [px, pz] = [(at[0] + 0.5) * CELL, (at[1] + 0.5) * CELL]; return Math.hypot(px - walker.x, pz - walker.z) > FAR || town.taken(px, pz) ? null : at; }
   /** Lubo and the floor: wherever his hand goes over it a wall gets up, and as long as he holds it, it grows. He does not have to go there: the cubes come when he calls them. */
   private grips(now: Now, kin: Kin, can: boolean) {
     const { t, walker, hand } = now; if (kin !== 'lubo' || !can || this.arm || !hand.grip) { if (this.stroke) { const { on } = this.stroke; this.stroke = null; if (walker.acts === 'lift') walker.stop(); if (on && can && this.duel.moved()) this.seizes(now, 0.7); } return; }

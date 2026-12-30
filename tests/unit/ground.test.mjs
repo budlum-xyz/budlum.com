@@ -1,60 +1,97 @@
-/** The ground every page stands on: how many cubes it has, which are open, which are missing, and what the pointer does to them. */
+/**
+ * The ground of the world: what it may do and what it may not. It may rise,
+ * sink, come apart and come together; but it is the same for everybody who is
+ * there, it never does it for no reason, and it shuts nobody in.
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cells } from '../../src/own/cells.ts';
-import { CUBE, Cubes, opened, PETALS, readHoles, steps, writeHoles } from '../../src/own/ground.ts';
-import { laid } from '../../src/own/place.ts';
+import { Clock, ROUNDS } from '../../src/soon/clock.ts';
+import { DASH, RUN, WALK } from '../../src/soon/gait.ts';
+import { COVER, dawned, KEPT, Land, STEP, TOLD } from '../../src/soon/land.ts';
+import { driftOf, Edge, FIRSTS, gardenOf, gaze, GROWS, kept, KEEPS, lay, LOOKS, Places, Rift, strikeOf, TILE } from '../../src/soon/places.ts';
+import { CELL, PERIOD, TIP } from '../../src/soon/plan.ts';
+import { read, write } from '../../src/soon/state.ts';
+import { Town } from '../../src/soon/towers.ts';
 
-/** Windows of every size: a wide one, a phone, a very wide one, the smallest, a tablet. */
-const PAGES = [[1440, 900], [390, 844], [2560, 1440], [320, 568], [1024, 768]].map(([width, height]) => cells(width, height));
+const one = (c, r, more = {}) => ({ x: c * CELL, z: r * CELL, y: 0, fast: 0, rest: 9, ...more });
+/** A page of somebody, whose clock says `w` when it begins. */
+function page(w = 1000, bare = undefined) { const places = new Places(bare); const land = new Land(null, places.plan, lay, bare); const here = { land, places, w, t: 0, goes(seconds, people, calm = false, each) { for (let i = 0; i < Math.round(seconds * 60); i++) { this.t += 1 / 60; this.w += 1 / 60; const all = typeof people === 'function' ? people(i / 60) : people; land.begin(this.t, this.w, all[0].x, all[0].z, all, calm); each?.(all[0], i / 60); } return this; } }; return here; }
+/** From every cube one gets to by single steps up, and down as far as one likes. */
+function reached(land, from, out, most = 200000) { const seen = new Set([`${from}`]); const next = [from]; while (next.length && seen.size < most) { const [c, r] = next.pop(); if (out(c, r)) return true; const high = land.top(c, r); for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const to = [c + i, r + j]; if (seen.has(`${to}`) || land.top(...to) > high + STEP) continue; seen.add(`${to}`); next.push(to); } } return false; }
 
-test('the cubes fit every window, as wide as they are high', () => {
-  for (const { width, height, columns, rows, cell, row, phone } of PAGES) { assert.ok(Math.abs(columns * cell - width) < 1e-6 && Math.abs(rows * row - height) < 1e-6); assert.ok(Math.abs(cell / row - 1) < 0.05); assert.equal(phone, width < 700); }
-  assert.deepEqual([cells(1920, 1080).columns, cells(1920, 1080).rows, cells(390, 845).columns, cells(390, 845).rows], [64, 36, 18, 39], 'as the design has them');
+test('where one arrives it is flat and nothing moves, and most of the world is as calm', () => {
+  const { land } = page().goes(1, [one(0, 0)]); for (let r = -44; r < 44; r++) for (let c = -44; c < 44; c++) if (Math.hypot(c, r) < 44) { assert.equal(land.lies((c + 0.5) * CELL, (r + 0.5) * CELL), 0, `${c} ${r}`); if (Math.hypot(c, r) < 5) assert.ok(land.top(c, r) === 0 && land.whole(c, r)); } assert.equal(land.moves, 0);
+  for (const [i, j] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) assert.equal(gardenOf(i, j), 0); let flat = 0; let all = 0; for (let r = -240; r < 240; r += 3) for (let c = -240; c < 240; c += 3) { all += 1; if (Math.abs(land.lies((c + 0.5) * CELL, (r + 0.5) * CELL)) < 0.1) flat += 1; } assert.ok(flat / all > 0.68 && flat / all < 0.97, `${(flat / all).toFixed(2)} of it is flat`);
 });
 
-test('a page that was opened where nobody sees it has cubes as well, before it has a size', () => {
-  for (const [width, height] of [[0, 0], [390, 0], [0, 800], [NaN, NaN]]) { const { columns, rows, cell, row } = cells(width, height); for (const n of [columns, rows, cell, row]) assert.ok(Number.isFinite(n) && n > 0, `${width} by ${height}`); assert.ok(columns * rows < 6000); }
-  assert.deepEqual([cells(390, 0).phone, cells(390, 0).width, cells(390, 0).height], [true, 390, 0], 'and it is known that this is not its size');
+test('under the walls of the name, the face and the heart nothing gets up', () => {
+  const town = new Town(false); const bare = (x, z, room) => { const near = town.round(x, z, room + 40).filter((w) => Math.hypot(w.x - x, w.z - z) < w.wide + room + 40); return near.length ? (px, pz) => near.some((w) => Math.hypot(px - w.x, pz - w.z) < w.wide) : null; };
+  for (const wall of town.first) { const { land } = page(1000, bare).goes(0.2, [one(wall.x / CELL, wall.z / CELL)]); for (let a = 0; a < 40; a++) { const far = wall.wide * 0.9 * (a / 40); assert.equal(land.top(Math.floor((wall.x + far * wall.along[0]) / CELL), Math.floor((wall.z + far * wall.along[1]) / CELL)), 0, wall.name); } }
 });
 
-test('every cube holds his four petals, and they are the same from every side', () => {
-  assert.equal((PETALS.match(/M/g) ?? []).length, 1, 'one figure'); const ends = [...PETALS.matchAll(/(-?[\d.]+) (-?[\d.]+)(?=[MCLZ]|$)/g)].map(([, x, y]) => [Number(x), Number(y)]);
-  const key = (all) => [...new Set(all.map(([x, y]) => `${x} ${y}`))].sort().join('|'); assert.ok(ends.length > 20); assert.equal(key(ends.map(([x, y]) => [CUBE - y, x])), key(ends)); assert.equal(key(ends.map(([x, y]) => [CUBE - x, y])), key(ends));
-  // They keep a little room to the lines of the cube.
-  assert.equal(Math.min(...ends.flat()), 4); assert.equal(Math.max(...ends.flat()), CUBE - 4);
+test('two pages have the same ground, whenever each of them came', () => {
+  const people = [one(-118, 98, { fast: 0 }), one(2, 150, { y: 0 })]; const at = [[-118, 98], [-110, 92], [-100, 98], [0, 150], [0, 160], [2, 141]]; const early = page(5030).goes(9, people); const late = page(5036.5).goes(2.5, people); assert.ok(Math.abs(early.w - late.w) < 1e-6); for (const [c, r] of at) { assert.ok(Math.abs(early.land.top(c, r) - late.land.top(c, r)) < 0.6, `${c} ${r}: ${early.land.top(c, r)} and ${late.land.top(c, r)}`); assert.equal(early.land.slabsAt(c, r).length, late.land.slabsAt(c, r).length); }
+  for (let k = 0; k < 200; k++) { const [c, r] = [(k * 7919) % 900 - 450, (k * 104729) % 900 - 450]; assert.equal(early.land.lies(c * CELL, r * CELL), late.land.lies(c * CELL, r * CELL)); }
 });
 
-test('the open cubes gather above on the right and below on the left, and the middle is quiet', () => {
-  for (const { columns, rows } of PAGES) {
-    const open = opened(columns, rows, 5); assert.deepEqual(open, opened(columns, rows, 5), 'the same page has the same ground at every visit'); assert.notDeepEqual(open, opened(columns, rows, 6));
-    const inside = (left, right, top, bottom) => { let n = 0; let all = 0; for (let r = Math.floor(rows * top); r < rows * bottom; r++) for (let c = Math.floor(columns * left); c < columns * right; c++) { all += 1; if (open.has(r * columns + c)) n += 1; } return n / all; };
-    const [corners, middle] = [(inside(0.8, 1, 0, 0.2) + inside(0, 0.2, 0.8, 1)) / 2, inside(0.35, 0.65, 0.35, 0.65)]; assert.ok(corners > 0.15 && corners > middle * 3, `${columns}: ${corners} and ${middle}`); assert.ok(open.size < columns * rows * 0.4);
-  }
+test('one clock counts for all: it goes to that of whoever says it, a little at a time or at once, and round and round', () => {
+  let now = 100; const clock = new Clock(() => now); assert.equal(clock.time, 100); clock.hear(900); assert.ok(Math.abs(clock.time - 900) < 1e-9); clock.hear(901, 0.016); assert.ok(clock.time > 900 && clock.time < 900.2); now += 50; assert.ok(Math.abs(clock.time - 950) < 0.2); clock.hear(ROUNDS - 1); clock.hear(1, 1); assert.ok(clock.time > ROUNDS - 1.1 || clock.time < 1.1, 'over the end of it');
+  const state = { who: 1, air: false, held: false, x: 3, y: -77.5, z: 4, yaw: 0, speed: 0, leaps: 0, deeds: 0, act: null, gifts: [], clock: 1234.56 }; const bytes = write(state); assert.ok(bytes.length <= 32, `${bytes.length} bytes`); const back = read(bytes); assert.ok(Math.abs(back.y + 77.5) < 0.02, 'whoever is down in a cleft is down there for all'); assert.ok(Math.abs(back.clock - 1234.56) < 0.011); assert.equal(read(write({ ...state, clock: undefined, y: 5 })).clock, undefined);
 });
 
-test('what is taken away is taken from the grid, whole cubes of it', () => {
-  const holes = readHoles('3 2 10 4;3 7 10 2'); assert.deepEqual(holes, [[3, 2, 10, 4], [3, 7, 10, 2]]); assert.equal(writeHoles(holes), '3 2 10 4;3 7 10 2'); assert.deepEqual(readHoles(' ; 1 2 3;a b c d;4 4 0 2'), []);
-  const cubes = new Cubes(5); cubes.size(20, 12); cubes.holes(holes, 0, true); for (let r = 0; r < 12; r++) for (let c = 0; c < 20; c++) assert.equal(cubes.there(r * 20 + c, 1), !(c >= 3 && c < 13 && ((r >= 2 && r < 6) || (r >= 7 && r < 9))), `${c} ${r}`);
-  // Later they go one after another and come back the same way; in the end all of them are there again.
-  cubes.holes([], 10); const missing = (t) => { let n = 0; for (let i = 0; i < 240; i++) if (!cubes.there(i, t)) n += 1; return n; }; assert.equal(missing(10 - 0.001), 60); const half = missing(10.06); assert.ok(half > 0 && half < 60, `${half}`); assert.equal(missing(11), 0);
+test('whoever goes over the cleft has a way under their feet, at every pace, and behind them it comes apart', () => {
+  for (const fast of [WALK, RUN, DASH]) { const here = page().goes(2, [one(0, 126)]); let z = 126; let least = 0; here.goes((66 * CELL) / fast, () => { z += fast / 60 / CELL; return [one(0, z, { fast, rest: 0 })]; }, false, (who) => { least = Math.min(least, here.land.floor(who.x, who.z, 0)); }); assert.ok(least > -2.6, `${fast}: ${least.toFixed(1)}`); here.goes(3, [one(0, 200)]); assert.ok(here.land.floor(0, 158 * CELL, 0) < -10 * CELL, 'and there is nothing where nobody is'); }
+  const two = page().goes(4, [one(0, 138), one(0, 178)]); for (let r = 143; r < 174; r++) assert.ok(two.land.floor(0.5 * CELL, (r + 0.5) * CELL, 0) > -1, 'two on both sides have all of it');
 });
 
-test('a large hole has a few more cubes missing at its corners, and never touches the next one', () => {
-  const holes = [[4, 3, 16, 12], [24, 3, 16, 12], [30, 20, 2, 2]]; const more = steps(holes, 64, 36); assert.ok(more.length > 4); assert.deepEqual(more, steps(holes, 64, 36));
-  for (const [x, y, w, h] of more) { assert.deepEqual([w, h], [1, 1]); assert.ok(x >= 0 && x < 64 && y >= 0 && y < 36); const near = holes.filter(([c, r, a, b]) => x >= c - 2 && x < c + a + 2 && y >= r - 2 && y < r + b + 3); assert.equal(near.length, 1, `${x} ${y}`); assert.notDeepEqual(near[0], holes[2], 'a button stays as it is'); }
-  // Each decides for itself: what happens to one leaves the others as they are.
-  const alone = steps([holes[0]], 64, 36).map(String); assert.ok(alone.every((one) => more.map(String).includes(one)));
+test('out of every hollow a way leads that one can walk', () => {
+  for (const [name, c, r, round] of [['rift', ...FIRSTS.rift, 160], ['well', ...FIRSTS.well, 30]]) { const { land } = page().goes(5, [one(c, r, { y: -60 })]); let deepest = [c, r]; for (let j = -round; j <= round; j += 2) for (let i = -round; i <= round; i += 2) if (land.top(c + i, r + j) < land.top(...deepest)) deepest = [c + i, r + j]; assert.ok(land.top(...deepest) < -5 * CELL, name); assert.ok(reached(land, deepest, (a, b) => land.top(a, b) > -0.5), name); }
+  const places = new Places(); let found = 0; for (const spot of places.plan(-1400, -1400, 1400, 1400)) { if (!(spot instanceof Rift) || found > 6) continue; found += 1; const fake = { top: (a, b) => (spot.lies(a, b) ?? 0) * CELL }; let deepest = [spot.c, spot.r]; for (let j = -90; j <= 90; j++) for (let i = -90; i <= 90; i++) if (fake.top(spot.c + i, spot.r + j) < fake.top(...deepest)) deepest = [spot.c + i, spot.r + j]; assert.ok(reached(fake, deepest, (a, b) => fake.top(a, b) >= 0), `${spot.c} ${spot.r}`); } assert.ok(found > 1);
 });
 
-test('a pattern drawn for one page stands on another as it was meant', () => {
-  const pattern = [[0, 5, 3, 7], [31, 10, 2, 2], [61, 6, 3, 9]]; assert.deepEqual(laid(pattern, cells(1920, 1080)), pattern);
-  const wide = cells(2560, 1440); const [left, middle, right] = laid(pattern, wide); assert.equal(left[0], 0); assert.equal(middle[0] + 1, wide.columns / 2); assert.equal(right[0] + right[2], wide.columns);
+test('the stair comes together under whoever climbs it, one cube higher each time, and leads to the top', () => {
+  const here = page(); const { stair } = here.places; const [c, r] = FIRSTS.stair; let a = -Math.PI / 2 - 0.28 * 26 - 0.5; let y = 0; const fast = WALK * 1.6; const at = () => [c + Math.cos(a) * 10.6, r + Math.sin(a) * 10.6]; here.goes(2, () => [one(...at())]); let falls = 0; for (let i = 0; i < 60 * 14 && y < stair.top[1] - 1; i++) { a += fast / 60 / (10.6 * CELL); here.goes(1 / 60, [one(...at(), { y, fast, rest: 0 })]); const [px, pz] = at(); const high = here.land.floor(px * CELL, pz * CELL, y); if (high < y - 1.5 * CELL) falls += 1; y = high; } assert.equal(falls, 0); assert.ok(Math.abs(y - stair.top[1]) < 1, `${y} of ${stair.top[1]}`);
+  here.goes(8, [one(c, r, { y: stair.top[1] })]); assert.ok(here.land.shown(c * CELL, r * CELL).threads.some(({ to }) => to[1] > 700), 'and the star answers'); here.goes(4, [one(c, r + 60)]); assert.equal(here.land.slabsAt(c + 10, r).length, 0, 'nobody is on it any more');
 });
 
-test('the pointer opens the cube it is on, and it closes when the pointer is gone', () => {
-  const cubes = new Cubes(5); cubes.size(20, 12); const at = 4 * 20 + 7; assert.equal(cubes.light(at, 0), null); cubes.touch(7.5, 4.5, 1);
-  assert.ok(cubes.light(at, 1.6).alpha > 0.99 && cubes.light(at, 30).alpha > 0.99, 'as long as it is there'); cubes.touch(8.5, 4.5, 31); assert.ok(cubes.light(at, 31.2)); assert.equal(cubes.light(at, 34), null);
-  // A press goes out from its place like a drop in water: further away it comes later and is weaker.
-  const calm = new Cubes(5); calm.size(20, 12); calm.wave(10.5, 6.5, 1); const near = calm.light(6 * 20 + 11, 1.12); const far = calm.light(6 * 20 + 15, 1.12); assert.ok(near && !far); assert.ok(calm.light(6 * 20 + 15, 1.5));
+test('at the edge the floor is there when a foot comes down, and whoever is under it is lifted out', () => {
+  const [c, r] = [40, FIRSTS.edge[1] - 60]; const here = page().goes(1.5, [one(c, r)]); assert.ok(here.land.lies(c * CELL, r * CELL) <= -Edge.DEEP * CELL); let least = 0; let z = r; here.goes(3.5, (late) => { const fast = Math.min(DASH, 60 + 80 * late); z += fast / 60 / CELL; return [one(c, z, { fast, rest: 0 })]; }, false, (who) => { least = Math.min(least, here.land.floor(who.x, who.z, 0)); }); assert.ok(least > -3, `${least}`); assert.ok(here.land.top(c, r) < -60, 'behind them it is light again');
+  let y = -Edge.DEEP * CELL; const deep = page().goes(0.5, [one(c, r, { y: 400 })]); for (let i = 0; i < 60 * 6; i++) { deep.goes(1 / 60, [one(c, r, { y })]); y = deep.land.floor(c * CELL, r * CELL, y); } assert.ok(y > -1, `${y}`);
+});
+
+test('the field gets up when the star looks at it, for everybody at the same time, and one can walk on it all the while', () => {
+  const [c, r] = FIRSTS.tide; const when = Array.from({ length: 1000 }, (_, i) => i / 10).find((t) => gaze(t).there > 0.9 && Math.abs(gaze(t).x / CELL - c) < 2); assert.ok(when !== undefined); const here = page(LOOKS * 40 + when - 7).goes(1, [one(c, r)]); assert.ok(here.land.top(c, r) <= CELL + 0.1); here.goes(6.4, [one(c, r)]); assert.ok(here.land.top(c, r) > 4.5 * CELL, `${here.land.top(c, r)}`); let steep = 0; for (let j = -24; j < 24; j++) for (let i = -24; i < 24; i++) if (Math.abs(here.land.top(c + i, r + j) - here.land.top(c + i + 1, r + j)) > STEP) steep += 1; assert.ok(steep < 48 * 48 * 0.1, `${steep}`);
+  here.goes(12, [one(c, r)]); assert.ok(here.land.top(c, r) <= CELL + 0.1); const calm = page(LOOKS * 40 + when - 7).goes(7.4, [one(c, r)], true); assert.ok(calm.land.top(c, r) < 2 * CELL, 'and whoever wants less of it has less');
+});
+
+test('a garden goes up with whoever rests in it, and does not come down on anybody', () => {
+  const { c, r } = new Places().rising; const here = page(); let y = 0; here.goes(3, () => [one(c, r, { rest: 0.5 })]); assert.equal(here.places.rising.lift, 0, 'somebody who only goes by'); for (let i = 0; i < 60 * 14; i++) { here.goes(1 / 60, [one(c, r, { y })]); y = here.land.floor(c * CELL, r * CELL, y); } assert.ok(y > 80, `${y}`); assert.ok(here.land.top(c, r) < -CELL, 'one sees what was under it'); assert.ok(here.land.slabsAt(c, r).length === 1);
+  const below = [one(c, r, { y: here.land.floor(c * CELL, r * CELL, 0) })]; here.goes(14, below); assert.ok(here.places.rising.lift > below[0].y + 104, `${here.places.rising.lift}`); here.goes(16, [one(c, r + 40)]); assert.equal(here.places.rising.lift, 0); assert.equal(here.land.top(c, r), 0);
+});
+
+test('a cube is heavy: it does not jump, and it comes to rest a little too far', () => {
+  const here = page().goes(1, [one(0, -90)]); const [c, r] = [0, FIRSTS.well[1]]; let was = here.land.top(c, r); let most = 0; let over = 0; here.goes(6, [one(c, r)], false, () => { const now = here.land.top(c, r); most = Math.max(most, Math.abs(now - was)); over = Math.min(over, now); was = now; }); assert.ok(most < 2.4, `${most}`); assert.ok(was < -8 * CELL && over < was + 0.01);
+});
+
+test('what falls from the star falls seldom, for all at once, and stays for a while as a hill in flower', () => {
+  let many = 0; for (let hour = 0; hour < 60; hour++) for (let a = -2; a < 2; a++) { const strike = strikeOf(a, 1, hour); if (!strike) continue; many += 1; assert.deepEqual(strike, strikeOf(a, 1, hour)); assert.ok(strike.at >= 0 && Math.floor(strike.c / TILE) >= a - 1 && Math.floor(strike.c / TILE) <= a + 1); } assert.ok(many > 60 && many < 240, `${many}`);
+  const places = new Places(); let next = null; let t = 7000; while (!next) { places.plan(-512, -512, 512, 512).forEach((spot) => spot.name === 'fallen' && spot.step({ t, dt: 0, people: [], calm: false })); next = places.next(t, 0, 0, 2400); t += 20; } const here = page(next.at - 1).goes(0.5, [one(next.c + 20, next.r)]); assert.equal(here.land.top(next.c, next.r), here.land.lies((next.c + 0.5) * CELL, (next.r + 0.5) * CELL)); here.goes(12, [one(next.c + 20, next.r)]); assert.ok(here.land.top(next.c, next.r) >= 2 * CELL); const after = page(next.at + GROWS + 5).goes(0.2, [one(next.c + 20, next.r)]); assert.equal(after.land.top(next.c, next.r), 0);
+});
+
+test('what is painted is all of the ground, once', () => {
+  for (const [c, r] of [[0, 0], [3, 150], [-50, 60], [20, 440]]) {
+    const here = page().goes(1, [one(c, r)]); here.land.gather(c * CELL, r * CELL, () => true); const { data, many, cubes } = here.land; const at = new Uint8Array(200 * 200); for (let i = 0; i < many; i++) { const [c0, r0, wide, long] = data.subarray(i * TOLD, i * TOLD + 4); const high = data[i * TOLD + 8]; assert.ok(Number.isFinite(high)); if (i >= cubes) assert.equal(high, 0); if (here.land.hanging.some((s) => !s.own && s.c === c0 && s.r === r0 && Math.abs(s.high - high) < 0.01)) continue; for (let b = Math.max(r0, r - 100); b < Math.min(r0 + long, r + 100); b++) for (let a = Math.max(c0, c - 100); a < Math.min(c0 + wide, c + 100); a++) at[(b - r + 100) * 200 + a - c + 100] += 1; } assert.ok(at.every((n) => n === 1), `at ${c} ${r}`);
+  } assert.ok(KEPT >= 512);
+});
+
+test('nothing under a cube is bare: wherever one has gone one sees soil, stone or light, or it is a cube that has gone down', () => {
+  const here = page().goes(3, [one(0, 150, { y: -100 })]); here.land.gather(0, 150 * CELL, () => true); const { data, cubes } = here.land; const covers = new Set(); for (let i = 0; i < cubes; i++) { const high = data[i * TOLD + 8]; const cover = data[i * TOLD + 10]; if (high < -3 * CELL && Math.abs(data[i * TOLD + 1] - 158) < 20 && Math.abs(data[i * TOLD]) < 140) { covers.add(cover); assert.notEqual(cover, COVER.cube, `${data[i * TOLD]} ${data[i * TOLD + 1]}`); } } assert.deepEqual([...covers].sort(), [COVER.soil, COVER.stone, COVER.light]);
+});
+
+test('the ground comes to whoever lands, ring after ring, and it is under them at once', () => {
+  const here = page().goes(0.5, [one(0, 0)]); here.land.dawn = { x: 0, z: 0, t: here.t }; let early = 0; here.goes(0.2, [one(0, 0)], false, () => { assert.ok(Math.abs(here.land.top(0, 0)) < 0.01); early = Math.min(early, here.land.top(12, 0)); }); assert.ok(early < -2 * CELL); here.goes(4, [one(0, 0)]); assert.equal(here.land.dawn, null); assert.equal(here.land.top(12, 0), 0); assert.ok(dawned(0) > 2 * CELL && dawned(2) > 500);
+});
+
+test('rare things are rare, and the same for all', () => {
+  let sum = 0; for (let t = 0; t < KEEPS; t++) sum += kept(t) > 0.01 ? 1 : 0; assert.ok(sum > 20 && sum < KEEPS * 0.03); let passes = 0; for (let t = 0; t < 8400; t += 10) if (driftOf(t, 0)) passes += 1; assert.ok(passes / 840 > 0.1 && passes / 840 < 0.3); assert.ok(TIP < PERIOD / 2);
 });

@@ -157,7 +157,7 @@ test('in the air the key sends them down head first, and they roll on without a 
 test('they are books: over their edges they go, no corner of them is ever in the ground, and at the end they stand on their feet', () => {
   const grounds = { flat: null, stairs: (z) => 3.8 * Math.floor(z / 12), down: (z) => -3.8 * Math.floor(z / 12), hill: (z) => 10 * Math.sin(z * 0.04) };
   for (const [kind, high] of Object.entries(grounds)) for (const name of NAMES) for (const act of OVER) for (const fast of act === 'star' ? [0] : [RUN, DASH]) {
-    const walker = walkerOf(name); const at = (z) => high?.(z) ?? 0; if (high) walker.ground = (_, z) => at(z); let touched = 0; let turned = 0; const stood = [0, 0]; const step = (t, want) => { if (high) walker.base = at(walker.z); walker.step(1 / 60, want); }; const what = `${name} ${act} ${kind} ${fast}`;
+    const walker = walkerOf(name); const at = (z) => high?.(z) ?? 0; if (high) walker.floors = (_, z) => at(z); let touched = 0; let turned = 0; const stood = [0, 0]; const step = (t, want) => { if (high) walker.base = at(walker.z); walker.step(1 / 60, want); }; const what = `${name} ${act} ${kind} ${fast}`;
     if (high) { walker.base = at(0); walker.y = walker.base; } for (let i = 0; i < 90; i++) step(i, { x: 0, z: fast }); if (act === 'dive') for (let i = 0; i < 24; i++) step(i, { x: 0, z: fast, leap: i === 0, held: true }); walker.do(act); assert.equal(walker.acts, act, what);
     for (let i = 0; i < 200; i++) { step(i, { x: 0, z: i < 60 ? fast : 0 }); const corners = cornersOf(walker).map((p) => p[1] - at(p[2])); assert.ok(Math.min(...corners) > -0.05, `${what} ${i}: ${Math.min(...corners)}`); if (Math.min(...corners) < 0.3) touched++; const body = bone(walker, 'body'); if (body[5] < -0.8) turned++; if (i >= (high ? 120 : 180)) walker.feet.forEach((f, k) => { if (f.down) stood[k]++; }); }
     assert.ok(turned > 3, `${what} is over once: ${turned}`); if (act === 'roll' || act === 'dive') assert.ok(touched > 9, `${what} lies on the ground: ${touched}`); else if (!high) assert.equal(touched, 0, `${what} is free of it`); assert.equal(walker.acts, null, what); assert.ok(stood.every((n) => n > (high ? 0 : 19)), `${what} stands: ${stood}`); assert.ok(!walker.air && bone(walker, 'body')[5] > 0.97, what);
@@ -165,7 +165,7 @@ test('they are books: over their edges they go, no corner of them is ever in the
 });
 
 test('nobody rolls against a wall: where there is no room they go over backward, and where there is none at all they turn on the spot', () => {
-  for (const name of NAMES) for (const [front, behind, does] of [[25, -400, 'back'], [25, -25, 'star'], [400, -400, 'roll']]) { const walker = walkerOf(name); walker.ground = (_, z) => (z > front || z < behind ? 40 : 0); go(walker, 0.4, { x: 0, z: 14 }); walker.rolls(); assert.equal(walker.acts, does, `${name} ${front}`); go(walker, 1.6, { x: 0, z: 0 }, () => assert.ok(walker.z < front && walker.z > behind, `${name} ${does} ${walker.z}`)); }
+  for (const name of NAMES) for (const [front, behind, does] of [[25, -400, 'back'], [25, -25, 'star'], [400, -400, 'roll']]) { const walker = walkerOf(name); walker.floors = (_, z) => (z > front || z < behind ? 40 : 0); go(walker, 0.4, { x: 0, z: 14 }); walker.rolls(); assert.equal(walker.acts, does, `${name} ${front}`); go(walker, 1.6, { x: 0, z: 0 }, () => assert.ok(walker.z < front && walker.z > behind, `${name} ${does} ${walker.z}`)); }
 });
 
 test('the arm at the open side goes along the layer and never leaves it, and the other one stays below', () => {
@@ -203,9 +203,9 @@ const live = (meadow, from, seconds, who, each) => { let t = from; for (let i = 
 const everybody = (meadow) => meadow['minds']; const garden = (taken = () => false) => { const meadow = new Meadow(new Cubes(), new Stir(), 700, taken); meadow.begin(1, 0, 0, 0); return meadow; };
 const roamers = (meadow) => everybody(meadow).filter((one) => one.roams && !one.leaving); const bits = (list) => [...list].reduce((n, v) => n + v.toString(2).replaceAll('0', '').length, 0);
 
-test('the floor is flat: nothing on it has a height, and somebody walks over a garden as over everything else', () => {
-  for (const one of [...BED, ...PLACES]) assert.ok(!('high' in one)); const floor = readFileSync(`${root}src/soon/cubes.ts`, 'utf8'); assert.match(floor, /at = vec3\(eye\.x \+ p\.x \* reach, 0\., eye\.z \+ p\.y \* reach\)/); assert.match(floor, /vec4\(p\.x, \.05, p\.y, 1\.\)/, 'and what is written on it lies on it');
-  const walker = walkerOf('lubo'); const [x, z] = middle(0, 0); walker.place(x, z - SPAN, 0); go(walker, 9, { x: 0, z: WALK }, () => { assert.equal(walker.y, 0); });
+test('nobody walks through the ground or over it: up and down small steps, over what is flat, and onto a cube that rises, their feet are on it', () => {
+  for (const name of NAMES) { const walker = walkerOf(name); const high = (x, z) => (z < 40 ? 0 : z < 160 ? Math.floor((z - 40) / 12 + 1) * CELL : z < 190 ? 10 * CELL : z < 310 ? (10 - Math.floor((z - 190) / 12) - 1) * CELL : 0); walker.floors = high; walker.place(0, 0, 0); let [off, in_, n] = [0, 0, 0]; go(walker, 9.5, () => { walker.base = Math.max(high(0, walker.z + 3), high(0, walker.z - 3)); return { x: 0, z: WALK }; }, () => { for (const f of walker.feet) if (f.down && !walker.air) { n += 1; const under = Math.max(high(f.x, f.z - 3), high(f.x, f.z + 3)); if (f.on - under > 1.2) off += 1; if (under - f.on > CELL + 1.2) in_ += 1; } }); assert.ok(walker.z > 330, `${name} got to ${walker.z.toFixed(0)}`); assert.ok(off / n < 0.03 && in_ / n < 0.03, `${name}: ${off} over it and ${in_} in it of ${n}`); }
+  const walker = walkerOf('lubo'); let up = 0; walker.floors = () => up; walker.place(0, 0, 0); go(walker, 4, () => { up = Math.min(30, up + 0.2); walker.base = up; return { x: 0, z: 0 }; }, () => { assert.ok(Math.abs(walker.y - up) < 0.6); }); assert.ok(!walker.air);
 });
 
 test('a garden is the sparkle in cubes, the same on both sides, and the few flowers in it have room', () => {
@@ -580,7 +580,7 @@ test('one word on the first page leads to the world at /soon/ and nothing else d
 
 test('nothing here is drawn anew: every picture is one that came out of the design file', () => {
   const pictures = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src/soon'], { cwd: root, encoding: 'utf8' }).split('\n').filter((name) => /\.(webp|png|jpe?g|svg|avif)$/.test(name) && existsSync(root + name)).map((name) => name.replace('src/soon/', '')).sort();
-  assert.deepEqual(pictures, [...['cube', 'eyes', 'lines', 'meteor', 'painting', 'petal', 'signs', 'sparkles', 'star', 'stones', 'valley'].map((name) => `art/${name}.webp`), ...NAMES.toSorted().flatMap((name) => [`figures/${name}-small.webp`, `figures/${name}.webp`]), 'ring.webp']); const code = readFileSync(`${root}src/soon/world.ts`, 'utf8'); for (const name of pictures.filter((one) => one.startsWith('art/'))) assert.ok(code.includes(`'./${name}?url'`), `${name} is used`);
+  assert.deepEqual(pictures, [...['cube', 'earth', 'eyes', 'lines', 'meteor', 'painting', 'petal', 'signs', 'sparkles', 'star', 'stones', 'valley'].map((name) => `art/${name}.webp`), ...NAMES.toSorted().flatMap((name) => [`figures/${name}-small.webp`, `figures/${name}.webp`]), 'ring.webp']); const code = readFileSync(`${root}src/soon/world.ts`, 'utf8'); for (const name of pictures.filter((one) => one.startsWith('art/'))) assert.ok(code.includes(`'./${name}?url'`), `${name} is used`);
 });
 
 test('what somebody says of themselves in a shared garden is small, comes out as it went in, and nothing else is taken for it', () => {
