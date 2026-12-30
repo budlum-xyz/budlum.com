@@ -51,7 +51,7 @@ export function turned(at: V3, side: V3, up: V3, a: number): M34 { const [c, s] 
 
 /** How fast one flies, and how far its way bends for each step of it. */
 const FAST = 235; const BENDS = 0.34; const SPINS = 25; const MOST = 500;
-export type Flight = { /** Whose it is, and the how manieth thing that somebody did. */ of: string; n: number; face: number; from: V3; at: V3; bend: number; t: number; long: number; /** Where it was a moment ago. */ was: V3; /** Where it is stuck, and since when; and how it lies there. */ stuck: { t: number; m: M34 } | null; /** It is over: somebody has it. */ gone: boolean };
+export type Flight = { /** Whose it is, and the how manieth thing that somebody did. */ of: string; n: number; face: number; from: V3; at: V3; bend: number; t: number; long: number; /** Where it was a moment ago. */ was: V3; /** Where it is stuck, and since when; how it lies there; and in the ground how high that was: it goes up and down with its cube. */ stuck: { t: number; m: M34; on: number | null } | null; /** It is over: somebody has it. */ gone: boolean };
 /** Where one is after a part of its way. Beyond the place it was meant for it flies on, and falls. */
 export function along({ from, at, bend }: Pick<Flight, 'from' | 'at' | 'bend'>, u: number): V3 {
   const way = sub(at, from); const far = Math.hypot(way[0], way[2]) || 1; const side: V3 = [-way[2] / far, 0, way[0] / far]; const mid = add(add(from, times(way, 0.5)), [side[0] * bend * far * BENDS * 2, 5 + far * 0.07, side[2] * bend * far * BENDS * 2]);
@@ -64,17 +64,17 @@ function flying(one: Flight, t: number, u: number, p: V3): M34 { const ahead = u
 
 /** What is in the air, and what is stuck somewhere. */
 export class Throws {
-  readonly list: Flight[] = [];
+  readonly list: Flight[] = []; /** How high the ground is at a place. */ ground: (x: number, z: number) => number = () => 0;
   get many() { return this.list.length; }
   add(one: Flight) { if (this.list.some((had) => had.of === one.of && had.n === one.n && Math.abs(had.t - one.t) < 6)) return; this.list.push(one); if (this.list.length > 90) this.list.shift(); }
   /** Everything goes on. `stops` says whether there is something at a place, and `meets` whether somebody is in the way from one place to another: then the card is theirs. */
   step(t: number, stops: (p: V3) => boolean, meets: (one: Flight, a: V3, b: V3) => boolean, lands: (p: V3) => void) {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const one = this.list[i]; if (one.gone || (one.stuck && t - one.stuck.t > STAYS) || t - one.t > STAYS + 8) { this.list.splice(i, 1); continue; } if (one.stuck || t < one.t) continue; const u = (t - one.t) / one.long; const p = along(one, u); const far = Math.hypot(p[0] - one.was[0], p[1] - one.was[1], p[2] - one.was[2]); /* However late a picture comes, a card is looked at so often and not more: one that is further than that by then is nobody's. */ const steps = Math.max(1, Math.ceil(far / 3)); if (steps > MOST) { one.gone = true; continue; } let a = one.was;
-      for (let k = 1; k <= steps; k++) { const b: V3 = [mix(one.was[0], p[0], k / steps), mix(one.was[1], p[1], k / steps), mix(one.was[2], p[2], k / steps)]; if (meets(one, a, b)) { one.gone = true; break; } if (b[1] <= 0.4 || stops(b)) { /* Its edge is in it, and the rest looks out. */ const ahead = unit(sub(b, a)); const side = unit(cross(ahead, Math.abs(ahead[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0])); const at: V3 = b[1] <= 0.4 ? [b[0], 1.3, b[2]] : add(b, times(ahead, 0.2)); const down = b[1] <= 0.4 ? unit([ahead[0] * 0.8, -1, ahead[2] * 0.8]) : ahead; one.stuck = { t, m: turned(at, unit(cross(side, down)), times(down, -1), 0.6 + one.n) }; lands(b); break; } a = b; } one.was = p;
+      for (let k = 1; k <= steps; k++) { const b: V3 = [mix(one.was[0], p[0], k / steps), mix(one.was[1], p[1], k / steps), mix(one.was[2], p[2], k / steps)]; if (meets(one, a, b)) { one.gone = true; break; } const floor = this.ground(b[0], b[2]); if (b[1] <= floor + 0.4 || stops(b)) { /* From above it is stuck in the cube, and from the side in the wall that is there. */ const over = a[1] > floor - 0.6 && b[1] <= floor + 0.4; /* Its edge is in it, and the rest looks out. */ const ahead = unit(sub(b, a)); const side = unit(cross(ahead, Math.abs(ahead[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0])); const at: V3 = over ? [b[0], floor + 1.3, b[2]] : add(b, times(ahead, 0.2)); const down = over ? unit([ahead[0] * 0.8, -1, ahead[2] * 0.8]) : ahead; one.stuck = { t, m: turned(at, unit(cross(side, down)), times(down, -1), 0.6 + one.n), on: over ? floor : null }; lands(b); break; } a = b; } one.was = p;
     }
   }
   give(cards: Cards, t: number) {
-    for (const one of this.list) { if (one.gone || t < one.t) continue; if (one.stuck) { const left = one.stuck.t + STAYS - t; cards.add(one.stuck.m, one.face, smooth(0, 0.5, left)); continue; } const u = (t - one.t) / one.long; cards.add(flying(one, t, u, along(one, u)), one.face, smooth(0, 0.06, u + 0.03)); for (let k = 1; k <= 6; k++) { const back = u - k * 0.018 / one.long; if (back < 0) break; cards.add(flying(one, t - k * 0.018, back, along(one, back)), one.face, 1 - k * 0.07, 0.34 * (1 - k / 7)); } }
+    for (const one of this.list) { if (one.gone || t < one.t) continue; if (one.stuck) { const { m, on } = one.stuck; if (on !== null) { const now = this.ground(m[3], m[11]); m[7] += now - on; one.stuck.on = now; } const left = one.stuck.t + STAYS - t; cards.add(m, one.face, smooth(0, 0.5, left)); continue; } const u = (t - one.t) / one.long; cards.add(flying(one, t, u, along(one, u)), one.face, smooth(0, 0.06, u + 0.03)); for (let k = 1; k <= 6; k++) { const back = u - k * 0.018 / one.long; if (back < 0) break; cards.add(flying(one, t - k * 0.018, back, along(one, back)), one.face, 1 - k * 0.07, 0.34 * (1 - k / 7)); } }
   }
 }

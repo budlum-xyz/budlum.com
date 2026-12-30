@@ -37,11 +37,11 @@ export function petals(tint: Tint, floor: Ground, h: number): Petal {
 /** What does not change with the ground. */
 export const OWN = { stem: hex('#6f8462'), stemLine: hex('#3e4a33'), leaf: hex('#7c9069'), leafLine: hex('#4e5b42'), heart: hex('#adac88') } as const;
 
-export type Floor = { ground: RGBA; line: RGBA; open: RGBA; shade: RGBA; shine: RGBA; glows: readonly [RGBA, RGBA, RGBA, RGBA] };
+export type Floor = { ground: RGBA; line: RGBA; open: RGBA; shade: RGBA; shine: RGBA; glows: readonly [RGBA, RGBA, RGBA, RGBA]; /** How much what is under the cubes takes of the brand's colour, and how light it is there. */ earth: RGBA; lit: number };
 export function floorOf(floor: Ground, h: number): Floor {
-  if (floor === 'light') return { ground: hex(WHITE), line: hsl(h, 16.1, 30.4, 0.129), open: hsl(h, 18.6, 61, 0.439), shade: [29 / 255, 42 / 255, 24 / 255, 0.42], shine: [1, 1, 1, 0], glows: [hsl(h, 18.6, 61, 0.259), hsl(h, 18.6, 61, 0.361), hsl(h, 18.6, 61, 0.22), hsl(h, 18.6, 61, 0.4)] };
-  if (floor === 'dark') return { ground: hex(BLACK), line: hsl(h - 3.9, 25.4, 86.9, 0.102), open: hsl(h, 18.6, 61, 0.322), shade: [0, 0, 0, 0.62], shine: hex(WHITE, 0.502), glows: [hsl(h, 18.6, 61, 0.22), hsl(h, 18.6, 61, 0.278), hsl(h, 18.6, 61, 0.2), hsl(h, 18.6, 61, 0.322)] };
-  return { ground: main(h), line: hsl(h - 11, 23.9, 13.9, 0.169), open: hex(WHITE, 0.361), shade: hsl(h - 11, 23.9, 13.9, 0.42), shine: [1, 1, 1, 0.24], glows: [hsl(h + 2.3, 32.6, 82, 0.62), hsl(h - 7.3, 16.8, 42, 0.4), hsl(h + 2.3, 32.6, 82, 0.439), hsl(h - 7.4, 16.7, 40, 0.42)] };
+  if (floor === 'light') return { ground: hex(WHITE), line: hsl(h, 16.1, 30.4, 0.129), open: hsl(h, 18.6, 61, 0.439), shade: [29 / 255, 42 / 255, 24 / 255, 0.42], shine: [1, 1, 1, 0], glows: [hsl(h, 18.6, 61, 0.259), hsl(h, 18.6, 61, 0.361), hsl(h, 18.6, 61, 0.22), hsl(h, 18.6, 61, 0.4)], earth: hsl(h, 18.6, 61, 0.12), lit: 1.04 };
+  if (floor === 'dark') return { ground: hex(BLACK), line: hsl(h - 3.9, 25.4, 86.9, 0.102), open: hsl(h, 18.6, 61, 0.322), shade: [0, 0, 0, 0.62], shine: hex(WHITE, 0.502), glows: [hsl(h, 18.6, 61, 0.22), hsl(h, 18.6, 61, 0.278), hsl(h, 18.6, 61, 0.2), hsl(h, 18.6, 61, 0.322)], earth: hsl(h, 18.6, 61, 0.16), lit: 0.42 };
+  return { ground: main(h), line: hsl(h - 11, 23.9, 13.9, 0.169), open: hex(WHITE, 0.361), shade: hsl(h - 11, 23.9, 13.9, 0.42), shine: [1, 1, 1, 0.24], glows: [hsl(h + 2.3, 32.6, 82, 0.62), hsl(h - 7.3, 16.8, 42, 0.4), hsl(h + 2.3, 32.6, 82, 0.439), hsl(h - 7.4, 16.7, 40, 0.42)], earth: hsl(h, 18.6, 61, 0.42), lit: 0.92 };
 }
 /**
  * The sky is deep, and nothing lies in it but what the brand has: its star, its

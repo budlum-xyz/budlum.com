@@ -44,6 +44,11 @@ export function toward(a: V3, b: V3): M34 {
   const v = cross(a, b); const c = dot(a, b); if (c < -0.9999) return new Float32Array([-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0]); const k = 1 / (1 + c);
   return new Float32Array([v[0] * v[0] * k + c, v[0] * v[1] * k - v[2], v[0] * v[2] * k + v[1], 0, v[1] * v[0] * k + v[2], v[1] * v[1] * k + c, v[1] * v[2] * k - v[0], 0, v[2] * v[0] * k - v[1], v[2] * v[1] * k + v[0], v[2] * v[2] * k + c, 0]);
 }
+/** A part of the way from one turn to another, the short way round, and nothing of where they are. */
+export function partly(a: M34, b: M34, k: number): M34 {
+  const m = after(new Float32Array([a[0], a[4], a[8], 0, a[1], a[5], a[9], 0, a[2], a[6], a[10], 0]), new Float32Array([b[0], b[1], b[2], 0, b[4], b[5], b[6], 0, b[8], b[9], b[10], 0])); const far = Math.acos(clamp((m[0] + m[5] + m[10] - 1) / 2, -1, 1)); const way: V3 = [m[9] - m[6], m[2] - m[8], m[4] - m[1]]; const only = after(a, still()); only[3] = 0; only[7] = 0; only[11] = 0; if (far < 1e-4) return only; const [x, y, z] = long(way) < 1e-5 ? [1, 0, 0] : unit(way); const [c, s] = [Math.cos(far * k), Math.sin(far * k)]; const t = 1 - c;
+  return after(only, new Float32Array([c + t * x * x, t * x * y - s * z, t * x * z + s * y, 0, t * x * y + s * z, c + t * y * y, t * y * z - s * x, 0, t * x * z - s * y, t * y * z + s * x, c + t * z * z, 0]));
+}
 /** Longer along a direction and thinner across it, as something soft is. */
 export function drawn(way: V3, along: number, across: number): M34 { const d = along - across; const [x, y, z] = way; return new Float32Array([across + d * x * x, d * x * y, d * x * z, 0, d * y * x, across + d * y * y, d * y * z, 0, d * z * x, d * z * y, across + d * z * z, 0]); }
 
