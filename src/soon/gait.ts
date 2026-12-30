@@ -120,6 +120,9 @@ export class Walker {
     if (this.thrown || this.held || (name === 'climb' && !this.ledge && !this.climbs())) return; if (this.act?.name === 'climb' && name === 'climb') return; if (name !== 'climb') this.ledge = null; this.deeds = (this.deeds + 1) & 255; const one: Act = ACTS[name]; if (one.thrown) { if (one.thuds) this.fallen = this.time; this.ready = 0; this.buffered = 0; this.was = { lean: this.nod.x, low: this.lay, feet: this.feet.map((f) => { const [x, z] = this.own(f.x, f.z); return { x, z, yaw: around(f.yaw - this.yaw), y: f.on - this.y + f.y, pitch: f.pitch, toe: f.toe, roll: f.roll }; }) }; this.nod.set(0); }
     if (name !== 'bump' && !one.thuds) this.wall = null; this.act = { name, at, sign: 0, hop: 0, thud: 0 }; this.hurry = 0; this.leaving = null; this.tries = 0; this.tried.set(0); this.lurch.set(0); this.pulls = 0; if (name !== 'rope') this.roped = null;
   }
+  /** How tired they are, from nothing to all of it. */ tired = 0;
+  /** The key to roll was pressed once. What comes of it is theirs to know: it depends on where they are and on what they do. False when nothing does. */
+  rolls(): boolean { return false; }
   /** Whether they climb onto something just now: then nothing pushes them away from it. */ get scales(): boolean { return this.ledge !== null; }
   /** Up onto what is before them on this way, if they can reach it and there is room to stand on it. Says whether they do. */
   climbs(way = this.yaw): boolean {
