@@ -11,6 +11,7 @@ const WAYS: Record<View, { wide: Way; tall: Way }> = {
   behind: { wide: { far: 156, high: 49, wide: 51, up: 0.5 }, tall: { far: 176, high: 56, wide: 60, up: 0 } },
   front: { wide: { far: 118, high: 29.5, wide: 44, up: -2.5 }, tall: { far: 136, high: 31, wide: 54, up: -3 } },
 };
+/** So far under the place that is looked at their knees are. */ const KNEES = 32;
 /** While somebody comes one looks at the large sparkle alone, as wide as this. */
 const FIRST = 50;
 export class Eyes {
@@ -40,7 +41,7 @@ export class Eyes {
     if (this.view !== 'eyes' && this.turn === null && this.quiet > 1.1 && walker.speed > 8 && !walker.strolls) { const off = around(walker.yaw + (this.view === 'front' ? Math.PI : 0) - this.yaw); if (Math.abs(off) < 2.2) this.yaw = around(this.yaw + off * ease(1.15 * clamp(walker.speed / 60, 0.35, 1), dt)); }
     const { yaw } = this; const [s_, c_] = [Math.sin(yaw), Math.cos(yaw)]; const lag = ease(13, dt); const goal: V3 = [mix(walker.x, bx, 0.8), this.high + this.stood + Math.min(y, 40) * 0.6 + Math.max(0, y - 40) * 0.96, mix(walker.z, bz, 0.8)]; this.at = [mix(this.at[0], goal[0], lag), mix(this.at[1], goal[1], ease(8, dt)), mix(this.at[2], goal[2], lag)]; const { at } = this;
     // How high it stands follows how far one looks down; looking up it stays low, so that there is nothing but sky. And over a rise that would be between it and them it goes further up.
-    const flat = clamp(5 * RAD - pitch, -9 * RAD, 74 * RAD); let over_ = flat; if (this.view !== 'eyes') for (let k = 2; k <= 14; k++) { const d = (this.far * Math.cos(flat) * k) / 14; over_ = Math.max(over_, Math.atan2(this.ground(at[0] - s_ * d, at[2] - c_ * d) + 7 - at[1], d)); } const more = Math.min(over_, 66 * RAD) - Math.min(flat, 66 * RAD); this.rises += (more - this.rises) * ease(more > this.rises ? 8 : 1.8, dt); const low = flat + this.rises; const tips = pitch - this.rises * smooth(60 * RAD, 12 * RAD, pitch);
+    const flat = clamp(5 * RAD - pitch, -9 * RAD, 74 * RAD); let over_ = flat; if (this.view !== 'eyes') { /* Not only their face is to be seen over it, but whoever stands there from the knees up. */ const long = this.far * Math.cos(flat); for (let k = 2; k <= 14; k++) { const d = (long * k) / 14; const rim = this.ground(at[0] - s_ * d, at[2] - c_ * d) + 7 - at[1]; over_ = Math.max(over_, Math.atan2(((rim + KNEES) * long) / d - KNEES, long)); } } const more = Math.min(over_, 66 * RAD) - Math.min(flat, 66 * RAD); this.rises += (more - this.rises) * ease(more > this.rises ? 8 : 1.8, dt); const low = flat + this.rises; const tips = pitch - this.rises * smooth(60 * RAD, 12 * RAD, pitch);
     const f: V3 = [s_ * Math.cos(tips), Math.sin(tips), c_ * Math.cos(tips)]; const r: V3 = [-c_, 0, s_]; const u: V3 = [-s_ * Math.sin(tips), Math.cos(tips), -c_ * Math.sin(tips)];
     // Their own eyes are on the front of the book, and go with it.
     const { book } = walker.build; const face = put(walker.bones.subarray(0, 12), [0, book.y[0] + (book.y[1] - book.y[0]) * 0.6, book.front + 1.5]); const [c, s] = [Math.cos(walker.yaw), Math.sin(walker.yaw)]; const own: V3 = [walker.x + face[0] * c + face[2] * s, walker.y + face[1], walker.z - face[0] * s + face[2] * c];

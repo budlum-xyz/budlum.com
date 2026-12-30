@@ -9,7 +9,7 @@ import { form, numbers, program, show, type GL, type M44Like, type Program } fro
 import type { Lamp, Shown, Slab } from './land.ts';
 import { LAMPS, LIGHT, shine, type Light } from './light.ts';
 import type { Sky as Colours } from './look.ts';
-import { noted, type V3 } from './math.ts';
+import { clamp, dot, noted, smooth, sub, type V3 } from './math.ts';
 import { CELL } from './plan.ts';
 import { CUTS, type Sky } from './sky.ts';
 import { coverOf, LONG, rock, slab } from './stones.ts';
@@ -40,9 +40,9 @@ export class Witness {
     this.gl = gl; this.art = art; this.stone = program(gl, V, F); this.line = program(gl, LINE_V, LINE_F); const body = ({ data, order }: ReturnType<typeof slab>): Body => ({ corners: order.length, form: form(gl, [[numbers(gl, data), [{ at: 0, size: 3, step: LONG * 4 }, { at: 1, size: 2, step: LONG * 4, from: 12 }]]], order) }); const cover = coverOf(stones as ImageBitmap, 2); this.bodies = OF.map((cut) => body(rock(cover, CUTS[cut], cut + 60, true))); this.star = body(slab(coverOf(star as ImageBitmap, 2)));
     this.told = numbers(gl, 64, true); this.lines = form(gl, [[this.told, [0, 1].map((at) => ({ at, size: 4, step: 32, from: at * 16, each: true }))]]);
   }
-  /** Cubes that have left the ground go to where all of them are painted. */
-  static give(blocks: Blocks, { loose }: Shown, hanging: readonly Slab[], sees: (x: number, y: number, z: number, r: number) => boolean) {
-    for (const { at: [x, y, z], size, axis, turn, kind, open, glow, made } of loose) { if (size < 0.1 || !sees(x, y, z, size)) continue; const s = Math.sin(turn / 2); const k = size / CELL; blocks.put(x, y, z, [axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(turn / 2)], made ?? 0, open, kind, glow, noted(Math.round(axis[0] * 1e3), Math.round(axis[2] * 1e3), 7), k, k, k); }
+  /** Cubes that have left the ground go to where all of them are painted. Those that would come between somebody and whoever watches them draw themselves in, and let them be seen. */
+  static give(blocks: Blocks, { loose }: Shown, hanging: readonly Slab[], sees: (x: number, y: number, z: number, r: number) => boolean, eye: V3, who: V3) {
+    const way = sub(who, eye); const long = dot(way, way) || 1; for (const { at: [x, y, z], size: whole, axis, turn, kind, open, glow, made } of loose) { if (whole < 0.1 || !sees(x, y, z, whole)) continue; const u = dot(sub([x, y, z], eye), way) / long; const past = u < 1 ? Math.hypot(x - eye[0] - way[0] * clamp(u), y - eye[1] - way[1] * clamp(u), z - eye[2] - way[2] * clamp(u)) : 1e9; const size = whole * smooth(whole * 1.2, whole * 1.2 + 11, past); if (size < 0.1) continue; const s = Math.sin(turn / 2); const k = size / CELL; blocks.put(x, y, z, [axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(turn / 2)], made ?? 0, open, kind, glow, noted(Math.round(axis[0] * 1e3), Math.round(axis[2] * 1e3), 7), k, k, k); }
     for (const one of hanging) { if (one.own) continue; const { c, r, low, high } = one; const [x, z] = [(c + 0.5) * CELL, (r + 0.5) * CELL]; if (!sees(x, low, z, CELL)) continue; const thick = Math.round((high - low) / CELL); const made: Made = thick < 2 ? 0 : thick < 4 ? 1 : 2; const dice = noted(c, r, 71); blocks.put(x, low + CELL / 2, z, [0, 0, 0, 1], made, thick < 2 ? 0.8 : 0.3, Math.floor(dice * 4), 0, dice); }
   }
   /** The stones, as whole as any ground. */
