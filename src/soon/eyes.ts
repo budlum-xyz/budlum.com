@@ -1,5 +1,5 @@
 /** From where one sees the world: over the shoulder of whoever walks, with their own eyes, or from before them. */
-import { around, clamp, ease, lens, joined, mix, put, RAD, seen, smooth, times, type V3 } from './math.ts';
+import { around, clamp, dot, ease, lens, joined, mix, put, RAD, seen, smooth, sub, times, type V3 } from './math.ts';
 import type { Walker } from './gait.ts';
 import { HIGH, type Watch } from './sky.ts';
 
@@ -16,6 +16,7 @@ const WAYS: Record<View, { wide: Way; tall: Way }> = {
 const FIRST = 50;
 export class Eyes {
   yaw = 0; pitch = WAYS.behind.wide.up * RAD; view: View = 'behind'; private far = 158; private high = 50; private wide = 50; /** How much of the way it is to their own eyes. */ own = 0; private near = 1; private at: V3 = [0, 39, 0]; private quiet = 9; private turn: number | null = null; private tip: number | null = null; private slow = 5; tall = false; /** Up in the air one looks down on it all by oneself. */ private down = 0; private shake = 0; /** How much of the way behind somebody is free. */ private room = 1; /** Something that is to be read lies on the floor before it: then it keeps its distance. */ reads = false; /** How high the ground is at a place; how high that is where they stand, as the eye goes along with it; and how much further round over them it is, to see over what would be between. */ ground: (x: number, z: number) => number = () => 0; private stood = 0; private rises = 0; private low = 0;
+  /** Whom one comes nearer to while one aims at them, and how much, up to twice as near: they stay where they are in the picture, and everything round them comes. */ nearer: { at: V3; much: number } | null = null; private close = 0; private mid: [number, number] = [0, 0];
   private way() { return WAYS[this.view][this.tall ? 'tall' : 'wide']; }
   /** Somebody turns their head: both in radians. */
   look(side: number, up: number) { this.yaw = around(this.yaw + side); const most = this.view === 'eyes' ? 86 : 82; this.pitch = clamp(this.pitch + up, (this.view === 'eyes' ? -78 : -64) * RAD, most * RAD); this.quiet = 0; this.turn = null; this.tip = null; }
@@ -47,6 +48,10 @@ export class Eyes {
     const { book } = walker.build; const face = put(walker.bones.subarray(0, 12), [0, book.y[0] + (book.y[1] - book.y[0]) * 0.6, book.front + 1.5]); const [c, s] = [Math.cos(walker.yaw), Math.sin(walker.yaw)]; const own: V3 = [walker.x + face[0] * c + face[2] * s, walker.y + face[1], walker.z - face[0] * s + face[2] * c];
     // It does not stand behind a wall, and not in the ground.
     const place = (far: number): V3 => [at[0] - s_ * Math.cos(low) * far, Math.max(at[1] + Math.sin(low) * far, this.low), at[2] - c_ * Math.cos(low) * far]; const back = place(this.far); const room = this.view === 'eyes' ? 1 : clear(at, back); this.room += (room - this.room) * ease(room < this.room ? 16 : 2.6, dt); const over = place(this.far * this.room); const under = this.ground(over[0], over[2]) + 5; this.low += (under - this.low) * ease(under > this.low ? 12 : 3, dt); this.shake *= Math.exp(-9 * dt); const jolt = still ? 0 : this.shake * 1.1 * Math.sin(t * 55); const k = this.own * this.own * (3 - 2 * this.own); const eye: V3 = [mix(over[0], own[0], k), mix(Math.max(over[1], this.low) + jolt, own[1], k), mix(over[2], own[2], k)];
-    const fov = this.wide * RAD; const half = Math.tan(fov / 2); const view = joined(lens(fov, aspect, 1.2, 4600), seen(eye, r, u, times(f, -1))); return { view, eye, across: times(r, half * aspect), upward: times(u, half), ahead: f, pixel: 0, fov };
+    const half = Math.tan((this.wide * RAD) / 2); const view = joined(lens(this.wide * RAD, aspect, 1.2, 4600), seen(eye, r, u, times(f, -1)));
+    const goal_much = this.nearer ? 1 - (1 - clamp(this.nearer.much)) ** 1.5 : 0; this.close += (goal_much - this.close) * ease(goal_much > this.close ? 7 : 11, dt); if (!this.nearer && this.close < 0.002) { this.close = 0; return { view, eye, across: times(r, half * aspect), upward: times(u, half), ahead: f, pixel: 0, fov: this.wide * RAD }; }
+    if (this.nearer) { const v = sub(this.nearer.at, eye); const d = Math.max(1, dot(v, f)); const to = [clamp(dot(v, r) / (d * half * aspect), -0.92, 0.92), clamp(dot(v, u) / (d * half), -0.92, 0.92)]; const k = this.close < 0.02 ? 1 : ease(14, dt); this.mid = [mix(this.mid[0], to[0], k), mix(this.mid[1], to[1], k)]; }
+    const z = 2 ** this.close; const [mx, my] = this.mid; for (let i = 0; i < 16; i += 4) { view[i] = view[i] * z + (1 - z) * mx * view[i + 3]; view[i + 1] = view[i + 1] * z + (1 - z) * my * view[i + 3]; } const [aside, over__] = [half * aspect * mx * (1 - 1 / z), half * my * (1 - 1 / z)];
+    return { view, eye, across: times(r, (half * aspect) / z), upward: times(u, half / z), ahead: [f[0] + r[0] * aside + u[0] * over__, f[1] + r[1] * aside + u[1] * over__, f[2] + r[2] * aside + u[2] * over__], pixel: 0, fov: 2 * Math.atan(half / z) };
   }
 }

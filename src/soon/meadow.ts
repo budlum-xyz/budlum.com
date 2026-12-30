@@ -127,8 +127,8 @@ export class Meadow {
   /** It is glad about it. */
   glad(t: number) { const one = this.held; if (one) one.rig.laugh(t); }
   /** Somebody came down: it goes through the floor like a wave, and whoever stands near ducks and stands up again. Only who stood right there makes room. */
-  landed(t: number, x: number, z: number, hard: number) {
-    const far = 26 + 40 * hard; for (const mind of this.minds) { const { rig } = mind; const [dx, dz] = [rig.x.end - x, rig.z.end - z]; const d = Math.hypot(dx, dz); if (mind.leaving || d > far || t < mind.born + 1 || (this.pair && this.pair.includes(mind) && d > 24)) continue; const late = t + (d / CELL) * 0.055; const part = (1 - d / far) * Math.min(1, hard);
+  landed(t: number, x: number, z: number, hard: number, y?: number) {
+    const far = 26 + 40 * hard; for (const mind of this.minds) { const { rig } = mind; if (y !== undefined && Math.abs(this.over(rig.x.end, rig.z.end) - y) > CELL * 3) continue; const [dx, dz] = [rig.x.end - x, rig.z.end - z]; const d = Math.hypot(dx, dz); if (mind.leaving || d > far || t < mind.born + 1 || (this.pair && this.pair.includes(mind) && d > 24)) continue; const late = t + (d / CELL) * 0.055; const part = (1 - d / far) * Math.min(1, hard);
       if (mind.roams && mind !== this.held && d < 13) { if (rig.until > t + 0.2) rig.settle(t, STAND); const a = Math.atan2(dx, dz); let went = false; for (const turn of [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.4]) { const [qx, qz] = [(Math.floor((x + Math.sin(a + turn) * 24) / CELL) + 0.5) * CELL, (Math.floor((z + Math.cos(a + turn) * 24) / CELL) + 0.5) * CELL]; if (!this.free(qx, qz, mind, CELL * 0.9)) continue; this.go(mind, t + 0.02, qx, qz, { high: 5 }); mind.goes = t + 1.6; went = true; break; } if (went) continue; }
       if (rig.until > t) continue; rig.duck(late, part); mind.plays = Math.max(mind.plays, late + 2 + this.next() * 2); }
   }

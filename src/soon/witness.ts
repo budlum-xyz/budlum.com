@@ -37,6 +37,7 @@ export function lampsOf(all: readonly Lamp[], [x, , z]: V3, kinds: readonly numb
 /** How large something is that hangs in the air, while somebody is watched from `eye`: it draws itself in before it comes between, and nobody ever looks at the inside of it. */
 function lets(at: V3, size: number, eye: V3, who: V3): number { const way = sub(who, eye); const off = sub(at, eye); const u = dot(off, way) / (dot(way, way) || 1); if (u > 1) return size; const k = clamp(u); return size * smooth(size * 1.15, size * 1.6 + 8, Math.hypot(off[0] - way[0] * k, off[1] - way[1] * k, off[2] - way[2] * k)); }
 
+/** How thick a card is, of a cube. */ const THIN = 0.07;
 export class Witness {
   private readonly gl: GL; private readonly art: Sky['art']; private readonly stone: Program; private readonly line: Program; private readonly bodies: Body[]; private readonly star: Body; private readonly lines: WebGLVertexArrayObject; private readonly told: WebGLBuffer; private room = 0;
   constructor(gl: GL, art: Sky['art'], star: TexImageSource, stones: TexImageSource) {
@@ -44,9 +45,9 @@ export class Witness {
     this.told = numbers(gl, 64, true); this.lines = form(gl, [[this.told, [0, 1].map((at) => ({ at, size: 4, step: 32, from: at * 16, each: true }))]]);
   }
   /** Cubes that have left the ground go to where all of them are painted. Those that would come between somebody and whoever watches them draw themselves in, and let them be seen. */
-  static give(blocks: Blocks, { loose }: Shown, hanging: readonly Slab[], sees: (x: number, y: number, z: number, r: number) => boolean, eye: V3, who: V3) {
-    for (const { at: [x, y, z], size: whole, axis, turn, kind, open, glow, made } of loose) { if (whole < 0.1 || !sees(x, y, z, whole)) continue; const size = lets([x, y, z], whole, eye, who); if (size < 0.1) continue; const s = Math.sin(turn / 2); const k = size / CELL; blocks.put(x, y, z, [axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(turn / 2)], made ?? 0, open, kind, glow, noted(Math.round(axis[0] * 1e3), Math.round(axis[2] * 1e3), 7), k, k, k); }
-    for (const one of hanging) { if (one.own) continue; const { c, r, low, high } = one; const [x, z] = [(c + 0.5) * CELL, (r + 0.5) * CELL]; if (!sees(x, low, z, CELL)) continue; const thick = Math.round((high - low) / CELL); const made: Made = thick < 2 ? 2 : 1; const dice = noted(c, r, 71); blocks.put(x, low + CELL / 2, z, [0, 0, 0, 1], made, 1, Math.floor(dice * 4), 0, dice); }
+  static give(blocks: Blocks, { loose }: Shown, hanging: readonly Slab[], sees: (x: number, y: number, z: number, r: number) => boolean, eye: V3, who: V3, /** How far what hangs over a cube is open, because somebody came down on it. */ above: (c: number, r: number) => number = () => 0) {
+    for (const { at: [x, y, z], size: whole, axis, turn, kind, open: opens, glow, made } of loose) { const open = made === 2 && opens < 0.1 ? Math.max(opens, above(Math.floor(x / CELL), Math.floor(z / CELL))) : opens; if (whole < 0.1 || !sees(x, y, z, whole)) continue; const size = lets([x, y, z], whole, eye, who); if (size < 0.1) continue; const s = Math.sin(turn / 2); const k = size / CELL; blocks.put(x, y, z, [axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(turn / 2)], made ?? 0, open, kind, glow, noted(Math.round(axis[0] * 1e3), Math.round(axis[2] * 1e3), 7), k, made === 2 ? THIN : k, k); }
+    for (const one of hanging) { if (one.own) continue; const { c, r, low, high } = one; const [x, z] = [(c + 0.5) * CELL, (r + 0.5) * CELL]; if (!sees(x, low, z, CELL)) continue; const thick = Math.round((high - low) / CELL); const made: Made = thick < 2 ? 0 : 1; const dice = noted(c, r, 71); blocks.put(x, low + CELL / 2, z, [0, 0, 0, 1], made, made ? 0 : above(c, r), Math.floor(dice * 4), 0, dice); }
   }
   /** The stones, as whole as any ground. */
   paint(view: M44Like, eye: V3, light: Light, sky: Colours, { stones }: Shown, sees: (x: number, y: number, z: number, r: number) => boolean, who: V3) {

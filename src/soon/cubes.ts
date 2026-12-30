@@ -10,24 +10,28 @@ import { easel, form, numbers, program, sheet, show, WHOLE, type Easel, type GL,
 import { LIGHT, shine, type Light } from './light.ts';
 import type { Floor as Colours } from './look.ts';
 import { clamp, smooth, type V3 } from './math.ts';
-import { TOLD, type Land } from './land.ts';
+import { TOLD, type Land, type Reach } from './land.ts';
 import { CELL, PERIOD, REST, TIP } from './plan.ts';
 import { curve, type Curve } from './time.ts';
 
 /** So many cubes each way are kept in mind; further away nobody sees them open. */
 const KEPT = 128; const KEEPS = 1e9; /** And so many things go on in one of them at a time. */ const LAYERS = 6;
-type Lit = { c: number; r: number; from: number; hold: number; to: number; part: number; /** How far it comes into flower, and in which of the four colours; less than nothing is its own. */ flower: number; kind: number };
-export type Way = { part?: number; hold?: number; over?: boolean; flower?: number; kind?: number };
+type Lit = { c: number; r: number; from: number; hold: number; to: number; part: number; /** How far it comes into flower, and in which of the four colours; less than nothing is its own. */ flower: number; kind: number; /** It is not the floor that opens there, but what stands or hangs over it. */ up: boolean };
+export type Way = { part?: number; hold?: number; over?: boolean; flower?: number; kind?: number; up?: boolean };
 /** Which cubes are open, and how far. The timing is the one of the site. */
 export class Cubes {
-  /** What goes on in each cube. Each runs to its own end, so that a second press does not break off the first. */ private lit = new Map<string, Lit[]>(); readonly now = new Uint8Array(KEPT * KEPT * 4); fresh = true; private shown = new Set<number>();
-  bloom(c: number, r: number, t: number, { part = 1, hold = 0.3, over = false, flower = 0, kind = -1 }: Way = {}) { const key = `${c} ${r}`; const all = this.lit.get(key); const one: Lit = { c, r, from: t, hold, to: t + 1.1 + hold, part, flower, kind }; if (!all) { this.lit.set(key, [one]); return; } if (all.some((had) => had.hold >= KEEPS || (!over && t < had.to))) return; all.push(one); if (all.length > LAYERS) all.shift(); }
+  /** What goes on in each cube. Each runs to its own end, so that a second press does not break off the first. */ private lit = new Map<string, Lit[]>(); /** First the floor, and then what is over it. */ readonly now = new Uint8Array(KEPT * KEPT * 8); fresh = true; private shown = new Set<number>();
+  bloom(c: number, r: number, t: number, { part = 1, hold = 0.3, over = false, flower = 0, kind = -1, up = false }: Way = {}) { const key = `${c} ${r}${up ? ' up' : ''}`; const all = this.lit.get(key); const one: Lit = { c, r, from: t, hold, to: t + 1.1 + hold, part, flower, kind, up }; if (!all) { this.lit.set(key, [one]); return; } if (all.some((had) => had.hold >= KEEPS || (!over && t < had.to))) return; all.push(one); if (all.length > LAYERS) all.shift(); }
   /** Somebody steps on a place. */
-  step(x: number, z: number, t: number, part = 1) { this.bloom(Math.floor(x / CELL), Math.floor(z / CELL), t, { part, hold: 0.12, over: true }); }
+  step(x: number, z: number, t: number, part = 1, up = false) { this.bloom(Math.floor(x / CELL), Math.floor(z / CELL), t, { part, hold: 0.12, over: true, up }); }
+  /** Somebody comes down on what is there: it opens as far as it goes on, and nothing under it does. */
+  over(all: readonly Reach[], t: number, far: number) { for (const { c, r, d, up } of all) this.bloom(c, r, t + d * 0.055, { part: 1 - d / (far * 1.15), hold: 0, over: true, up }); }
+  /** How far what stands or hangs over a cube of the floor is open. */
+  above(c: number, r: number): number { return this.now[KEPT * KEPT * 4 + (((r % KEPT) + KEPT) % KEPT * KEPT + (((c % KEPT) + KEPT) % KEPT)) * 4] / 255; }
   /** Somebody comes down on it: like a drop into water. */
   wave(x: number, z: number, t: number, far = 7.3) { const c = Math.floor(x / CELL); const r = Math.floor(z / CELL); for (let j = Math.ceil(-far); j <= far; j++) for (let i = Math.ceil(-far); i <= far; i++) { const d = Math.hypot(i, j); if (d < far) this.bloom(c + i, r + j, t + d * 0.055, { part: 1 - d / (far * 1.15), hold: 0, over: true }); } }
   /** A flower stands there: its cube flowers under it until it goes. */
-  keep(x: number, z: number, t: number, kind: number) { const [c, r] = [Math.floor(x / CELL), Math.floor(z / CELL)]; this.lit.set(`${c} ${r}`, [{ c, r, from: t, hold: KEEPS, to: 2 * KEEPS, part: 1, flower: 1, kind }]); }
+  keep(x: number, z: number, t: number, kind: number) { const [c, r] = [Math.floor(x / CELL), Math.floor(z / CELL)]; this.lit.set(`${c} ${r}`, [{ c, r, from: t, hold: KEEPS, to: 2 * KEEPS, part: 1, flower: 1, kind, up: false }]); }
   leave(x: number, z: number, t: number) { const one = this.lit.get(`${Math.floor(x / CELL)} ${Math.floor(z / CELL)}`)?.find((had) => had.hold >= KEEPS); if (!one) return; one.hold = Math.max(0.2, t - one.from - 0.36); one.to = t + 1.4; }
   forget() { this.lit.clear(); this.fresh = true; }
   private light({ from, hold, part, flower }: Lit, t: number): [alpha: number, size: number, flower: number] | null {
@@ -41,7 +45,7 @@ export class Cubes {
     for (const [key, all] of this.lit) {
       if (all.some((one) => t > one.to)) { const left = all.filter((one) => t <= one.to); if (!left.length) { this.lit.delete(key); continue; } this.lit.set(key, left); }
       let dark = 1; let sum = 0; let sizes = 0; let flower = 0; let kind = -1; for (const one of this.lit.get(key) ?? []) { const seen = this.light(one, t); if (!seen) continue; const alpha = clamp(seen[0]); dark *= 1 - alpha; sum += alpha; sizes += alpha * seen[1]; if (seen[2] >= flower) { flower = seen[2]; kind = one.kind; } } if (!sum) continue;
-      const { c, r } = all[0]; const i = ((((r % KEPT) + KEPT) % KEPT) * KEPT + (((c % KEPT) + KEPT) % KEPT)) * 4; this.write(i, Math.round((1 - dark) * 255)); this.write(i + 1, Math.round(clamp(sizes / sum / 1.275) * 255)); this.write(i + 2, Math.round(clamp(flower) * 255)); this.write(i + 3, kind + 1); this.shown.add(i); before.delete(i);
+      const { c, r, up } = all[0]; const i = ((up ? KEPT * KEPT : 0) + (((r % KEPT) + KEPT) % KEPT) * KEPT + (((c % KEPT) + KEPT) % KEPT)) * 4; this.write(i, Math.round((1 - dark) * 255)); this.write(i + 1, Math.round(clamp(sizes / sum / 1.275) * 255)); this.write(i + 2, Math.round(clamp(flower) * 255)); this.write(i + 3, kind + 1); this.shown.add(i); before.delete(i);
     }
     for (const i of before) { this.now.fill(0, i, i + 4); this.fresh = true; }
   }
@@ -73,6 +77,8 @@ export const PLAIN = `vec3 plain(vec2 f, vec3 n, vec3 s, vec3 u, float px, float
   float fine = 1. - smoothstep(.16, .62, px), dark = 1. - dot(ground, vec3(.3, .6, .1)); vec2 e = f - .5, b = smoothstep(.37, .5, abs(e)) * sign(e) * fine; float lit = .5 + .5 * dot(normalize(n + .75 * (b.x * s + b.y * u)), normalize(vec3(moon.x, .9, moon.z)));
   vec3 c = (ground * mix(.68, .99, lit) + (1. - ground) * opened * (.07 + .17 * lit) * dark) * (.88 + .24 * dice); float edge = .5 - max(abs(e.x), abs(e.y)); return c * (1. - mix(.20, .62, dark) * (1. - smoothstep(px * .4, px * 1.2 + .035, edge)) * mix(.4, 1., fine));
 }`;
+/** A side of a cube as it lies in the floor: its lines and its petals, on the colour of the ground. */
+export const DRAWN = `vec3 drawn(vec2 u, vec2 dx, vec2 dy, float lit, vec3 ground, vec4 line, vec3 opened) { float fine = 1. - smoothstep(.16, .62, max(length(dx), length(dy))); vec3 c = mix(ground, opened, .10 + .08 * lit); c = mix(c, opened, .42 * mix(.46, textureGrad(petals, u, dx, dy).g, fine)); return mix(c, line.rgb, min(1., line.a * 2.6) * mix(.17, textureGrad(lines, u, dx, dy).r, fine)) * mix(.80, 1.10, lit); }`;
 /** When the ground gets another colour, one cube after another turns over, from where somebody stands to the horizon, and with each of them all that is under it: whether that at a place has. */
 export const TURNS = `uniform vec4 now_[5], then_[5]; uniform vec3 turn; float turned_(vec2 mid) { return step(distance(mid, turn.xy) + noted(ivec2(floor(mid / ${CELL.toFixed(2)})), 5) * 14., turn.z); }`;
 /** And how the shadow of whoever walks falls on it: on what is higher it lies nearer to the light. */
@@ -96,7 +102,7 @@ Cube cubeAt(vec2 cell) {
   // A garden comes out to meet whoever comes near: one cube after another flowers, further and further from it. And round whoever stands still the floor does so by itself.
   float pour = (1. - smoothstep(2., 34., max(edge, 0.) + dice * 26.)) * guest.w * (1. - smoothstep(24., 72., far + dice * 26.)); float ring = guest.w * smoothstep(0., 20., guest.z - far - dice * 15.); float more = max(pour, ring);
   k.flower = max(r.g, more * (dice > .78 ? 1. : dice > .42 ? .56 : 0.)) * there; k.open = max(r.r, smoothstep(0., .3, more)) * there; k.lit = 0.; k.size = 1.;
-  if (distance(mid, eye.xz) < 390.) { vec4 l = texelFetch(lit, ivec2(mod(cell, ${KEPT}.)), 0); k.lit = l.r; k.size = max(.05, l.g * 1.275); if (l.b > k.flower) { k.flower = l.b; k.near = max(k.near, .8); if (l.a > 0.) k.kind = int(l.a * 255. + .5) - 1; } } return k;
+  if (distance(mid, eye.xz) < 390.) { vec4 l = texelFetch(lit, ivec2(mod(cell, ${KEPT}.)) + ivec2(0, high.y < -150. ? ${KEPT} : 0), 0); k.lit = l.r; k.size = max(.05, l.g * 1.275); if (l.b > k.flower) { k.flower = l.b; k.near = max(k.near, .8); if (l.a > 0.) k.kind = int(l.a * 255. + .5) - 1; } } return k;
 }
 void main() {
   vec2 c = at.xz / ${C}; bool alone = box.z < 1.5, under = how.x > .5; vec2 cell = alone ? box.xy : floor(c); vec2 f = c - cell; vec2 dx = dFdx(c), dy = dFdy(c); vec3 way = at - eye; float d = length(way); vec2 mid = (cell + .5) * ${C}; /* Where nobody has come yet nothing is there but light. */ if (distance(mid, from) > grown) discard;
@@ -149,7 +155,7 @@ export class Ground {
   /** The shadow of whoever walks: painted from where the light is, and then made soft. */ readonly cast: Easel; private readonly soft: Easel; castAt: [x: number, z: number, size: number, strength: number] = [0, 0, 1, 0]; /** The brand's four colours on this floor, each as its petal, its foot and its line. */ kinds: readonly number[] = [];
   constructor(gl: GL, petals: WebGLTexture, lines: WebGLTexture, letters: WebGLTexture) {
     this.gl = gl; this.petals = petals; this.lines = lines; this.letters = letters; this.floor = program(gl, FLOOR_V, FLOOR_F); this.spots = program(gl, SPOT_V, SPOT_F); this.words = program(gl, WORD_V, WORD_F); this.blur = program(gl, WHOLE, BLUR);
-    this.lit = sheet(gl, KEPT, KEPT, this.cubes.now, { small: false, sharp: true, repeat: true }); const o = new Uint8Array(PERIOD * PERIOD * 4); for (let i = 0; i < PERIOD * PERIOD; i++) o.set([Math.round(REST[i * 3] * 255), Math.round(REST[i * 3 + 1] * 255), REST[i * 3 + 2], 255], i * 4); this.rest = sheet(gl, PERIOD, PERIOD, o, { small: false, sharp: true, repeat: true }); this.none = form(gl, []);
+    this.lit = sheet(gl, KEPT, KEPT * 2, this.cubes.now, { small: false, sharp: true, repeat: true }); const o = new Uint8Array(PERIOD * PERIOD * 4); for (let i = 0; i < PERIOD * PERIOD; i++) o.set([Math.round(REST[i * 3] * 255), Math.round(REST[i * 3 + 1] * 255), REST[i * 3 + 2], 255], i * 4); this.rest = sheet(gl, PERIOD, PERIOD, o, { small: false, sharp: true, repeat: true }); this.none = form(gl, []);
     const pair = (list: WebGLBuffer) => form(gl, [[list, [{ at: 0, size: 4, step: 32, each: true }, { at: 1, size: 4, step: 32, from: 16, each: true }]]]); this.roundOf = numbers(gl, 64, true); this.round = pair(this.roundOf); this.wordOf = numbers(gl, WORDS * 32, true); this.wordForm = pair(this.wordOf); this.cast = easel(gl, 384, 384, { depth: true }); this.soft = easel(gl, 384, 384); this.told = numbers(gl, 4096, true); this.pieces = form(gl, [[this.told, piecesIn]]);
   }
   /** Makes the shadow soft: twice along and twice across. */
@@ -163,7 +169,7 @@ export class Ground {
   turned(p: Program) { const { gl, now_: [now, before, turn] } = this; gl.uniform4fv(p.at('now_'), now); gl.uniform4fv(p.at('then_'), before); gl.uniform3f(p.at('turn'), ...turn); }
   /** The floor from here to the horizon. `grown` is how far the world has come up round `from`, and `dusk` how light the flowers are where nobody is. */
   paint(view: M44Like, eye: V3, t: number, light: Light, from: readonly [number, number], grown: number, guest: Guest, dusk: number, land: Land) {
-    const { gl, cubes, floor: p } = this; cubes.read(t); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.lit); if (cubes.fresh) { gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, KEPT, KEPT, gl.RGBA, gl.UNSIGNED_BYTE, cubes.now); cubes.fresh = false; }
+    const { gl, cubes, floor: p } = this; cubes.read(t); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.lit); if (cubes.fresh) { gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, KEPT, KEPT * 2, gl.RGBA, gl.UNSIGNED_BYTE, cubes.now); cubes.fresh = false; }
     p.use(); gl.bindVertexArray(this.pieces); show(gl, 0, this.petals, p.at('petals')); show(gl, 1, this.lines, p.at('lines')); show(gl, 2, this.lit, p.at('lit')); show(gl, 3, this.rest, p.at('rest')); this.shaded(p, 4); gl.uniform4f(p.at('guest'), guest.x, guest.z, guest.ring, guest.on); gl.uniform4f(p.at('pool'), ...guest.pool); gl.uniform4fv(p.at('kinds'), this.kinds); gl.uniform1f(p.at('dusk'), dusk); gl.uniformMatrix4fv(p.at('view'), false, view); gl.uniform3f(p.at('eye'), eye[0], eye[1], eye[2]); gl.uniform1f(p.at('t'), t); gl.uniform2f(p.at('from'), from[0], from[1]); gl.uniform1f(p.at('grown'), grown); shine(gl, p, light);
     this.turned(p); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, land.many);
   }

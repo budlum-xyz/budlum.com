@@ -2,9 +2,10 @@
  * The blocks: each of them is whole, and each goes by itself. Those that
  * somebody builds with are cubes of the floor, with the four petals on all of
  * their sides: one is lifted out, turns in the air, and sits down on another
- * one. Those the world itself is made of have nothing on them.
+ * one. Those under the floor have nothing on them. And of some only the upper
+ * side is there: a card.
  */
-import { FELL, NOTED, PLAIN, TURNS, type Ground } from './cubes.ts';
+import { DRAWN, FELL, NOTED, PLAIN, TURNS, type Ground } from './cubes.ts';
 import { form, numbers, program, show, type GL, type M44Like, type Program } from './gl.ts';
 import { LIGHT, shine, type Light } from './light.ts';
 import type { V3 } from './math.ts';
@@ -17,8 +18,8 @@ export const EVEN: Turn = [0, 0, 0, 1];
 export const spun = (x: number, y: number, z: number, a: number): Turn => { const s = Math.sin(a / 2); return [x * s, y * s, z * s, Math.cos(a / 2)]; };
 /** First the second, and then the first. */
 export const both = ([ax, ay, az, aw]: Turn, [bx, by, bz, bw]: Turn): Turn => [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
-/** What a block shows: petals all round; or nothing at all; or it is a piece of the floor, with petals above as soon as it lies there. */
-export const MADE = { cube: 0, plain: 1, floor: 2 } as const; export type Made = (typeof MADE)[keyof typeof MADE];
+/** What a block shows: petals all round; or nothing at all; or it is only a side of one, thin as a card. */
+export const MADE = { cube: 0, plain: 1, card: 2 } as const; export type Made = (typeof MADE)[keyof typeof MADE];
 
 const V = `layout(location=0) in vec4 aAt; layout(location=1) in vec4 aTurn; layout(location=2) in vec4 aLook; layout(location=3) in vec4 aSize; uniform mat4 view; uniform vec3 eye; out vec3 at; out vec2 f; flat out vec3 n; flat out vec4 look; flat out vec3 along, down; flat out vec2 lies_; flat out float which, dice;
 vec3 turned(vec3 v) { return v + 2. * cross(aTurn.xyz, cross(aTurn.xyz, v) + aTurn.w * v); }
@@ -32,19 +33,21 @@ ${NOTED}
 ${LIGHT}
 ${PLAIN}
 ${TURNS}
+${DRAWN}
 ${FELL}
 void main() {
   vec2 dx = dFdx(f), dy = dFdy(f); float px = max(length(dx), length(dy)); float fine = 1. - smoothstep(.16, .62, px); vec3 way = at - eye; float over = turned_(lies_); vec4 ground = mix(then_[0], now_[0], over), line = mix(then_[1], now_[1], over), opened = mix(then_[2], now_[2], over), shade = mix(then_[3], now_[3], over); vec3 to = normalize(vec3(moon.x, .9, moon.z));
   float lit = .5 + .5 * dot(n, to); float open = look.y; vec3 g; int j = int(look.z + .5) * 3; vec3 full = kinds[j].rgb, foot = kinds[j + 1].rgb, ink = kinds[j + 2].rgb; float ink_ = mix(.17, textureGrad(lines, f, dx, dy).r, fine), petal = mix(.46, textureGrad(petals, f, dx, dy).g, fine), edge = min(min(f.x, 1. - f.x), min(f.y, 1. - f.y));
-  /* What the world is made of has nothing on it; and what lies in the floor has petals above. */ if (look.x > .5) { g = plain(f, n, along, down, px, dice, ground.rgb, opened.rgb); if (look.x > 1.5 && which < .5) { vec3 lies = mix(mix(ground.rgb, opened.rgb, .16 + .34 * petal), line.rgb, min(1., line.a * 2.6) * ink_); g = mix(g, lies * mix(.76, 1.14, lit), open); } g = mix(g, opened.rgb, clamp(look.w, 0., 1.) * .3); }
+  if (look.x > 1.5) { /* As a card is: a fine line round what is on it, and light on its edge. */ g = drawn(f, dx, dy, lit, ground.rgb, line, opened.rgb); float w = max(fwidth(f.x), fwidth(f.y)); g = mix(g, mix(foot * .62, full * mix(.86, 1.04, lit), petal), open); g = mix(g, mix(opened.rgb, ink, open), .75 * (1. - smoothstep(.028, .028 + w * 1.5, edge)) * max(.35, fine)); if (which > 1.5) g = mix(mix(opened.rgb, vec3(1.), .25), full, open); }
+  else if (look.x > .5) g = plain(f, n, along, down, px, dice, ground.rgb, opened.rgb);
   else {
     // As it lay in the floor, and as it is once somebody has taken it at its word.
     vec3 lies = mix(ground.rgb, opened.rgb, .16); lies = mix(lies, opened.rgb, .34 * petal); lies = mix(lies, line.rgb, min(1., line.a * 2.6) * ink_);
     vec3 paper = mix(foot * .74, full, .07 + .06 * dice); vec3 stands = mix(paper, full * mix(1., 1.1, 1. - dusk), petal * .94); stands = mix(stands, ink, .62 * ink_); g = mix(lies, stands, open); g *= mix(.76, 1.14, lit) * (.95 + .1 * dice);
   }
   // Its edges are rounded a little: what looks up has light on it, and between two of them it is dark.
-  float seam = 1. - smoothstep(px * .4, px * 1.2 + .035, edge); float rim = smoothstep(.03, .05, edge) * (1. - smoothstep(.05, .085 + px, edge)) * fine; g *= 1. - .42 * seam * mix(.5, 1., fine); g = mix(g, mix(full, vec3(1.), .4), .20 * rim * lit * open);
-  g *= 1. - .3 * smoothstep(.25, -1., n.y); g = mix(g, mix(full, vec3(1.), .5), clamp(look.w, 0., 1.) * .75); g = mix(g, shade.rgb, shade.a * .8 * fellOn(at)); g = mix(ground.rgb, g, mix(.6, 1., seenAt(at.xz))); colour = vec4(aired(lamped(g, at, n), way), 1.);
+  if (look.x < .5) { float seam = 1. - smoothstep(px * .4, px * 1.2 + .035, edge); float rim = smoothstep(.03, .05, edge) * (1. - smoothstep(.05, .085 + px, edge)) * fine; g *= 1. - .42 * seam * mix(.5, 1., fine); g = mix(g, mix(full, vec3(1.), .4), .20 * rim * lit * open); }
+  if (look.x < 1.5) g *= 1. - .3 * smoothstep(.25, -1., n.y); g = mix(g, mix(full, vec3(1.), .5), clamp(look.w, 0., 1.) * .75); g = mix(g, shade.rgb, shade.a * .8 * fellOn(at)); g = mix(ground.rgb, g, mix(.6, 1., seenAt(at.xz))); colour = vec4(aired(lamped(g, at, n), way), 1.);
 }`;
 const FACES = new Uint16Array([0, 1, 2, 3, 4, 5].flatMap((k) => [0, 1, 2, 1, 3, 2].map((i) => k * 4 + i)));
 /** So many numbers are said of each of them. */

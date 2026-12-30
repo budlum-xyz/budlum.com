@@ -63,6 +63,9 @@ export const KEPT = 512; export const BLOCK = 16; const BLOCKS = KEPT / BLOCK; c
 /** The shadow of something as high as this is as long as a cube is wide. */ export const SHADES = CELL / 0.6;
 /** How far the ground goes on. */ const FAR = 3400;
 /** How the ground comes when somebody lands where none was yet: so far it is after so many seconds, one ring after another; and how long a cube of it takes. */ export const dawned = (late: number) => (late < 0 ? 0 : 20 + 120 * late + 92 * late * late); const DAWNS = 0.62; const RISES = 9 * CELL; const RING = 420;
+/** Nothing throws a shadow on what hangs, and by that it is known. */ const HANGS = -199;
+/** One cube that a landing goes over: how far it is from where somebody came down, how high its upper side is, and whether that is not the floor but what stands or hangs there. */
+export type Reach = { c: number; r: number; d: number; high: number; up: boolean };
 /** So many numbers are said of each piece that is painted. */ export const TOLD = 14;
 /** How heavy a cube is: how hard it is drawn to where it belongs, how soon it is quiet there, and from how far it is drawn as hard as ever. */ const DRAWN = 92; const QUIET = 13.4; const PULL = 9;
 /** Further than this from whoever looks a square is looked through again only every third time. */ const DISTANT = 46;
@@ -101,7 +104,7 @@ export class Land {
   /** What goes over it just now: a wave from where somebody came down, whoever stands on it, and that Lubo has taken it. */
   private over(c: number, r: number, base: number): number {
     const i = at(c, r); const held = this.holds(c, r); if (held && this.asked[i] === this.count) return this.more[i]; const [x, z] = [(c + 0.5) * CELL, (r + 0.5) * CELL]; let h = 0;
-    if (base > -30) { if (this.stirs && this.stir) h += this.stir.heave(x, z); for (const { x: wx, z: wz, hard } of this.weights) { const d = Math.hypot(x - wx, z - wz); if (d < CELL * 2.4) h -= hard * (1 - d / (CELL * 2.4)) ** 2; } } if (this.dawn) h -= RISES * this.comes(x, z); const gone = this.raised?.gone(c, r) ?? 0; if (gone > 0) h -= (this.raised as Raisings).deep * gone; if (held) { this.more[i] = h; this.asked[i] = this.count; } return h;
+    if (base > -30) { if (this.stirs && this.stir) h += this.stir.heave(x, z, base); for (const { x: wx, z: wz, hard } of this.weights) { const d = Math.hypot(x - wx, z - wz); if (d < CELL * 2.4) h -= hard * (1 - d / (CELL * 2.4)) ** 2; } } if (this.dawn) h -= RISES * this.comes(x, z); const gone = this.raised?.gone(c, r) ?? 0; if (gone > 0) h -= (this.raised as Raisings).deep * gone; if (held) { this.more[i] = h; this.asked[i] = this.count; } return h;
   }
   /** How far a cube still is from its place while the ground begins: it comes up a little too far, as whatever is heavy. */
   private comes(x: number, z: number): number { const { dawn } = this; if (!dawn) return 0; const d = Math.hypot(x - dawn.x, z - dawn.z); if (d < 20 || d > RING) return 0; const began = (Math.sqrt(120 * 120 + 4 * 92 * (d - 20)) - 120) / (2 * 92); const u = clamp((this.t - dawn.t - began) / DAWNS); return (1 - u) ** 3 - 0.1 * Math.sin(Math.PI * u) * u; }
@@ -109,6 +112,13 @@ export class Land {
   low(c: number, r: number): number { const base = this.self(c, r); return base + this.over(c, r, base); }
   /** And with that. */
   top(c: number, r: number): number { return this.low(c, r) + (this.raised?.top(c, r) ?? 0); }
+  /** The upper side at a cube that is next to a height, no more than a step from it. */
+  private side(c: number, r: number, y: number): readonly [high: number, up: boolean] | null { const low = this.low(c, r); const built = this.raised?.top(c, r) ?? 0; let best: readonly [number, boolean] | null = null; let least = STEP; const tries = (high: number, up: boolean) => { const off = Math.abs(high - y); if (off < least) { least = off; best = [high, up]; } }; tries(low + built, built > 1); for (const one of this.slabsAt(c, r)) tries(one.high, true); return best; }
+  /** As far as something goes that begins where somebody comes down: from one cube to those beside it, wherever the next one is no more than a step higher or lower. What lies under them hears nothing of it. */
+  spreads(x: number, z: number, y: number, far: number): Reach[] {
+    const [c0, r0] = [cellOf(x), cellOf(z)]; const out: Reach[] = []; const seen = new Set<number>(); const comes = (c: number, r: number, from: number) => { const d = Math.hypot(c - c0, r - r0); const key = (r - r0 + 64) * 128 + c - c0 + 64; if (d >= Math.min(far, 60) || seen.has(key)) return; const one = this.side(c, r, from); if (!one) return; seen.add(key); out.push({ c, r, d, high: one[0], up: one[1] }); };
+    comes(c0, r0, y); /* With a foot on the edge of it they stand beside it. */ if (!out.length) for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) comes(c0 + i, r0 + j, y); for (let i = 0; i < out.length; i++) { const { c, r, high } = out[i]; comes(c + 1, r, high); comes(c - 1, r, high); comes(c, r + 1, high); comes(c, r - 1, high); } return out;
+  }
   slabsAt(c: number, r: number): readonly Slab[] { return this.hanging.length ? (this.free_.get(at(c, r)) ?? []).filter((one) => one.c === c && one.r === r) : []; }
   /** The upper side of what is there for somebody whose feet are at `y`: what is over their head is nothing to them. */
   private upper(c: number, r: number, y: number): number { let high = this.top(c, r); if (this.hanging.length) for (const one of this.slabsAt(c, r)) if (one.high > high && one.low < y + HEAD) high = one.high; return high; }
@@ -230,6 +240,6 @@ export class Land {
   }
   /** What hangs has an upper side like any ground, and sides as deep as it is. Its lowest cube is a block, and painted with those. */
   private hung(sees: (x: number, y: number, z: number, r: number) => boolean) {
-    const lit = this.cell_; for (const one of this.hanging) { const { c, r, low, high } = one; if (one.own || high - low < CELL * 1.5 || !sees((c + 0.5) * CELL, (low + high) / 2, (r + 0.5) * CELL, CELL + (high - low) / 2)) continue; const side = (i: number, j: number) => { let to = low + CELL; for (const two of this.slabsAt(c + i, r + j)) if (two.high > to && two.low < high) to = Math.min(high, two.low > to ? to : two.high); return to; }; this.dress(c, r, high, [], lit); say(this.out, c, r, 1, 1, side(-1, 0), side(1, 0), side(0, -1), side(0, 1), high, -99, lit); }
+    const lit = this.cell_; for (const one of this.hanging) { const { c, r, low, high } = one; if (one.own || high - low < CELL * 1.5 || !sees((c + 0.5) * CELL, (low + high) / 2, (r + 0.5) * CELL, CELL + (high - low) / 2)) continue; const side = (i: number, j: number) => { let to = low + CELL; for (const two of this.slabsAt(c + i, r + j)) if (two.high > to && two.low < high) to = Math.min(high, two.low > to ? to : two.high); return to; }; this.dress(c, r, high, [], lit); say(this.out, c, r, 1, 1, side(-1, 0), side(1, 0), side(0, -1), side(0, 1), high, HANGS, lit); }
   }
 }
