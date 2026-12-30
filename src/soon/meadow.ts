@@ -9,10 +9,10 @@
  */
 import { aim, Rig, type Kind, type Stand } from './blossom.ts';
 import type { Cubes } from './cubes.ts';
-import { headOf, ROWS, SIZE, sizeOf, STAND, TINTS, type Flowerbed, type Head, type Planted } from './flowers.ts';
+import { headOf, leavesOf, ROWS, SIZE, sizeOf, STAND, TINTS, type Flowerbed, type Head, type Planted } from './flowers.ts';
 import type { Stir } from './light.ts';
 import type { RGBA } from './look.ts';
-import { around, chance, clamp, ease, mix, noted, RAD, smooth } from './math.ts';
+import { around, chance, clamp, ease, mix, noted, RAD, smooth, type V3 } from './math.ts';
 import { away, bedOf, CELL, middle, PLACES, placed, second, SPAN, TIP } from './plan.ts';
 import { Spring, Track } from './time.ts';
 
@@ -37,7 +37,7 @@ const kindOf = (tint: number) => (tint === 0 ? 1 : tint === 1 ? 0 : tint === 2 ?
 const SLOTS: readonly (readonly [far: number, round: number])[] = [25, 38, 51].flatMap((r, k) => { const step = 16.5 / r; const most = [2.05, 1.8, 1.5][k]; const n = Math.floor(most / step); return Array.from({ length: 2 * n + 1 }, (_, i) => [r, (i - n) * step + (k % 2 ? step / 2 : 0)] as const); }).sort((a, b) => a[0] + Math.abs(a[1]) * 5 - b[0] - Math.abs(b[1]) * 5);
 
 export class Meadow {
-  private minds: Mind[] = []; private readonly beds = new Map<string, Bed>(); private readonly next = chance(1127); private looked = -1; private quiet = 5; private talks = 0; private pair: [Mind, Mind] | null = null; private tidied = 0; private called = 0; private yaw = 0; /** When those who are in the air come down. */ private flying: number[] = []; private turnOf = 0; /** The one somebody strokes, which way over the floor it bows to their hand and how far, in degrees, and where its head is then: it stays where it is, and looks at nobody else. */ private held: Mind | null = null; bows: [number, number] = [0, 0]; head: Head | null = null; /** Which way it shows its face meanwhile. */ faces = 0;
+  private minds: Mind[] = []; private readonly beds = new Map<string, Bed>(); private readonly next = chance(1127); private looked = -1; private quiet = 5; private talks = 0; private pair: [Mind, Mind] | null = null; private tidied = 0; private called = 0; private yaw = 0; /** When those who are in the air come down. */ private flying: number[] = []; private turnOf = 0; /** The one somebody strokes, which way over the floor it bows to their hand and how far, in degrees, and where its head is then: it stays where it is, and looks at nobody else. */ private held: Mind | null = null; bows: [number, number] = [0, 0]; head: Head | null = null; /** Which way it shows its face meanwhile, and how far up, in degrees, if somebody bows over it. */ faces = 0; lifts: number | null = null; /** Where one can take it by its leaves. */ leaves: readonly [V3, V3] | null = null; /** It is not on its cube now but up there, or on its way: `how` is how far, from nothing to one, and `leans` how far it leans there with what it sits on. */ perch: { at: V3; how: number; leans: readonly [number, number] } | null = null; private high = 0;
   private cubes: Cubes; private readonly stir: Stir; /** How far one sees them, how many at most, and how many come along. */ reach: number; readonly most: number; readonly crowd: number; /** Nobody hops for the sake of it. */ calm = false; /** Before this nobody is there. */ born = Infinity; private from: readonly [number, number] = [0, 0]; private readonly taken: (x: number, z: number) => boolean;
   constructor(cubes: Cubes, stir: Stir, reach: number, taken: (x: number, z: number) => boolean, most = 420, crowd = 7) { this.cubes = cubes; this.stir = stir; this.reach = reach; this.most = most; this.crowd = crowd; this.taken = taken; }
   get size() { return this.minds.length; }
@@ -106,7 +106,11 @@ export class Meadow {
   /** Those near a place who stand there and have nothing else to do. */
   idle(t: number, x: number, z: number, far: number): Mind[] { return this.minds.filter((one) => !one.leaving && one.rig.until < t && t > one.born + 1.6 && !(this.pair && this.pair.includes(one)) && Math.hypot(one.rig.x.end - x, one.rig.z.end - z) < far); }
   /** Somebody turns to this one, or to nobody any more: then it goes on with what it does. */
-  hold(one: Mind | null, t: number) { const was = this.held; if (was === one) return; if (was) { was.goes = Math.max(was.goes, t + 2.4 + this.next()); was.plays = t + 1.6 + this.next() * 3; if (was.rig.until > t) was.rig.settle(t, STAND); } this.held = one; this.bows = [0, 0]; this.head = null; if (one) one.goes = t; }
+  hold(one: Mind | null, t: number) { const was = this.held; if (was === one) return; if (was) { was.goes = Math.max(was.goes, t + 2.4 + this.next()); was.plays = t + 1.6 + this.next() * 3; if (was.rig.until > t && was.rig.lies(t)) was.rig.settle(t, STAND); } this.lands(t); this.held = one; this.bows = [0, 0]; this.head = null; this.leaves = null; this.lifts = null; if (one) one.goes = t; }
+  /** It hops down again, back onto its cube. */
+  lands(t: number) { const { held, perch } = this; if (!held || !perch) return; if (perch.how > 0.02) { const [x, , z] = this.sits(held, t); const { rig } = held; this.perch = null; this.cubes.wave(rig.x.end, rig.z.end, rig.drops(t, x, z, this.high), 1.8); } this.perch = null; }
+  /** Where the one that is held is on its way up there: over the edge first, and then onto it. */
+  private sits(mind: Mind, t: number): V3 { const [x, z] = [mind.rig.x.at(t), mind.rig.z.at(t)]; const y = this.over(x, z); const { perch } = this; if (!perch) return [x, y, z]; const { at, how: u } = perch; return [mix(x, at[0], u), mix(y, at[1], u * (2 - u)) + 9 * Math.sin(Math.PI * u) * u, mix(z, at[2], u)]; }
   /** The one that is held comes to the middle of a cube, one hop after another and round whoever stands at `by`. Says whether it is there. */
   comes(t: number, x: number, z: number, by: readonly [number, number]): boolean {
     const { held } = this; if (!held || held.rig.until > t) return false; const { rig } = held; const [px, pz] = [rig.x.end, rig.z.end]; const [dx, dz] = [x - px, z - pz]; const far = Math.hypot(dx, dz); if (far < 0.5) return true; if (t < held.goes) return false; const [near, wide] = [far <= LEAP + 0.1, Math.min(far, LEAP)];
@@ -163,7 +167,7 @@ export class Meadow {
         // It turns round when it can no longer see them.
         if (Math.abs(ry) > (own ? 24 : 60) && free && t > mind.held && guest.sky < 0.5) { const back = Math.atan2(lx, lz) + (this.next() - 0.5) * 0.4; if (this.calm) rig.face(t, 0.4, back); else rig.turn(t, back); mind.held = t + 0.5 + this.next() * 0.9; }
         // The eyes of a cat: they hold a place, and are at the next one at once.
-        const up = own ? 0 : guest.sky * (mind.curious > 0.18 ? 1 : 0); const [tx, ty] = [mix(clamp(rx + 4, -26, 48), 52, up), mix(clamp(ry, -56, 56), clamp(around(guest.ahead - rig.yaw.end) / RAD, -56, 56), up)]; if (t > mind.held && Math.abs(tx - see[0].aim) + Math.abs(ty - see[1].aim) > 5) { see[0].aim = tx; see[1].aim = ty; mind.held = t + 0.07 + this.next() * 0.09 + up * this.next() * 0.5; }
+        const up = own ? 0 : guest.sky * (mind.curious > 0.18 ? 1 : 0); const [tx, ty] = [own && this.lifts !== null ? this.lifts : mix(clamp(rx + 4, -26, 48), 52, up), mix(clamp(ry, -56, 56), clamp(around(guest.ahead - rig.yaw.end) / RAD, -56, 56), up)]; if (t > mind.held && Math.abs(tx - see[0].aim) + Math.abs(ty - see[1].aim) > 5) { see[0].aim = tx; see[1].aim = ty; mind.held = t + 0.07 + this.next() * 0.09 + up * this.next() * 0.5; }
       }
       if (looks !== mind.sees.end > 0.5) { if (looks && mind.sees.at(t) < 0.01) { see[0].x = rig.rx.at(t); see[1].x = rig.ry.at(t); see[0].v = 0; see[1].v = 0; } mind.sees.to(t, looks ? 0.35 : 0.5, looks ? 1 : 0, 's'); } see[0].step(dt); see[1].step(dt); const minds = rig.busy(t) && t < rig.until ? 0.25 : 1; if (minds !== mind.minds.end) mind.minds.to(t, 0.2, minds, 's');
       if (!awake || !free || inTalk || own || this.calm) continue;
@@ -196,7 +200,7 @@ export class Meadow {
     for (const mind of this.minds) {
       const { rig, phase, see, push } = mind; const s = rig.s.end; const [x, z] = [rig.x.at(t), rig.z.at(t)]; if (mind !== this.held && !seen(x, this.over(x, z) + 170 * s + 4, z, 330 * s)) { if (tidy) rig.tidy(t); continue; } const part = mind.sees.now(t); const breath = still ? 0 : 1; const w = t * 1.85 + phase; const hop = mind.minds.now(t); const side = clamp(see[1].v * 0.012, -9, 9) * part; const press = clamp(Math.hypot(push[0].x, push[1].x) / 60, 0, 0.4);
       /* One air goes over all of them, slowly, from one side to the other. */ const air = breath * (0.62 + 0.38 * Math.sin(t * 0.31 + x * 0.004)) * Math.sin(x * 0.019 + z * 0.012 - t * 0.95);
-      const pose = rig.pose(t, { rx: (see[0].x - rig.rx.at(t)) * part * hop, ry: (see[1].x - rig.ry.at(t)) * part * hop, side: 1.3 * breath * Math.sin(w) + 2.4 * air * Math.cos(rig.yaw.at(t)) + (see[1].x / 48) * 4.5 * part * hop + push[0].x, fore: 0.8 * breath * Math.sin(w * 0.7 + 2) + 2.4 * air * Math.sin(rig.yaw.at(t)) + push[1].x, leaf: 2 * breath * Math.sin(w - 0.5) + 3 * air + side, shut: Math.min(0.8, press + mind.sleepy.x * (mind.leaving ? 0 : 1)) }); pose.base += this.under(mind, t, x, z); pose.near = Math.hypot(x - eye[0], z - eye[1]) < LIT; if (mind === this.held) this.head = headOf(pose); bed.add(pose, mind.tint, shade, shine);
+      const pose = rig.pose(t, { rx: (see[0].x - rig.rx.at(t)) * part * hop, ry: (see[1].x - rig.ry.at(t)) * part * hop, side: 1.3 * breath * Math.sin(w) + 2.4 * air * Math.cos(rig.yaw.at(t)) + (see[1].x / 48) * 4.5 * part * hop + push[0].x, fore: 0.8 * breath * Math.sin(w * 0.7 + 2) + 2.4 * air * Math.sin(rig.yaw.at(t)) + push[1].x, leaf: 2 * breath * Math.sin(w - 0.5) + 3 * air + side, shut: Math.min(0.8, press + mind.sleepy.x * (mind.leaving ? 0 : 1)) }); pose.base += this.under(mind, t, x, z); pose.near = Math.hypot(x - eye[0], z - eye[1]) < LIT; if (mind === this.held) { if (this.perch) { const { leans, how } = this.perch; const base = pose.base; [pose.x, pose.base, pose.z] = this.sits(mind, t); this.high = pose.base - base; pose.shade *= smooth(0.3, 0, how); const [c, s_] = [Math.cos(pose.yaw), Math.sin(pose.yaw)]; pose.side += how * (leans[0] * c - leans[1] * s_); pose.fore += how * (leans[0] * s_ + leans[1] * c); } this.head = headOf(pose); this.leaves = leavesOf(pose); } bed.add(pose, mind.tint, shade, shine);
     }
   }
 }
