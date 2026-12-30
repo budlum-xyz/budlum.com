@@ -38,11 +38,11 @@ export async function startCall(what: { garden: string; with: string[]; video: b
 const TOGETHER = 4000;
 function starts(ring: Ring): Promise<{ ids: string[]; many: number }> {
   const parts = split(ring.with); return new Promise((done, fails) => {
-    const ids: string[] = []; let many = 0; let open_ = parts.length; let over = false; let wait = 0; const goes = () => { if (over) return; over = true; window.clearTimeout(wait); done({ ids, many }); };
-    for (const some of parts) call<{ session: string }>('call.start', { garden: ring.garden, with: some, video: ring.video }).then(({ session }) => {
+    const ids: string[] = []; let many = 0; let open_ = parts.length; let over = false; let wait = 0; /* Whoever hangs up meanwhile waits for none of them. */ const looks = () => { if (now !== ring) goes(); }; const goes = () => { if (over) return; over = true; watchers.delete(looks); window.clearTimeout(wait); done({ ids, many }); };
+    watchers.add(looks); for (const some of parts) call<{ session: string }>('call.start', { garden: ring.garden, with: some, video: ring.video }).then(({ session }) => {
       open_ -= 1; if (over) { void call('call.end', { garden: ring.garden, session }).catch(() => undefined); return; }
       ids.push(session); many += some.length; if (!open_ || now !== ring) goes(); else wait ||= window.setTimeout(goes, TOGETHER);
-    }, (reason: unknown) => { open_ -= 1; if (over || open_) return; if (ids.length) goes(); else { over = true; fails(reason as Error); } });
+    }, (reason: unknown) => { open_ -= 1; if (over || open_) return; if (ids.length) goes(); else { over = true; watchers.delete(looks); fails(reason as Error); } });
   });
 }
 async function begin() {

@@ -969,6 +969,17 @@ test('garden_one_who_says_no_does_not_end_the_call_of_a_group', async ({ page })
   words.push({ from: called[0], word: 'no' }); await page.waitForTimeout(1200); await expect(call.locator('.waits-for')).toBeVisible(); words.push({ from: called[1], word: 'here' }); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
+test('garden_a_group_of_more_than_eight_is_called_in_several_sessions_and_let_go_of_at_once', async ({ page }) => {
+  // Ten others are here. One of the two sessions never comes about, and whoever called hangs up meanwhile.
+  await control({ version: '1.2.1' }); const calls: string[][] = []; const ended: string[] = []; const first = `0x${'ef'.repeat(32)}`;
+  await page.route('**/v1/call', async (route) => {
+    const { method, params, id } = route.request().postDataJSON() ?? {}; const says = (result: object) => route.fulfill({ json: { id, result } }).catch(() => undefined);
+    if (method === 'call.start') { calls.push(params.with); if (calls.length === 1) await says({ session: first }); return; } if (method === 'call.end') { ended.push(params.session); await says({}); return; } if (method !== 'members') { await route.continue(); return; }
+    const response = await route.fetch(); const body = await response.json() as { result: { members: { address: string; you: boolean; here: boolean }[] } }; const [own, other] = [body.result.members.find((one) => one.you), body.result.members.find((one) => !one.you)]; body.result.members = [...(own ? [own] : []), ...Array.from({ length: 10 }, (_, n) => ({ ...other, address: `0x${(n + 16).toString(16).repeat(32)}`, you: false, here: true }))] as typeof body.result.members; await route.fulfill({ response, json: body }).catch(() => undefined);
+  });
+  await pair(page); const { chain } = await phone(); await open(page, `group=${chain}`); await tab(page, 'group').getByRole('button', { name: 'Call', exact: true }).click(); await expect.poll(() => calls.length).toBe(2); expect(calls.map((some) => some.length)).toEqual([5, 5]); expect(new Set(calls.flat()).size).toBe(10);
+  await page.waitForTimeout(300); expect(ended).toEqual([]); await tab(page, 'call').getByRole('button', { name: 'End', exact: true }).click(); await expect.poll(() => ended, { timeout: 1500 }).toEqual([first]); await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
 test('garden_two_who_call_each_other_at_once_are_in_one_call', async ({ page }) => {
   await control({ version: '1.2.1' }); await pair(page); const { chain, chat: id, milo, rosa } = await phone(); const theirs = `0x${'ef'.repeat(32)}`; let own = ''; const said: string[] = []; let ended = false;
   await answers(page, (method, params) => { if (method === 'call.say' && params.word === 'here') said.push(params.session ?? ''); if (method === 'call.end' && params.session !== theirs) ended = true; if (method === 'call.push') own = params.session ?? ''; return method === 'call.next' ? { frames: params.session === theirs && said.includes(theirs) ? [{ from: milo, word: 'here' }] : [] } : null; });

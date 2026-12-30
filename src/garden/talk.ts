@@ -346,8 +346,8 @@ export class Talk {
   /** Whoever says every second that they are there, and has not for so long, is not: their phone was switched off, or has no way left. */
   private misses() { const now = performance.now(); for (const from of new Set([...this.others.keys(), ...this.there])) {
     const other = this.others.get(from); const links = [...this.links.values()].flatMap((all) => all.get(from) ?? []); const last = Math.max(other?.came ?? 0, this.cameAt.get(from) ?? 0, ...links.map((one) => one.at));
-    // A page from before may well say nothing for a while. One that said it is here, and nothing at all after that, is gone too.
-    if (last && now - last > SILENT_MS && (other ? other.via || links.some((one) => one.hears) : true)) this.hears(from, 'bye');
+    // A page from before may well say nothing for a while, and is not taken for gone.
+    if (last && now - last > SILENT_MS && (other?.via || links.some((one) => one.hears))) this.hears(from, 'bye');
   } }
   /** Somebody of the call said something of it. */
   hears(from: string, word: NonNullable<Frame['word']>) {
