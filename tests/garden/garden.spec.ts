@@ -543,6 +543,46 @@ test('garden_everything_is_seen_as_qr_codes', async ({ page }) => {
   await chat.locator('.codes-film').click(); await expect(chat.locator('.codes-film')).toHaveCount(0); await expect(chat.locator('.said').last()).toContainText('They piled the stones');
 });
 
+/** A touch that stays, at the middle of something. A mouse holds as a finger does. */
+const hold = async (page: Page, of: Locator, long = 520) => { await of.scrollIntoViewIfNeeded(); const at = await middle(of); await page.mouse.move(at.x, at.y); await page.mouse.down(); await page.waitForTimeout(long); };
+test('garden_whatever_is_held_in_a_chat_brings_out_its_codes_and_the_answer', async ({ page }) => {
+  await pair(page); const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); const chat = tab(page, 'chat'); const signs = chat.locator('.acts:not(.is-going) button'); const names = () => signs.evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')));
+  const give = async (name: string, mimeType: string, buffer: Buffer) => { await chat.locator('input[type="file"]').setInputFiles({ name, mimeType, buffer }); }; const stones = await readFile(root + 'tests/garden/stones.webp');
+  await give('path.webp', 'image/webp', stones); const picture = chat.locator('.said.is-own .shown-picture img'); await expect(picture).toBeVisible(); await give('Plan.pdf', 'application/pdf', Buffer.alloc(3_000_000, 'a plan ')); const file = chat.locator('.said.is-own .file'); await expect(file).toBeVisible();
+  // A picture that is held does not open. What can be done with it stands beside it, and a touch still opens it.
+  await hold(page, picture); await expect(signs).toHaveCount(3); await page.mouse.up(); await page.waitForTimeout(300); expect(await names()).toEqual(['Answer', 'Show as QR codes', 'Delete for everyone']); await expect(tab(page, 'picture')).toHaveCount(0);
+  const [of, first] = [await middle(chat.locator('.said.is-own .shown').first()), await middle(signs.last())]; expect(first.right).toBeLessThanOrEqual(of.left); expect(Math.abs(first.y - of.y)).toBeLessThan(3);
+  // Its codes stand where it was, as large as it was, and it is said how many they are.
+  await signs.nth(1).click(); const film = chat.locator('.codes-film.is-plays'); await expect(film).toBeVisible(); const large = await film.boundingBox(); expect(large?.width).toBeGreaterThan(190); expect(Math.abs((large?.width ?? 0) - (large?.height ?? 1))).toBeLessThan(1); await expect(chat.locator('.codes-seen small')).toHaveText('27 QR codes');
+  // The codes are held as well, and what brought them out takes them away again.
+  await hold(page, film); await expect(signs).toHaveCount(3); await page.mouse.up(); await expect(film).toBeVisible(); expect((await names())[1]).toBe('Back to the words'); await signs.nth(1).click(); await expect(film).toHaveCount(0); await expect(picture).toBeVisible();
+  // A file that is held is not fetched, and it can be answered.
+  let fetched = 0; page.on('download', () => { fetched += 1; }); await hold(page, file); await expect(signs).toHaveCount(3); await page.mouse.up(); await page.waitForTimeout(300); expect(fetched).toBe(0); await signs.first().click(); await expect(chat.locator('.answers')).toContainText('You'); await chat.locator('.answers').getByRole('button').click();
+  // Words and a voice are held like that too, and the other button of a mouse does the same. Held again they go.
+  await hold(page, chat.locator('.said .bubble.is-text').first()); await expect(signs).toHaveCount(3); await page.mouse.up(); await expect(signs).toHaveCount(3); await hold(page, chat.locator('.said .bubble.is-text').first()); await page.mouse.up(); await expect(signs).toHaveCount(0); await picture.click({ button: 'right' }); await expect(signs).toHaveCount(3); await page.keyboard.press('Escape'); await expect(signs).toHaveCount(0);
+  await picture.click(); await expect(tab(page, 'picture')).toBeVisible();
+});
+
+test('garden_a_finger_that_stays_on_a_picture_brings_its_signs_out_beside_it', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'with a finger'); await pair(page); const { chain } = await phone(); await control({ picture: true }); await open(page, `group=${chain}`); const group = tab(page, 'group'); const picture = group.locator('.shown-picture img').last(); await expect(picture).toBeVisible(); await picture.scrollIntoViewIfNeeded(); const at = await middle(picture);
+  const hand = await page.context().newCDPSession(page); const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: { x: number; y: number }[]) => hand.send('Input.dispatchTouchEvent', { type, touchPoints: points }); const signs = group.locator('.acts:not(.is-going) button');
+  await touch('touchStart', [{ x: at.x, y: at.y }]); await page.waitForTimeout(700); await expect(signs).toHaveCount(2); await touch('touchEnd', []); await page.waitForTimeout(300); await expect(signs).toHaveCount(2); await expect(tab(page, 'picture')).toHaveCount(0);
+  // They are beside it, in one line with it, and nothing goes over the edge of the page.
+  const shown = await middle(group.locator('.said .shown').last()); for (const one of await signs.all()) { const box = await middle(one); expect(box.left).toBeGreaterThanOrEqual(shown.right); expect(Math.abs(box.y - shown.y)).toBeLessThan(3); expect(box.right).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0); }
+  await signs.nth(1).tap(); await expect(group.locator('.codes-film.is-plays')).toBeVisible(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // A finger that moves on reads on, and holds nothing.
+  await group.locator('.codes-film').tap(); await expect(group.locator('.codes-film')).toHaveCount(0); await touch('touchStart', [{ x: at.x, y: at.y }]); await touch('touchMove', [{ x: at.x, y: at.y - 40 }]); await page.waitForTimeout(600); await touch('touchEnd', []); await expect(signs).toHaveCount(0);
+});
+
+test('garden_a_post_that_is_held_brings_out_its_codes', async ({ page }) => {
+  await pair(page); await key(page, 'Blender').click(); const stones = tab(page, 'mix').locator(".post[data-post='3']"); const signs = stones.locator('.post-doings:not(.is-going) button'); const picture = stones.locator('.picture img'); await expect(picture).toBeVisible();
+  // Held where it is, its signs come out at once and stay, and the picture does not open.
+  await hold(page, picture); await expect(signs).toHaveCount(3); await page.mouse.up(); await page.waitForTimeout(400); await expect(signs).toHaveCount(3); await expect(tab(page, 'picture')).toHaveCount(0); await expect(page.locator('.held-face')).toHaveCount(0);
+  await signs.nth(1).click(); await expect(stones.locator('.codes-film.is-plays')).toBeVisible(); await expect(stones.locator('.codes-seen small')).toHaveText('27 QR codes'); await signs.nth(1).click(); await expect(picture).toBeVisible(); await page.keyboard.press('Escape'); await expect(signs).toHaveCount(0);
+  // Carried away, it is on its way to a list, and its signs go in again.
+  await hold(page, picture); await expect(signs).toHaveCount(3); const at = await middle(picture); await page.mouse.move(at.x + 40, at.y + 30, { steps: 4 }); await expect(signs).toHaveCount(0); await expect(page.locator('.held-face')).toBeVisible(); await page.mouse.up(); await expect(page.locator('.held-face')).toHaveCount(0); await expect(signs).toHaveCount(0);
+});
+
 test('garden_message_becomes_nine_codes_in_nine_colours', async ({ page }) => {
   // With movement: whoever wants none gets the words at once.
   await page.emulateMedia({ reducedMotion: 'no-preference' }); await pair(page); const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); const chat = tab(page, 'chat');
@@ -576,6 +616,13 @@ test('garden_chat_goes_both_ways', async ({ page, isMobile }) => {
   await chat.getByRole('button', { name: 'Add something' }).click(); const signs = chat.locator('.composer-signs button'); await expect(signs).toHaveCount(2); expect(await signs.evaluateAll((all) => all.map((one) => { const { backgroundColor, boxShadow } = getComputedStyle(one); return [one.getAttribute('aria-label'), backgroundColor, boxShadow].join(); }))).toEqual(['Game,rgba(0, 0, 0, 0),none', 'File,rgba(0, 0, 0, 0),none']);
   await chat.locator('input[type="file"]').setInputFiles({ name: 'path.webp', mimeType: 'image/webp', buffer: await readFile(root + 'tests/garden/stones.webp') }); await expect(chat.locator('.said.is-own .shown-picture img')).toBeVisible();
   if (!isMobile) await expect(chats).toBeVisible();
+});
+
+test('garden_what_was_said_stays_as_it_is_while_one_writes', async ({ page }) => {
+  // On a phone the page makes room for the keyboard once the field has the finger. Nothing that was said gets smaller by it.
+  await pair(page); const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); const chat = tab(page, 'chat'); const field = chat.getByLabel('Write', { exact: true }); await expect(chat.locator('.said').first()).toBeVisible(); const wide = () => chat.locator('.said .bubble').evaluateAll((all) => all.map((one) => [Math.round(one.getBoundingClientRect().width), one.scrollWidth <= one.clientWidth + 1 && one.scrollHeight <= one.clientHeight + 1]));
+  const before = await wide(); await field.focus(); await page.waitForTimeout(400); expect(await wide()).toEqual(before); expect(before.every(([, whole]) => whole)).toBe(true); await field.fill('Coming, and I bring the long ladder'); await chat.getByRole('button', { name: 'Send', exact: true }).click(); await expect(chat.locator('.said').last().getByRole('button')).toBeVisible(); await expect(field).toBeFocused(); expect((await wide()).slice(0, before.length)).toEqual(before);
+  const sent = (await wide()).at(-1); expect(sent?.[0]).toBeGreaterThan(150); expect(sent?.[1]).toBe(true);
 });
 
 test('garden_whole_group_is_spoken_to_at_once', async ({ page }) => {

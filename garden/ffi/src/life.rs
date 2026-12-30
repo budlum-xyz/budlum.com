@@ -60,6 +60,8 @@ const LOOK_IDLE: Duration = Duration::from_secs(6);
 const LOOK_SOON: Duration = Duration::from_millis(400);
 /// And after another phone has knocked.
 const LOOK_KNOCKED: Duration = Duration::from_millis(100);
+/// How long what is said waits for a node that is only being started.
+const NODE_COMES: Duration = Duration::from_secs(20);
 /// How long a phone that asks to be let in hears nothing before it says so.
 const ASKED_LONG: Duration = Duration::from_secs(90);
 /// The longest title of a post, in characters.
@@ -350,6 +352,8 @@ pub struct Message {
     pub sender: String,
     /// Its place in its sender's chain.
     pub seq: u64,
+    /// The last link of that chain it goes on to: a long one is in several.
+    pub last: u64,
     /// When, by its sender's clock, in milliseconds.
     pub at: u64,
     /// `text`, `voice`, `image` or `file`.
@@ -454,6 +458,7 @@ pub fn read_message(sender: &str, seq: u64, raw: &[u8]) -> Option<Message> {
     Some(Message {
         sender: sender.to_string(),
         seq,
+        last: seq,
         // A phone whose clock is ahead said it now: what comes after it is not
         // put before it.
         at: head.at.min(now_ms()),
@@ -486,8 +491,12 @@ struct Chat {
     opener: String,
     /// Links in all its parties' chains: it moves when anything is said.
     links: u64,
-    /// This phone's links the others have not taken yet.
-    waiting: u64,
+    /// The first of this phone's links that somebody who is still in the
+    /// garden has not taken yet.
+    waits_from: Option<u64>,
+    /// This phone is new, and has not yet back from everybody what it once
+    /// said in it: nothing can be said in it until then.
+    lost: bool,
     /// The links that were taken back, in all its parties' chains.
     withdrawn: u64,
     /// The link each party's next message begins with.
@@ -510,11 +519,12 @@ impl Chat {
 
     /// The messages `me` sent that not everybody has taken yet.
     fn waits(&self, me: &str) -> BTreeSet<(String, u64)> {
-        let mine: Vec<&Message> = self.messages.iter().filter(|m| m.sender == me).collect();
-        let waiting = usize::try_from(self.waiting).unwrap_or(usize::MAX);
-        mine.iter()
-            .rev()
-            .take(waiting)
+        let Some(from) = self.waits_from else {
+            return BTreeSet::new();
+        };
+        self.messages
+            .iter()
+            .filter(|m| m.sender == me && m.last >= from)
             .map(|m| (m.sender.clone(), m.seq))
             .collect()
     }
@@ -734,6 +744,11 @@ pub struct Life {
     /// How much of [`ROOM`] is taken. Whoever plays into it holds it, so that
     /// two do not take the same.
     taken: Mutex<u64>,
+    /// Held while a chat is brought up to what its session holds: whoever
+    /// reads it writes it back whole.
+    reading: Mutex<()>,
+    /// Held while a session is looked for and opened when there is none.
+    opening: Mutex<()>,
     /// The calls whose symbols a page looks at.
     looks: Mutex<BTreeSet<String>>,
     /// The last blocks, each as it was read once.
@@ -769,6 +784,8 @@ impl Life {
             pages,
             knocked: AtomicU8::new(0),
             taken: Mutex::default(),
+            reading: Mutex::default(),
+            opening: Mutex::default(),
             looks: Mutex::default(),
             soil,
             garden,
@@ -1450,22 +1467,16 @@ impl Life {
     /// news for the user when `news` holds. False while the node does not
     /// answer.
     fn listen(&self, news: bool) -> bool {
-        let Some(listed) = self
-            .operator
-            .call_sync("bud_partyList", json!([]))
-            .ok()
-            .and_then(|v| v.get("sessions")?.as_array().cloned())
-        else {
+        // One that is opened meanwhile is not in the list, and stays.
+        let known: BTreeSet<String> = self.lock().chats.keys().cloned().collect();
+        let Ok(sessions) = self.sessions() else {
             return false;
         };
-        let sessions: Vec<String> = listed
-            .iter()
-            .filter_map(|s| s.get("session")?.as_str().map(str::to_string))
-            .collect();
         {
             let mut st = self.lock();
             let before = st.chats.len();
-            st.chats.retain(|id, _| sessions.contains(id));
+            st.chats
+                .retain(|id, _| sessions.contains(id) || !known.contains(id));
             if st.chats.len() != before {
                 drop(st);
                 self.tell(&json!({ "type": "chats" }));
@@ -1475,80 +1486,158 @@ impl Life {
             if self.ended() {
                 return true;
             }
-            let Ok(status) = self.operator.call_sync("bud_partyStatus", json!([session])) else {
-                continue;
-            };
-            let parties = status
-                .get("parties")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let count = |field: &str| -> u64 {
-                parties.iter().filter_map(|p| p.get(field)?.as_u64()).sum()
-            };
-            let (links, withdrawn) = (count("objects"), count("withdrawn"));
-            // What one of them has not taken waits, however many have not.
-            let waiting = parties
-                .iter()
-                .filter_map(|p| p.get("pending")?.as_u64())
-                .max()
-                .unwrap_or(0);
-            let known = self.lock().chats.get(&session).cloned();
-            let new = known.is_none();
-            if let Some(known) = &known {
-                if known.call && known.touched.is_some_and(|at| at.elapsed() > CALL_OVER) {
-                    // Nobody is in it any more: what was said in it goes.
-                    self.forget_call(&session);
-                    continue;
-                }
-                if known.links == links && known.waiting == waiting && known.withdrawn == withdrawn
-                {
-                    continue;
-                }
-            }
-            let mut chat = known.unwrap_or_default();
-            let said = chat.links != links || chat.withdrawn != withdrawn || new;
-            chat.links = links;
-            chat.waiting = waiting;
-            chat.withdrawn = withdrawn;
-            chat.touched.get_or_insert_with(Instant::now);
-            chat.call = status.get("kind").and_then(Value::as_str) == Some("call");
-            chat.opener = text_of(&status, "opener");
-            chat.parties = parties.iter().map(|p| text_of(p, "address")).collect();
-            if chat.call {
-                if new && chat.opener != self.me {
-                    chat.unheard = Some(Instant::now());
-                }
-                let waits = |at: &Instant| at.elapsed() < Duration::from_secs(RING_SECS);
-                chat.unheard = chat.unheard.filter(waits);
-                if chat.unheard.is_some() {
-                    match self.ring(&session, &chat) {
-                        Rings::Now(ring) => (chat.rung, chat.unheard) = (Some(ring), None),
-                        Rings::Before => chat.unheard = None,
-                        Rings::Unheard => {}
-                    }
-                }
-            } else if said {
-                let new = self.read_chat(&session, &mut chat);
-                if news {
-                    self.notice(&session, &new);
-                }
-            }
-            let call = chat.call;
-            let gone: Vec<String> = {
-                let mut st = self.lock();
-                let before = st.chats.insert(session.clone(), chat);
-                let carried = before.into_iter().flat_map(|chat| chat.messages);
-                let carried = carried.filter_map(|m| Some(m.kept?.0));
-                let carried: Vec<String> = carried.collect();
-                carried.into_iter().filter(|o| !is_named(&st, o)).collect()
-            };
-            self.let_go(&gone);
-            if !call {
-                self.said_in(&session);
-            }
+            self.hear(&session, news);
         }
         true
+    }
+
+    /// The sessions the node has.
+    fn sessions(&self) -> Result<Vec<String>, String> {
+        let listed = self.operator.call_sync("bud_partyList", json!([]))?;
+        let listed = listed.get("sessions").and_then(Value::as_array);
+        let listed = listed.ok_or_else(|| String::from("sessions"))?;
+        let name = |s: &Value| s.get("session")?.as_str().map(str::to_string);
+        Ok(listed.iter().filter_map(name).collect())
+    }
+
+    /// The sessions the node has, once it is there and has said who is in the
+    /// garden: what is said on a phone that is only being switched on waits a
+    /// moment, and is not refused.
+    fn node_is_there(&self) -> Result<Vec<String>, Refusal> {
+        let began = Instant::now();
+        loop {
+            let sessions = self.sessions();
+            let comes = sessions.is_err() || self.lock().members.is_empty();
+            if !comes || self.ended() || began.elapsed() > NODE_COMES {
+                return sessions.map_err(|e| refuse("node", e));
+            }
+            self.pause(LOOK_KNOCKED);
+        }
+    }
+
+    /// Before something is said to `with`: know the chats there are with them.
+    /// A phone that was only just switched on has not looked yet, and a chat
+    /// it does not know of would begin a second time.
+    fn hear_of(&self, with: &dyn Fn(&BTreeSet<String>) -> bool) -> Result<(), Refusal> {
+        for session in self.node_is_there()? {
+            if self.lock().chats.contains_key(&session) {
+                continue;
+            }
+            let status = self.operator.call_sync("bud_partyStatus", json!([session]));
+            let Ok(status) = status else { continue };
+            if status.get("kind").and_then(Value::as_str) == Some("call") {
+                continue;
+            }
+            let parties = status.get("parties").and_then(Value::as_array);
+            let parties = parties.into_iter().flatten().map(|p| text_of(p, "address"));
+            if with(&parties.filter(|p| *p != self.me).collect()) {
+                self.hear(&session, false);
+            }
+        }
+        Ok(())
+    }
+
+    /// Look at one session.
+    fn hear(&self, session: &str, news: bool) {
+        // What this phone says is read into the chat by another thread,
+        // and neither puts back what the other has just found.
+        let reading = self.read_alone();
+        let Ok(status) = self.operator.call_sync("bud_partyStatus", json!([session])) else {
+            return;
+        };
+        let parties = status
+            .get("parties")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        // What is here before the key to it cannot be read yet: it counts,
+        // and is read, once that has come as well.
+        let opens = status.get("has_secret").and_then(Value::as_bool) != Some(false);
+        let count = |field: &str| -> u64 {
+            let all = parties.iter().filter_map(|p| p.get(field)?.as_u64());
+            all.filter(|_| opens).sum()
+        };
+        let (links, withdrawn) = (count("objects"), count("withdrawn"));
+        // What one of them has not taken waits, however many have not. Who
+        // has left the garden is waited for no more.
+        let waits_from = {
+            let st = self.lock();
+            parties
+                .iter()
+                .filter(|p| st.members.is_empty() || st.members.contains(&text_of(p, "address")))
+                .filter_map(|p| p.get("waits_from")?.as_u64())
+                .min()
+        };
+        let is_call = status.get("kind").and_then(Value::as_str) == Some("call");
+        let reading = (!is_call).then_some(reading);
+        let lost = status.get("lost").and_then(Value::as_bool) == Some(true);
+        let known = self.lock().chats.get(session).cloned();
+        let new = known.is_none();
+        if let Some(known) = &known {
+            if known.call && known.touched.is_some_and(|at| at.elapsed() > CALL_OVER) {
+                // Nobody is in it any more: what was said in it goes.
+                self.forget_call(session);
+                return;
+            }
+            if known.links == links
+                && known.waits_from == waits_from
+                && known.withdrawn == withdrawn
+                && known.lost == lost
+            {
+                return;
+            }
+        }
+        let mut chat = known.unwrap_or_default();
+        let said = chat.links != links || chat.withdrawn != withdrawn || new;
+        chat.links = links;
+        chat.waits_from = waits_from;
+        chat.lost = lost;
+        chat.withdrawn = withdrawn;
+        chat.touched.get_or_insert_with(Instant::now);
+        chat.call = is_call;
+        chat.opener = text_of(&status, "opener");
+        chat.parties = parties.iter().map(|p| text_of(p, "address")).collect();
+        if chat.call {
+            if new && chat.opener != self.me {
+                chat.unheard = Some(Instant::now());
+            }
+            let waits = |at: &Instant| at.elapsed() < Duration::from_secs(RING_SECS);
+            chat.unheard = chat.unheard.filter(waits);
+            if chat.unheard.is_some() {
+                match self.ring(session, &chat) {
+                    Rings::Now(ring) => (chat.rung, chat.unheard) = (Some(ring), None),
+                    Rings::Before => chat.unheard = None,
+                    Rings::Unheard => {}
+                }
+            }
+        } else if said {
+            let new = self.read_chat(session, &mut chat);
+            if news {
+                self.notice(session, &new);
+            }
+        }
+        let call = chat.call;
+        let gone: Vec<String> = {
+            let mut st = self.lock();
+            let before = st.chats.insert(session.to_string(), chat);
+            let carried = before.into_iter().flat_map(|chat| chat.messages);
+            let carried = carried.filter_map(|m| Some(m.kept?.0));
+            let carried: Vec<String> = carried.collect();
+            carried.into_iter().filter(|o| !is_named(&st, o)).collect()
+        };
+        drop(reading);
+        self.let_go(&gone);
+        if !call {
+            self.said_in(session);
+            if new {
+                self.tell(&json!({ "type": "chats" }));
+            }
+        }
+    }
+
+    /// To bring a chat up to its session, one at a time.
+    fn read_alone(&self) -> MutexGuard<'_, ()> {
+        self.reading.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Tell the page that a chat changed, or what the whole garden says.
@@ -1613,7 +1702,8 @@ impl Life {
                     .and_then(Value::as_str)
                     .and_then(|h| hex::decode(h).ok())
                     .and_then(|video| self.play(&video))
-                    .and_then(|raw| read_message(&sender, first, &raw));
+                    .and_then(|raw| read_message(&sender, first, &raw))
+                    .map(|m| Message { last, ..m });
                 came.extend(read);
             }
             chat.next.insert(sender, next);
@@ -2954,7 +3044,7 @@ impl Life {
                         "with": others(&st, &c.parties, &self.me),
                         "last": last.map(|m| json!({ "at": m.at, "kind": m.kind, "text": m.text, "mine": m.sender == self.me })),
                         "unread": theirs.saturating_sub(read(id)),
-                        "waiting": c.waiting,
+                        "waiting": c.waits(&self.me).len(),
                     }),
                 )
             })
@@ -3157,6 +3247,10 @@ impl Life {
         if wanted.len() < 2 {
             return Err(refuse("bad_request", "with"));
         }
+        // Two first words at once are said in one chat.
+        let _alone = self.opening.lock().unwrap_or_else(PoisonError::into_inner);
+        let others: BTreeSet<String> = wanted.iter().filter(|p| **p != self.me).cloned().collect();
+        self.hear_of(&|parties| *parties == others)?;
         let known = {
             let st = self.lock();
             st.chats
@@ -3178,6 +3272,17 @@ impl Life {
     /// while they are few enough, as many as it takes otherwise. Those there
     /// are are used again, and what is missing is opened.
     fn talk_sessions(&self, without: &[String]) -> Result<Vec<String>, Refusal> {
+        let _alone = self.opening.lock().unwrap_or_else(PoisonError::into_inner);
+        self.hear_of(&|parties| {
+            let st = self.lock();
+            let others = |m: &&String| **m != self.me && !without.contains(m);
+            let left: BTreeSet<String> = st.members.iter().filter(others).cloned().collect();
+            if left.len() < MOST_PARTIES {
+                *parties == left
+            } else {
+                !parties.is_empty() && parties.is_subset(&left)
+            }
+        })?;
         let (mut sessions, left) = {
             let st = self.lock();
             let mut left: BTreeSet<&String> = st
@@ -3192,7 +3297,7 @@ impl Life {
             let mut known: Vec<(BTreeSet<&String>, &String)> = st
                 .chats
                 .iter()
-                .filter(|(_, c)| !c.call && c.is_talk())
+                .filter(|(_, c)| !c.call && c.is_talk() && !c.lost)
                 .map(|(id, c)| (c.parties.iter().filter(|p| **p != self.me).collect(), id))
                 .collect();
             known.sort_by_key(|(parties, id)| (std::cmp::Reverse(parties.len()), *id));
@@ -3254,12 +3359,14 @@ impl Life {
     ///
     /// The node's refusal.
     pub fn say(&self, session: &str, message: &[u8]) -> Result<(), Refusal> {
+        self.node_is_there()?;
         let hand = self.hand(session);
         let video = crate::film::film(message, hand).map_err(|e| refuse("coding", e))?;
-        self.operator
+        let sent = self
+            .operator
             .call_sync("bud_partySend", json!([session, hex::encode(video), false]))
             .map_err(|e| refuse("node", e))?;
-        self.look_at(session);
+        self.sent(session, &sent);
         self.knock(session);
         Ok(())
     }
@@ -3290,9 +3397,8 @@ impl Life {
             let sent = self
                 .operator
                 .call_sync("bud_partySend", json!([session, video, false]))
-                .map(|_| ())
+                .map(|sent| self.sent(&session, &sent))
                 .map_err(|e| refuse("node", e));
-            self.look_at(&session);
             self.knock(&session);
             told = told.or(sent);
         }
@@ -3358,8 +3464,21 @@ impl Life {
         Ok(Some((name.map_err(|e| refuse("storage", e))?, long)))
     }
 
+    /// Something was just said in a chat, and the node has it: it stands there
+    /// now, and waits until a look finds that the others have it.
+    fn sent(&self, session: &str, sent: &Value) {
+        let reading = self.read_alone();
+        if let Some(chat) = self.lock().chats.get_mut(session) {
+            let first = sent.get("first_seq").and_then(Value::as_u64);
+            chat.waits_from = chat.waits_from.or(first);
+        }
+        drop(reading);
+        self.look_at(session);
+    }
+
     /// Read a chat now, and not at the next look.
     fn look_at(&self, session: &str) {
+        let reading = self.read_alone();
         let Some(mut chat) = self.lock().chats.get(session).cloned() else {
             return;
         };
@@ -3368,6 +3487,7 @@ impl Life {
             known.messages = chat.messages;
             known.next = chat.next;
         }
+        drop(reading);
         self.said_in(session);
     }
 
@@ -4310,14 +4430,33 @@ mod tests {
         );
         // Of what this phone sent, the last ones are those that still wait.
         assert!(chat.waits("0xaa").is_empty());
-        chat.waiting = 1;
+        chat.waits_from = Some(1);
         assert_eq!(
             chat.waits("0xaa"),
             BTreeSet::from([("0xaa".to_string(), 1)])
         );
-        chat.waiting = 9;
+        chat.waits_from = Some(0);
         assert_eq!(chat.waits("0xaa").len(), 2);
         assert_eq!(chat.waits("0xbb").len(), 1);
+    }
+
+    #[test]
+    fn garden_a_message_in_several_links_waits_alone() {
+        let said = |seq: u64, last: u64| {
+            let raw = write_message("text", "", "", None, None, b"selam", None);
+            read_message("0xaa", seq, &raw).map(|m| Message { last, ..m })
+        };
+        let mut chat = Chat::default();
+        chat.messages.extend(said(0, 0));
+        chat.messages.extend(said(1, 4));
+        // Three of its five links are there, and the one before it is.
+        chat.waits_from = Some(3);
+        assert_eq!(
+            chat.waits("0xaa"),
+            BTreeSet::from([("0xaa".to_string(), 1)])
+        );
+        chat.waits_from = Some(5);
+        assert!(chat.waits("0xaa").is_empty());
     }
 
     #[test]

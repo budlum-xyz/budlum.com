@@ -21,7 +21,7 @@ export type Last = { at: number; kind: 'text' | 'voice' | 'image' | 'file'; text
 export type Said = Last & { from: Person | null };
 export type Chat = { session: string; with: Person[]; last: Last | null; unread: number; waiting: number; muted_until: number; marked: boolean; pinned: boolean };
 export type Message = { id: string; sender: string; mine: boolean; at: number; kind: Last['kind']; text: string; type: string; bytes: number; object?: string | null; away?: boolean; to?: string | null; waiting: boolean; /** In which session it stands: a group has had another one for everybody who came or went. */ session: string };
-export type Conversation = { session?: string; with: Person[]; messages: Message[]; muted_until?: number };
+export type Conversation = { session?: string; with: (Person & { here?: boolean })[]; messages: Message[]; muted_until?: number };
 /** Somebody rings, as the app tells it. */
 export type Ringing = { session: string; from: string; with: string[]; video: boolean; at: number };
 /** Something that was said, found by its words. */
