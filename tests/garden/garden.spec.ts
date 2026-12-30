@@ -748,7 +748,7 @@ test('garden_the_game_of_a_group_one_is_not_in_leads_to_the_page', async ({ page
   await key(page, 'Blender').click(); await expect(tab(page, 'mix')).toBeVisible();
 });
 
-test('garden_a_key_opens_the_chat_with_whoever_stands_beside_one_and_one_gives_them_coins', async ({ page, isMobile }) => {
+test('garden_a_key_opens_the_chat_with_whoever_is_nearest_and_one_gives_them_coins', async ({ page, isMobile }) => {
   test.skip(isMobile, 'walks with the keys'); test.setTimeout(360_000); await page.setViewportSize({ width: 700, height: 480 }); await control({ asks: true }); await pair(page); const { chain, theo } = await phone(); await control({ play: ['theo'] }); await open(page, `land=${chain}`); await lands(page);
   const beside = page.locator('.play-pane.is-beside'); for (let i = 0; i < 40 && !(await beside.count()); i++) { const [x, z] = (await world(page).getAttribute('data-at') ?? '0 0').split(' ').map(Number); const [dx, dz] = [40 - x, 12 - z]; /* As near as one has to be to give somebody something, and a slow page needs no nearer. */ if (Math.hypot(dx, dz) < 44) break; const keys = [dx > 9 ? 'KeyA' : dx < -9 ? 'KeyD' : '', dz > 9 ? 'KeyW' : dz < -9 ? 'KeyS' : ''].filter(Boolean); for (const one of keys) await page.keyboard.down(one); await page.waitForTimeout(500); for (const one of keys) await page.keyboard.up(one); await page.waitForTimeout(250); }
   // Nothing opens by itself, and a press with the mouse opens nothing either: that is for the game.
