@@ -40,7 +40,7 @@ void main() {
   if (look.x < .5 || (look.x < 1.5 && which < .5)) {
     // As it lay in the floor, and as it is once somebody has taken it at its word.
     vec3 lies = mix(ground.rgb, opened.rgb, .16); lies = mix(lies, opened.rgb, .34 * petal); lies = mix(lies, line.rgb, min(1., line.a * 2.6) * ink_);
-    vec3 paper = mix(foot * .74, full, .07 + .06 * dice); vec3 stands = mix(paper, full * mix(1., 1.1, 1. - dusk), petal * .94); stands = mix(stands, ink, .62 * ink_); g = mix(lies, stands, open); g *= mix(.62, 1.1, lit) * (.95 + .1 * dice);
+    vec3 paper = mix(foot * .74, full, .07 + .06 * dice); vec3 stands = mix(paper, full * mix(1., 1.1, 1. - dusk), petal * .94); stands = mix(stands, ink, .62 * ink_); g = mix(lies, stands, open); g *= mix(.76, 1.14, lit) * (.95 + .1 * dice);
   } else { float deep = look.x > 1.5 ? 1. : 0.; vec2 p = f * size.xy / ${CELL.toFixed(2)} + vec2(floor(dice * 37.), floor(dice * 91.)) * .25; g = earthen(p, dx, dy, deep) * mix(.72, 1.12, lit); }
   // Its edges are rounded a little: what looks up has light on it, and between two of them it is dark.
   float seam = 1. - smoothstep(px * .4, px * 1.2 + .035, edge); float rim = smoothstep(.03, .05, edge) * (1. - smoothstep(.05, .085 + px, edge)) * fine; g *= 1. - .42 * seam * mix(.5, 1., fine); g = mix(g, mix(full, vec3(1.), .4), .20 * rim * lit * open);
