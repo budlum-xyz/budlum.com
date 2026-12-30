@@ -51,7 +51,7 @@ async function begin() {
     // Whom one session does not reach another may: only when none of them came about is it no call.
     const { ids, many } = mine.session ? { ids: [mine.session], many: mine.with.length } : await starts(mine);
     if (now !== mine) { for (const session of ids) void call('call.end', { garden: mine.garden, session }).catch(() => undefined); return; }
-    const talk = new Talk(mine.garden, ids, !mine.session, mine.video, self, many, (id) => !members.size || members.has(id)); set({ ...mine, talk, failed: null }); await talk.begin();
+    const talk = new Talk(mine.garden, ids, !mine.session, mine.video, self, many, (id) => members.has(id)); set({ ...mine, talk, failed: null }); await talk.begin();
   } catch (reason) { const one = now; if (one && (one === mine || (one.garden === mine.garden && one.with === mine.with))) { set({ ...one, talk: null, failed: (reason as { code?: string }).code ?? 'error' }); void one.talk?.end(); } }
 }
 /** End it, or say no to it. */
