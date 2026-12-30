@@ -5,14 +5,23 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { Clock, ROUNDS } from '../../src/soon/clock.ts';
-import { DASH, RUN, WALK } from '../../src/soon/gait.ts';
+import { Cubes } from '../../src/soon/cubes.ts';
+import { FACES } from '../../src/soon/face.ts';
+import { read as figure } from '../../src/soon/figure.ts';
+import { DASH, MANNERS, RUN, WALK, Walker } from '../../src/soon/gait.ts';
 import { COVER, dawned, KEPT, Land, STEP, TOLD } from '../../src/soon/land.ts';
+import { Stir } from '../../src/soon/light.ts';
 import { driftOf, Edge, FIRSTS, gardenOf, gaze, GROWS, kept, KEEPS, lay, LOOKS, Places, Rift, strikeOf, TILE } from '../../src/soon/places.ts';
 import { CELL, PERIOD, TIP } from '../../src/soon/plan.ts';
+import { Raisings } from '../../src/soon/raise.ts';
 import { read, write } from '../../src/soon/state.ts';
 import { Town } from '../../src/soon/towers.ts';
 
+const { head } = (() => { const raw = gunzipSync(readFileSync(fileURLToPath(new URL('../../src/soon/figures/lubo.gz', import.meta.url)))); return figure(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)); })();
 const one = (c, r, more = {}) => ({ x: c * CELL, z: r * CELL, y: 0, fast: 0, rest: 9, ...more });
 /** A page of somebody, whose clock says `w` when it begins. */
 function page(w = 1000, bare = undefined) { const places = new Places(bare); const land = new Land(null, places.plan, lay, bare); const here = { land, places, w, t: 0, goes(seconds, people, calm = false, each) { for (let i = 0; i < Math.round(seconds * 60); i++) { this.t += 1 / 60; this.w += 1 / 60; const all = typeof people === 'function' ? people(i / 60) : people; land.begin(this.t, this.w, all[0].x, all[0].z, all, calm); each?.(all[0], i / 60); } return this; } }; return here; }
@@ -96,8 +105,8 @@ test('what is painted is all of the ground, once', () => {
   } assert.ok(KEPT >= 512);
 });
 
-test('nothing under a cube is bare: wherever one has gone one sees soil, stone or light, or it is a cube that has gone down', () => {
-  const here = page().goes(3, [one(0, 150, { y: -100 })]); here.land.gather(0, 150 * CELL, () => true); const { data, cubes } = here.land; const covers = new Set(); for (let i = 0; i < cubes; i++) { const high = data[i * TOLD + 8]; const cover = data[i * TOLD + 10]; if (high < -3 * CELL && Math.abs(data[i * TOLD + 1] - 158) < 20 && Math.abs(data[i * TOLD]) < 140) { covers.add(cover); assert.notEqual(cover, COVER.cube, `${data[i * TOLD]} ${data[i * TOLD + 1]}`); } } assert.deepEqual([...covers].sort(), [COVER.soil, COVER.stone, COVER.light]);
+test('nothing under a cube is bare: wherever one has gone there are blocks with nothing on them, and none of the floor', () => {
+  const here = page().goes(3, [one(0, 150, { y: -100 })]); here.land.gather(0, 150 * CELL, () => true); const { data, cubes } = here.land; const covers = new Set(); for (let i = 0; i < cubes; i++) { const high = data[i * TOLD + 8]; const cover = data[i * TOLD + 10]; if (high < -3 * CELL && Math.abs(data[i * TOLD + 1] - 158) < 20 && Math.abs(data[i * TOLD]) < 140) { covers.add(cover); assert.notEqual(cover, COVER.cube, `${data[i * TOLD]} ${data[i * TOLD + 1]}`); } } assert.deepEqual([...covers], [COVER.plain]);
 });
 
 test('the ground comes to whoever lands, ring after ring, and it is under them at once', () => {
@@ -106,4 +115,19 @@ test('the ground comes to whoever lands, ring after ring, and it is under them a
 
 test('rare things are rare, and the same for all', () => {
   let sum = 0; for (let t = 0; t < KEEPS; t++) sum += kept(t) > 0.01 ? 1 : 0; assert.ok(sum > 20 && sum < KEEPS * 0.03); let passes = 0; for (let t = 0; t < 8400; t += 10) if (driftOf(t, 0)) passes += 1; assert.ok(passes / 840 > 0.1 && passes / 840 < 0.3); assert.ok(TIP < PERIOD / 2);
+});
+
+test('one walks straight on over the blocks, down and up again, without a leap, and only a little more slowly than where it is flat', () => {
+  for (const [name, c, r, yaw, seconds] of [['over the cleft', 40, 100, 0, 8], ['askew', 30, 110, 0.6, 8], ['out of it', 30, 158, 0, 4], ['over the well', 0, -160, 0, 8]]) for (const [pace, fast] of [['walks', WALK], ['runs', RUN]]) {
+    const land = new Land(null, new Places().plan, lay); let t = 0; const lubo = new Walker(head, MANNERS.lubo, 5, FACES.lubo); lubo.floors = (x, z, y) => land.floor(x, z, y); lubo.x = c * CELL; lubo.z = r * CELL; const picture = () => { t += 1 / 60; land.begin(t, 1000 + t, lubo.x, lubo.z, [{ x: lubo.x, z: lubo.z, y: lubo.y, fast: lubo.speed, rest: lubo.rest, flies: lubo.air }]); }; for (let i = 0; i < 60; i++) picture(); lubo.base = land.floor(lubo.x, lubo.z, name === 'out of it' ? 1e4 : 0); lubo.place(lubo.x, lubo.z, yaw); const [x0, z0] = [lubo.x, lubo.z]; let deepest = 0; let was = null;
+    for (let i = 0; i < seconds * 60; i++) { picture(); lubo.tired = 0; lubo.base = land.floor(lubo.x, lubo.z, lubo.y); lubo.step(1 / 60, { x: Math.sin(yaw) * fast, z: Math.cos(yaw) * fast }); const post = land.hit(lubo.x, lubo.z, Math.max(lubo.y, land.floor(lubo.x, lubo.z, lubo.y)), 7); if (post) { lubo.x = post.x; lubo.z = post.z; } assert.equal(lubo.air, false, `${name} ${pace}: nobody falls`); assert.notEqual(lubo.acts, 'climb'); const seen = lubo.y + lubo.lag.x; if (was !== null) assert.ok(Math.abs(seen - was) < 2.6, `${name} ${pace}: they jolt by ${(seen - was).toFixed(1)}`); was = seen; deepest = Math.min(deepest, lubo.y); }
+    const way = ((lubo.x - x0) * Math.sin(yaw) + (lubo.z - z0) * Math.cos(yaw)) / (fast * seconds); assert.ok(way > 0.84 && way < 0.985, `${name} ${pace}: ${way.toFixed(2)}`); if (name !== 'out of it') assert.ok(deepest < -6 * CELL, `${name}: ${deepest}`); }
+});
+
+test('whoever comes down on something opens what they stand on, as far as it goes on, and nothing that lies under it', () => {
+  const here = page(); const { stair } = here.places; const [c, r] = FIRSTS.stair; const [x, y, z] = stair.top; here.goes(3, [one(c, r, { y })]); const above = here.land.spreads(x, z, y, 6); assert.ok(above.length > 40); assert.ok(above.every(({ up, high }) => up && Math.abs(high - y) < CELL * 1.6), 'up there it is what hangs'); const below = here.land.spreads(x, z, 0, 6); assert.ok(below.length > 100 && below.every(({ up }) => !up), 'and down here the floor'); assert.deepEqual([below[0].c, below[0].r, below[0].d], [c, r, 0]);
+  /* It ends where what they stand on does. */ const wide = here.land.spreads(x, z, y, 40); assert.ok(Math.max(...wide.map(({ d }) => d)) < 15 && wide.length < 500, `${wide.length}`);
+  const cubes = new Cubes(); cubes.over(above, 0, 6); cubes.read(0.3); assert.ok(cubes.above(c, r) > 0.8); const at = ((((r % 128) + 128) % 128) * 128 + (((c % 128) + 128) % 128)) * 4; assert.equal(cubes.now[at], 0, 'the floor under them stays shut'); cubes.over(below, 0.3, 6); cubes.read(0.6); assert.ok(cubes.now[at] > 200); cubes.read(5); assert.equal(cubes.above(c, r), 0);
+  /* On what Lubo has built as well, and beside it nothing. */ const all = new Raisings(); const land = new Land(); land.raised = all; let t = 0; for (const k of [0, 1, 2, 3]) all.draw(t, k, 0, 99); for (let i = 0; i < 180; i++) { t += 1 / 60; all.step(t, 1 / 60); } land.begin(t, t, 0, 0); const on = land.spreads(1.5 * CELL, 0.5 * CELL, all.top(1, 0), 7); assert.deepEqual(on.map((one_) => one_.c).sort(), [0, 1, 2, 3]); assert.ok(on.every(({ up, r: row }) => up && row === 0));
+  /* A wave lifts only what is as high as where it began. */ const stir = new Stir(); stir.wave(0, 0, 0, 1, 60); stir.step(0.15); assert.ok(stir.heave(3, 3, 60) > 0.2); assert.equal(stir.heave(3, 3, 0), 0);
 });
