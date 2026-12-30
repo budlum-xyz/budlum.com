@@ -1,6 +1,7 @@
 /**
- * The ground plan. The floor is flat, and nothing on it is higher than the
- * rest: it is the small cubes of the site, laid down. Gardens lie on it in the
+ * The ground plan, as if all of it were level: how high something lies is up to
+ * the ground itself. The floor is the small cubes of the site, laid down.
+ * Gardens lie on it in the
  * shape of the brand's sparkle, tip to tip like the petals in one of the cubes,
  * and what is left between four of them is a clearing with a gate to each side.
  * It goes on like this without an end. In a garden the cubes are in flower, as

@@ -10,7 +10,7 @@ import { FLOWER, NOTED } from './cubes.ts';
 import { form, numbers, program, show, type GL, type M44Like, type Program } from './gl.ts';
 import { LIGHT, shine, type Light } from './light.ts';
 import { clamp, noted, type V3 } from './math.ts';
-import { SPAN } from './plan.ts';
+import { CELL, SPAN } from './plan.ts';
 
 /** The letters as the wordmark has them, twenty-four cubes high; every row is a number, one bit for each cube, its left the highest. */
 const LETTERS: Record<string, readonly [wide: number, rows: string]> = {
@@ -25,16 +25,16 @@ const HEART = ['..###...###..', '.#####.#####.', '#############', '#############
 const FACE = { wide: 30, high: 17, left: 9, top: 6 } as const;
 
 export type Name = 'budlum' | 'bud' | 'heart';
-/** A wall: where its middle stands, which way it looks, how large its cubes are, how deep it is, and which cubes it has: 0 is none, and else one more than its colour. */
+/** A wall: where its middle stands, which way it looks, how large its cubes are (where they are larger than those of the floor each is made of as many of them as it takes), how deep it is, and which cubes it has: 0 is none, and else one more than its colour. */
 export type Tower = { name: Name; x: number; z: number; yaw: number; size: number; deep: number; cols: number; rows: number; grid: Uint8Array; /** Which way it is written, and where it looks. */ along: readonly [number, number]; ahead: readonly [number, number]; /** How far from its middle it reaches. */ wide: number };
 function tower(name: Name, x: number, z: number, yaw: number, size: number, deep: number, cols: number, rows: number, fill: (c: number, r: number) => number): Tower { const grid = new Uint8Array(cols * rows); for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) grid[r * cols + c] = fill(c, r); return { name, x, z, yaw, size, deep, cols, rows, grid, along: [-Math.cos(yaw), Math.sin(yaw)], ahead: [-Math.sin(yaw), -Math.cos(yaw)], wide: (cols * size) / 2 }; }
 /** `r` counts from the ground up. */
 export function word(x: number, z: number, yaw: number): Tower {
   const text = 'budlum'; const gap = 6; const wide = [...text].reduce((n, one) => n + LETTERS[one][0] + gap, -gap); const rows = 24; const on = new Uint8Array(wide * rows); let from = 0; [...text].forEach((one, k) => { const [w, all] = LETTERS[one]; all.split(' ').forEach((row, down) => { const bits = Number.parseInt(row, 16); for (let c = 0; c < w; c++) if (Math.floor(bits / 2 ** (w - 1 - c)) % 2) on[(rows - 1 - down) * wide + from + c] = k + 1; }); from += w + gap; });
-  return tower('budlum', x, z, yaw, 8, 32, wide, rows, (c, r) => { const kind = on[r * wide + c]; const dice = noted(c, r, 71); return kind ? 1 + (dice < 0.13 ? 3 : dice < 0.22 ? 0 : dice < 0.26 ? 2 : 1) : 0; });
+  return tower('budlum', x, z, yaw, CELL, 5 * CELL, wide, rows, (c, r) => { const kind = on[r * wide + c]; const dice = noted(c, r, 71); return kind ? 1 + (dice < 0.13 ? 3 : dice < 0.22 ? 0 : dice < 0.26 ? 2 : 1) : 0; });
 }
-export const bud = (x: number, z: number, yaw: number) => tower('bud', x, z, yaw, 19.2, 76.8, FACE.wide, FACE.high, (c, r) => ((c === 0 || c === FACE.wide - 1) && (r === FACE.high - 1) ? 0 : 3));
-export const heart = (x: number, z: number, yaw: number) => tower('heart', x, z, yaw, 19.2, 57.6, 13, 12, (c, r) => (HEART[11 - r][c] === '#' ? 1 + (noted(c, r, 73) < 0.24 ? 1 : noted(c, r, 74) < 0.16 ? 0 : 3) : 0));
+export const bud = (x: number, z: number, yaw: number) => tower('bud', x, z, yaw, 3 * CELL, 12 * CELL, FACE.wide, FACE.high, (c, r) => ((c === 0 || c === FACE.wide - 1) && (r === FACE.high - 1) ? 0 : 3));
+export const heart = (x: number, z: number, yaw: number) => tower('heart', x, z, yaw, 3 * CELL, 9 * CELL, 13, 12, (c, r) => (HEART[11 - r][c] === '#' ? 1 + (noted(c, r, 73) < 0.24 ? 1 : noted(c, r, 74) < 0.16 ? 0 : 3) : 0));
 
 /** So far apart lie the places where something may stand, once one has left the first garden. */
 const WILD = SPAN * 12;
@@ -67,6 +67,8 @@ export class Town {
     let high = 0; for (const one of this.round(x, z, 10)) { const [dx, dz] = [x - one.x, z - one.z]; const u = dx * one.along[0] + dz * one.along[1] + one.wide; const v = dx * one.ahead[0] + dz * one.ahead[1]; if (Math.abs(v) > one.deep / 2 + room || u < -room || u > one.wide * 2 + room) continue; const solid = (c: number, r: number) => c >= 0 && c < one.cols && r >= 0 && r < one.rows && one.grid[r * one.cols + c] > 0;
       for (let c = Math.floor((u - room) / one.size); c <= Math.floor((u + room) / one.size); c++) for (let r = Math.min(one.rows - 1, Math.floor((y + step) / one.size) - 1); r >= 0; r--) { if (!solid(c, r) || solid(c, r + 1)) continue; high = Math.max(high, (r + 1) * one.size); break; } } return high;
   }
+  /** On which of them somebody stands whose feet are at `y`, and how far along it. */
+  under(x: number, z: number, y: number): { wall: Tower; u: number } | null { if (y < 2) return null; for (const wall of this.round(x, z, 10)) { const [dx, dz] = [x - wall.x, z - wall.z]; const u = dx * wall.along[0] + dz * wall.along[1] + wall.wide; const v = dx * wall.ahead[0] + dz * wall.ahead[1]; if (Math.abs(v) > wall.deep / 2 + 3.4 || u < -3.4 || u > wall.wide * 2 + 3.4) continue; const r = Math.round(y / wall.size); if (Math.abs(r * wall.size - y) > 2 || r < 1) continue; for (const c of [Math.floor(u / wall.size), Math.floor((u - 3.4) / wall.size), Math.floor((u + 3.4) / wall.size)]) if (c >= 0 && c < wall.cols && r <= wall.rows && wall.grid[(r - 1) * wall.cols + c] > 0) return { wall, u }; } return null; }
   /** Whether something small is in a wall there. */
   inside(x: number, y: number, z: number): boolean { return this.hit(x, z, y - 1, 0.2, 0.5) !== null; }
   /** How much of the way from one place to another is free, from nothing to one: for an eye that stands behind somebody. */
@@ -79,11 +81,11 @@ out vec2 f; out vec3 at; flat out vec3 n; flat out ivec2 cell; flat out int kind
 bool budAt(ivec2 p) { ivec2 q = p - ivec2(face.x + looks.x, face.y + looks.y); if (q.y >= 0 && q.y < 7) for (int s = 0; s < 2; s++) { int x = q.x - s * 9; if (x < 0 || x > 2) continue; if (looks.z > 1.5) return q.y == (x == 1 ? 2 : 3); if (looks.z > .5) return q.y == 3; if (q.y == 0 || q.y == 6) return x == 1; if (q.y == 1 || q.y == 5) return true; return x != 1; }
   int m = q.x - 4; int wide = looks.w > .5 ? 1 : 0; if (m >= -wide && m < 4 + wide) { if (m == -wide || m == 3 + wide) return q.y == 5 - wide; if (wide == 1 && (m == 0 || m == 3)) return q.y == 5; return q.y == 6; } return false; }
 void main() {
-  int side = gl_VertexID / 4; vec2 q = vec2(gl_VertexID % 2, (gl_VertexID / 2) % 2); cell = ivec2(aCell.xy); kind = int(aCell.z); float s = sizes.x, deep = sizes.y; vec3 along = vec3(axes.x, 0., axes.y), ahead = vec3(axes.z, 0., axes.w); many = vec2(1.);
+  int side = gl_VertexID / 4; vec2 q = vec2(gl_VertexID % 2, (gl_VertexID / 2) % 2); cell = ivec2(aCell.xy); kind = int(aCell.z); float s = sizes.x, deep = sizes.y; vec3 along = vec3(axes.x, 0., axes.y), ahead = vec3(axes.z, 0., axes.w); many = vec2(max(1., floor(s / ${CELL.toFixed(2)} + .5)));
   if ((side == 2 && aBeside.x > .5) || (side == 3 && aBeside.y > .5) || (side == 4 && aBeside.z > .5) || (side == 5 && aBeside.w > .5)) { gl_Position = vec4(2., 2., 2., 1.); return; }
   // They rise out of the ground one row after another.
   float up = smoothstep(0., 1., grown * 1.6 - aCell.y * .025 - aCell.w * .25); if (up <= .001) { gl_Position = vec4(2., 2., 2., 1.); return; }
-  vec3 low = place.xyz + along * (aCell.x - sizes.z * .5) * s + vec3(0., aCell.y * s, 0.) ; vec3 p; if (side < 2) { float d = side == 0 ? 1. : -1.; n = ahead * d; p = low + along * q.x * s + vec3(0., q.y * s, 0.) + n * deep * .5; f = q; } else if (side < 4) { float d = side == 2 ? 0. : 1.; n = along * (d * 2. - 1.); p = low + along * d * s + vec3(0., q.y * s, 0.) + ahead * (q.x - .5) * deep; many.x = deep / s; f = q; } else { float d = side == 4 ? 1. : 0.; n = vec3(0., d * 2. - 1., 0.); p = low + vec3(0., d * s, 0.) + along * q.x * s + ahead * (q.y - .5) * deep; many.y = deep / s; f = q; }
+  vec3 low = place.xyz + along * (aCell.x - sizes.z * .5) * s + vec3(0., aCell.y * s, 0.) ; vec3 p; if (side < 2) { float d = side == 0 ? 1. : -1.; n = ahead * d; p = low + along * q.x * s + vec3(0., q.y * s, 0.) + n * deep * .5; f = q; } else if (side < 4) { float d = side == 2 ? 0. : 1.; n = along * (d * 2. - 1.); p = low + along * d * s + vec3(0., q.y * s, 0.) + ahead * (q.x - .5) * deep; many.x = deep / ${CELL.toFixed(2)}; f = q; } else { float d = side == 4 ? 1. : 0.; n = vec3(0., d * 2. - 1., 0.); p = low + vec3(0., d * s, 0.) + along * q.x * s + ahead * (q.y - .5) * deep; many.y = deep / ${CELL.toFixed(2)}; f = q; }
   p.y -= (1. - up) * s * 3.; on = vec2(aCell.x + .5, aCell.y + .5) * s; lamp = side < 2 && sizes.w > .5 ? (budAt(ivec2(aCell.x, int(face.w) - 1 - int(aCell.y))) ? 1. : 0.) : -1.; at = p; gl_Position = view * vec4(p, 1.); }`;
 const TOWER_F = `in vec2 f, on; in vec3 at; flat in vec3 n; flat in ivec2 cell; flat in int kind; flat in float lamp; flat in vec2 many; out vec4 colour; uniform vec3 eye; uniform sampler2D lines; uniform vec4 ground, knock, sizes; uniform vec4 guest; uniform float t, dusk, still;
 ${NOTED}
@@ -96,7 +98,7 @@ void main() {
   float beat = .5 + .5 * sin(t * still * (.18 + .3 * dice) + dice * 40.); float open = wall ? 0. : (1. - smoothstep(.60, .86, dice + .22 * beat));
   // Whoever is near is seen: there they flower. And a knock goes over them.
   float d = distance(on, guest.xy); float near = guest.w * (1. - smoothstep(18., 96., length(vec2(d, guest.z)) + dice * 26.)); float e = smoothstep(.15, .6, near), s = smoothstep(.55, 1., near); float late = t - knock.z - distance(on, knock.xy) / 190.; float ring = late > 0. && late < .8 ? sin(3.1416 * pow(late / .8, .6)) * knock.w * (1. - smoothstep(40., 320., distance(on, knock.xy))) : 0.; open = max(open, ring); if (ring > .5) e = max(e, (ring - .5) * 2.);
-  float to = dot(n, normalize(vec3(moon.x, .5, moon.z))); float light = wall ? mix(.70, 1.12, clamp(to * .5 + .5, 0., 1.)) : mix(.92, 1.16, clamp(to * .5 + .5, 0., 1.)); vec3 g = mix(paper, wall ? foot : ink, (wall ? .30 : .55) * mix(.17, textureGrad(lines, u, dx, dy).r, fine)); g *= mix(.82, 1., f.y * step(abs(n.y), .5) + step(.5, abs(n.y)));
+  float to = dot(n, normalize(vec3(moon.x, .5, moon.z))); float light = wall ? mix(.70, 1.12, clamp(to * .5 + .5, 0., 1.)) : mix(.92, 1.16, clamp(to * .5 + .5, 0., 1.)); vec3 g = mix(paper, wall ? foot : ink, (wall ? .30 : .55) * mix(.17, textureGrad(lines, u, dx, dy).r, fine)); g *= mix(.82, 1., u.y * step(abs(n.y), .5) + step(.5, abs(n.y)));
   float petal = mix(.46, textureGrad(petals, u, dx, dy).g, fine); g = mix(g, full * mix(1., 1.16, 1. - dusk), open * petal * (wall ? .5 : 1.) * (1. - e)); if (e > .001) { vec3 b = mix(g, foot, .5 * e); flower(b, (u - .5) / .74, e, s, full, foot, ink, 1., dx / .74, dy / .74); g = mix(mix(g, full * .82, .8 * e), b, fine); }
   if (lamp > .5) { vec3 lit = kinds[0].rgb * 1.18; g = mix(lit * mix(.86, 1.06, textureGrad(petals, u, dx, dy).r * fine + (1. - fine) * .7), lit * .82, textureGrad(lines, u, dx, dy).r * .55 * fine); light = 1.; } g *= light;
   vec3 way = at - eye; float far = length(way.xz); float air = 1. - exp(-pow(far / 3100., 1.4)); g = mix(g, horizon(way.xz), air * (lamp > .5 ? .35 : .74) * mix(1., .55, smoothstep(0., 260., at.y))); colour = vec4(g, 1.); }`;

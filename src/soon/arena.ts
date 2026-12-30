@@ -1,10 +1,11 @@
 /**
- * What those in the garden do to each other, and to its floor. Whoever holds the
- * button of the mouse has a card in their hand, and where they let go of it it
- * flies; the longer they looked at somebody the straighter. Whoever only taps
- * it strikes at who stands close; and whoever holds it for four seconds, and
- * then lets go, does what only they can do: to whom they point at, or to
- * whoever is nearest, wherever they look. Lubo takes hold of the
+ * What those in the garden do to each other, and to its floor. Every click of
+ * the mouse throws a card. Whoever holds its button over somebody comes nearer
+ * to them, up to twice as near, and the card flies when they let go: the longer
+ * they looked the straighter. A key of its own, or a button where there are no
+ * keys, is for the rest: whoever only taps it strikes at who stands close; and
+ * whoever holds it for four seconds, and then lets go, does what only they can
+ * do: to whom they point at, or to whoever is nearest. Lubo takes hold of the
  * cubes of the floor as well. Every page works out the same from what is said:
  * a card flies on each of them, and only the one it hits says that it did.
  */
@@ -29,8 +30,8 @@ import type { Town } from './towers.ts';
 
 export const KINS = ['lubo', 'bordo', 'green', 'white'] as const satisfies readonly Kin[];
 /** So long a key is held before it is no tap any more, and before what somebody holds is more than a card. */
-const TAP = 0.24; const SHOWS = 0.1; const LONG = 4; /** So long a card waits for a hand that has just thrown one. */ const LATER = 0.8;
-/** How far a card can be thrown at the most. */ const FURTHEST = 1200; /** How far away Lubo builds; how long he holds the floor before he does, if his hand stays where it is; and how long it takes until his wall is one block higher. */ const FAR = 270; const TAKES = 0.15; const GROWS = 0.2; /** So many cubes of the floor he goes over at once, at the most. */ const LONGEST = 120;
+const TAP = 0.24; const SHOWS = 0.1; const LONG = 4; /** So long a card waits for a hand that has just thrown one, and so many do. */ const LATER = 3; const WAIT = 4; /** So long somebody holds a card over one of the others until they are as near to them as they come; and so soon they are where they were when they let go. */ const NEARS = 4.5; const LEAVES = 0.35;
+/** How far a card can be thrown at the most. */ const FURTHEST = 1200; /** How far away Lubo builds; how long he holds the floor before he does, if his hand stays where it is; and how long it takes until his wall is one block higher. */ const FAR = 330; const TAKES = 0.22; const GROWS = 0.2; /** So many cubes of the floor he goes over at once, at the most. */ const LONGEST = 120;
 type Look = { across: V3; upward: V3; ahead: V3; eye: V3 };
 /** Everything of this picture that it needs. */
 export type Now = { t: number; dt: number; there: boolean; still: boolean; walker: Walker; who: number; hand: ReturnType<Hands['read']>; look: Look | null; company: Company | null; town: Town; meadow: Meadow; ground: Ground; signs: Signs; eyes: Eyes; /** Somebody turns towards a place for a while. */ faces: (to: () => readonly [number, number], until: number) => void; /** They turn once round themselves in the air. */ twirls: () => void };
@@ -40,7 +41,7 @@ type Ghost = { id: string; walker: Walker; until: number; way: number };
 
 export class Arena {
   readonly raised = new Raisings(); readonly throws = new Throws(); readonly duel = new Duelist(); private readonly guests: Guests | null; private readonly me: string; private readonly luck: () => number; private readonly make: (who: number, was: Walker) => Walker | null; readonly land: Land;
-  private tasks: Task[] = []; /** Since when a card is held, whether something was thrown with it, and whether it is more than a card already. */ private arm: { at: number; used: boolean; full: boolean; /** How many seconds of it were seen. */ seen: number } | null = null; /** When they pulled at what holds them last. */ private pulled = -1e9; private free = 0; private bend = 1; /** Where a card goes as soon as the hand is free again. */ private flings: { id: string | null; at: V3; until: number } | null = null; /** At whom they look, how much, and for how long they did not. */ private looksAt: { id: string; much: number; away: number } | null = null;
+  private tasks: Task[] = []; /** Since when a card is held, whether something was thrown with it, and whether it is more than a card already. */ private arm: { at: number; used: boolean; full: boolean; /** How many seconds of it were seen. */ seen: number; /** It is held for what only they can do. */ own: boolean } | null = null; /** When they pulled at what holds them last. */ private pulled = -1e9; private free = 0; private bend = 1; /** Where a card goes as soon as the hand is free again. */ private flings: { id: string | null; at: V3; until: number }[] = []; /** Where they pointed last, while they held one. */ private points: readonly [number, number] | null = null; /** To whom they come nearer, and how much of it. */ private nears: { id: string; much: number; away: number } | null = null; /** At whom they look, how much, and for how long they did not. */ private looksAt: { id: string; much: number; away: number } | null = null;
   private stroke: Stroke | null = null; /** Whom the black book runs at. */ private charge: { id: string; until: number } | null = null; /** Where Ebysa goes on her rope, and from where. */ private ropes: { id: string; from: readonly [number, number]; t: number; high: number } | null = null; /** Somebody has a rope round this user. */ private caught = -1; /** Whom they step up to for a blow. */ private steps: { id: string; until: number } | null = null;
   private binds: { at: number; does: 'bound' | 'kneel' } | null = null; private healed: ActName | null = null; /** What they do now, and for how long: whoever gets up too early has nothing of it. */ private eases: ActName | null = null; private eased = 0; private falling = false; private overAt: number | null = null; private aloneAt: number | null = null; private safe = 0; private astray = 0; ghost: Ghost | null = null; private held: number | null = null;
   constructor(guests: Guests | null, luck: () => number, make: (who: number, was: Walker) => Walker | null, land = new Land()) { this.guests = guests; this.me = guests ? shortOf(guests.me) : ''; this.luck = luck; this.make = make; this.land = land; land.raised = this.raised; this.raised.carries = (c, r) => this.stood(c, r); this.raised.lends = (c, r, to) => this.lies(c, r, to); this.throws.ground = (x, z) => land.at(x, z); }
@@ -49,8 +50,8 @@ export class Arena {
   floor(town: Town, x: number, z: number, y: number): number { const on = town.floor(x, z, y, STEP); const ground = this.land.floor(x, z, y); return on > 0 ? Math.max(on, ground) : ground; }
   private solid(town: Town, p: V3): boolean { return this.land.inside(p[0], p[1], p[2]) || town.inside(p[0], p[1], p[2]); }
   get petals() { return this.duel.life; }
-  /** Whether nothing else should come over them now. */
   /** Nobody else is left, and they are. */ get won(): boolean { return this.overAt !== null && !this.duel.lost; }
+  /** Whether nothing else should come over them now. */
   get busy(): boolean { return this.arm !== null || this.charge !== null || this.stroke !== null || this.ropes !== null || this.binds !== null || this.duel.lost || this.caught > this.nowAt; }
   /** How often they have pulled at what holds them, or nothing. */
   get tries(): number | null { return this.held; }
@@ -58,16 +59,25 @@ export class Arena {
 
   /** What somebody presses, before they go anywhere. */
   presses(now: Now) {
-    if (this.land.t !== now.t) this.land.begin(now.t, now.t, now.walker.x, now.walker.z); const { t, walker, hand, there } = now; const kin = KINS[now.who]; const holds = walker.held && !this.duel.lost && walker.acts !== 'lost'; const can = there && !walker.held && !walker.down && !this.duel.lost && this.caught < t && !this.charge && !this.ropes;
-    for (let i = 0; i < hand.pulls; i++) { if (holds) { if (t - this.pulled > SOON) walker.tries = 0; this.pulled = t; walker.tug(); now.eyes.jolt(0.35); if (walker.tries >= TUGS) this.loose(now); } else if (can) this.arm = { at: t, used: false, full: false, seen: 0 }; }
-    if (this.arm && !can) this.arm = null; this.focuses(now, can); const shot = hand.shots[hand.shots.length - 1];
-    if (this.arm && (shot || !hand.card)) { const { arm } = this; const aim = shot && now.look ? this.aims(now, ...shot) : null; const short = !hand.card && !arm.used && !arm.full && t - arm.at < TAP; if (short) this.strikes(now, kin); else if (!(arm.full && this.strongest(now, kin, aim?.id ?? null)) && aim) this.flings = { ...aim, until: t + LATER }; if (hand.card) { arm.used = true; arm.at = t; arm.full = false; arm.seen = 0; } else this.arm = null; }
-    if (this.flings) { const { id, at, until } = this.flings; if (!can || t > until) this.flings = null; else if (t > this.free) { this.flings = null; this.throw(now, kin, { id, at: (id && this.leads(now, id)) || at }); } }
-    const { arm } = this; walker.carries = (arm && t - arm.at > SHOWS) || this.flings ? (kin === 'lubo' ? 2 : 1) : 0; if (arm && !arm.full && t - arm.at > arm.seen + 1) { arm.seen += 1; arm.full = arm.seen >= LONG; const { at } = walker.grip('S'); now.signs.burst(t, at[0], at[1], at[2], now.still ? 0 : arm.full ? 14 : 2 + arm.seen, arm.full ? 24 : 12, 0.7, 0.8); }
+    if (this.land.t !== now.t) this.land.begin(now.t, now.t, now.walker.x, now.walker.z); const { t, walker, hand, there } = now; const kin = KINS[now.who]; const holds = walker.held && !this.duel.lost && walker.acts !== 'lost'; const may = there && !walker.held && !this.duel.lost; const can = may && !walker.down && this.caught < t && !this.charge && !this.ropes;
+    for (let i = 0; i < hand.pulls; i++) { if (holds) { if (t - this.pulled > SOON) walker.tries = 0; this.pulled = t; walker.tug(); now.eyes.jolt(0.35); if (walker.tries >= TUGS) this.loose(now); } else if (may) this.arm = { at: t, used: false, full: false, seen: 0, own: hand.own }; }
+    if (!may) { this.arm = null; this.flings = []; } this.focuses(now, can); if (hand.aim) this.points = hand.aim;
+    /* Every click is a card, however soon after the one before it. */ if (this.arm && now.look && !this.stroke?.on) for (const shot of hand.shots) { const { arm } = this; const aim = this.aims(now, ...shot); if (!(arm.own && arm.full && can && this.strongest(now, kin, aim.id))) this.flies(now, aim); arm.used = true; arm.at = t; arm.full = false; arm.seen = 0; }
+    if (this.arm && !hand.card) { const { arm } = this; this.arm = null; if (arm.own && !arm.used && can && now.look) { const [x, y] = this.points ?? [innerWidth / 2, innerHeight / 2]; const id = now.company?.under(x, y) ?? null; if (!(arm.full && this.strongest(now, kin, id))) { if (t - arm.at < TAP && this.close(now)) this.strikes(now, kin); else this.flies(now, id || this.points ? this.aims(now, x, y) : this.before(now)); } } } if (!hand.card) this.points = null;
+    this.flings = this.flings.filter((one) => t <= one.until); if (this.flings.length && can && t > this.free) { const { id, at } = this.flings.shift() as { id: string | null; at: V3 }; this.throw(now, kin, { id, at: (id && this.leads(now, id)) || at }); }
+    const { arm } = this; walker.carries = (arm && t - arm.at > SHOWS) || this.flings.length ? (kin === 'lubo' ? 2 : 1) : 0; if (arm?.own && !arm.full && t - arm.at > arm.seen + 1) { arm.seen += 1; arm.full = arm.seen >= LONG; const { at } = walker.grip('S'); now.signs.burst(t, at[0], at[1], at[2], now.still ? 0 : arm.full ? 14 : 2 + arm.seen, arm.full ? 24 : 12, 0.7, 0.8); }
     this.grips(now, kin, can);
   }
   /** Whoever looks at one of the others while they aim sees them clearer and clearer. A slip is nothing; somebody else is somebody else. */
-  private focuses({ dt, hand, company }: Now, can: boolean) { const on = can && hand.aim ? company?.under(...hand.aim) ?? null : null; let one = this.looksAt; if (on && one?.id !== on) one = this.looksAt = { id: on, much: 0, away: 0 }; if (!one) return; if (on) { one.much = Math.min(1, one.much + dt / FOCUS); one.away = 0; return; } one.away += dt; if (one.away > SLIPS) one.much -= dt / FORGETS; if (one.much <= 0 || !company?.one(one.id)) this.looksAt = null; }
+  private focuses(now: Now, can: boolean) { const { dt, hand, company } = now; const on = can && hand.aim ? company?.under(...hand.aim) ?? null : null; this.comesNear(now, on); let one = this.looksAt; if (on && one?.id !== on) one = this.looksAt = { id: on, much: 0, away: 0 }; if (!one) return; if (on) { one.much = Math.min(1, one.much + dt / FOCUS); one.away = 0; return; } one.away += dt; if (one.away > SLIPS) one.much -= dt / FORGETS; if (one.much <= 0 || !company?.one(one.id)) this.looksAt = null; }
+  /** One more goes there, as soon as the hand is free. Whoever lies there gets up for it. */
+  private flies({ t, walker }: Now, aim: { id: string | null; at: V3 }) { if (this.flings.length < WAIT) this.flings.push({ ...aim, until: t + LATER }); if (walker.down) walker.stop(); }
+  /** Where a card goes that nobody aims: to whoever stands before them, or straight on. */
+  private before(now: Now): { id: string | null; at: V3 } { const { look, company, walker } = now; const [ax, , az] = (look as Look).ahead; const l = Math.hypot(ax, az) || 1; let best: string | null = null; let least = 420; for (const one of company?.list ?? []) { const w = one.walker; if (!w || one.state.duel?.life === 0) continue; const [dx, dz] = [w.x - walker.x, w.z - walker.z]; const far = Math.hypot(dx, dz); if (far < least && (dx * ax + dz * az) / l > 0.87 * far) { best = one.id; least = far; } } const to = best && this.leads(now, best); if (to) return { id: best, at: to }; const [x, y, z] = walker.heart; return { id: null, at: [x + (ax / l) * 170, y - 14, z + (az / l) * 170] }; }
+  /** Whoever holds a card over somebody comes nearer to them, more and more; and goes back as soon as it is gone. */
+  private comesNear({ t, dt, hand }: Now, on: string | null) { const holds = this.arm !== null && hand.card; let one = this.nears; if (holds && on && one?.id !== on && (!one || one.away > SLIPS)) one = this.nears = { id: on, much: one?.much ?? 0, away: 0 }; if (!one) return; if (holds && on === one.id) { one.away = 0; if (t > this.free) one.much = Math.min(1, one.much + dt / NEARS); return; } one.away += dt; if (!holds || one.away > SLIPS) one.much -= dt / (holds ? 1.2 : LEAVES); if (one.much <= 0) this.nears = null; }
+  /** To whom they come nearer now, and how much, up to one. */
+  get nearer(): { readonly id: string; readonly much: number } | null { return this.nears; }
   /** At whom they look now, and how much, up to one. */
   get focus(): { readonly id: string; readonly much: number } | null { return this.looksAt; }
   /** Where somebody will be when a card comes to them. */
@@ -97,8 +107,6 @@ export class Arena {
     const { t, walker, company } = now; if (t < this.free) return; const does = CLOSE[kin]; const id = this.close(now); this.free = t + (does === 'fist' ? 1.45 : does === 'pen' ? 0.85 : 0.6); walker.do(does); const target = id ? company?.one(id)?.walker : null; if (target) now.faces(() => [target.x, target.z], t + 0.9); const from = walker.heart; this.duel.say(t, does, id, from, target?.heart ?? from);
     if (target && id) { this.steps = { id, until: t + (does === 'fist' ? 0.5 : 0.24) }; this.later(t + LANDS[does], () => this.sparks(now, target.heart, does === 'fist' ? 14 : 7)); if (does === 'fist' && this.duel.moved(2)) this.seizes(now, 1.5); }
   }
-  /** Lubo pressed on the floor and let go at once: whoever stands close to him is struck. False when nobody does. */
-  knocks(now: Now): boolean { const { walker, there } = now; if (KINS[now.who] !== 'lubo' || !there || walker.held || walker.down || this.duel.lost || this.caught > now.t || !this.close(now)) return false; this.stroke = null; this.strikes(now, 'lubo'); return true; }
   private sparks({ signs, still }: Now, [x, y, z]: V3, many: number) { signs.burst(this.nowAt, x, y, z, still ? 0 : many, 34, 0.6, 1); }
   /** The same to whom they mean, or else to the nearest it can be done to: nobody has to look at them for it. */
   private strongest(now: Now, kin: Kin, meant: string | null): boolean { const { company, walker } = now; const far = ({ x, z }: Walker) => Math.hypot(x - walker.x, z - walker.z); const all = (company?.list ?? []).flatMap((one) => (one.walker && one.state.duel?.life !== 0 ? [{ id: one.id, far: one.id === meant ? -1 : far(one.walker) }] : [])).sort((a, b) => a.far - b.far); return all.some(({ id }) => this.strong(now, kin, id)); }
@@ -111,16 +119,14 @@ export class Arena {
   }
 
   /** Which cube of the floor is there, where somebody points, if he can reach it. What he has built hides nothing from him. */
-  finds({ look, walker, town }: Now, x: number, y: number): [number, number] | null { if (!look) return null; const seen = this.land.seen(look.eye, this.ray(look, x, y), 900, true); if (!seen) return null; const at: [number, number] = [seen.c, seen.r]; const [px, pz] = [(at[0] + 0.5) * CELL, (at[1] + 0.5) * CELL]; return Math.hypot(px - walker.x, pz - walker.z) > FAR || town.taken(px, pz) ? null : at; }
+  finds({ look, walker, town }: Now, x: number, y: number): [number, number] | null { if (!look) return null; const seen = this.land.seen(look.eye, this.ray(look, x, y), 900, true); /* On what hangs in the air he builds nothing. */ if (!seen || seen.hangs) return null; const at: [number, number] = [seen.c, seen.r]; const [px, pz] = [(at[0] + 0.5) * CELL, (at[1] + 0.5) * CELL]; return Math.hypot(px - walker.x, pz - walker.z) > FAR || town.taken(px, pz) ? null : at; }
   /** Lubo and the floor: wherever his hand goes over it a wall gets up, and as long as he holds it, it grows. He does not have to go there: the cubes come when he calls them. */
   private grips(now: Now, kin: Kin, can: boolean) {
     const { t, walker, hand } = now; if (kin !== 'lubo' || !can || this.arm || !hand.grip) { if (this.stroke) { const { on } = this.stroke; this.stroke = null; if (walker.acts === 'lift') walker.stop(); if (on && can && this.duel.moved()) this.seizes(now, 0.7); } return; }
-    const one = (this.stroke ??= { at: t, on: false, last: null, cells: [] }); for (const [x, y] of hand.trail.length ? hand.trail : one.cells.length ? [] : [hand.grip]) { const at = this.finds(now, x, y); if (at) for (const [c, r] of lined(one.last ?? at, at)) if (one.cells.length < LONGEST && !one.cells.some((had) => had.c === c && had.r === r)) one.cells.push({ c, r, at: t, had: this.raised.many(c, r) }); one.last = at; }
+    const one = (this.stroke ??= { at: t, on: false, last: null, cells: [] }); for (const [x, y] of hand.trail.length ? hand.trail : one.cells.length ? [] : [hand.grip]) { const at = this.finds(now, x, y); /* Where his hand goes out of his reach and comes back the wall goes on, and has no gap there. */ if (!at) continue; for (const [c, r] of lined(one.last ?? at, at)) if (one.cells.length < LONGEST && !one.cells.some((had) => had.c === c && had.r === r) && !now.town.taken((c + 0.5) * CELL, (r + 0.5) * CELL)) one.cells.push({ c, r, at: t, had: this.raised.many(c, r) }); one.last = at; }
     if (!one.on && (one.cells.length > 1 || t - one.at > TAKES)) { one.on = true; for (const cell of one.cells) cell.at = t; } if (!one.on || !one.cells.length) return; for (const { c, r, at, had } of one.cells) this.raised.draw(t, c, r, Math.min(TALL, Math.max(LOW, had + 1) + Math.floor((t - at) / GROWS)) * CELL);
     const end = one.cells[one.cells.length - 1]; now.faces(() => [(end.c + 0.5) * CELL, (end.r + 0.5) * CELL], t + 0.4); if (walker.speed < 6 && !walker.air && !walker.acts) walker.do('lift'); else if (walker.speed > 14 && walker.acts === 'lift') walker.stop();
   }
-  /** Pressed on the floor, and not held: some blocks come there. */
-  taps(now: Now, x: number, z: number): boolean { if (KINS[now.who] !== 'lubo' || this.arm || now.walker.held || now.walker.down || !now.there || now.town.taken(x, z) || Math.hypot(x - now.walker.x, z - now.walker.z) > FAR) return false; const [c, r] = [Math.floor(x / CELL), Math.floor(z / CELL)]; const had = this.raised.many(c, r); if (had >= TALL) return false; this.raised.draw(now.t, c, r, Math.min(TALL, had ? had + 2 : LOW) * CELL); now.faces(() => [x, z], now.t + 0.6); if (now.walker.speed < 6 && !now.walker.air) { now.walker.do('lift'); this.later(now.t + 0.7, () => { if (now.walker.acts === 'lift' && !this.stroke) now.walker.stop(); }); } if (this.duel.moved()) this.seizes(now, 0.7); return true; }
   /** Whether somebody or a flower stands on a cube, so that it has to come up with them; and whether one lies there that can be taken away. */
   private stood(c: number, r: number): boolean { const { last } = this; if (!last) return false; const [x, z] = [(c + 0.5) * CELL, (r + 0.5) * CELL]; const on = (one: Walker | null) => !!one && Math.abs(one.x - x) < 6 && Math.abs(one.z - z) < 6; return on(last.walker) || (last.company?.list ?? []).some((one) => on(one.walker)) || last.meadow.stands(x, z, 4); }
   private lies(c: number, r: number, to: readonly [number, number]): boolean { const { last } = this; if (!last) return true; const [x, z] = [(c + 0.5) * CELL, (r + 0.5) * CELL]; return Math.abs(this.land.low(c, r) - this.land.low(...to)) < 3 && !last.meadow.stands(x, z, 6) && !last.town.taken(x, z) && this.land.whole(c, r); }
@@ -152,14 +158,14 @@ export class Arena {
     const { t, dt, walker, company, town, signs, still, ground } = now; this.own = walker; this.nowAt = t; this.last = now; const kin = KINS[now.who];
     for (const one of company?.list ?? []) { const { duel } = one.state; if (duel) { for (const blow of one.blows()) this.hears(now, one, blow); for (const { c, r, high, ago } of duel.raised) this.raised.draw(t, c, r, high, one.short, ago); if (later(duel.round, this.duel.round)) this.renews(now, duel.round); } }
     if (this.tasks.length) { const due = this.tasks.filter((one) => t >= one.at); this.tasks = this.tasks.filter((one) => t < one.at); for (const one of due) if (!one.of || one.of === this.own) one.act(); }
-    this.raised.step(t, dt); let heard = 0; for (const { c, r, first } of this.raised.fresh) { const [x, z] = [(c + 0.5) * CELL, (r + 0.5) * CELL]; const near = Math.hypot(x - walker.x, z - walker.z) < 90; if (first) ground.cubes.wave(x, z, t, 1.6); if (!still && (first || (heard < 4 && near))) { heard += 1; signs.burst(t, x, this.land.at(x, z) + 0.5, z, first ? 4 : 2, 15, 0.5, 0.6); } if (near && first) now.eyes.jolt(0.16); } this.raised.fresh = [];
+    this.raised.step(t, dt); let heard = 0; for (const { c, r, first } of this.raised.fresh) { const [x, z] = [(c + 0.5) * CELL, (r + 0.5) * CELL]; const near = Math.hypot(x - walker.x, z - walker.z) < 90; if (first) ground.cubes.over(this.land.spreads(x, z, this.land.low(c, r), 1.6), t, 1.6); if (!still && (first || (heard < 4 && near))) { heard += 1; signs.burst(t, x, this.land.at(x, z) + 0.5, z, first ? 4 : 2, 15, 0.5, 0.6); } if (near && first) now.eyes.jolt(0.16); } this.raised.fresh = [];
     // On her rope Ebysa goes where it leads, and leaps back from there.
     if (this.ropes) { const { id, from, t: began, high } = this.ropes; const one = company?.one(id)?.walker; const u = t - began; if (!one || walker.acts !== 'rope') { this.ropes = null; walker.roped = null; } else { const [dx, dz] = [from[0] - one.x, from[1] - one.z]; const far = Math.hypot(dx, dz) || 1; const [nx, nz] = [dx / far, dz / far]; const to = u < ROPE.kicks ? mix(far, 19, smooth(ROPE.holds, ROPE.pulls, u)) : mix(19, 50, smooth(ROPE.kicks, ROPE.back - 0.1, u)); if (u > ROPE.holds) { walker.x = one.x + nx * to; walker.z = one.z + nz * to; walker.y = Math.max(walker.base, mix(high, one.y, smooth(ROPE.holds, ROPE.pulls, u) * smooth(ROPE.back, ROPE.kicks, u))); } walker.yaw = around(walker.yaw + around(Math.atan2(-nx, -nz) - walker.yaw) * Math.min(1, dt * 14)); } }
     // Whoever stops pulling begins anew; and whoever fell from the last blow sits down as soon as they are on the floor.
     if (this.binds && (!walker.held || walker.acts !== this.binds.does)) this.binds = null; if (this.binds && walker.tries && walker.tries < TUGS && t - this.pulled > SOON) walker.tries = 0; this.held = this.binds && walker.held ? walker.tries : null; if (this.falling && !walker.air) { this.falling = false; walker.falls(); } if (this.duel.lost && !this.falling && !walker.air && walker.acts !== 'lost') walker.falls();
     // Flowers do them good.
     const does = walker.acts; if (does !== this.eases) { this.eases = does; this.eased = 0; } this.eased += dt; if (!does || !(does in HEALED)) this.healed = null; else if (this.healed !== does && this.eased > HEALED[does as keyof typeof HEALED]) { this.healed = does; if (this.duel.heal(does === 'lie' ? RESTS : STROKES)) { const [x, y, z] = walker.heart; signs.pop('heart', t); signs.burst(t, x, y, z, still ? 0 : 10, 18, 1.1, 0.8); } }
-    this.throws.step(t, (p) => this.solid(town, p), (one, a, b) => this.meets(now, one, a, b), (p) => { const floor = this.land.at(p[0], p[2]); if (p[1] < floor + 1 && p[1] > floor - 4) ground.cubes.step(p[0], p[2], t, 0.9); signs.burst(t, p[0], p[1] + 0.6, p[2], still ? 0 : 5, 16, 0.6, 0.6); });
+    this.throws.step(t, (p) => this.solid(town, p), (one, a, b) => this.meets(now, one, a, b), (p) => { const [on] = this.land.spreads(p[0], p[2], p[1], 0.5); if (on && Math.abs(p[1] - on.high) < 4) ground.cubes.step(p[0], p[2], t, 0.9, on.up); signs.burst(t, p[0], p[1] + 0.6, p[2], still ? 0 : 5, 16, 0.6, 0.6); });
     // When only one is left the game is over, and after a while everybody begins anew.
     const lives = [...(company?.list ?? [])].flatMap((one) => (one.state.duel ? [one.state.duel.life] : [])); if (over([this.duel.life, ...lives])) { this.overAt ??= t; if (t - this.overAt > ANEW) this.renews(now, Math.max(this.duel.round, ...(company?.list ?? []).map((one) => one.state.duel?.round ?? 0)) + 1); } else this.overAt = null; if (!lives.length && this.duel.life < 40) { this.aloneAt ??= t; if (t - this.aloneAt > 6) this.renews(now, this.duel.round); } else this.aloneAt = null;
     this.sees(now, kin);
@@ -183,7 +189,7 @@ export class Arena {
     const made = this.make(best.who, best.walker); if (!made) return; const goes = best.walker.speed > 6 ? best.walker.yaw : Math.atan2(best.walker.x - walker.x, best.walker.z - walker.z); this.ghost = { id: best.id, walker: made, until: t + ASTRAY, way: goes + (this.luck() < 0.5 ? 1 : -1) * (1.1 + 1.3 * this.luck()) }; best.double = made;
   }
   /** Somebody else walks on for this user: nothing of what was begun stays. */
-  another() { this.arm = null; this.flings = null; this.looksAt = null; this.charge = null; this.stroke = null; this.ropes = null; this.binds = null; this.healed = null; }
+  another() { this.arm = null; this.flings = []; this.nears = null; this.looksAt = null; this.charge = null; this.stroke = null; this.ropes = null; this.binds = null; this.healed = null; }
 
   /** What is told to the others. */
   told(t: number, walker: Walker): Duel { return this.duel.told(t, walker.carries, walker.held ? walker.tries : 0, this.raised.told(t)); }
@@ -191,7 +197,7 @@ export class Arena {
 
   /** Hands everything to the painters: the cards, and the vines that hold somebody. */
   give(cards: Cards, bed: Flowerbed, t: number, walker: Walker, bare: boolean, company: Company | null) {
-    cards.begin(); this.throws.give(cards, t); if (!bare) holds(cards, walker, this.arm?.full ?? false, 1); stuckIn(cards, walker, this.duel.stuck.map((one) => ({ ...one, ago: t - one.t }))); vines(bed, walker);
+    cards.begin(); this.throws.give(cards, t); if (!bare) holds(cards, walker, (this.arm?.own && this.arm.full) ?? false, 1); stuckIn(cards, walker, this.duel.stuck.map((one) => ({ ...one, ago: t - one.t }))); vines(bed, walker);
     for (const one of company?.list ?? []) { const w = one.seen; if (!w || one.far > 620) continue; holds(cards, w, false, one.who + 2); const { duel } = one.state; if (duel) stuckIn(cards, w, duel.stuck.map((card) => ({ ...card, ago: card.ago + t - one.came }))); vines(bed, w); }
   }
 }

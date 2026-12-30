@@ -32,7 +32,7 @@ import { writesFrom, writesNow } from './writes';
 
 /** What is written on the world itself, and what the page calls it. */
 const WORDS: Record<string, Key> = {
-  Lubo: 'land.lubo', Ebysa: 'land.bordo', Stella: 'land.green', 'Black Book': 'land.white', Choose: 'land.choose', Close: 'close', 'Who walks': 'land.who', 'From where you see': 'land.sees', Colours: 'land.colours', 'Another floor': 'land.floor', 'Another sky': 'land.sky', 'The ring of colours': 'land.ring', 'Colour of the world': 'land.hue', 'See with their own eyes': 'land.eyes', 'See them from behind': 'land.behind', 'See them from the front': 'land.front', TAP: 'land.tap', Life: 'land.life', 'Hold a card': 'land.card', CARD: 'land.throws', CHAT: 'land.talk', FREE: 'land.free', ROLL: 'land.roll', LOOK: 'land.look', Roll: 'land.rolls', 'Speak with whoever is beside you': 'land.speak',
+  Lubo: 'land.lubo', Ebysa: 'land.bordo', Stella: 'land.green', 'Black Book': 'land.white', Choose: 'land.choose', Close: 'close', 'Who walks': 'land.who', 'From where you see': 'land.sees', Colours: 'land.colours', 'Another floor': 'land.floor', 'Another sky': 'land.sky', 'The ring of colours': 'land.ring', 'Colour of the world': 'land.hue', 'See with their own eyes': 'land.eyes', 'See them from behind': 'land.behind', 'See them from the front': 'land.front', TAP: 'land.tap', Life: 'land.life', 'Hold a card': 'land.card', CARD: 'land.throws', CHAT: 'land.talk', FREE: 'land.free', ROLL: 'land.roll', LOOK: 'land.look', POWER: 'land.own', Roll: 'land.rolls', 'Speak with whoever is beside you': 'land.speak',
   'This place needs WebGL 2, and this browser does not have it.': 'land.missing', 'This place could not be loaded.': 'land.lost', 'Try again': 'again',
 };
 const LONG = 'A garden of cubes';

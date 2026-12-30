@@ -50,7 +50,7 @@ class Other {
   step(dt: number, t: number, floor: Floor) {
     const { walker: w, state } = this; if (!w) return; w.base = floor(w.x, w.z, state.air ? w.y : Math.max(w.y, state.y)); w.carries = state.duel?.carries ?? 0; const late = t - this.came; const fast = late > STANDS ? 0 : state.speed; const on = Math.min(0.32, late) * fast; const [s, c] = [Math.sin(state.yaw), Math.cos(state.yaw)]; const [ex, ez] = [state.x + s * on - w.x, state.z + c * on - w.z]; const off = Math.hypot(ex, ez);
     if (this.meets) { this.deeds = state.deeds; this.leaping = 0; w.step(dt, this.meets); return; }
-    if (off > JUMP) { w.place(state.x, state.z, state.yaw); if (state.air) w.drop(state.y); return; } if (state.air && !w.air && state.y > w.base + 26 && late < 0.4) w.drop(state.y);
+    if (off > JUMP) { w.base = floor(state.x, state.z, state.y); w.place(state.x, state.z, state.yaw); if (state.air) w.drop(state.y); return; } if (state.air && !w.air && state.y > w.base + 26 && late < 0.4) w.drop(state.y);
     // They go as fast as they said, and a little more or less to be where they are; and what is left of the way they are carried.
     let [x, z] = [s * fast + ex * 2.2, c * fast + ez * 2.2]; const wish = Math.hypot(x, z); if (fast < 2) { if (off < 3.5) [x, z] = [0, 0]; else { const k = Math.min(WALK * 1.3, off * 3) / off; [x, z] = [ex * k, ez * k]; } } else if (wish > DASH) { x *= DASH / wish; z *= DASH / wish; }
     if (this.faces && t > this.faces.until) this.faces = null; const to = this.faces?.to(); const face = to ? Math.atan2(to[0] - w.x, to[1] - w.z) : state.yaw; const leap = this.leaping > 0 && (!w.air || w.aloft > 0.22); if (leap) this.leaping -= 1;
@@ -89,15 +89,17 @@ export class Company {
   /** Everybody goes on; and whoever stands in this user's way makes room for them, as they do. */
   step(dt: number, t: number, own: Walker) {
     for (const one of this.all.values()) {
-      if (t - one.came > GONE || this.guests.hidden(one.id)) { this.left(one.id); continue; } if (one.who !== one.state.who) { const made = this.make(one.state.who, one.walker); if (made) { const first = !one.walker; if (first) { made.place(one.state.x, one.state.z, one.state.yaw); if (one.state.air) made.drop(one.state.y); } one.walker = made; one.who = one.state.who; one.deeds = one.state.deeds; /* Whoever sleeps when one comes is asleep. */ const does = one.state.act === null ? null : DEEDS[one.state.act]; const act: Act | null = does && ACTS[does]; if (does && act?.stays) made.do(does); } }
+      if (t - one.came > GONE || this.guests.hidden(one.id)) { this.left(one.id); continue; } if (one.who !== one.state.who) { const made = this.make(one.state.who, one.walker); if (made) { const first = !one.walker; if (first) { made.base = this.floor(one.state.x, one.state.z, one.state.y); made.place(one.state.x, one.state.z, one.state.yaw); if (one.state.air) made.drop(one.state.y); } one.walker = made; one.who = one.state.who; one.deeds = one.state.deeds; /* Whoever sleeps when one comes is asleep. */ const does = one.state.act === null ? null : DEEDS[one.state.act]; const act: Act | null = does && ACTS[does]; if (does && act?.stays) made.do(does); } }
       const w = one.walker; if (!w) continue; one.step(dt, t, this.floor); const [dx, dz] = [own.x - w.x, own.z - w.z]; one.far = Math.hypot(dx, dz); one.away = Math.hypot(one.far, Math.max(0, Math.abs(own.y - w.y) - LEAP)); if (one.far < 21 && !one.meets && !one.double && Math.abs(own.y - w.y) < 40 && own.acts !== 'rope' && w.acts !== 'rope') { const k = (21 - one.far) * ease(9, dt); const [nx, nz] = one.far > 0.1 ? [dx / one.far, dz / one.far] : [1, 0]; own.x += nx * k; own.z += nz * k; }
     }
   }
   /** Tell the others where this user is: ten times a second while something happens, and now and then when nothing does. */
-  tell(t: number, own: Walker, who: number, held: boolean, rests = false, more: Pick<State, 'duel' | 'writes' | 'pair'> = {}) {
+  tell(t: number, own: Walker, who: number, held: boolean, rests = false, more: Pick<State, 'duel' | 'writes' | 'pair' | 'clock'> = {}) {
     const busy = own.speed > 1 || own.air || own.acts !== null || own.carries > 0; if (t < this.due && !rests) return; this.due = t + (busy ? 0.1 : 0.4); const act = own.acts ? DEEDS.indexOf(own.acts) : -1;
     this.guests.say(write_(own, { who, held: held && !rests, leaps: this.leaps, act: act < 0 ? null : act, speed: rests ? 0 : own.speed, gifts: this.gifts, ...more }));
   }
+  /** What time it is for the ground: whoever's address is the lowest of all says it. Nothing where that is this user. */
+  first(t: number): number | null { let best: Other | null = null; for (const one of this.all.values()) if (one.state.clock !== undefined && one.short < (best?.short ?? this.me)) best = one; return best ? (best.state.clock as number) + t - best.came : null; }
   /** Something happened that nobody should hear of late. */
   soon() { this.due = 0; }
   /** So many coins for somebody. */
@@ -127,4 +129,4 @@ export class Company {
   under(x: number, y: number): string | null { let found: string | null = null; let far = Infinity; for (const one of this.all.values()) { const at = one.box; if (!at || one.far > far) continue; if (Math.abs(x - at[0]) < at[2] && y > at[1] - 16 && y < at[1] + at[3] + 6) { found = one.id; far = one.far; } } return found; }
   end() { for (const one of [...this.all.values()]) one.name.remove(); this.all.clear(); this.layer.remove(); }
 }
-const write_ = (own: Walker, more: Pick<State, 'who' | 'held' | 'leaps' | 'act' | 'speed' | 'gifts' | 'duel' | 'writes' | 'pair'>) => write({ ...more, air: own.air, x: own.x, y: own.y, z: own.z, yaw: own.yaw, deeds: own.deeds });
+const write_ = (own: Walker, more: Pick<State, 'who' | 'held' | 'leaps' | 'act' | 'speed' | 'gifts' | 'duel' | 'writes' | 'pair' | 'clock'>) => write({ ...more, air: own.air, x: own.x, y: own.y, z: own.z, yaw: own.yaw, deeds: own.deeds });

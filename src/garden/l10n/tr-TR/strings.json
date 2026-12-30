@@ -419,7 +419,8 @@
   "land.free": "KURTUL",
   "land.roll": "YUVARLAN",
   "land.look": "BAK",
+  "land.own": "GÜÇ",
   "land.rolls": "Yuvarlan",
   "land.speak": "Yanındakiyle konuş",
-  "land.long": "Grubunun taş bir yıldızın altındaki bahçesi. W A S D ya da ok tuşlarıyla yürü, Shift ile koş, Boşluk ile zıpla, havada bir kez daha zıpla, E ile yuvarlan. Farenin sağ tuşunu basılı tutup hareket ettirerek etrafa ve yukarı bak. Sol tuşa kısa basınca yakınındakine vurursun, seni tutan şeyden de arka arkaya beş kez basarak kurtulursun. Basılı tutunca elinde kart olur, birinin üzerinde bırakınca ona atarsın: üzerinde ne kadar uzun tutarsan kart o kadar düz gider. Dört saniye basılı tutup bırakınca yalnız senin yapabildiğin şeyi yaparsın. Lubo'yken zemine basılı tutup fareyi gezdirerek inşa edersin. Gruptan burada olanların adı üstlerinde yazar. C yanındakiyle sohbeti açar, Enter gönderir."
+  "land.long": "Grubunun taş bir yıldızın altındaki bahçesi. W A S D ya da ok tuşlarıyla yürü, Shift ile koş, Boşluk ile zıpla, havada bir kez daha zıpla, E ile yuvarlan. Farenin sağ tuşunu basılı tutup hareket ettirerek etrafa ve yukarı bak. Sol tuşa her tıklayışında bir kart atarsın, seni tutan şeyden de arka arkaya beş kez tıklayarak kurtulursun. Birinin üzerinde basılı tutunca onu daha yakından görürsün, bırakınca kart gider: üzerinde ne kadar uzun tutarsan kart o kadar düz gider. Q yakınındakine vurur, dört saniye basılı tutup bırakınca da yalnız senin yapabildiğin şeyi yaparsın. Lubo'yken sol tuşu zeminde basılı tutup fareyi gezdirerek inşa edersin. Gruptan burada olanların adı üstlerinde yazar. C yanındakiyle sohbeti açar, Enter gönderir."
 }
