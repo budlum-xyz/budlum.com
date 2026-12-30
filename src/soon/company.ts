@@ -20,7 +20,7 @@ import { ROUND, WORD } from '../own/pointer.ts';
 export type Guests = {
   /** Those who are there, and what one gives them: the world has neither where one is alone. */ Company: typeof Company; Coins: typeof Coins;
   /** This user's address. */ me: string; /** Which of the four this user is at first, and whom they chose from then on. */ who: number; chose: (who: number) => void; /** The colours the page has, as its addresses say them; and what they are now, when somebody turns them here. */ look: string; looks: (floor: Kind, hue: number) => void; nameOf: (id: string) => string; /** Whoever this user does not want to see. */ hidden: (id: string) => boolean;
-  /** Say where this user is. */ say: (state: Uint8Array) => void; /** Where this user writes just now, as those who may know it are told. */ writes?: () => string | null; /** A number, as this user's language writes it. */ count?: (n: number) => string; /** Somebody was touched with a finger. */ pressed: (id: string) => void; /** This user wants to speak with whoever is nearest: with them. */ talks: (id: string) => void;
+  /** Say where this user is. */ say: (state: Uint8Array) => void; /** Where this user writes just now, as those who may know it are told. */ writes?: () => string | null; /** A number, as this user's language writes it. */ count?: (n: number) => string; /** This user wants to speak with whoever stands beside them: with them. */ talks: (id: string) => void;
   /** Where the one who is followed is on the screen now: beside them, how large a step of the world is there, and whether they are in sight. */ at: (x: number, y: number, large: number, seen: boolean) => void;
 };
 /** How near one stands to speak with somebody or to give them something, and how far one goes away before that is over. */
@@ -82,6 +82,9 @@ export class Company {
   /** Who is nearest to this user, however far that is. */
   get nearest(): Other | null { return this.list.filter((one) => one.walker).sort((a, b) => a.away - b.away)[0] ?? null; }
 
+  /** Who stands beside this user, so that the two can speak. */
+  get by(): Other | null { const one = this.nearest; return one && this.close(one.id) ? one : null; }
+
   /** Everybody goes on; and whoever stands in this user's way makes room for them, as they do. */
   step(dt: number, t: number, own: Walker) {
     for (const one of this.all.values()) {
@@ -104,7 +107,7 @@ export class Company {
   paint(figures: readonly (Figure | undefined)[], paint: (figure: Figure, one: Walker, root: Float32Array, small: number) => void, sees: (x: number, y: number, z: number, r: number) => boolean) { for (const one of this.all.values()) { const figure = figures[one.who]; const w = one.seen; if (!figure || !w || one.far > 760 || !sees(w.x, w.y + 26, w.z, 40)) { one.root = null; continue; } one.root = w.root(); if (one.far < 240) void figure.sharpen(); paint(figure, w, one.root, one.far); } }
 
   /** Where the names and the pins stand. `ahead` tells what is before the eye. */
-  mark(view: M44Like, eye: V3, wide: number, high: number, on: Kind, own: boolean) {
+  mark(view: M44Like, eye: V3, wide: number, high: number, on: Kind, own: boolean, /** How much of a name is there, for whoever does not see everybody. */ there: (far: number) => number = () => 1) {
     const project = (x: number, y: number, z: number): [number, number, number] => { const w = view[3] * x + view[7] * y + view[11] * z + view[15]; const [px, py] = [view[0] * x + view[4] * y + view[8] * z + view[12], view[1] * x + view[5] * y + view[9] * z + view[13]]; return [(px / Math.abs(w || 1e-6) * 0.5 + 0.5) * wide, (0.5 - (py / Math.abs(w || 1e-6)) * 0.5) * high, w]; };
     if (this.layer.dataset.on !== on) this.layer.dataset.on = on; const follows = this.follows ? this.one(this.follows) : undefined;
     for (const one of this.all.values()) {
@@ -114,7 +117,7 @@ export class Company {
         // Out of sight: at the edge, on the side where they are, with the tip towards them.
         let [dx, dy] = [hx - wide / 2, hy - high / 2]; if (!before) { dy = Math.abs(dy) + high; } const k = Math.min((wide / 2 - 58) / Math.max(1, Math.abs(dx)), (high / 2 - 62) / Math.max(1, Math.abs(dy))); dx *= Math.min(1, k); dy *= Math.min(1, k); [x, y] = [wide / 2 + dx, high / 2 + dy]; turn = Math.atan2(-dx, dy);
       }
-      name.classList.toggle('is-left', pinned && x > wide * 0.72); name.style.opacity = own && one.far < 12 ? '0' : '1'; name.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; name.style.setProperty('--turn', `${turn.toFixed(3)}rad`); name.style.setProperty('--small', `${(pinned ? 1 : clamp(1.12 - far / 640, 0.86, 1)).toFixed(3)}`);
+      name.classList.toggle('is-left', pinned && x > wide * 0.72); name.style.opacity = own && one.far < 12 ? '0' : there(one.far).toFixed(2); name.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; name.style.setProperty('--turn', `${turn.toFixed(3)}rad`); name.style.setProperty('--small', `${(pinned ? 1 : clamp(1.12 - far / 640, 0.86, 1)).toFixed(3)}`);
       if (one === follows) { const [mx, my] = project(w.x, w.y + w.build.top * 0.62, w.z); this.guests.at(mx, my, (fy - hy) / w.build.top, before && mx > -60 && mx < wide + 60 && my > -60 && my < high + 60); }
     }
     if (this.follows && !follows?.walker) this.guests.at(wide / 2, high / 2, 1, false);
