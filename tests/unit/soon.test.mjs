@@ -4,10 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { ACTS, DEEDS, HOLDS, LEANS, LETS_GO, KNOCKS, Mood } from '../../src/soon/acts.ts';
+import { ACTS, CALM, DEEDS, DOZES, FOLDS, HOLDS, KISSED, LEANS, LETS_GO, KNOCKS, Mood, PERCH, SMELLS, TWIRLS } from '../../src/soon/acts.ts';
 import { aim, bent, petalsOf, Rig, SHUT } from '../../src/soon/blossom.ts';
 import { body as coinOf, reach, WIDE } from '../../src/soon/coin.ts';
-import { Care, NEAR } from '../../src/soon/care.ts';
+import { Care, NEAR, suits, WITH } from '../../src/soon/care.ts';
 import { Company } from '../../src/soon/company.ts';
 import { Cubes } from '../../src/soon/cubes.ts';
 import { Face, FACES, MIENS, PARTS } from '../../src/soon/face.ts';
@@ -20,6 +20,7 @@ import { degreesOf, FIRST, floorOf, following, GROUNDS, hueAt, inkOf, kindsOf, l
 import { chance, put, RAD, still } from '../../src/soon/math.ts';
 import { Meadow, tintsOfBed } from '../../src/soon/meadow.ts';
 import { away, BED, bedOf, CELL, middle, PERIOD, PLACES, placed, REST, SPAN, sparkle, TIP, turned } from '../../src/soon/plan.ts';
+import { hands, Meet, meets, spots } from '../../src/soon/meet.ts';
 import { HEART, LEAF, PETAL } from '../../src/soon/shapes.ts';
 import { MOON } from '../../src/soon/sky.ts';
 import { coinsOf, read as heard, shortOf, write as said } from '../../src/soon/state.ts';
@@ -109,10 +110,62 @@ test('hair holds the pages: whoever has some opens a little in front and never b
 
 test('whoever runs straight ahead becomes faster and faster, and runs as before once they turn', () => {
   const streak = new Streak(); const run = (seconds, way, holds) => { let fast = 0; for (let i = 0; i < seconds * 60; i++) fast = streak.step(1 / 60, way, holds); return fast; };
-  assert.equal(run(0.8, 0), RUN); const some = run(1.6, 0); assert.ok(some > RUN && some < DASH); assert.ok(run(3, 0) > DASH - 0.1); assert.ok(run(0.1, STRAIGHT * 0.8) > DASH - 0.1, 'a little to the side is still straight'); assert.ok(run(0.1, -STRAIGHT * 0.8) > DASH - 0.1); assert.equal(run(0.1, 40 * RAD), RUN); assert.ok(run(5, 40 * RAD) > DASH - 0.1, 'and it begins again'); assert.equal(run(0.02, null), RUN);
+  assert.equal(run(0.8, 0), RUN); const some = run(1.6, 0); assert.ok(some > RUN && some < DASH); assert.ok(run(3, 0) > DASH - 0.1); assert.ok(run(0.1, STRAIGHT * 0.8) > DASH - 0.1, 'a little to the side is still straight'); assert.ok(run(0.1, -STRAIGHT * 0.8) > DASH - 0.1); assert.equal(run(0.1, 70 * RAD), RUN, 'that is another way'); assert.ok(run(5, 70 * RAD) > DASH - 0.1, 'and it begins again'); assert.equal(run(0.02, null), RUN);
   const steps = new Streak(); const gears = []; for (let i = 0; i < 400; i++) { steps.step(1 / 60, 0); if (steps.gear !== gears.at(-1)) gears.push(steps.gear); } assert.deepEqual(gears, [0, 1, 2, 3], 'one step after another');
-  assert.ok(Math.abs(STRAIGHT - 30 * RAD) < 1e-6); run(5, Math.PI - 0.02); assert.ok(run(0.1, -Math.PI + 0.02) > DASH - 0.1, 'round the back it is the same way'); run(0.1, 0); assert.equal(run(3, 0, true), RUN, 'nobody becomes faster in the air');
+  assert.ok(Math.abs(STRAIGHT - 0.3 * Math.PI) < 1e-6, 'three tenths of half a turn, to either side'); for (const side of [-1, 1]) { const one = new Streak(); let fast = 0; const on = (seconds, way) => { for (let i = 0; i < seconds * 60; i++) fast = one.step(1 / 60, way(i / 60)); return fast; }; on(5, () => 0); let least = DASH; on(3, () => { least = Math.min(least, fast); return side * 45 * RAD; }); assert.ok(Math.min(least, fast) > DASH - 0.1, 'a second key beside the first one'); on(12, (t) => { least = Math.min(least, fast); return side * (45 * RAD + 0.5 * t); }); assert.ok(Math.min(least, fast) > DASH - 0.1, 'nor is a long curve a turn'); assert.equal(on(0.05, () => side * (45 * RAD + 6 + 70 * RAD)), RUN, 'but this is one'); } run(5, Math.PI - 0.02); assert.ok(run(0.1, -Math.PI + 0.02) > DASH - 0.1, 'round the back it is the same way'); run(0.1, 0); assert.equal(run(3, 0, true), RUN, 'nobody becomes faster in the air');
   const walker = walkerOf('lubo'); go(walker, 3, { x: 0, z: DASH }); assert.ok(Math.abs(walker.speed - DASH) < 0.5); go(walker, 1, { x: 0, z: RUN }); assert.ok(Math.abs(walker.speed - RUN) < 0.5);
+});
+
+const OVER = ['roll', 'flip', 'back', 'star', 'dive'];
+/** The eight corners of the book, in the world. */ const cornersOf = (walker) => { const { book } = walker.build; const body = bone(walker, 'body'); return book.x.flatMap((x) => book.y.flatMap((y) => [book.back, book.front].map((z) => world(walker, put(body, [x, y, z]))))); };
+/** Somebody runs, or stands, and the key is pressed at `at` for the first time and then as often as `again` says so. */ const tumbling = (walker, seconds, want, again, see) => { const names = []; let was = null; go(walker, seconds, want, (t) => { if (again(t, walker)) walker.rolls(); see?.(t); const { acts } = walker; if (acts !== was || (acts && walker.since < 1 / 120)) names.push(acts); was = acts; }); return names.filter((name) => OVER.includes(name)); };
+
+test('whoever runs, leaps or rolls on and on becomes slower, and has it all back after a rest', () => {
+  for (const name of NAMES) {
+    const runs = (fast, seconds) => { const walker = walkerOf(name); let felt = null; go(walker, seconds, { x: 0, z: fast }, (t) => { if (felt === null && t > 3 && walker.speed < fast * 0.97) felt = t; }); return { walker, felt }; };
+    const run = runs(RUN, 50); assert.ok(run.felt > 25, `${name} runs for ${run.felt} s`); assert.ok(run.walker.speed > RUN * 0.6 && run.walker.speed < RUN * 0.7, `${name} ${run.walker.speed}`); const dash = runs(DASH, 40); assert.ok(dash.felt > 8.5 && dash.felt < 14, `${name} dashes for ${dash.felt} s`); assert.ok(dash.walker.speed < RUN * 0.7);
+    const spent = run.walker; let whole = null; assert.ok(spent.tired > 0.95); assert.equal(spent.rolls(), false, 'there is nothing left to roll with'); go(spent, 10, { x: 0, z: 0 }, (t) => { if (whole === null && spent.tired < 0.05) whole = t; }); assert.ok(whole > 5.5 && whole < 9, `${name} rests for ${whole} s`); go(spent, 1.5, { x: 0, z: RUN }); assert.ok(Math.abs(spent.speed - RUN) < 0.5, 'and is as before');
+    const walks = walkerOf(name); go(walks, 30, { x: 0, z: WALK }); assert.ok(walks.tired < 0.01, 'nobody becomes tired of walking'); const told = walkerOf(name); go(told, 40, { x: 0, z: DASH, told: true }); assert.ok(Math.abs(told.speed - DASH) < 1, 'somebody else goes as fast as their own page says');
+    const leaps = walkerOf(name); const tops = []; let top = 0; go(leaps, 26, (t) => ({ x: 0, z: 0, leap: !leaps.air && Math.round(t * 60) % 6 === 0 }), () => { top = Math.max(top, leaps.y); if (leaps.landed) { tops.push(top); top = 0; } }); for (let i = 1; i < 8; i++) assert.ok(tops[i] > tops[0] - 1, `${name} leap ${i}: ${tops[i]}`); assert.ok(tops.at(-1) < tops[0] * 0.85, `${name} ${tops.at(-1)} after ${tops[0]}`);
+  }
+});
+
+test('one press is one roll: it costs them ground, and they run on as fast as before', () => {
+  for (const name of NAMES) {
+    const walker = walkerOf(name); go(walker, 1.5, { x: 0, z: RUN }); const from = walker.z; let end = null; const did = tumbling(walker, 3, { x: 0, z: RUN }, (t) => t < 1 / 120, () => { if (end === null && !walker.tumbles) end = walker.z; }); assert.deepEqual(did, ['roll'], name); assert.ok(end - from > 40 && end - from < 90, `${name} ${end - from}`); assert.ok(Math.abs(walker.speed - RUN) < 1); assert.ok(Math.abs(walker.x) < 0.5, 'straight ahead');
+    const slow = walkerOf(name); go(slow, 1.5, { x: 0, z: WALK * 0.5 }); const was = slow.z; slow.rolls(); go(slow, 1.2, { x: 0, z: WALK * 0.5 }); assert.ok(slow.z - was < end - from, `${name}: less from a slow walk`); assert.equal(slow.acts, null);
+    const mashed = walkerOf(name); go(mashed, 1.5, { x: 0, z: RUN }); const often = tumbling(mashed, 0.55, { x: 0, z: RUN }, () => true); assert.deepEqual(often, ['roll'], 'whoever presses on and on does not begin anew in the middle of it');
+    const stands = walkerOf(name); go(stands, 0.5, { x: 0, z: 0 }); assert.deepEqual(tumbling(stands, 3, { x: 0, z: 0 }, (t) => t < 1 / 120), ['star'], 'on one spot there is nowhere to roll to'); assert.ok(Math.hypot(stands.x, stands.z) < 12, `${name} ${stands.x} ${stands.z}`); assert.ok(stands.feet.every((f) => f.down));
+  }
+});
+
+test('pressed again at the end of a roll it becomes a somersault, and then one backward; much too early or too late it is none', () => {
+  for (const name of NAMES) {
+    const late = (at) => { const walker = walkerOf(name); go(walker, 1.5, { x: 0, z: RUN }); let pressed = 0; return tumbling(walker, 6, { x: 0, z: RUN }, (t, w) => { if (pressed === 0) { pressed = 1; return true; } if (pressed < 3 && w.tumbles && w.since > at && !w.pressed_) { w.pressed_ = w.acts; pressed++; return true; } if (w.pressed_ !== w.acts) w.pressed_ = null; return false; }); };
+    assert.deepEqual(late(0.72), ['roll', 'flip', 'back'], name); assert.deepEqual(late(0.66), ['roll', 'flip', 'back'], `${name}: a little too early is kept`); assert.deepEqual(late(0.15), ['roll'], `${name}: much too early is not`);
+    const again = walkerOf(name); go(again, 1.5, { x: 0, z: RUN }); assert.deepEqual(tumbling(again, 4, { x: 0, z: RUN }, (t) => t < 1 / 120 || Math.abs(t - 2.5) < 1 / 120), ['roll', 'roll'], `${name}: after a while it begins with a roll again`);
+  }
+});
+
+test('in the air the key sends them down head first, and they roll on without a stop; close to the floor it waits for it', () => {
+  for (const name of NAMES) {
+    const walker = walkerOf(name); go(walker, 1.5, { x: 0, z: RUN }); go(walker, 0.34, (t) => ({ x: 0, z: RUN, leap: t < 0.02, held: true })); assert.ok(walker.air && walker.y > 15, `${name} ${walker.y}`); let least = 1e9; let falls = 0; let was = walker.y; const did = tumbling(walker, 2, { x: 0, z: RUN }, (t) => t < 1 / 120, () => { if (walker.tumbles) least = Math.min(least, walker.speed); falls = Math.max(falls, (was - walker.y) * 60); was = walker.y; }); assert.deepEqual(did, ['dive', 'roll'], name); assert.ok(falls > 100, `${name} falls ${falls}`); assert.ok(!walker.air && walker.acts === null && Math.abs(walker.speed - RUN) < 1);
+    const low = walkerOf(name); go(low, 1.5, { x: 0, z: RUN }); low.step(1 / 60, { x: 0, z: RUN, leap: true }); let down = false; for (let i = 0; i < 90 && !down; i++) { const { y } = low; low.step(1 / 60, { x: 0, z: RUN }); down = low.air && low.y < y && low.y < 8; } assert.ok(down && low.air, name); assert.deepEqual(tumbling(low, 2, { x: 0, z: RUN }, (t) => t < 1 / 120), ['roll'], `${name}: from so low nobody dives`);
+  }
+});
+
+test('they are books: over their edges they go, no corner of them is ever in the ground, and at the end they stand on their feet', () => {
+  const grounds = { flat: null, stairs: (z) => 3.8 * Math.floor(z / 12), down: (z) => -3.8 * Math.floor(z / 12), hill: (z) => 10 * Math.sin(z * 0.04) };
+  for (const [kind, high] of Object.entries(grounds)) for (const name of NAMES) for (const act of OVER) for (const fast of act === 'star' ? [0] : [RUN, DASH]) {
+    const walker = walkerOf(name); const at = (z) => high?.(z) ?? 0; if (high) walker.ground = (_, z) => at(z); let touched = 0; let turned = 0; const stood = [0, 0]; const step = (t, want) => { if (high) walker.base = at(walker.z); walker.step(1 / 60, want); }; const what = `${name} ${act} ${kind} ${fast}`;
+    if (high) { walker.base = at(0); walker.y = walker.base; } for (let i = 0; i < 90; i++) step(i, { x: 0, z: fast }); if (act === 'dive') for (let i = 0; i < 24; i++) step(i, { x: 0, z: fast, leap: i === 0, held: true }); walker.do(act); assert.equal(walker.acts, act, what);
+    for (let i = 0; i < 200; i++) { step(i, { x: 0, z: i < 60 ? fast : 0 }); const corners = cornersOf(walker).map((p) => p[1] - at(p[2])); assert.ok(Math.min(...corners) > -0.05, `${what} ${i}: ${Math.min(...corners)}`); if (Math.min(...corners) < 0.3) touched++; const body = bone(walker, 'body'); if (body[5] < -0.8) turned++; if (i >= (high ? 120 : 180)) walker.feet.forEach((f, k) => { if (f.down) stood[k]++; }); }
+    assert.ok(turned > 3, `${what} is over once: ${turned}`); if (act === 'roll' || act === 'dive') assert.ok(touched > 9, `${what} lies on the ground: ${touched}`); else if (!high) assert.equal(touched, 0, `${what} is free of it`); assert.equal(walker.acts, null, what); assert.ok(stood.every((n) => n > (high ? 0 : 19)), `${what} stands: ${stood}`); assert.ok(!walker.air && bone(walker, 'body')[5] > 0.97, what);
+  }
+});
+
+test('nobody rolls against a wall: where there is no room they go over backward, and where there is none at all they turn on the spot', () => {
+  for (const name of NAMES) for (const [front, behind, does] of [[25, -400, 'back'], [25, -25, 'star'], [400, -400, 'roll']]) { const walker = walkerOf(name); walker.ground = (_, z) => (z > front || z < behind ? 40 : 0); go(walker, 0.4, { x: 0, z: 14 }); walker.rolls(); assert.equal(walker.acts, does, `${name} ${front}`); go(walker, 1.6, { x: 0, z: 0 }, () => assert.ok(walker.z < front && walker.z > behind, `${name} ${does} ${walker.z}`)); }
 });
 
 test('the arm at the open side goes along the layer and never leaves it, and the other one stays below', () => {
@@ -211,17 +264,54 @@ test('one can stand on whatever is built of cubes, and from below nobody is on t
   const town = new Town(false); const [name] = town.first; let high = 0; let steps = 0; for (let col = 0; col < name.wide * 2 / name.size; col++) for (let row = 1; row <= name.rows; row++) { const [x, z] = [name.x + name.along[0] * (col * name.size - name.wide + name.size / 2), name.z]; const floor = town.floor(x, z, row * name.size, 1); if (floor > 0) { steps += 1; high = Math.max(high, floor); assert.ok(floor <= row * name.size + 1.01); assert.ok(town.inside(x, floor - name.size / 2, z), 'there is a cube under them'); } } assert.ok(steps > 40 && high > name.size * 4, `${steps} ${high}`); assert.equal(town.floor(name.x, name.z - 600, 50, 1), 0); assert.ok(name.size <= REACHES, 'and two leaps lead onto it');
 });
 
-test('a key that is held is pressed once, whatever the system makes of it', async () => {
-  const heard = new Map(); const was = globalThis.addEventListener; const thing = { addEventListener: () => undefined, classList: { remove: () => undefined }, style: { removeProperty: () => undefined } }; const page = globalThis.document; globalThis.addEventListener = (name, on) => { heard.set(name, on); }; globalThis.document = { addEventListener: () => undefined }; globalThis.Element ??= class {};
+/** Hands without a page: what the window and the world would hear is said to them. */
+async function handsOf(gripping = null) {
+  const heard = new Map(); const was = globalThis.addEventListener; const page = globalThis.document; const wide = [globalThis.innerWidth, globalThis.innerHeight]; const on = (name, does) => { heard.set(name, [...(heard.get(name) ?? []), does]); }; const thing = { /* The world itself never shows a menu; the rest of the page only as long as somebody looks round. */ addEventListener: (name, does) => on(name === 'contextmenu' ? 'menu here' : name, does), setPointerCapture: () => undefined, offsetParent: null, getBoundingClientRect: () => ({ left: 0, top: 0, width: 9, height: 9 }), classList: { add: () => undefined, remove: () => undefined, contains: () => false }, style: { removeProperty: () => undefined, setProperty: () => undefined } };
+  globalThis.addEventListener = on; globalThis.document = { addEventListener: () => undefined }; globalThis.Element ??= class {}; globalThis.innerWidth = 1000; globalThis.innerHeight = 600; const { Hands } = await import('../../src/soon/hands.ts'); const hands = new Hands(thing, { ...thing, addEventListener: () => undefined }, thing); hands.gripping = gripping;
+  const say = (name, more) => { const event = { stopped: false, preventDefault() { this.stopped = true; }, composedPath: () => [null], timeStamp: 1e5, ctrlKey: false, ...more }; for (const does of heard.get(name) ?? []) does(event); return event; };
+  /** A second button makes no sound of its own: a mouse only says that something moved. */ let buttons = 0; const mouse = { at: [0, 0], to(x, y, more = {}) { this.at = [x, y]; say('pointermove', { pointerType: 'mouse', pointerId: 1, button: -1, buttons, clientX: x, clientY: y, ...more }); }, down(button = 0, more = {}) { const first = !buttons; buttons |= button ? 2 : 1; return say(first ? 'pointerdown' : 'pointermove', { pointerType: 'mouse', pointerId: 1, button, buttons, clientX: this.at[0], clientY: this.at[1], ...more }); }, up(button = 0) { buttons &= ~(button ? 2 : 1); return say(buttons ? 'pointermove' : 'pointerup', { pointerType: 'mouse', pointerId: 1, button, buttons, clientX: this.at[0], clientY: this.at[1] }); } };
+  const finger = (name, id, x, y) => say(name, { pointerType: 'touch', pointerId: id, button: 0, buttons: 1, clientX: x, clientY: y }); return { hands, say, mouse, finger, key: (name, code, timeStamp, repeat = false) => say(name, { code, timeStamp, repeat }), ends: () => { globalThis.addEventListener = was; globalThis.document = page; [globalThis.innerWidth, globalThis.innerHeight] = wide; } };
+}
+const waits = (ms) => new Promise((done) => { setTimeout(done, ms); });
+
+test('a key that is held is pressed once, whatever the system makes of it: one press is one roll', async () => {
+  const { hands, key, ends } = await handsOf();
   try {
-    const { Hands } = await import('../../src/soon/hands.ts'); const hands = new Hands(thing, thing, thing); const key = (name, code, timeStamp, repeat = false) => heard.get(name)({ code, timeStamp, repeat, composedPath: () => [null], preventDefault: () => undefined });
-    key('keydown', 'KeyE', 1000); for (let t = 1500; t < 3000; t += 30) key('keydown', 'KeyE', t, true); /* Some let go of it and press it again. */ for (let t = 3000; t < 4500; t += 33) { key('keyup', 'KeyE', t); key('keydown', 'KeyE', t + 1); } assert.equal(hands.read().pulls, 1); key('keyup', 'KeyE', 5000);
-    for (let i = 0; i < 5; i++) { key('keydown', 'KeyE', 5100 + i * 160); key('keyup', 'KeyE', 5170 + i * 160); } assert.equal(hands.read().pulls, 5); assert.equal(hands.read().talk, false); key('keydown', 'KeyQ', 7000); key('keydown', 'KeyQ', 7500, true); assert.equal(hands.read().talk, true); assert.equal(hands.read().talk, false);
-  } finally { globalThis.addEventListener = was; globalThis.document = page; }
+    key('keydown', 'KeyE', 1000); for (let t = 1500; t < 3000; t += 30) key('keydown', 'KeyE', t, true); /* Some let go of it and press it again. */ for (let t = 3000; t < 4500; t += 33) { key('keyup', 'KeyE', t); key('keydown', 'KeyE', t + 1); } const first = hands.read(); assert.equal(first.rolls, 1); assert.equal(first.pulls, 0, 'and it has no card any more'); assert.equal(first.card, false); assert.equal(hands.read().rolls, 0); key('keyup', 'KeyE', 5000);
+    for (let i = 0; i < 5; i++) { key('keydown', 'KeyE', 5100 + i * 160); key('keyup', 'KeyE', 5170 + i * 160); } assert.equal(hands.read().rolls, 5); assert.equal(hands.read().talk, false); key('keydown', 'KeyC', 7000); key('keydown', 'KeyC', 7500, true); assert.equal(hands.read().talk, true); assert.equal(hands.read().talk, false); const q = key('keydown', 'KeyQ', 8000); assert.equal(q.stopped, false, 'that one means nothing'); assert.equal(hands.read().talk, false); hands.roll(); assert.equal(hands.read().rolls, 1, 'and the button of a phone is the same key');
+  } finally { ends(); }
+});
+
+test('the left button of a mouse is the hand, and the right one looks round, both at once if need be', async () => {
+  const { hands, mouse, say, ends } = await handsOf();
+  try {
+    mouse.to(300, 200); mouse.down(); let now = hands.read(); assert.deepEqual([now.pulls, now.card, now.aim, now.grip], [1, true, [300, 200], null]); assert.deepEqual(hands.buttons, ['card']); mouse.to(420, 240); now = hands.read(); assert.deepEqual([now.side, now.up, now.pulls, now.aim, now.shots], [0, 0, 0, [420, 240], []], 'nothing turns, and nothing flies yet');
+    mouse.down(2); assert.deepEqual(hands.buttons, ['card', 'look']); mouse.to(470, 240); now = hands.read(); assert.ok(now.side > 0.1); assert.equal(now.card, true, 'the card stays in the hand'); assert.equal(say('contextmenu', {}).stopped, true); mouse.up(2); mouse.up(); now = hands.read(); assert.deepEqual([now.card, now.shots, now.taps], [false, [[470, 240]], []], 'it flies to where it was let go'); assert.deepEqual(hands.read().shots, []);
+    mouse.down(); mouse.up(); now = hands.read(); assert.deepEqual([now.pulls, now.card, now.taps], [1, false, [[470, 240, false]]]); mouse.down(2); mouse.to(470, 300); now = hands.read(); assert.deepEqual([now.pulls, now.card, now.aim], [0, false, [470, 300]]); assert.ok(now.up > 0.1); mouse.up(2); assert.equal(hands.read().aim, null); assert.equal(say('contextmenu', { timeStamp: 2e5 }).stopped, false, 'elsewhere a page keeps its menu');
+    /* A mouse with one button, and a trackpad. */ mouse.down(0, { ctrlKey: true }); mouse.to(520, 300); now = hands.read(); assert.ok(now.side > 0.1); assert.deepEqual([now.pulls, now.card], [0, false]); mouse.up(); assert.deepEqual(hands.read().shots, []); for (let i = 0; i < 5; i++) { mouse.down(); mouse.up(); } assert.equal(hands.read().pulls, 5, 'every press is one pull');
+    mouse.down(); hands.read(); say('blur', {}); now = hands.read(); assert.deepEqual([now.card, now.shots], [false, []], 'whoever looks away throws nothing');
+  } finally { ends(); }
+});
+
+test('a press on the floor takes hold of it, and says of every place where it was, the first one as well, and that it was let go', async () => {
+  const { hands, mouse, finger, ends } = await handsOf((x, y) => y > 300);
+  try {
+    mouse.to(200, 400); mouse.down(); let now = hands.read(); assert.deepEqual([now.grip, now.trail, now.lets, now.card, now.pulls, now.aim], [[200, 400], [[200, 400]], false, false, 0, null]); mouse.to(230, 410); mouse.to(260, 420); mouse.to(300, 280); now = hands.read(); assert.deepEqual([now.grip, now.trail, now.lets], [[300, 280], [[230, 410], [260, 420], [300, 280]], false], 'wherever it goes from there'); assert.equal(now.side, 0); now = hands.read(); assert.deepEqual([now.grip, now.trail], [[300, 280], []]);
+    mouse.up(); now = hands.read(); assert.deepEqual([now.grip, now.lets, now.shots, now.taps], [null, true, [], []]); assert.equal(hands.read().lets, false); mouse.to(200, 400); mouse.down(); mouse.up(); now = hands.read(); assert.deepEqual([now.grip, now.trail, now.lets, now.taps], [null, [[200, 400]], true, [[200, 400, false]]], 'however short it was'); mouse.to(200, 100); mouse.down(); now = hands.read(); assert.deepEqual([now.grip, now.card], [null, true], 'and over the floor it is a card'); mouse.up(); hands.read();
+    /* A finger takes hold of it after a while. */ finger('pointerdown', 5, 700, 400); for (let i = 0; i < 6; i++) { assert.equal(hands.read().grip, null); await waits(10); } await waits(180); now = hands.read(); assert.deepEqual([now.grip, now.trail], [[700, 400], [[700, 400]]]); finger('pointermove', 5, 740, 420); now = hands.read(); assert.deepEqual([now.trail, now.side], [[[740, 420]], 0]); finger('pointerup', 5, 740, 420); now = hands.read(); assert.deepEqual([now.grip, now.lets, now.taps], [null, true, []]);
+  } finally { ends(); }
+});
+
+test('with a card in one hand the other finger shows where it goes: it flies when either of them is lifted', async () => {
+  const { hands, finger, ends } = await handsOf();
+  try {
+    hands.card(true); finger('pointerdown', 7, 600, 200); let now = hands.read(); assert.deepEqual([now.pulls, now.card, now.aim, now.shots, now.held], [1, true, [600, 200], [], false]); finger('pointermove', 7, 640, 220); now = hands.read(); assert.deepEqual([now.aim, now.side], [[640, 220], 0]); finger('pointerup', 7, 640, 220); now = hands.read(); assert.deepEqual([now.shots, now.card, now.aim, now.leap], [[[640, 220]], true, null, false]); finger('pointerdown', 8, 500, 200); hands.card(false); now = hands.read(); assert.deepEqual([now.shots, now.card, now.aim], [[[500, 200]], false, null]); finger('pointerup', 8, 500, 200); assert.deepEqual(hands.read().shots, []);
+    /* Without one it looks round, and two come nearer. */ finger('pointerdown', 7, 600, 200); finger('pointermove', 7, 660, 200); assert.ok(hands.read().side > 0.1); finger('pointerdown', 8, 760, 200); finger('pointermove', 8, 860, 200); assert.ok(hands.read().near < 0.7);
+  } finally { ends(); }
 });
 
 test('the keys are words that lie on the floor, and go when somebody knows them', () => {
-  assert.equal(new Keys(false, undefined, true).list.length, 12, 'and one to speak where there are others'); for (const touch of [false, true]) { const keys = new Keys(touch); keys.shown = true; const none = new Set(); for (let i = 0; i < 90; i++) keys.step(1 / 60, none, true, () => undefined); const { list } = keys; assert.equal(list.length, touch ? 2 : 10); for (const one of list) { assert.ok(one.there > 0.9 && one.wide > 0 && one.long > 0); assert.ok(!('high' in one)); } keys.shown = false; for (let i = 0; i < 90; i++) keys.step(1 / 60, none, true, () => undefined); assert.ok(keys.list.every((one) => one.there < 0.05)); }
+  assert.equal(new Keys(false, undefined, true).list.length, 15, 'and one to speak where there are others'); { const [w] = new Keys(false).list; const [there] = new Keys(false, undefined, true, [3, -2]).list; assert.ok(Math.abs(there.x - w.x - 3 * CELL) < 1e-9 && Math.abs(there.z - w.z + 2 * CELL) < 1e-9, 'they lie where somebody arrives'); } for (const touch of [false, true]) { const keys = new Keys(touch); keys.shown = true; const none = new Set(); for (let i = 0; i < 90; i++) keys.step(1 / 60, none, true, () => undefined); const { list } = keys; assert.equal(list.length, touch ? 3 : 13); for (const one of list) { assert.ok(one.there > 0.9 && one.wide > 0 && one.long > 0); assert.ok(!('high' in one)); } keys.shown = false; for (let i = 0; i < 90; i++) keys.step(1 / 60, none, true, () => undefined); assert.ok(keys.list.every((one) => one.there < 0.05)); }
 });
 
 test('the first friends come up right beside whoever arrives, each on a cube of its own that flowers under it', () => {
@@ -350,11 +440,63 @@ const handOf = (walker) => { const { at } = walker.build.lines.armS; const x = 0
 
 test('whoever stands still goes to a flower, crouches and strokes it: a hand lies on its head, it stays for it, and all of that is over when somebody wants to go on', () => {
   for (const name of NAMES) {
-    const { meadow, walker, care, at, step } = cares(name); assert.ok(care.begin(at.t, walker, meadow, Math.PI, () => false), `${name} finds one`); const one = meadow['held']; assert.ok(one); let began = null; const far = []; let deep = 0; let low = Infinity; let hearts = 0; const heads = [];
+    const { meadow, walker, care, at, step } = cares(name); assert.ok(care.begin(at.t, walker, meadow, Math.PI, () => false, 'pet'), `${name} finds one`); const one = meadow['held']; assert.ok(one); let began = null; const far = []; let deep = 0; let low = Infinity; let hearts = 0; const heads = [];
     for (let i = 0; i < 60 * 14 && care.busy; i++) { const own = step(); if (own) assert.ok(own.own && Math.hypot(own.x, own.z) < 17); assert.equal(meadow['held'], care.busy ? one : null); if (walker.acts !== 'pet') continue; began ??= at.t; const t = at.t - began; hearts += walker.says.filter((sign) => sign === 'heart').length; low = Math.min(low, lowest(walker)); if (t < 1.4 || t > 4.2) continue; deep = Math.max(deep, walker.crouches); heads.push(meadow.head.at); far.push(Math.hypot(...handOf(walker).map((v, k) => v - walker.touch[k]))); const ball = 108 * Math.hypot(...meadow.head.up); const off = Math.hypot(...walker.touch.map((v, k) => v - meadow.head.at[k])); assert.ok(off > ball * 0.9 && off < ball + 2, `${name}: on its head, ${off.toFixed(1)} of ${ball.toFixed(1)}`); }
     assert.ok(began !== null && !care.busy, `${name} strokes it`); assert.ok(deep > 0.95 && low > 8, `${name} crouches: ${deep.toFixed(2)} ${low.toFixed(1)}`); assert.ok(Math.max(...far) < 3.4 && far.reduce((a, b) => a + b, 0) / far.length < 1.5, `${name}: its hand is ${Math.max(...far).toFixed(1)} from where it should be`); assert.ok(heads.length > 100 && hearts === 2); assert.equal(walker.touch, null); assert.equal(meadow['held'], null); assert.ok(meadow['minds'].includes(one), 'and it is still there');
     // Again, and somebody presses a key in the middle of it.
-    walker.stop(); at.t = live(meadow, at.t, 4, () => guest({ x: walker.x, z: walker.z, seen: Math.PI, eyeAt: [walker.x, walker.z - 150] })); if (!care.begin(at.t, walker, meadow, Math.PI, () => false)) continue; for (let i = 0; i < 60 * 9 && walker.acts !== 'pet'; i++) step(); for (let i = 0; i < 90; i++) step(); assert.equal(walker.acts, 'pet'); care.end(at.t, walker, meadow); assert.ok(!care.busy && walker.acts === null && walker.touch === null && meadow['held'] === null); assert.equal(step({ x: 0, z: WALK }), null); for (let i = 0; i < 40; i++) step({ x: 0, z: WALK }); assert.ok(walker.speed > 30 && walker.crouches < 0.25, `${name}: ${walker.crouches.toFixed(2)}`);
+    walker.stop(); at.t = live(meadow, at.t, 4, () => guest({ x: walker.x, z: walker.z, seen: Math.PI, eyeAt: [walker.x, walker.z - 150] })); if (!care.begin(at.t, walker, meadow, Math.PI, () => false, 'pet')) continue; for (let i = 0; i < 60 * 9 && walker.acts !== 'pet'; i++) step(); for (let i = 0; i < 90; i++) step(); assert.equal(walker.acts, 'pet'); care.end(at.t, walker, meadow); assert.ok(!care.busy && walker.acts === null && walker.touch === null && meadow['held'] === null); assert.equal(step({ x: 0, z: WALK }), null); for (let i = 0; i < 40; i++) step({ x: 0, z: WALK }); assert.ok(walker.speed > 30 && walker.crouches < 0.25, `${name}: ${walker.crouches.toFixed(2)}`);
+  }
+});
+
+test('they smell at a flower, dance with it, kiss it, or it sits on their book: face, hands and flower really meet, and afterwards it stands on its cube again', () => {
+  for (const name of NAMES) for (const does of WITH.filter((one) => one !== 'pet')) {
+    const { meadow, walker, care, at, step } = cares(name); assert.ok(care.begin(at.t, walker, meadow, Math.PI, () => false, does), `${name} ${does}`); if (care['visit'].does !== does) assert.fail(`${name}: there is room for ${does}`); const one = meadow['held']; const says = `${name} ${does}`; let began = null; let ticks = 0; const off = []; const home = [0, 0]; let high = 0; const stem = one.rig.stem.end; const yaws = [];
+    for (let i = 0; i < 60 * 14 && care.busy; i++) {
+      step(); if (walker.acts !== does || !meadow.head) continue; if (began === null) { began = at.t; home[0] = one.rig.x.end; home[1] = one.rig.z.end; } const t = at.t - began; ticks += 1; const { head } = meadow;
+      if (does === 'sniff' || does === 'kiss') { const [from, to] = does === 'sniff' ? [SMELLS[0] + 0.2, SMELLS[1] - 0.1] : [KISSED - 0.05, KISSED + 0.25]; if (t < from || t > to) continue; const { mouth, eyeL } = walker.face.shape; const y = does === 'kiss' ? (mouth[1] + mouth[3]) / 2 : ((mouth[1] + mouth[3]) / 2 + (eyeL[1] + eyeL[3]) / 2) / 2; const p = world(walker, put(bone(walker, 'body'), [(mouth[0] + mouth[2]) / 2, y - walker['sunk'], walker.build.book.front])); const from_ = p.map((v, k) => v - head.at[k]); off.push(Math.hypot(...from_)); }
+      if (does === 'waltz' && t > 1.4 && t < TWIRLS - 0.2) { assert.ok(walker.mate && meadow.leaves); for (const hand of [walker.mate.B, walker.mate.S]) off.push(Math.min(...meadow.leaves.map((leaf) => Math.hypot(leaf[0] - hand[0], leaf[2] - hand[2])))); assert.notDeepEqual(walker.mate.B, walker.mate.S); } if (does === 'waltz') yaws.push(one.rig.yaw.at(at.t));
+      if (does === 'crown' && t > PERCH.up + 0.4 && t < PERCH.down - 0.1) { const top = walker.cover(0.5, 1, 0).at; high = Math.max(high, meadow.perch.at[1]); off.push(Math.hypot(...meadow.perch.at.map((v, k) => v - top[k]))); }
+    }
+    assert.ok(ticks > 100 && began !== null && !care.busy, says); if (off.length) assert.ok(Math.max(...off) < (does === 'crown' ? 6.5 : does === 'waltz' ? 0.5 : 5.2), `${says}: ${Math.max(...off).toFixed(1)} apart`); else assert.fail(says); if (does === 'waltz') assert.ok(Math.max(...yaws) - Math.min(...yaws) > 5.5, 'it goes round once'); if (does === 'crown') assert.ok(high > walker.build.book.y[1] - 6, `${says}: ${high.toFixed(1)}`);
+    assert.equal(walker.mate, null); assert.equal(meadow.perch, null); assert.equal(meadow['held'], null); at.t = live(meadow, at.t, 1.5, () => guest({ x: walker.x, z: walker.z, seen: Math.PI, eyeAt: [walker.x, walker.z - 150] })); assert.ok(Math.abs(one.rig.stem.end - stem) < 1 && one.rig.lies(at.t), `${says}: it is as long as before, and on the floor`);
+    // And in the middle of it somebody walks on.
+    const again = cares(name); assert.ok(again.care.begin(again.at.t, again.walker, again.meadow, Math.PI, () => false, does)); const two = again.meadow['held']; for (let i = 0; i < 60 * 9 && again.walker.acts !== does; i++) again.step(); for (let i = 0; i < 150; i++) again.step(); assert.equal(again.walker.acts, does); again.care.end(again.at.t, again.walker, again.meadow); assert.ok(again.walker.acts === null && again.walker.mate === null && again.meadow.perch === null && again.meadow['held'] === null); again.at.t = live(again.meadow, again.at.t, 1.6, () => guest({ x: 90, z: 0 })); assert.ok(two.rig.lies(again.at.t) && Math.abs(two.rig.stem.end - 196) < 40, `${says}: it comes down again`);
+  }
+});
+
+test('what they do with a flower depends on the flower, and is never what they did last', () => {
+  const luck = chance(6); const care = new Care(luck); const mind = (n, s) => ({ rig: { kind: { n }, s: { end: s } } }); const many = {}; let last = null;
+  for (let i = 0; i < 600; i++) { const n = [4, 8, 16][i % 3]; const does = care['picks'](mind(n, i % 2 ? 0.05 : 0.062)); assert.notEqual(does, last); care['had'] = [does, last]; last = does; many[`${does} ${n}`] = (many[`${does} ${n}`] ?? 0) + 1; }
+  for (const does of WITH) assert.ok([4, 8, 16].some((n) => many[`${does} ${n}`] > 20), does); assert.ok(many['kiss 4'] > many['kiss 16'] && many['sniff 16'] > many['sniff 4'] && many['crown 8'] > many['crown 16']); assert.ok(suits(4, 0.05).crown > suits(4, 0.062).crown);
+});
+
+/** Two pages that show the same two, and hear of each other a little later. */
+const pair = (names, places, wants, { after = [0, 0], walks = null, ground = () => 0 } = {}) => {
+  const pages = [0, 1].map((me) => { const all = [0, 1].map((i) => { const one = walkerOf(names[i]); one.base = ground(...places[i]); one.place(...places[i]); one.y = one.base; return one; }); const other = { id: `0x${1 - me}`, walker: all[1 - me], state: null, meets: null }; return { me, all, other, meet: new Meet(), was: [], acts: [], free: true }; }); const all = []; let t = 0;
+  for (let i = 0; i < 60 * 9; i++) { t += 1 / 60;
+    for (const page of pages) { const { me, all: [a, b], meet, was } = page; const own = page.all[me]; was.push({ pair: meet.says(t), x: Math.fround(own.x), z: Math.fround(own.z), yaw: own.yaw, speed: own.speed, air: false }); page.seen = [a, b]; }
+    for (const page of pages) { const { me, meet, other } = page; const own = page.all[me]; const two = pages[1 - me]; other.state = two.was[Math.max(0, two.was.length - 7)]; const far = walks?.(me, t) ?? null; const hand = { right: 0, ahead: 0, pair: t > 1 + after[me] && t < 1.2 + after[me] ? wants[me] : 0 }; meet.hears(t, hand); const list = [other]; const met = meet.step(t, own, !far, list, ground); own.base = ground(own.x, own.z); own.step(1 / 60, met ?? far ?? { x: 0, z: 0 }); other.walker.base = ground(other.walker.x, other.walker.z); other.walker.step(1 / 60, other.meets ?? { x: 0, z: 0 }); meets(page.all, 1 / 60); page.acts.push([page.all[0].acts, page.all[1].acts]); }
+    all.push({ t, pages: pages.map(({ all: both, meet }) => ({ busy: meet.busy, both: both.map((one) => ({ x: one.x, z: one.z, yaw: one.yaw, acts: one.acts, B: one.mate?.B, S: one.mate?.S })) })) }); }
+  return { pages, all };
+};
+
+test('two who want the same shake hands or hug, at the same places on both pages, whoever they are and however they stood', () => {
+  for (const [names, pair_] of [[['lubo', 'white'], 1], [['bordo', 'green'], 2], [['bordo', 'white'], 2], [['white', 'green'], 1]]) for (const b of [[26, 9, 2], [-14, 22, 0.4]]) {
+    const { all, pages } = pair(names, [[0, 0, 1], b], [pair_, pair_], { after: [0, 0.5] }); const does = pair_ === 1 ? 'shake' : 'hug'; const says = `${names} ${does}`; const on = all.filter(({ pages: both }) => both.every(({ both: two }) => two.every(({ acts }) => acts === does))); assert.ok(on.length > 60 * 2, `${says}: ${on.length}`);
+    for (const { pages: [p, q] } of on) p.both.forEach((one, i) => { const two = q.both[i]; assert.ok(Math.hypot(one.x - two.x, one.z - two.z) < 1 && Math.abs(Math.sin(one.yaw - two.yaw)) < 0.12, `${says}: ${i} stands where it stands`); }); const { both: [a, c] } = on[60].pages[0]; if (does === 'shake') assert.ok(Math.hypot(...a.B.map((v, k) => v - c.B[k])) < 5 && Math.cos(a.yaw - c.yaw) < -0.99, 'hand in hand, face to face'); else assert.ok(a.B && a.S && c.B && c.S && Math.cos(a.yaw - c.yaw) > 0, 'side by side');
+    const last = all.at(-1).pages; assert.ok(last.every(({ busy, both }) => !busy && both.every(({ acts, B }) => acts === null && !B)), `${says} is over`); for (const { other } of pages) assert.equal(other.meets, null); assert.equal(pages[0].acts.filter(([one], i, list) => one === does && list[i - 1]?.[0] !== does).length, 1, 'once');
+  }
+});
+
+test('nobody shakes hands alone, with somebody who wants something else, too late, or who is far away; and whoever walks off ends it for both', () => {
+  const nothing = (names, places, wants, more) => { const { all } = pair(names, places, wants, more); assert.ok(all.every(({ pages }) => pages.every(({ busy, both }) => !busy && both.every(({ acts }) => acts === null)))); }; const near = [[0, 0, 0], [24, 0, 0]];
+  nothing(['lubo', 'white'], near, [1, 0]); nothing(['lubo', 'white'], near, [1, 2]); nothing(['lubo', 'white'], near, [2, 2], { after: [0, 2.2] }); nothing(['lubo', 'white'], [[0, 0, 0], [70, 0, 0]], [1, 1]); nothing(['lubo', 'white'], near, [1, 1], { ground: (x) => (x > 12 ? 20 : 0) });
+  const { all } = pair(['green', 'white'], near, [2, 2], { walks: (me, t) => (me === 1 && t > 4 && t < 5 ? { x: 0, z: WALK } : null) }); assert.ok(all.some(({ t, pages }) => t < 4 && pages.every(({ both }) => both.every(({ acts }) => acts === 'hug')))); assert.ok(all.filter(({ t }) => t > 4.35).every(({ pages }) => pages.every(({ busy, both }) => !busy && both.every(({ acts, B }) => acts === null && !B))), 'over at once');
+});
+
+test('the places for two are the same from either side, and nobody stands in the other', () => {
+  for (const does of ['shake', 'hug']) for (const [A, B] of [['lubo', 'white'], ['bordo', 'green'], ['white', 'bordo']]) for (const b of [[20, 5, 1], [-9, -30, 3], [0.1, 0, -2]]) {
+    const [a, c] = [{ x: 0, z: 0, yaw: 0.3 }, { x: b[0], z: b[1], yaw: b[2] }]; const [one, two] = [walkerOf(A), walkerOf(B)]; const [p, q] = spots(does, a, c, one, two); const [r, s] = spots(does, c, a, two, one); assert.deepEqual([p, q], [s, r]); assert.ok(Math.hypot(p.x - q.x, p.z - q.z) > 10); one.place(p.x, p.z, p.yaw); two.place(q.x, q.z, q.yaw); one.do(does); two.do(does); go(one, 1, { x: 0, z: 0, own: true, face: p.yaw }); go(two, 1, { x: 0, z: 0, own: true, face: q.yaw }); const [m, n] = hands(does, one, two, 1); assert.ok([...m.B, ...n.B].every(Number.isFinite));
   }
 });
 
@@ -371,10 +513,19 @@ test('whoever stands before a wall leans against it with their back and knocks a
   }
 });
 
+test('whoever stands somewhere mostly just stands there, and never does the same twice', () => {
+  const calm = { close: 0, along: 0, flower: false, lean: false, floor: false, falls: false, sky: false, wall: null, glad: false, ran: 0, alone: false }; const stands = (scene, seed, broken = null) => { const mood = new Mood(chance(seed)); const out = []; let rest = 0; for (let t = 0; t < 300; t += 1 / 30) { rest += 1 / 30; if (broken && t % broken < 1 / 30) { rest = 0; mood.reset(); } const one = mood.step({ ...calm, t, rest, ...scene }); if (one) out.push([t, one]); } return out; };
+  for (let seed = 1; seed < 40; seed++) for (const [scene, broken] of [[{}, null], [{}, 40], [{ floor: true, lean: true, close: 6, flower: true }, null], [{ close: 6, flower: true }, 50]]) {
+    const all = stands(scene, seed, broken); assert.ok(all.length >= 1 && all.length <= 300 / CALM, `${all.length} in five minutes`); all.forEach(([t, one], i) => { if (i) { assert.ok(t - all[i - 1][0] >= CALM - 0.1, `${one} after ${(t - all[i - 1][0]).toFixed(1)}`); if (one !== 'folds' && one !== 'pet') assert.notEqual(one, all[i - 1][1]); } }); if (!Object.keys(scene).length) assert.ok(all[0][0] >= FOLDS - 0.1); if (!broken && !Object.keys(scene).length) assert.equal(all.at(-1)[1], 'folds', 'and in the end they wait, until sleep comes');
+  }
+  /* Everything else has a reason, and that comes at once. */ const what = (scene, seconds, from = 5) => { const mood = new Mood(chance(9)); const out = []; for (let rest = 0; rest < seconds; rest += 1 / 30) { const one = mood.step({ ...calm, t: rest, rest, ...(rest > from ? scene : {}) }); if (one) out.push(one); } return out; };
+  const laughs = what({ fun: true }, 40).filter((one) => ['laugh', 'roar', 'skyward'].includes(one)); assert.ok(laughs.length > 2 && laughs.every((one, i) => one !== laughs[i - 1])); assert.equal(what({ near: 1 }, 12).length, 1); assert.ok(['hello', 'wink'].includes(what({ near: 1 }, 12)[0])); assert.ok(['dance', 'skyward'].includes(what({ won: true }, 12)[0])); assert.equal(what({ shock: true }, 12)[0], 'surprise'); const woken = what({ near: 2 }, 24, 20); assert.ok(woken.length > 1 && ['hello', 'wink'].includes(woken.at(-1)), 'also with crossed arms');
+});
+
 test('what they feel like has to do with where they are, and every look has a place where it is worn', () => {
   const calm = { close: 0, along: 0, flower: false, lean: false, floor: false, falls: false, sky: false, wall: null, glad: false, ran: 0, alone: false }; const feels = (scene, seconds = 60) => { const mood = new Mood(chance(4)); const out = []; for (let rest = 0; rest < seconds; rest += 1 / 30) { const one = mood.step({ ...calm, t: rest, rest, ...scene }); if (one) out.push(one); } return out; };
   assert.ok(['love', 'dance'].includes(feels({ wall: 'heart' })[0])); assert.equal(feels({ wall: 'bud', glad: true })[0], 'laugh'); assert.ok(['wonder', 'read', 'write'].includes(feels({ wall: 'budlum' })[0])); assert.equal(feels({ ran: 5 })[0], 'pant'); assert.equal(feels({ sky: true })[0], 'gaze'); assert.equal(feels({ falls: true })[0], 'awe'); assert.ok(['hello', 'love'].includes(feels({ along: 5 })[0]));
-  assert.ok(feels({ close: 9 }, 120).filter((one) => ['pet', 'love', 'laugh', 'dance', 'hello', 'wink'].includes(one)).length > 4); assert.ok(feels({}, 150).includes('sleep')); assert.deepEqual(feels({ alone: true }), []); assert.equal(feels({ flower: true })[0], 'pet', 'a flower comes before everything else'); assert.ok(!feels({ close: 9 }, 120).includes('pet'), 'and nobody strokes one that is not there'); assert.equal(feels({ lean: true })[0], 'lean'); assert.equal(feels({})[0], 'cards', 'whoever waits plays with their cards'); assert.ok(feels({ floor: true, close: 5 }, 40).includes('lie')); assert.ok(!feels({ floor: true, close: 1 }, 90).includes('lie'), 'nobody lies where no flowers are'); assert.ok(feels({ flower: true, hurt: 0.5 }).filter((one) => one === 'pet').length > feels({ flower: true }).filter((one) => one === 'pet').length, 'flowers do good'); assert.ok(!feels({ floor: true }, 12).includes('sit') && feels({ floor: true }, 40).includes('sit'), 'whoever has stood for long sits down'); assert.ok(!feels({}, 150).some((one) => ['sit', 'lie', 'lean', 'pet', 'fall', 'trip', 'bump'].includes(one))); const mood = new Mood(chance(2)); assert.deepEqual([mood.look(calm, 1), mood.look({ ...calm, wall: 'bud' }, 0), mood.look({ ...calm, close: 6 }, 0), mood.look(calm, 0)], ['love', 'joy', 'joy', null]);
+  { const glad = (close) => Array.from({ length: 40 }, (_, k) => { const mood = new Mood(chance(k + 1)); const out = []; for (let rest = 0; rest < 120; rest += 1 / 30) { const one = mood.step({ ...calm, close, t: rest, rest }); if (one) out.push(one); } return out.some((one) => ['love', 'dance', 'wink'].includes(one)); }).filter(Boolean).length; assert.ok(glad(9) > 8, `${glad(9)} of 40 are glad among flowers`); assert.equal(glad(0), 0); } assert.ok(feels({}, 150).includes('folds')); assert.deepEqual(ACTS.folds.then.slice(1), ['sleep', ACTS.folds.then[2]]); assert.ok(FOLDS + DOZES > 36 && FOLDS + DOZES < 44, 'and after so long they are sleepy'); assert.deepEqual(feels({ alone: true }), []); assert.equal(feels({ flower: true })[0], 'pet', 'a flower comes before everything else'); assert.ok(!feels({ close: 9 }, 120).includes('pet'), 'and nobody strokes one that is not there'); assert.equal(feels({ lean: true })[0], 'lean'); assert.ok(!feels({ wall: null }).some((one) => ['laugh', 'roar', 'skyward', 'surprise'].includes(one)), 'nobody laughs about nothing'); assert.ok(feels({ floor: true, close: 5 }, 40).includes('lie')); assert.ok(!feels({ floor: true, close: 1 }, 90).includes('lie'), 'nobody lies where no flowers are'); assert.ok(feels({ flower: true, hurt: 0.5 }).filter((one) => one === 'pet').length > feels({ flower: true }).filter((one) => one === 'pet').length, 'flowers do good'); assert.ok(!feels({ floor: true }, 12).includes('sit') && feels({ floor: true }, 40).includes('sit'), 'whoever has stood for long sits down'); assert.ok(!feels({}, 150).some((one) => ['sit', 'lie', 'lean', 'pet', 'fall', 'trip', 'bump'].includes(one))); const mood = new Mood(chance(2)); assert.deepEqual([mood.look(calm, 1), mood.look({ ...calm, wall: 'bud' }, 0), mood.look({ ...calm, close: 6 }, 0), mood.look(calm, 0)], ['love', 'joy', 'joy', null]);
   const worn = new Set([...readFileSync(`${root}src/soon/gait.ts`, 'utf8').matchAll(/'(shut|fright|joy|glad|will|calm)'/g)].map((one) => one[1])); for (const act of Object.values(ACTS)) for (let t = 0; t < Math.min(act.long, 6); t += 0.02) worn.add(act.mien(t)); assert.deepEqual(Object.keys(MIENS).filter((one) => !worn.has(one)), []);
 });
 
@@ -419,7 +570,7 @@ test('a track goes on from where it is, and a spring comes to rest', () => {
 });
 
 test('no shader steps down from a higher number to a lower one: that is not defined on every card', () => {
-  for (const name of ['coin', 'cubes', 'figure', 'flowers', 'light', 'signs', 'sky', 'towers']) for (const [all, from, to] of readFileSync(`${root}src/soon/${name}.ts`, 'utf8').matchAll(/smoothstep\(([^,()]+), ([^,()]+), /g)) { if (/^-?[\d.]+$/.test(from) && /^-?[\d.]+$/.test(to)) assert.ok(Number(from) < Number(to), `${name}: ${all}`); else assert.ok(!(to.startsWith(`${from} - `)), `${name}: ${all}`); }
+  for (const name of ['coin', 'cubes', 'figure', 'flowers', 'light', 'pixels', 'signs', 'sky', 'towers']) for (const [all, from, to] of readFileSync(`${root}src/soon/${name}.ts`, 'utf8').matchAll(/smoothstep\(([^,()]+), ([^,()]+), /g)) { if (/^-?[\d.]+$/.test(from) && /^-?[\d.]+$/.test(to)) assert.ok(Number(from) < Number(to), `${name}: ${all}`); else assert.ok(!(to.startsWith(`${from} - `)), `${name}: ${all}`); }
 });
 
 test('one word on the first page leads to the world at /soon/ and nothing else does but the game of a group, which is made of it; no search finds it, and nothing of it is kept', () => {
@@ -435,6 +586,7 @@ test('nothing here is drawn anew: every picture is one that came out of the desi
 test('what somebody says of themselves in a shared garden is small, comes out as it went in, and nothing else is taken for it', () => {
   const state = { who: 2, air: true, held: false, x: -1234.5, y: 61.25, z: 987.75, yaw: -2.4, speed: 96.3, leaps: 300, deeds: 7, act: DEEDS.indexOf('give'), gifts: [{ n: 9, to: `0x${'ab'.repeat(32)}`, coins: 3 }] }; const bytes = said(state); assert.ok(bytes.length <= 32, `${bytes.length} bytes`); const back = heard(bytes);
   assert.equal(back.who, 2); assert.equal(back.air, true); assert.equal(back.held, false); assert.equal(back.leaps, 300 & 255); assert.equal(back.deeds, 7); assert.equal(DEEDS[back.act], 'give'); assert.deepEqual(back.gifts, [{ n: 9, to: 'ab'.repeat(8), coins: 3 }]); for (const [key, off] of [['x', 0.01], ['y', 0.02], ['z', 0.01], ['yaw', 0.001], ['speed', 0.01]]) assert.ok(Math.abs(back[key] - state[key]) <= off, key);
+  for (const pair of [1, 2]) { const two = heard(said({ ...state, held: true, pair })); assert.equal(two.pair, pair); assert.equal(two.held, true); assert.equal(two.air, true); assert.equal(said({ ...state, pair }).length, bytes.length, 'it takes no room'); } assert.ok(!back.pair);
   // From a page that is newer, cut off, or of somebody who makes it up: it is nothing.
   assert.equal(heard(bytes.slice(0, 20)), null); assert.equal(heard(bytes.slice(0, -1)), null); assert.equal(heard(Uint8Array.from(bytes, (v, i) => (i === 0 ? 2 : v))), null); assert.equal(heard(Uint8Array.from(bytes, (v, i) => (i === 1 ? 4 : v))), null); const nowhere = bytes.slice(); new DataView(nowhere.buffer).setFloat32(10, NaN, true); assert.equal(heard(nowhere), null); assert.equal(heard(said({ ...state, x: Infinity, speed: NaN })).x, 0); assert.equal(shortOf('0xAB12'), 'ab12000000000000');
 });
@@ -459,12 +611,12 @@ test('a second press on the floor does not break off what the first one began', 
   [0.1, 0.2, 0.3, 0.4, 0.5].forEach((t, i) => assert.ok(now(t) >= alone[i], `${t}`)); both.read(9); assert.ok(both.now.every((v) => v === 0));
 });
 
-test('the key to speak leads to whoever is nearest, and nobody gives to who flies over their head', () => {
+test('the key to speak leads to whoever stands beside them and to nobody else, and nobody gives to who flies over their head', () => {
   const thing = () => ({ style: { setProperty: () => undefined }, dataset: {}, classList: { toggle: () => undefined }, setAttribute: () => undefined, append: () => undefined, remove: () => undefined }); const was = globalThis.document; globalThis.document = { createElement: thing, createElementNS: thing };
   try {
     const own = walkerOf('lubo'); own.place(0, 0, 0); const company = new Company({ me: '0xaa', hidden: () => false, say: () => undefined }, () => walkerOf('bordo')); const at = (y, air, x = 30) => said({ who: 1, air, held: false, x, y, z: 0, yaw: 0, speed: 0, leaps: 0, deeds: 0, act: null, gifts: [] });
     const other = `0x${'bc'.repeat(32)}`; let t = 0; const live = (seconds, y) => { for (let i = 0; i < seconds * 60; i++) { t += 1 / 60; if (i % 6 === 0) company.hear(other, at(y, y > 0), t); own.step(1 / 60, { x: 0, z: 0 }); company.step(1 / 60, t, own); if (y > 0) { const { walker } = company.one(other); walker.y = y; walker.air = true; } } };
-    assert.equal(company.nearest, null); live(1, 190); assert.equal(company.close(other), false, 'nothing is thrown up there'); const further = `0x${'cd'.repeat(32)}`; company.hear(further, at(0, false, 400), t); company.step(1 / 60, t, own); assert.equal(company.nearest.id, other); live(3, 0); assert.equal(company.nearest.id, other); company.hear(further, at(0, false, 400), t); company.step(1 / 60, t, own); company.left(other); assert.equal(company.nearest.id, further, 'however far that is'); live(1, 0); assert.ok(company.beside(other) && company.close(other));
+    assert.equal(company.nearest, null); assert.equal(company.by, null); live(1, 190); assert.equal(company.by, null, 'nor spoken with'); assert.equal(company.close(other), false, 'nothing is thrown up there'); const further = `0x${'cd'.repeat(32)}`; company.hear(further, at(0, false, 400), t); company.step(1 / 60, t, own); assert.equal(company.nearest.id, other); live(3, 0); assert.equal(company.nearest.id, other); company.hear(further, at(0, false, 400), t); company.step(1 / 60, t, own); company.left(other); assert.equal(company.nearest.id, further, 'however far that is'); assert.equal(company.by, null, 'nobody is beside them'); live(1, 0); assert.equal(company.by.id, other); assert.ok(company.beside(other) && company.close(other));
     // A leap beside somebody is none away from them.
     let high = 0; own.step(1 / 60, { x: 0, z: 0, leap: true, held: true }); for (let i = 0; i < 90; i++) { t += 1 / 60; own.step(1 / 60, { x: 0, z: 0, held: true }); high = Math.max(high, own.y); company.hear(other, at(0, false), t); company.step(1 / 60, t, own); assert.ok(company.beside(other)); } assert.ok(high > 12, `${high}`);
   } finally { globalThis.document = was; }

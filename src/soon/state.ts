@@ -12,7 +12,7 @@ export type State = {
   /** Which of the four. */ who: number; /** Off the floor, and whether the leap is still held. */ air: boolean; held: boolean;
   x: number; y: number; z: number; yaw: number; speed: number;
   /** How often they leapt so far, and how often they began to do something, each counted round; and what that is, or nothing. */ leaps: number; deeds: number; act: number | null;
-  gifts: readonly Gift[]; /** What goes on between those who play against each other. */ duel?: Duel; /** Where they write right now: eight bytes that only those know who can read it there. */ writes?: string | null;
+  gifts: readonly Gift[]; /** What goes on between those who play against each other. */ duel?: Duel; /** What they would like to do with whoever stands beside them, or do: one is to shake hands, and two is a hug. */ pair?: 0 | 1 | 2; /** Where they write right now: eight bytes that only those know who can read it there. */ writes?: string | null;
 };
 /** What somebody did to others, or did besides: the how manieth thing it is, what, how long ago in seconds, to whom if it is for somebody, from where to where, and how far its way bends to a side. */
 export type Blow = { n: number; kind: BlowKind; ago: number; to: string | null; from: V3; at: V3; bend: number };
@@ -37,7 +37,7 @@ export const shortOf = (address: string) => address.replace(/^0x/, '').slice(0, 
 
 export function write(state: State): Uint8Array {
   const gifts = state.gifts.slice(-GIFTS); const out = new Uint8Array(HEAD + gifts.length * GIFT); const view = new DataView(out.buffer); const turn = Math.atan2(Math.sin(state.yaw), Math.cos(state.yaw));
-  out[0] = VERSION; out[1] = state.who; out[2] = (state.air ? 1 : 0) | (state.held ? 2 : 0); out[3] = state.leaps & 255; out[4] = state.act === null ? 0 : state.act + 1; out[5] = state.deeds & 255;
+  out[0] = VERSION; out[1] = state.who; out[2] = (state.air ? 1 : 0) | (state.held ? 2 : 0) | ((state.pair ?? 0) << 2); out[3] = state.leaps & 255; out[4] = state.act === null ? 0 : state.act + 1; out[5] = state.deeds & 255;
   view.setInt16(6, Math.round((turn / TAU) * 65534), true); view.setUint16(8, Math.round(fits(state.speed, 0, FAST) * 100), true); view.setFloat32(10, fits(state.x, -FAR, FAR), true); view.setFloat32(14, fits(state.z, -FAR, FAR), true); view.setUint16(18, Math.round(fits(state.y, 0, HIGH) * 64), true); out[20] = gifts.length;
   gifts.forEach((gift, i) => { const at = HEAD + i * GIFT; out[at] = gift.n & 255; const to = shortOf(gift.to); for (let k = 0; k < 8; k++) out[at + 1 + k] = parseInt(to.slice(k * 2, k * 2 + 2), 16); out[at + 9] = gift.coins; }); const { duel, writes } = state; if (!duel && !writes) return out; const tail = [duel ? told(duel) : null, writes ? hexed(writes, 8) : null]; const long = tail.reduce((n, one) => n + (one?.length ?? 0), 0);
   const all = new Uint8Array(out.length + 2 + long); all.set(out); all[out.length] = MORE; all[out.length + 1] = (duel ? DUEL : 0) | (writes ? WRITES : 0); let at = out.length + 2; for (const one of tail) if (one) { all.set(one, at); at += one.length; } return all;
@@ -61,7 +61,7 @@ export function read(bytes: Uint8Array): State | null {
   if (bytes.length < HEAD || bytes[0] !== VERSION || bytes[1] > 3 || bytes[20] > GIFTS || bytes.length < HEAD + bytes[20] * GIFT) return null; const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength); const [x, z] = [view.getFloat32(10, true), view.getFloat32(14, true)]; if (!(Math.abs(x) <= FAR && Math.abs(z) <= FAR)) return null;
   const gifts = Array.from({ length: bytes[20] }, (_, i): Gift => { const at = HEAD + i * GIFT; let to = ''; for (let k = 0; k < 8; k++) to += bytes[at + 1 + k].toString(16).padStart(2, '0'); return { n: bytes[at], to, coins: Math.min(5, bytes[at + 9]) }; });
   let duel: Duel | undefined; let writes: string | null = null; const tail = HEAD + bytes[20] * GIFT; if (bytes[tail] === MORE) { let at = tail + 2; if (bytes[tail + 1] & DUEL) { const found = duelIn(bytes, at); if (found) [duel, at] = found; else at = bytes.length; } if (bytes[tail + 1] & WRITES && bytes.length >= at + 8) writes = `0x${said(bytes.subarray(at, at + 8))}`; }
-  return { ...(duel && { duel }), ...(writes && { writes }), who: bytes[1], air: (bytes[2] & 1) > 0, held: (bytes[2] & 2) > 0, leaps: bytes[3], act: bytes[4] ? bytes[4] - 1 : null, deeds: bytes[5], yaw: (view.getInt16(6, true) / 65534) * TAU, speed: Math.min(FAST, view.getUint16(8, true) / 100), x, z, y: Math.min(HIGH, view.getUint16(18, true) / 64), gifts };
+  const pair = (bytes[2] >> 2) & 3; return { ...(duel && { duel }), ...(writes && { writes }), ...((pair === 1 || pair === 2) && { pair }), who: bytes[1], air: (bytes[2] & 1) > 0, held: (bytes[2] & 2) > 0, leaps: bytes[3], act: bytes[4] ? bytes[4] - 1 : null, deeds: bytes[5], yaw: (view.getInt16(6, true) / 65534) * TAU, speed: Math.min(FAST, view.getUint16(8, true) / 100), x, z, y: Math.min(HIGH, view.getUint16(18, true) / 64), gifts };
 }
 
 /** How many coins are thrown for so many BUD: one for ten, two for a hundred, three for a thousand. The coins are always as large. */

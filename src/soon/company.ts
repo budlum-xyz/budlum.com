@@ -9,7 +9,7 @@
 import { ACTS, DEEDS, type Act } from './acts.ts';
 import type { Coins } from './coin.ts';
 import type { Figure } from './figure.ts';
-import { DASH, WALK, type Walker } from './gait.ts';
+import { DASH, WALK, type Walker, type Want } from './gait.ts';
 import type { M44Like } from './gl.ts';
 import type { Ground as Kind } from './look.ts';
 import { clamp, ease, type V3 } from './math.ts';
@@ -20,7 +20,7 @@ import { ROUND, WORD } from '../own/pointer.ts';
 export type Guests = {
   /** Those who are there, and what one gives them: the world has neither where one is alone. */ Company: typeof Company; Coins: typeof Coins;
   /** This user's address. */ me: string; /** Which of the four this user is at first, and whom they chose from then on. */ who: number; chose: (who: number) => void; /** The colours the page has, as its addresses say them; and what they are now, when somebody turns them here. */ look: string; looks: (floor: Kind, hue: number) => void; nameOf: (id: string) => string; /** Whoever this user does not want to see. */ hidden: (id: string) => boolean;
-  /** Say where this user is. */ say: (state: Uint8Array) => void; /** Where this user writes just now, as those who may know it are told. */ writes?: () => string | null; /** A number, as this user's language writes it. */ count?: (n: number) => string; /** Somebody was touched with a finger. */ pressed: (id: string) => void; /** This user wants to speak with whoever is nearest: with them. */ talks: (id: string) => void;
+  /** Say where this user is. */ say: (state: Uint8Array) => void; /** Where this user writes just now, as those who may know it are told. */ writes?: () => string | null; /** A number, as this user's language writes it. */ count?: (n: number) => string; /** This user wants to speak with whoever stands beside them: with them. */ talks: (id: string) => void;
   /** Where the one who is followed is on the screen now: beside them, how large a step of the world is there, and whether they are in sight. */ at: (x: number, y: number, large: number, seen: boolean) => void;
 };
 /** How near one stands to speak with somebody or to give them something, and how far one goes away before that is over. */
@@ -36,7 +36,7 @@ const NS = 'http://www.w3.org/2000/svg';
 class Other {
   readonly id: string; readonly short: string; state: State; came: number; walker: Walker | null = null; who = -1; leaps: number; deeds: number; gifts = new Set<number>(); private leaping = 0;
   /** Which way they are to look while they have to do with somebody. */ faces: { to: () => readonly [number, number]; until: number } | null = null;
-  readonly name: HTMLElement; private readonly word: HTMLElement; private readonly pin: SVGElement; /** Where they are on the screen, for whoever touches them. */ box: [x: number, y: number, wide: number, high: number] | null = null; root: Float32Array | null = null; /** Somebody who is seen in their place, and is not there. */ double: Walker | null = null; get seen(): Walker | null { return this.double ?? this.walker; } private known = new Map<number, number>(); far = 0; /** The same with how much higher one of the two is than a leap goes: whoever flies over somebody's head does not stand beside them. */ away = 0;
+  /** They do something together with this user: then both go where this page sees them for it. */ meets: Want | null = null; readonly name: HTMLElement; private readonly word: HTMLElement; private readonly pin: SVGElement; /** Where they are on the screen, for whoever touches them. */ box: [x: number, y: number, wide: number, high: number] | null = null; root: Float32Array | null = null; /** Somebody who is seen in their place, and is not there. */ double: Walker | null = null; get seen(): Walker | null { return this.double ?? this.walker; } private known = new Map<number, number>(); far = 0; /** The same with how much higher one of the two is than a leap goes: whoever flies over somebody's head does not stand beside them. */ away = 0;
   constructor(id: string, state: State, t: number) {
     this.id = id; this.short = shortOf(id); this.state = state; this.came = t; this.leaps = state.leaps; this.deeds = state.deeds; for (const gift of state.gifts) this.gifts.add(gift.n);
     this.name = document.createElement('span'); this.name.className = 'name'; this.name.dataset.id = id; this.pin = document.createElementNS(NS, 'svg'); this.pin.setAttribute('viewBox', '-34 -40 131 140'); this.pin.setAttribute('class', 'pin'); this.pin.innerHTML = `<g transform="rotate(-133 31.5 30)"><path class="pin-body" d="${WORD}${ROUND}" fill-rule="evenodd"/></g>`; this.word = document.createElement('b'); this.name.append(this.pin, this.word);
@@ -49,14 +49,15 @@ class Other {
   }
   step(dt: number, t: number, floor: Floor) {
     const { walker: w, state } = this; if (!w) return; w.base = floor(w.x, w.z, state.air ? w.y : Math.max(w.y, state.y)); w.carries = state.duel?.carries ?? 0; const late = t - this.came; const fast = late > STANDS ? 0 : state.speed; const on = Math.min(0.32, late) * fast; const [s, c] = [Math.sin(state.yaw), Math.cos(state.yaw)]; const [ex, ez] = [state.x + s * on - w.x, state.z + c * on - w.z]; const off = Math.hypot(ex, ez);
+    if (this.meets) { this.deeds = state.deeds; this.leaping = 0; w.step(dt, this.meets); return; }
     if (off > JUMP) { w.place(state.x, state.z, state.yaw); if (state.air) w.drop(state.y); return; } if (state.air && !w.air && state.y > w.base + 26 && late < 0.4) w.drop(state.y);
     // They go as fast as they said, and a little more or less to be where they are; and what is left of the way they are carried.
     let [x, z] = [s * fast + ex * 2.2, c * fast + ez * 2.2]; const wish = Math.hypot(x, z); if (fast < 2) { if (off < 3.5) [x, z] = [0, 0]; else { const k = Math.min(WALK * 1.3, off * 3) / off; [x, z] = [ex * k, ez * k]; } } else if (wish > DASH) { x *= DASH / wish; z *= DASH / wish; }
     if (this.faces && t > this.faces.until) this.faces = null; const to = this.faces?.to(); const face = to ? Math.atan2(to[0] - w.x, to[1] - w.z) : state.yaw; const leap = this.leaping > 0 && (!w.air || w.aloft > 0.22); if (leap) this.leaping -= 1;
-    w.step(dt, { x, z, leap, held: state.held, ...(Math.hypot(x, z) < 1 ? { face } : {}) }); const carried = ease(fast > 2 ? 1.1 : 0.7, dt); w.x += ex * carried; w.z += ez * carried; if (w.air && state.air) w.y = Math.max(w.base + 0.1, w.y + (state.y - w.y) * ease(3, dt));
+    w.step(dt, { x, z, leap, held: state.held, told: true, ...(Math.hypot(x, z) < 1 ? { face } : {}) }); const carried = ease(fast > 2 ? 1.1 : 0.7, dt); w.x += ex * carried; w.z += ez * carried; if (w.air && state.air) w.y = Math.max(w.base + 0.1, w.y + (state.y - w.y) * ease(3, dt));
     // Whoever lies on the floor gets up before anything else, as they have done there.
     if (w.acts === 'rope') w.y = Math.max(w.base, state.y); if ((w.down || w.held) && (this.deeds !== state.deeds || (fast > 2 && state.act === null))) w.stop();
-    else if (this.deeds !== state.deeds) { this.deeds = state.deeds; const name = state.act === null ? null : DEEDS[state.act]; if (name) w.do(name); else w.stop(); }
+    else if (this.deeds !== state.deeds) { this.deeds = state.deeds; const name = state.act === null ? null : DEEDS[state.act]; /* Whoever has fallen asleep here as well sleeps on. */ if (name && !(name === 'sleep' && w.acts === name)) w.do(name); else if (!name) w.stop(); }
     // A step to where they are breaks off what they do here, and they do it still.
     else if (!w.acts && fast < 2 && Math.hypot(x, z) < 1 && !w.air) { const name = state.act === null ? null : DEEDS[state.act]; const act: Act | null = name && ACTS[name]; if (name && act?.stays) w.do(name); }
     if (state.duel && w.held && w.tries > state.duel.tries && state.duel.tries < 5) w.tries = state.duel.tries; if (state.duel && w.held) for (let i = 0; i < 5 && w.tries < state.duel.tries; i++) w.tug();
@@ -66,7 +67,7 @@ class Other {
 type Floor = (x: number, z: number, y: number) => number;
 
 export class Company {
-  private readonly all = new Map<string, Other>(); private readonly guests: Guests; readonly layer: HTMLElement; /** Something may stand on the floor that one can stand on. */ floor: Floor = () => 0; /** The same under one of their feet. */ land: Floor | null = null; private readonly make: (who: number, was: Walker | null) => Walker | null; follows: string | null = null; private due = 0; private readonly me: string;
+  private readonly all = new Map<string, Other>(); private readonly guests: Guests; readonly layer: HTMLElement; /** Something may stand on the floor that one can stand on. */ floor: Floor = () => 0; private readonly make: (who: number, was: Walker | null) => Walker | null; follows: string | null = null; private due = 0; private readonly me: string;
   /** What this user has done that the others have to hear of. */ leaps = 0; private readonly gifts: State['gifts'][number][] = []; private given = 0;
   /** `make` gives a walker of one of the four, once they are there. */
   constructor(guests: Guests, make: (who: number, was: Walker | null) => Walker | null) { this.guests = guests; this.make = make; this.me = shortOf(guests.me); this.layer = document.createElement('div'); this.layer.className = 'names'; }
@@ -82,15 +83,18 @@ export class Company {
   /** Who is nearest to this user, however far that is. */
   get nearest(): Other | null { return this.list.filter((one) => one.walker).sort((a, b) => a.away - b.away)[0] ?? null; }
 
+  /** Who stands beside this user, so that the two can speak. */
+  get by(): Other | null { const one = this.nearest; return one && this.close(one.id) ? one : null; }
+
   /** Everybody goes on; and whoever stands in this user's way makes room for them, as they do. */
   step(dt: number, t: number, own: Walker) {
     for (const one of this.all.values()) {
       if (t - one.came > GONE || this.guests.hidden(one.id)) { this.left(one.id); continue; } if (one.who !== one.state.who) { const made = this.make(one.state.who, one.walker); if (made) { const first = !one.walker; if (first) { made.place(one.state.x, one.state.z, one.state.yaw); if (one.state.air) made.drop(one.state.y); } one.walker = made; one.who = one.state.who; one.deeds = one.state.deeds; /* Whoever sleeps when one comes is asleep. */ const does = one.state.act === null ? null : DEEDS[one.state.act]; const act: Act | null = does && ACTS[does]; if (does && act?.stays) made.do(does); } }
-      const w = one.walker; if (!w) continue; if (this.land) w.land = this.land; one.step(dt, t, this.floor); const [dx, dz] = [own.x - w.x, own.z - w.z]; one.far = Math.hypot(dx, dz); one.away = Math.hypot(one.far, Math.max(0, Math.abs(own.y - w.y) - LEAP)); if (one.far < 21 && Math.abs(own.y - w.y) < 40 && own.acts !== 'rope' && w.acts !== 'rope') { const k = (21 - one.far) * ease(9, dt); const [nx, nz] = one.far > 0.1 ? [dx / one.far, dz / one.far] : [1, 0]; own.x += nx * k; own.z += nz * k; }
+      const w = one.walker; if (!w) continue; one.step(dt, t, this.floor); const [dx, dz] = [own.x - w.x, own.z - w.z]; one.far = Math.hypot(dx, dz); one.away = Math.hypot(one.far, Math.max(0, Math.abs(own.y - w.y) - LEAP)); if (one.far < 21 && !one.meets && !one.double && Math.abs(own.y - w.y) < 40 && own.acts !== 'rope' && w.acts !== 'rope') { const k = (21 - one.far) * ease(9, dt); const [nx, nz] = one.far > 0.1 ? [dx / one.far, dz / one.far] : [1, 0]; own.x += nx * k; own.z += nz * k; }
     }
   }
   /** Tell the others where this user is: ten times a second while something happens, and now and then when nothing does. */
-  tell(t: number, own: Walker, who: number, held: boolean, rests = false, more: Pick<State, 'duel' | 'writes'> = {}) {
+  tell(t: number, own: Walker, who: number, held: boolean, rests = false, more: Pick<State, 'duel' | 'writes' | 'pair'> = {}) {
     const busy = own.speed > 1 || own.air || own.acts !== null || own.carries > 0; if (t < this.due && !rests) return; this.due = t + (busy ? 0.1 : 0.4); const act = own.acts ? DEEDS.indexOf(own.acts) : -1;
     this.guests.say(write_(own, { who, held: held && !rests, leaps: this.leaps, act: act < 0 ? null : act, speed: rests ? 0 : own.speed, gifts: this.gifts, ...more }));
   }
@@ -104,7 +108,7 @@ export class Company {
   paint(figures: readonly (Figure | undefined)[], paint: (figure: Figure, one: Walker, root: Float32Array, small: number) => void, sees: (x: number, y: number, z: number, r: number) => boolean) { for (const one of this.all.values()) { const figure = figures[one.who]; const w = one.seen; if (!figure || !w || one.far > 760 || !sees(w.x, w.y + 26, w.z, 40)) { one.root = null; continue; } one.root = w.root(); if (one.far < 240) void figure.sharpen(); paint(figure, w, one.root, one.far); } }
 
   /** Where the names and the pins stand. `ahead` tells what is before the eye. */
-  mark(view: M44Like, eye: V3, wide: number, high: number, on: Kind, own: boolean) {
+  mark(view: M44Like, eye: V3, wide: number, high: number, on: Kind, own: boolean, /** How much of a name is there, for whoever does not see everybody. */ there: (far: number) => number = () => 1) {
     const project = (x: number, y: number, z: number): [number, number, number] => { const w = view[3] * x + view[7] * y + view[11] * z + view[15]; const [px, py] = [view[0] * x + view[4] * y + view[8] * z + view[12], view[1] * x + view[5] * y + view[9] * z + view[13]]; return [(px / Math.abs(w || 1e-6) * 0.5 + 0.5) * wide, (0.5 - (py / Math.abs(w || 1e-6)) * 0.5) * high, w]; };
     if (this.layer.dataset.on !== on) this.layer.dataset.on = on; const follows = this.follows ? this.one(this.follows) : undefined;
     for (const one of this.all.values()) {
@@ -114,7 +118,7 @@ export class Company {
         // Out of sight: at the edge, on the side where they are, with the tip towards them.
         let [dx, dy] = [hx - wide / 2, hy - high / 2]; if (!before) { dy = Math.abs(dy) + high; } const k = Math.min((wide / 2 - 58) / Math.max(1, Math.abs(dx)), (high / 2 - 62) / Math.max(1, Math.abs(dy))); dx *= Math.min(1, k); dy *= Math.min(1, k); [x, y] = [wide / 2 + dx, high / 2 + dy]; turn = Math.atan2(-dx, dy);
       }
-      name.classList.toggle('is-left', pinned && x > wide * 0.72); name.style.opacity = own && one.far < 12 ? '0' : '1'; name.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; name.style.setProperty('--turn', `${turn.toFixed(3)}rad`); name.style.setProperty('--small', `${(pinned ? 1 : clamp(1.12 - far / 640, 0.86, 1)).toFixed(3)}`);
+      name.classList.toggle('is-left', pinned && x > wide * 0.72); name.style.opacity = own && one.far < 12 ? '0' : there(one.far).toFixed(2); name.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; name.style.setProperty('--turn', `${turn.toFixed(3)}rad`); name.style.setProperty('--small', `${(pinned ? 1 : clamp(1.12 - far / 640, 0.86, 1)).toFixed(3)}`);
       if (one === follows) { const [mx, my] = project(w.x, w.y + w.build.top * 0.62, w.z); this.guests.at(mx, my, (fy - hy) / w.build.top, before && mx > -60 && mx < wide + 60 && my > -60 && my < high + 60); }
     }
     if (this.follows && !follows?.walker) this.guests.at(wide / 2, high / 2, 1, false);
@@ -123,4 +127,4 @@ export class Company {
   under(x: number, y: number): string | null { let found: string | null = null; let far = Infinity; for (const one of this.all.values()) { const at = one.box; if (!at || one.far > far) continue; if (Math.abs(x - at[0]) < at[2] && y > at[1] - 16 && y < at[1] + at[3] + 6) { found = one.id; far = one.far; } } return found; }
   end() { for (const one of [...this.all.values()]) one.name.remove(); this.all.clear(); this.layer.remove(); }
 }
-const write_ = (own: Walker, more: Pick<State, 'who' | 'held' | 'leaps' | 'act' | 'speed' | 'gifts' | 'duel' | 'writes'>) => write({ ...more, air: own.air, x: own.x, y: own.y, z: own.z, yaw: own.yaw, deeds: own.deeds });
+const write_ = (own: Walker, more: Pick<State, 'who' | 'held' | 'leaps' | 'act' | 'speed' | 'gifts' | 'duel' | 'writes' | 'pair'>) => write({ ...more, air: own.air, x: own.x, y: own.y, z: own.z, yaw: own.yaw, deeds: own.deeds });

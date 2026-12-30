@@ -59,6 +59,7 @@ export class Face {
   private readonly at = Object.fromEntries(KEYS.map((key) => [key, new Spring(CALM[key], key === 'low' ? 330 : LIDS.has(key) ? 420 : key === 'x' || key === 'y' ? 330 : 240, key === 'low' ? 32 : LIDS.has(key) ? 35 : key === 'x' || key === 'y' ? 31 : 22)])) as Record<keyof Mien, Spring>; /** How far each eye is shut for a moment, besides how it looks: its upper and its lower lid. */ private readonly shuts = [0, 0, 0, 0].map(() => new Spring(0));
   now: MienName = 'calm'; /** How much it speaks. */ talks = 0; private talk = new Spring(0, 120, 18); private time = 0; /** Where it looks besides, as far as a pupil can go. */ gaze: [number, number] = [0, 0]; private readonly drawn: Drawn;
   /** For each eye: how far the upper and the lower lid are shut, how their edge is bent, and how much the lower one lies above. */ readonly lids = new Float32Array(8); /** Where the middle of each pupil is. */ readonly pupils = new Float32Array(4); /** How wide and how high the mouth is, and where it goes. */ readonly mouth = new Float32Array([1, 1, 0, 0]);
+  /** Where its parts lie. */ get shape(): Drawn { return this.drawn; }
   constructor(drawn: Drawn = FACES.lubo) { this.drawn = drawn; this.step(0, 'calm', 0); }
   /** `blink` is how far both eyes should be shut for now, from nothing to one, and `pace` how quickly they do that: their lids go there by themselves. */
   step(dt: number, mien: MienName, blink: number, pace = 1) {

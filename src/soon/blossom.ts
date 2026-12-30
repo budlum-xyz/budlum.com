@@ -76,6 +76,16 @@ export class Rig {
   laugh(t: number) { for (let i = 0; i < 4; i++) { const u = t + i * 0.16; this.press(u, 0.08, 1.02, 0.95, 's'); this.press(u + 0.08, 0.08, 0.99, 1.03, 's'); this.leaf(u, 0.08, 9, -9, 's'); this.leaf(u + 0.08, 0.08, -5, 5, 's'); } this.press(t + 0.64, 0.14, 1, 1, 's'); this.leaf(t + 0.64, 0.16, 0, 0, 's'); return this.done(t + 0.8); }
   /** It rings: the head swings like a bell and comes to rest. */
   ring(t: number) { for (let i = 0; i < 6; i++) { const v = i === 5 ? 0 : i % 2 ? -1 : 1; this.lean(t + i * 0.13, 0.13, v * (9 - i), 0, 's'); this.leaf(t + i * 0.13, 0.13, v * -15, v * -15, 's'); } return this.done(t + 0.8); }
+  /** Whether it is on the floor. */
+  lies(t: number) { return this.lift.at(t) < 0.01 && this.lift.end === 0; }
+  /** Something breathes at its petals: they tremble, each for itself. */
+  trembles(t: number, long: number) { const n = Math.max(1, Math.round(long / 0.075)); this.petals.forEach((one, k) => { for (let i = 0; i < n; i++) this.bends[k].to(t + i * 0.075, 0.075, bent(one.lift, this.amount) + ((i + k) % 2 ? 6 : -5) * (i % 5 < 3 ? 1 : 0.4), 's'); this.bends[k].to(t + n * 0.075, 0.16, bent(one.lift, this.amount), 's'); }); return this.done(t + long + 0.16); }
+  /** It stretches until its head is so high on its stem, or draws itself in. */
+  rises(t: number, d: number, stem: number) { this.stem.to(t, d, stem, 's'); return this.done(t + d); }
+  /** Once all the way round, without leaving the floor: its leaves fly out. */
+  twirls(t: number, long: number) { const { end } = this.yaw; this.yaw.to(t, long, end + 2 * Math.PI, 's'); this.press(t, long * 0.3, 0.97, 1.05, 's'); this.press(t + long * 0.7, long * 0.4, 1, 1, 's'); return this.done(t + long); }
+  /** Down from somewhere, back to where it belongs. Returns when it is there. */
+  drops(t: number, x: number, z: number, high: number): number { const [hx, hz] = [this.x.end, this.z.end]; this.x.set(x); this.z.set(z); this.lift.set(high); const fly = 0.3 + Math.min(0.3, high * 0.007); this.x.to(t, fly, hx, 'l'); this.z.to(t, fly, hz, 'l'); this.lift.to(t, fly * 0.3, high + 2.5, 'up'); this.lift.to(t + fly * 0.3, fly * 0.7, 0, 'dn'); const land = t + fly; this.leaf(t, 0.16, 30, -30, 'o'); this.leaf(land - 0.06, 0.12, -12, 12, 'i'); this.leaf(land + 0.08, 0.3, 0, 0, 's'); this.press(t, 0.12, 0.97, 1.06, 'o'); this.press(land, 0.08, 1.08, 0.82, 'o'); this.press(land + 0.08, 0.14, 0.985, 1.03); this.press(land + 0.22, 0.16, 1, 1, 's'); this.done(land + 0.38); return land; }
   /** It waves with one leaf. */
   wave(t: number) { this.leaf(t, 0.16, 24, 4, 'o'); for (let i = 0; i < 4; i++) this.leaf(t + 0.16 + i * 0.13, 0.13, i % 2 ? 24 : 8, 0, 's'); this.leaf(t + 0.7, 0.24, 0, 0, 's'); return this.done(t + 0.95); }
   /** Under the floor. */

@@ -1,7 +1,7 @@
 /**
  * What everything on the floor shares: how the light falls, what the air does
- * with it, and how a landing goes through it. The floor itself stays flat: it
- * is the flowers that are lifted a little, one ring after another.
+ * with it, and how a landing goes through it: the cubes are lifted a little, one
+ * ring after another, and with them whoever stands on them.
  */
 import type { Program } from './gl.ts';
 import type { RGBA } from './look.ts';
@@ -25,6 +25,8 @@ export class Stir {
   step(t: number) { this.now = t; }
   /** Everything stands as it is planted. */
   clear() { this.waves.fill(-99); }
+  /** Whether anything of it is under way within `room` of a place. */
+  moves(x: number, z: number, room: number): boolean { const { waves: a } = this; for (let i = 0; i < WAVES * 4; i += 4) { if (a[i + 3] <= 0) continue; const late = this.now - a[i + 2]; const far = 26 + 82 * a[i + 3]; const d = Math.hypot(x - a[i], z - a[i + 1]); if (late >= 0 && d < far + room && d - room < late * PACE && d + room > (late - LONG) * PACE) return true; } return false; }
   /** How far it lifts whoever stands at a place. */
   heave(x: number, z: number): number { let h = 0; const { waves: a } = this; for (let i = 0; i < WAVES * 4; i += 4) { if (a[i + 3] <= 0) continue; const d = Math.hypot(x - a[i], z - a[i + 1]); const u = (this.now - a[i + 2] - d / PACE) / LONG; const far = 26 + 82 * a[i + 3]; if (u > 0 && u < 1 && d < far) h += a[i + 3] * HIGH * (1 - d / far) * Math.sin(Math.PI * u ** 0.72) * (1 - 0.25 * u); } return h; }
 }
