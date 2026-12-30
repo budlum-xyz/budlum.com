@@ -86,6 +86,8 @@ function standing(o: Pose) {
 }
 /** Its head as a hand finds it: the middle, and its directions up and ahead, each as long as one unit of the drawing. */
 export type Head = { at: V3; up: V3; ahead: V3 };
+/** Where one can take it by its leaves: the one to its side of more, and the other. */
+export function leavesOf(o: Pose): [V3, V3] { const { at, tall } = standing(o); return [1, -1].map((side) => { const a = ((side > 0 ? o.turnA : -o.turnB) - 12) * RAD; const far = 3.3 + 84 * Math.cos(a); return at(side * far * o.s, tall * 0.38 + 84 * Math.sin(a) * o.s, 0); }) as [V3, V3]; }
 export function headOf(o: Pose): Head { const { m, rows } = standing(o); const way = (k: number): V3 => [rows[0][k], rows[1][k], rows[2][k]]; return { at: m, up: way(1), ahead: way(2) }; }
 
 export class Flowerbed {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { ACTS, LANDS, LETS_FLY, SHOWS, DECK, juggled, plays } from '../../src/soon/acts.ts';
+import { ACTS, LANDS, HEALED, LETS_FLY, SHOWS, DECK, juggled, plays } from '../../src/soon/acts.ts';
 import { Arena } from '../../src/soon/arena.ts';
 import { along, flight, STAYS, Throws } from '../../src/soon/cards.ts';
 import { Company } from '../../src/soon/company.ts';
@@ -92,6 +92,12 @@ test('each of the strong ones is as strong as it is, and only who holds for four
   const claw = strong('white', 120, 5); assert.equal(claw.pages[1].arena.duel.life, WHOLE - 12, 'three cubes of life'); assert.equal(claw.pages[0].walker.acts, 'kneel', 'and then it is on its knees'); for (const at of [null, [20, 590]]) for (const [kin, reach, costs] of [['bordo', STRONG.rope[1] - 6, 8], ['white', STRONG.claw - 20, 12]]) { const all = strong(kin, reach, 5, at); assert.equal(all.pages[1].arena.duel.life, WHOLE - costs, `${kin} ${at}`); }
   for (const kin of ['bordo', 'white']) { const early = strong(kin, 90, 3, null, 3.6); assert.equal(early.pages[1].arena.duel.life, WHOLE, `${kin}: too soon`); } const away = strong('bordo', STRONG.rope[1] + 30, 3, null); assert.equal(away.pages[1].arena.duel.life, WHOLE); assert.equal(away.pages[0].arena.duel.ropeFree(away.pages[0].t), true, 'and what reaches nobody is not used up');
   const fan = strong('green', 80, 3); assert.ok(fan.pages[1].arena.duel.life <= WHOLE - 4 && fan.pages[1].arena.duel.life >= WHOLE - 16);
+});
+test('every flower does good once, half a cube each, and lying among them a whole one; whoever leaves too early has nothing of it', () => {
+  assert.deepEqual(Object.keys(HEALED).sort(), ['crown', 'kiss', 'lie', 'pet', 'sniff', 'waltz']); for (const [does, at] of Object.entries(HEALED)) { assert.ok(at < ACTS[does].long || ACTS[does].stays, does);
+    const { pages: [a], goes } = pair(['green', 'bordo'], 90); a.arena.duel.life = WHOLE - 12; a.walker.do(does); goes(at - 0.2); assert.equal(a.arena.duel.life, WHOLE - 12, `${does}: not yet`); goes(0.5); const good = does === 'lie' ? RESTS : STROKES; assert.equal(a.arena.duel.life, WHOLE - 12 + good, does); goes(Math.min(ACTS[does].long, 10) - at); assert.equal(a.arena.duel.life, WHOLE - 12 + good, `${does}: once`); a.walker.stop(); goes(1.5); a.walker.do(does); goes(at + 0.3); assert.equal(a.arena.duel.life, WHOLE - 12 + 2 * good, `${does}: and the next one again`);
+    const { pages: [b], goes: on } = pair(['green', 'bordo'], 90); b.arena.duel.life = WHOLE - 12; b.walker.do(does); on(at / 2); b.walker.stop(); on(at); assert.equal(b.arena.duel.life, WHOLE - 12); }
+  assert.equal(STROKES, 2); assert.equal(RESTS, 4);
 });
 test('after every fourth thing he does vines hold Lubo, until he has pulled five times', () => {
   const { pages: [a], goes } = pair(['lubo', 'green'], 80); for (let i = 0; i < 4; i++) { holds(a, true); goes(0.2); a.hand.shots = [[500, 350]]; goes(1); } goes(1.2); assert.equal(a.walker.acts, 'bound'); a.want = { x: 60, z: 0 }; const { x } = a.walker; goes(0.6); assert.ok(Math.abs(a.walker.x - x) < 3, 'he goes nowhere'); a.want = { x: 0, z: 0 }; for (let i = 0; i < TUGS; i++) { assert.equal(a.walker.held, true); a.hand.pulls = 1; goes(0.15); } goes(0.8); assert.equal(a.walker.acts, null); assert.equal(a.walker.held, false);
