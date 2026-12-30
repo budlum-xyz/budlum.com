@@ -64,5 +64,8 @@ export function read(bytes: Uint8Array): State | null {
   const pair = (bytes[2] >> 2) & 3; return { ...(duel && { duel }), ...(writes && { writes }), ...(clock !== undefined && { clock }), ...((pair === 1 || pair === 2) && { pair }), who: bytes[1], air: (bytes[2] & 1) > 0, held: (bytes[2] & 2) > 0, leaps: bytes[3], act: bytes[4] ? bytes[4] - 1 : null, deeds: bytes[5], yaw: (view.getInt16(6, true) / 65534) * TAU, speed: Math.min(FAST, view.getUint16(8, true) / 100), x, z, y: low * Math.min(HIGH, view.getUint16(18, true) / 64), gifts };
 }
 
+/** The same state without what is long in it and moves nobody: the cards that are stuck in somebody, and the cubes they drew out of the floor. */
+export function lean(bytes: Uint8Array): Uint8Array { if (bytes.length < HEAD + 40) return bytes; const state = read(bytes); return state?.duel && (state.duel.raised.length || state.duel.stuck.length) ? write({ ...state, duel: { ...state.duel, raised: [], stuck: [] } }) : bytes; }
+
 /** How many coins are thrown for so many BUD: one for ten, two for a hundred, three for a thousand. The coins are always as large. */
 export const coinsOf = (bud: number) => Math.min(5, Math.max(1, Math.floor(Math.log10(Math.max(1, bud)) + 1e-9)));

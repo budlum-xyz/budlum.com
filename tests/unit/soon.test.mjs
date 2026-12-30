@@ -632,3 +632,17 @@ test('the key to speak leads to whoever stands beside them and to nobody else, a
     let high = 0; own.step(1 / 60, { x: 0, z: 0, leap: true, held: true }); for (let i = 0; i < 90; i++) { t += 1 / 60; own.step(1 / 60, { x: 0, z: 0, held: true }); high = Math.max(high, own.y); company.hear(other, at(0, false), t); company.step(1 / 60, t, own); assert.ok(company.beside(other)); } assert.ok(high > 12, `${high}`);
   } finally { globalThis.document = was; }
 });
+
+test('three hundred are all known of, and the nearest of them have a body', () => {
+  // A page of nothing: there is only what a name needs.
+  const node = () => ({ style: { setProperty() {}, removeProperty() {} }, dataset: {}, className: '', textContent: '', classList: { toggle() {}, add() {}, remove() {} }, append() {}, setAttribute() {}, remove() {} }); globalThis.document ??= { createElement: node, createElementNS: node };
+  const idOf = (n) => `0x${n.toString(16).padStart(8, '0').repeat(8)}`; const guests = { me: idOf(999), hidden: () => false, nameOf: (id) => id, say() {}, at() {} }; const company = new Company(guests, () => walkerOf('lubo')); const own = walkerOf('green'); own.place(0, 0, 0); const at = (n) => [(n % 20) * 45 - 440, Math.floor(n / 20) * 45 - 330];
+  const says = (n, t, x = at(n)[0], z = at(n)[1]) => company.hear(idOf(n), said({ who: 0, air: false, held: false, x, y: 0, z, yaw: 0, speed: 0, leaps: 0, deeds: 0, act: null, gifts: [] }), t); for (let n = 0; n < 300; n++) says(n, 0); assert.equal(company.many, 300);
+  let t = 0; const goes = (seconds) => { for (const end = t + seconds; t < end;) { t += 1 / 60; if (Math.round(t * 60) % 60 === 0) for (let n = 0; n < 300; n++) says(n, t); company.step(1 / 60, t, own); } }; goes(1.5); assert.equal(company.many, 300);
+  const near = company.list; assert.ok(near.length >= 36 && near.length < 100, `${near.length}`); const furthest = Math.max(...near.map((one) => Math.hypot(one.state.x, one.state.z))); for (let n = 0; n < 300; n++) { const one = company.one(idOf(n)); const far = Math.hypot(...at(n)); assert.ok(near.includes(one) || far > furthest * 0.88); assert.ok(Math.abs(one.far - far) < 25); if (near.includes(one)) assert.ok(Math.hypot(one.walker.x - one.state.x, one.walker.z - one.state.z) < 12); }
+  // Whoever goes elsewhere finds those who are there, standing where they are.
+  const last = company.one(idOf(299)); assert.ok(last.out && !last.walker); own.place(...at(299), 0); goes(0.5); assert.ok(!last.out && last.walker); assert.ok(Math.hypot(last.walker.x - at(299)[0], last.walker.z - at(299)[1]) < 25);
+  // What somebody did when they were last near is over when they are near again, if they say so.
+  const sleeps = company.one(idOf(290)); own.place(...at(290), 0); goes(0.5); sleeps.walker.do('sleep'); assert.equal(sleeps.walker.acts, 'sleep'); own.place(...at(0), 0); goes(0.5); assert.ok(sleeps.out); sleeps.state.deeds = 3; sleeps.hears({ ...sleeps.state, deeds: 3, act: null }, t); own.place(...at(290), 0); t += 0.5; company.step(1 / 60, t, own); assert.ok(!sleeps.out); assert.equal(sleeps.walker.acts, null); assert.equal(company.everyone.length, 300); own.place(...at(299), 0);
+  company.follows = idOf(0); goes(0.5); assert.ok(company.list.includes(company.one(idOf(0)))); for (let n = 10; n < 300; n++) company.left(idOf(n)); goes(0.05); assert.equal(company.list.length, 10); assert.ok(company.list.every((one) => one.walker && !one.out));
+});

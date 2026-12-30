@@ -28,7 +28,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -76,6 +76,10 @@ const FIRST: Duration = Duration::from_millis(250);
 const LAST: Duration = Duration::from_secs(6);
 const UNKNOWN: Duration = Duration::from_secs(90);
 
+/// So often a lane is not opened to a phone that is here before that phone is
+/// taken for one that knows no lanes.
+const VAIN: u32 = 4;
+
 /// A member's key.
 pub type Member = [u8; 32];
 
@@ -107,6 +111,10 @@ pub trait Hears: Send + Sync {
 struct Lane {
     /// It is open: the other phone has said that it listens.
     open: AtomicBool,
+    /// The other phone does not know what a lane is, and how often in a row
+    /// one could not be opened there before there ever was one.
+    before: AtomicBool,
+    vain: AtomicU32,
     /// Where this user is, when that was not sent yet.
     state: Mutex<Option<Vec<u8>>>,
     /// They were in the game and are not any more, which goes before that.
@@ -266,11 +274,36 @@ impl Lanes {
     }
 
     /// Whether what is said now goes to every one of them at once.
-    #[must_use]
-    pub fn open(&self, members: &[Member]) -> bool {
+    #[cfg(test)]
+    fn open(&self, members: &[Member]) -> bool {
         let all = lock(&self.lanes);
         let open = |m| all.get(m).is_some_and(|l| l.open.load(Ordering::SeqCst));
         !members.is_empty() && members.iter().all(open)
+    }
+
+    /// Those of them a call goes to on lanes now. `None` when one of those who
+    /// are `here` is from before there were lanes: then the call has to go the
+    /// way it went before, for all of them.
+    ///
+    /// Whoever is not in the list has no way at this moment. That holds up
+    /// nobody else, and what they miss is not sent to them later.
+    #[must_use]
+    pub fn ways(&self, members: &[Member], here: &[Member]) -> Option<Vec<Member>> {
+        let all = lock(&self.lanes);
+        let mut open = Vec::new();
+        for member in members {
+            let Some(lane) = all.get(member) else {
+                continue;
+            };
+            if lane.open.load(Ordering::SeqCst) {
+                open.push(*member);
+            } else if lane.before.load(Ordering::SeqCst)
+                || (here.contains(member) && lane.vain.load(Ordering::SeqCst) >= VAIN)
+            {
+                return None;
+            }
+        }
+        Some(open)
     }
 
     // The game.
@@ -471,6 +504,8 @@ impl Lanes {
 /// Keep the way to one member open as long as there is a use for it.
 async fn run(lanes: Weak<Lanes>, lane: Arc<Lane>, member: Member) {
     let mut pause = FIRST;
+    // Whoever had one knows them, however long there is none now.
+    let mut knows = false;
     loop {
         let opened = {
             let Some(here) = lanes.upgrade().filter(|l| !l.over()) else {
@@ -487,7 +522,10 @@ async fn run(lanes: Weak<Lanes>, lane: Arc<Lane>, member: Member) {
         match opened {
             Ok(Ok(mut stream)) => {
                 pause = FIRST;
+                knows = true;
                 *lock(&lane.told) = None;
+                lane.before.store(false, Ordering::SeqCst);
+                lane.vain.store(0, Ordering::SeqCst);
                 lane.open.store(true, Ordering::SeqCst);
                 let mut lost = BTreeSet::new();
                 let _ = speak(&lanes, &lane, &mut stream, &mut lost).await;
@@ -503,7 +541,13 @@ async fn run(lanes: Weak<Lanes>, lane: Arc<Lane>, member: Member) {
                 let _ = timeout(FIRST, stream.close()).await;
             }
             // It answered, and did not know what this is.
-            Ok(Err(why)) if why.kind() == io::ErrorKind::Unsupported => pause = UNKNOWN,
+            Ok(Err(why)) if why.kind() == io::ErrorKind::Unsupported => {
+                lane.before.store(true, Ordering::SeqCst);
+                pause = UNKNOWN;
+            }
+            _ if !knows => {
+                lane.vain.fetch_add(1, Ordering::SeqCst);
+            }
             _ => {}
         }
         let _ = timeout(pause, lane_left(&lanes, &lane)).await;
@@ -864,6 +908,29 @@ mod tests {
             assert_eq!(why, Err(io::ErrorKind::InvalidData));
             let heard = lock(&a);
             assert!(heard.land.is_empty() && heard.call.is_empty());
+        });
+    }
+
+    #[test]
+    fn garden_who_cannot_be_reached_holds_up_nobody_in_a_call() {
+        on(|| {
+            let garden = Garden::new();
+            let (one, _) = phone(&garden, 1);
+            let (_two, b) = phone(&garden, 2);
+            let all = [[2; 32], [3; 32]];
+            one.want(&all);
+            // There is no third phone, and the call goes to the second.
+            until("one way is open", || {
+                one.ways(&all, &[[2; 32]]) == Some(vec![[2; 32]])
+            });
+            for n in 0..100u8 {
+                let open = one.ways(&all, &[[2; 32]]).unwrap_or_default();
+                one.send(&open, &[9; 32], &[vec![n; 300]]);
+            }
+            until("all of it came", || lock(&b).call.len() == 100);
+            // One that is here and still has no lane is from before them.
+            until("it is known to be old", || one.ways(&all, &all).is_none());
+            assert_eq!(one.ways(&all, &[[2; 32]]), Some(vec![[2; 32]]));
         });
     }
 

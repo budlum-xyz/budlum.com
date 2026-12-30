@@ -33,6 +33,8 @@ export const KINS = ['lubo', 'bordo', 'green', 'white'] as const satisfies reado
 /** How far a card can be thrown at the most. */ const FURTHEST = 1200; /** How far away Lubo builds; how long he holds the floor before he does, if his hand stays where it is; and how long it takes until his wall is one block higher. */ const FAR = 330; const TAKES = 0.22; const GROWS = 0.2; /** So many cubes of the floor he goes over at once, at the most. */ const LONGEST = 120;
 type Look = { across: V3; upward: V3; ahead: V3; eye: V3 };
 /** Everything of this picture that it needs. */
+/** So many of the others stand in the list of who has how much life. */
+const LINES = 12;
 export type Now = { t: number; dt: number; there: boolean; still: boolean; walker: Walker; who: number; hand: ReturnType<Hands['read']>; look: Look | null; company: Company | null; town: Town; meadow: Meadow; ground: Ground; signs: Signs; eyes: Eyes; /** Somebody turns towards a place for a while. */ faces: (to: () => readonly [number, number], until: number) => void; /** They turn once round themselves in the air. */ twirls: () => void };
 type Task = { at: number; act: () => void; /** Whoever began it has to be there still. */ of: Walker | null }; /** Where his hand went over the floor since he took hold of it, and what was there before. */ type Stroke = { at: number; on: boolean; last: readonly [number, number] | null; cells: { c: number; r: number; at: number; had: number }[] };
 /** Somebody that this page sees run where they are not. */
@@ -150,7 +152,8 @@ export class Arena {
   /** Everything goes on, after everybody has moved. */
   step(now: Now) {
     const { t, dt, walker, company, town, signs, still, ground } = now; this.own = walker; this.nowAt = t; this.last = now; const kin = KINS[now.who];
-    for (const one of company?.list ?? []) { const { duel } = one.state; if (duel) { for (const blow of one.blows()) this.hears(now, one, blow); for (const { c, r, high, ago } of duel.raised) this.raised.draw(t, c, r, high, one.short, ago); if (later(duel.round, this.duel.round)) this.renews(now, duel.round); } }
+    for (const one of company?.list ?? []) { const { duel } = one.state; if (duel) { for (const blow of one.blows()) this.hears(now, one, blow); for (const { c, r, high, ago } of duel.raised) this.raised.draw(t, c, r, high, one.short, ago); } }
+    for (const { state: { duel } } of company?.everyone ?? []) if (duel && later(duel.round, this.duel.round)) this.renews(now, duel.round);
     if (this.tasks.length) { const due = this.tasks.filter((one) => t >= one.at); this.tasks = this.tasks.filter((one) => t < one.at); for (const one of due) if (!one.of || one.of === this.own) one.act(); }
     this.raised.step(t, dt); let heard = 0; for (const { c, r, first } of this.raised.fresh) { const [x, z] = [(c + 0.5) * CELL, (r + 0.5) * CELL]; const near = Math.hypot(x - walker.x, z - walker.z) < 90; if (first) ground.cubes.over(this.land.spreads(x, z, this.land.low(c, r), 1.6), t, 1.6); if (!still && (first || (heard < 4 && near))) { heard += 1; signs.burst(t, x, this.land.at(x, z) + 0.5, z, first ? 4 : 2, 15, 0.5, 0.6); } if (near && first) now.eyes.jolt(0.16); } this.raised.fresh = [];
     // On her rope Ebysa goes where it leads, and leaps back from there.
@@ -161,7 +164,7 @@ export class Arena {
     const does = walker.acts; if (does !== this.eases) { this.eases = does; this.eased = 0; } this.eased += dt; if (!does || !(does in HEALED)) this.healed = null; else if (this.healed !== does && this.eased > HEALED[does as keyof typeof HEALED]) { this.healed = does; if (this.duel.heal(does === 'lie' ? RESTS : STROKES)) { const [x, y, z] = walker.heart; signs.pop('heart', t); signs.burst(t, x, y, z, still ? 0 : 10, 18, 1.1, 0.8); } }
     this.throws.step(t, (p) => this.solid(town, p), (one, a, b) => this.meets(now, one, a, b), (p) => { const [on] = this.land.spreads(p[0], p[2], p[1], 0.5); if (on && Math.abs(p[1] - on.high) < 4) ground.cubes.step(p[0], p[2], t, 0.9, on.up); signs.burst(t, p[0], p[1] + 0.6, p[2], still ? 0 : 5, 16, 0.6, 0.6); });
     // When only one is left the game is over, and after a while everybody begins anew.
-    const lives = [...(company?.list ?? [])].flatMap((one) => (one.state.duel ? [one.state.duel.life] : [])); if (over([this.duel.life, ...lives])) { this.overAt ??= t; if (t - this.overAt > ANEW) this.renews(now, Math.max(this.duel.round, ...(company?.list ?? []).map((one) => one.state.duel?.round ?? 0)) + 1); } else this.overAt = null; if (!lives.length && this.duel.life < 40) { this.aloneAt ??= t; if (t - this.aloneAt > 6) this.renews(now, this.duel.round); } else this.aloneAt = null;
+    const everyone = company?.everyone ?? []; const lives = everyone.flatMap((one) => (one.state.duel ? [one.state.duel.life] : [])); if (over([this.duel.life, ...lives])) { this.overAt ??= t; if (t - this.overAt > ANEW) this.renews(now, Math.max(this.duel.round, ...everyone.map((one) => one.state.duel?.round ?? 0)) + 1); } else this.overAt = null; if (!lives.length && this.duel.life < 40) { this.aloneAt ??= t; if (t - this.aloneAt > 6) this.renews(now, this.duel.round); } else this.aloneAt = null;
     this.sees(now, kin);
   }
   private last: Now | null = null;
@@ -187,7 +190,7 @@ export class Arena {
 
   /** What is told to the others. */
   told(t: number, walker: Walker): Duel { return this.duel.told(t, walker.carries, walker.held ? walker.tries : 0, this.raised.told(t)); }
-  lines(company: Company | null): Line[] { if (!company || !this.guests) return []; const { guests } = this; return [{ id: guests.me, name: guests.nameOf(guests.me), life: this.duel.life, own: true }, ...company.list.map((one) => ({ id: one.id, name: guests.nameOf(one.id), life: one.state.duel?.life ?? null, own: false }))]; }
+  lines(company: Company | null): Line[] { if (!company || !this.guests) return []; const { guests } = this; return [{ id: guests.me, name: guests.nameOf(guests.me), life: this.duel.life, own: true }, ...company.list.slice(0, LINES).map((one) => ({ id: one.id, name: guests.nameOf(one.id), life: one.state.duel?.life ?? null, own: false })), /* The nearest of a crowd, and how many more there are. */ ...(company.many > LINES ? [{ id: '', name: `+${guests.count?.(company.many - LINES) ?? company.many - LINES}`, life: undefined, own: false }] : [])]; }
 
   /** Hands everything to the painters: the cards, and the vines that hold somebody. */
   give(cards: Cards, bed: Flowerbed, t: number, walker: Walker, bare: boolean, company: Company | null) {

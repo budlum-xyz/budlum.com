@@ -15,12 +15,13 @@ import { Duo, Sign } from '../own/Sign.tsx';
 import { useLook, writeLook } from '../look/look';
 import { Coins } from '../soon/coin.ts';
 import { Company, type Guests } from '../soon/company.ts';
-import { coinsOf } from '../soon/state.ts';
+import { coinsOf, shortOf } from '../soon/state.ts';
 import { world, type World } from '../soon/world.ts';
 import styles from '../soon/world.css?inline';
 import type { Key } from './l10n';
 import { call, isLively } from './local';
 import { freshNow, hearNow, hexOf, holdNow, LAND, LEFT, sayNow } from './now.ts';
+import { Carry } from './carry.ts';
 import { called, useGarden, useMe, useMembers } from './People';
 import { use } from './session';
 import { TabPlace, type Box } from './Tab';
@@ -67,17 +68,19 @@ export default function Land({ garden, tabs, plan, writes, show }: Props) {
     const name = (id: string): Member | undefined => now.current.members.get(id); let side: 1 | -1 = 1;
     const guests: Guests = {
       Company, Coins, me, who: chosen ?? born(me), chose: (who) => { chosen = who; }, look: writeLook(look), nameOf: (id) => { const one = name(id); return one ? called(one) : ''; }, hidden: (id) => name(id)?.blocked === true, looks: (ground, hue) => setWears({ ground, hue }),
-      say: (state) => { sayNow(LAND, garden, state); }, talks: (id) => { writesNext.current = true; talks.current(id); }, count: (n) => count(n, language), writes: () => { const at = writesNow(garden); return at && hexOf(at); },
+      say: (state) => carry.say(state), often: () => carry.busy, many: () => now.current.members.size, talks: (id) => { writesNext.current = true; talks.current(id); }, count: (n) => count(n, language), writes: () => { const at = writesNow(garden); return at && hexOf(at); },
       // The pane stands at the side of whoever it is about, on whichever there is room.
       at: (x, y, large, seen_) => {
         const box = pane.current; if (!box) return; if (!seen_ || box.classList.contains('is-low')) { box.classList.add('is-docked'); box.style.removeProperty('transform'); return; } box.classList.remove('is-docked'); const [w, h] = [box.offsetWidth, box.offsetHeight]; const gap = Math.max(26, 17 * large); /* This user stands in the middle: the pane is on the other side of whoever it is about, and does not go to and fro while they pass. */ if (x > window.innerWidth * 0.54) side = 1; else if (x < window.innerWidth * 0.46) side = -1;
         const left_ = Math.max(now.current.least, Math.min(window.innerWidth - w - 12, side > 0 ? x + gap : x - gap - w)); const top = Math.max(12, Math.min(window.innerHeight - h - 12, y - h * 0.62)); box.dataset.side = side > 0 ? 'r' : 'l'; box.style.transform = `translate(${Math.round(left_)}px, ${Math.round(top)}px)`; box.style.setProperty('--tail', `${Math.max(18, Math.min(h - 18, y - top)).toFixed(0)}px`);
       },
     };
+    /* Everybody's whole address by its beginning, looked up anew when somebody is not among them. */ let known = new Map<string, string>(); let of_: unknown = null; const find = (short: string) => { const all = now.current.members; if (of_ !== all) { of_ = all; known = new Map([...all.keys()].map((id) => [shortOf(id), id])); } return known.get(short) ?? null; };
+    /* Those this device has no way to are heard of through the others. */ const carry = new Carry(me, { hear: (id, state) => { heard.set(id, Date.now()); own.hear(id, state); }, left: (id) => own.left(id), find, say: (body) => { sayNow(LAND, garden, body); } });
     const words = (word: string) => (word.startsWith(LONG) ? t('land.long') : WORDS[word] ? t(WORDS[word]) : word); const own = world(root, guests, words); made.current = own;
     /* Who was heard, and when: whoever only writes is heard as well. */ const heard = new Map<string, number>(); let anew = Date.now(); const watch = window.setInterval(() => { const at = Date.now(); const all = [...now.current.members.values()].filter((one) => one.address !== me && one.here && !one.blocked && at - (heard.get(one.address) ?? 0) > LOOKS * 2); if (!all.length || document.visibilityState === 'hidden') return; /* The app looks who is here when it is asked, and not while a page only plays. */ void call('members', { garden }).catch(() => undefined); if (at - anew > ANEW && !now.current.tabs.some((tab) => tab.kind === 'call')) { anew = at; freshNow(); } }, LOOKS);
-    writesFrom(garden); const lets = [() => window.clearInterval(watch), () => writesFrom(null), holdNow(), hearNow(LAND, (body, of) => { if (of !== garden || body.length < 33) return; const id = hexOf(body.subarray(0, 32)); heard.set(id, Date.now()); own.hear(id, body.subarray(32)); }), hearNow(LEFT, (body, of) => { if (of === garden && body.length >= 32) own.left(hexOf(body.subarray(0, 32))); }), onGiven((to, bud) => { own.give(to, coinsOf(bud)); })];
-    return () => { sayNow(LEFT, garden); made.current = null; own.end(); lets.forEach((let_) => let_()); };
+    writesFrom(garden); const lets = [() => window.clearInterval(watch), () => writesFrom(null), holdNow(), hearNow(LAND, (body, of) => { if (of !== garden || body.length < 33) return; carry.came(hexOf(body.subarray(0, 32)), body.subarray(32)); }), hearNow(LEFT, (body, of) => { if (of === garden && body.length >= 32) carry.gone(hexOf(body.subarray(0, 32))); }), onGiven((to, bud) => { own.give(to, coinsOf(bud)); })];
+    return () => { carry.end(); sayNow(LEFT, garden); made.current = null; own.end(); lets.forEach((let_) => let_()); };
   }, [garden, me]);
   // Whom the pane is about, when the way back leads to it: its tabs say so.
   const told = tabs.filter((tab) => tab.by === 'q').map(({ kind, rest }) => { const what = parts(rest)[1]; return kind === 'person' ? what : kind !== 'chat' ? null : what.startsWith('@') ? what.slice(1) : (chats.data?.chats.find((chat) => chat.session === what && chat.with.length === 1)?.with[0].address ?? null); }).filter(Boolean).at(-1) ?? whose; const follows = beside.main || beside.call ? told : null;

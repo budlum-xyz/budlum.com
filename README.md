@@ -125,6 +125,8 @@ flowchart LR
 
 **What happens now.** Where everybody is in the game of a group, and what a call says and shows, is worth something only in that moment. It goes on lanes, one from each device to every other that is here, on the connection the two hold anyway (`garden/ffi/src/lane.rs`): the other device confirms what came, no more is sent than the way carries at that moment, what could not be sent in time is let go and never sent late, and nothing of it is kept. The page has a socket of its own for it. A chat uses them too: a device is told that something lies there, and does not have to look again and again. An app from before knows no lanes and is reached as before.
 
+**A whole group at once.** Not every device has a way to every other, and of a few hundred none has one to all. So the page hands on what it hears. In the game each says beside its own place where the others are, and how long ago that was, and whoever comes is known to everybody a moment later (`src/garden/carry.ts`, tested with three hundred). Everybody has a name in the game; the nearest have a body, as many as the device can draw. In a call one of those who hear two others passes on between them what each says and shows (`src/garden/passing.ts`). A session holds eight; whoever calls more, up to 28 others, holds several and passes on between them who speaks and who shows something.
+
 **Taking back.** What its writer takes back is deleted on every member's device: posts, words under them, messages, voice messages and files, with their videos. A device that is away does it when it is back. A picture somebody took of a screen is beyond anybody's reach.
 
 **The testnet.** The devices carry that chain themselves: whoever finds nobody begins it, everyone who comes lets themselves in, and it begins anew with every month.
@@ -208,11 +210,12 @@ garden/tests/desktop.sh <budlum-garden>         # window, switch, door and closi
 
 ```bash
 sudo python3 garden/tests/phones.py <garden-dev>
+sudo python3 garden/tests/parted.py <garden-dev>
 sudo python3 garden/tests/far.py <garden-dev> <garden-public> [scenario]
 sudo python3 garden/tests/update.py <garden-dev of the version before> <garden-dev>
 ```
 
-`phones.py` puts three devices on one Wi-Fi. `far.py` puts them into homes behind a router each, with a small internet of the test's own between them:
+`phones.py` puts three devices on one Wi-Fi. `parted.py` does too, and lets two of them reach only the third. `far.py` puts them into homes behind a router each, with a small internet of the test's own between them:
 
 | Scenario | What happens |
 | --- | --- |
