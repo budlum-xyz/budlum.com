@@ -30,12 +30,12 @@ A link is on this phone's disk before it is on another one, for the same
 reason, and a status says from which link on something waits, without what was
 taken back.
 ---
- src/bud/party/session.rs |  25 +
- src/bud/party/store.rs   | 130 +++++-
- src/network/node.rs      |   8 +-
- src/network/party.rs     | 964 +++++++++++++++++++++++++++++++++------
- src/rpc/server.rs        |  25 +-
- 5 files changed, 981 insertions(+), 171 deletions(-)
+ src/bud/party/session.rs |   25 +
+ src/bud/party/store.rs   |  130 ++++-
+ src/network/node.rs      |    8 +-
+ src/network/party.rs     | 1002 ++++++++++++++++++++++++++++++++------
+ src/rpc/server.rs        |   25 +-
+ 5 files changed, 1019 insertions(+), 171 deletions(-)
 
 diff --git a/src/bud/party/session.rs b/src/bud/party/session.rs
 index 5645689..72399ba 100644
@@ -309,7 +309,7 @@ index fdf8e72..c4177f7 100644
                                  let at = ways.iter().position(|way| way.id == connection_id);
                                  let over = at.map(|at| ways.remove(at));
 diff --git a/src/network/party.rs b/src/network/party.rs
-index e39c4da..fbd4c8a 100644
+index e39c4da..acf7614 100644
 --- a/src/network/party.rs
 +++ b/src/network/party.rs
 @@ -7,8 +7,12 @@
@@ -358,7 +358,7 @@ index e39c4da..fbd4c8a 100644
  /// How often the delivery loop runs.
  const DELIVERY_INTERVAL: Duration = Duration::from_millis(500);
  
-@@ -151,6 +176,27 @@ impl PeerDirectory for DirectoryMap {
+@@ -151,6 +176,35 @@ impl PeerDirectory for DirectoryMap {
      }
  }
  
@@ -371,8 +371,16 @@ index e39c4da..fbd4c8a 100644
 +    (Instant::now() + wait, wait)
 +}
 +
-+/// Who gave all they have, held by whoever is asking the others.
-+type Regaining = Arc<tokio::sync::Mutex<BTreeSet<Address>>>;
++/// How far this node is with getting back what it once said in a session.
++#[derive(Default)]
++struct Regaining {
++    /// Who gave all they have of it.
++    gave: BTreeSet<Address>,
++    /// Who is being asked.
++    asked: BTreeSet<Address>,
++    /// Who did not give all of it, and is asked again then.
++    waits: BTreeMap<Address, Wait>,
++}
 +
 +/// What came of a hello or of a link.
 +#[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -386,7 +394,7 @@ index e39c4da..fbd4c8a 100644
  /// What the node keeps under one lock.
  struct PartyState {
      store: PartyStore<Box<dyn PartyKv + Send>>,
-@@ -162,7 +208,11 @@ struct PartyState {
+@@ -162,7 +216,11 @@ struct PartyState {
      pushes: BTreeMap<(PeerId, [u8; 32]), Bucket>,
      call_buffer: BTreeMap<[u8; 32], Vec<u8>>,
      hellos: BTreeMap<PeerId, Bucket>,
@@ -399,7 +407,7 @@ index e39c4da..fbd4c8a 100644
      refusals: BTreeMap<([u8; 32], Address), RejectReason>,
  }
  
-@@ -172,7 +222,16 @@ pub struct PartyService {
+@@ -172,7 +230,15 @@ pub struct PartyService {
      state: Mutex<PartyState>,
      chain: ChainHandle,
      net: mpsc::Sender<NodeCommand>,
@@ -408,8 +416,7 @@ index e39c4da..fbd4c8a 100644
 +    turns: Mutex<BTreeMap<Address, Arc<tokio::sync::Mutex<()>>>>,
 +    /// Room for [`HEAVY_AT_ONCE`] links.
 +    line: tokio::sync::Semaphore,
-+    /// The sessions this node gets back what it once said in, and who has
-+    /// already given all they have of it.
++    /// The sessions in which this node gets back what it once said.
 +    regaining: Mutex<BTreeMap<[u8; 32], Regaining>>,
 +    /// Whoever makes a link of a call's segments does it alone, for them to
 +    /// stay in order.
@@ -417,7 +424,7 @@ index e39c4da..fbd4c8a 100644
      metrics: Option<Arc<crate::core::metrics::Metrics>>,
  }
  
-@@ -282,11 +341,16 @@ impl PartyService {
+@@ -282,11 +348,16 @@ impl PartyService {
                  call_buffer: BTreeMap::new(),
                  hellos: BTreeMap::new(),
                  backoff: BTreeMap::new(),
@@ -435,7 +442,7 @@ index e39c4da..fbd4c8a 100644
              metrics: None,
          })
      }
-@@ -368,6 +432,18 @@ impl PartyService {
+@@ -368,6 +439,18 @@ impl PartyService {
      /// Parties out of rule, a party that is not a validator, or the store's
      /// refusal.
      pub async fn open(&self, with: &[Address], kind: PartyKind) -> Result<[u8; 32], String> {
@@ -454,7 +461,7 @@ index e39c4da..fbd4c8a 100644
          let me = self.me();
          let mut parties: Vec<Address> = with.to_vec();
          parties.push(me);
-@@ -389,7 +465,6 @@ impl PartyService {
+@@ -389,7 +472,6 @@ impl PartyService {
                  st.store.queue_hello(session.id(), &to).map_err(store_err)?;
              }
          }
@@ -462,7 +469,7 @@ index e39c4da..fbd4c8a 100644
          Ok(*session.id())
      }
  
-@@ -415,14 +490,19 @@ impl PartyService {
+@@ -415,14 +497,19 @@ impl PartyService {
          content: &[u8],
          last: bool,
      ) -> Result<(u64, u64), String> {
@@ -485,7 +492,7 @@ index e39c4da..fbd4c8a 100644
          let mut st = self.lock();
          let stored = st
              .store
-@@ -479,6 +559,23 @@ impl PartyService {
+@@ -479,6 +566,23 @@ impl PartyService {
      ///
      /// As [`Self::send`].
      pub async fn push_segment(&self, id: &[u8; 32], segment: &[u8]) -> Result<u64, String> {
@@ -509,7 +516,7 @@ index e39c4da..fbd4c8a 100644
          let body = {
              let mut st = self.lock();
              let next = st
-@@ -495,12 +592,12 @@ impl PartyService {
+@@ -495,12 +599,12 @@ impl PartyService {
              std::mem::take(buf)
          };
          let (_, seq) = self.append(id, &body, true)?;
@@ -523,7 +530,7 @@ index e39c4da..fbd4c8a 100644
          let ready: Vec<([u8; 32], Vec<u8>)> = {
              let mut st = self.lock();
              let ids: Vec<[u8; 32]> = st
-@@ -601,7 +698,13 @@ impl PartyService {
+@@ -601,7 +705,13 @@ impl PartyService {
              .iter()
              .zip(heads.iter())
              .map(|(p, head)| {
@@ -538,7 +545,7 @@ index e39c4da..fbd4c8a 100644
                  json!({
                      "address": h(p),
                      "me": *p == me,
-@@ -610,7 +713,10 @@ impl PartyService {
+@@ -610,7 +720,10 @@ impl PartyService {
                      "bytes": head.bytes,
                      "withdrawn": st.store.withdrawn_links(id, p).len(),
                      "read": st.store.cursor(id, p),
@@ -550,7 +557,7 @@ index e39c4da..fbd4c8a 100644
                      "hello_pending": st.store.hello_pending(id, p),
                      "refused": st.refusals.get(&(*id, *p)).map(|r| format!("{r:?}")),
                  })
-@@ -622,6 +728,9 @@ impl PartyService {
+@@ -622,6 +735,9 @@ impl PartyService {
              "state": format!("{:?}", stored.state),
              "opener": h(&stored.opener),
              "has_secret": stored.secret.is_some(),
@@ -560,7 +567,7 @@ index e39c4da..fbd4c8a 100644
              "parties": parties,
              // Call segments waiting for the unacked window to open: not a
              // link yet, so no party's `pending` counts them.
-@@ -659,36 +768,44 @@ impl PartyService {
+@@ -659,36 +775,44 @@ impl PartyService {
      /// An unknown session, a missing secret, or no message of this node's
      /// beginning there.
      pub async fn withdraw(&self, id: &[u8; 32], first: u64) -> Result<u64, String> {
@@ -634,7 +641,7 @@ index e39c4da..fbd4c8a 100644
          Ok(last)
      }
  
-@@ -699,11 +816,20 @@ impl PartyService {
+@@ -699,11 +823,20 @@ impl PartyService {
      ///
      /// An unknown session, or a write that fails.
      pub async fn clear(&self, id: &[u8; 32]) -> Result<(), String> {
@@ -657,7 +664,7 @@ index e39c4da..fbd4c8a 100644
      /// Remove this node's copy of session `id`.
      ///
      /// # Errors
-@@ -882,43 +1008,157 @@ impl PartyService {
+@@ -882,43 +1015,190 @@ impl PartyService {
          let mut taken = 0u64;
          for sender in &parties {
              for source in parties.iter().filter(|p| **p != me) {
@@ -763,83 +770,116 @@ index e39c4da..fbd4c8a 100644
 +        if !self.lock().store.is_lost(id) {
 +            return Ok(());
 +        }
-+        let gave = self.regaining(id);
-+        let gave = gave.lock().await;
-+        self.regain_alone(id, gave).await
-+    }
-+
-+    fn regaining(&self, id: &[u8; 32]) -> Regaining {
-+        let mut all = self
-+            .regaining
-+            .lock()
-+            .unwrap_or_else(PoisonError::into_inner);
-+        Arc::clone(all.entry(*id).or_default())
-+    }
-+
-+    /// Everything `source` has of `id` and this node has not: whether that is
-+    /// all here now.
-+    async fn fetch_all(&self, id: &[u8; 32], parties: &[Address], source: &Address) -> bool {
-+        let me = self.me();
-+        let mut whole = true;
-+        for sender in std::iter::once(&me).chain(parties) {
-+            whole &= match self.fetch_chain(id, sender, source).await {
-+                Ok((_, all)) => all,
-+                // What somebody else said cannot be mended here.
-+                Err(_) => *sender != me,
-+            };
-+        }
-+        whole
-+    }
-+
-+    async fn regain_alone(
-+        &self,
-+        id: &[u8; 32],
-+        mut gave: impl std::ops::DerefMut<Target = BTreeSet<Address>> + Send,
-+    ) -> Result<(), String> {
-+        if !self.lock().store.is_lost(id) {
-+            return Ok(());
-+        }
++        let gave = self.regaining().entry(*id).or_default().gave.clone();
 +        let parties = self.others_in(id);
++        let asks = parties.iter().filter(|p| !gave.contains(*p));
++        futures::future::join_all(asks.map(|p| self.ask_back(id, &parties, p))).await;
++        self.is_whole(id).await
++    }
++
++    /// The same from those who are here, each asked by itself: what one of
++    /// them has does not wait for another.
++    async fn regain_from_here(&self, id: &[u8; 32]) {
++        let parties = self.others_in(id);
++        let mut asks = Vec::new();
++        for p in &parties {
++            let now = Instant::now();
++            let may = self.regaining().get(id).is_none_or(|r| {
++                let waits = r.waits.get(p).is_some_and(|(until, _)| now < *until);
++                !waits && !r.gave.contains(p) && !r.asked.contains(p)
++            });
++            if may && self.is_here(p).await {
++                asks.push(p);
++            }
++        }
++        if asks.is_empty() {
++            return;
++        }
++        self.regaining()
++            .entry(*id)
++            .or_default()
++            .asked
++            .extend(asks.iter().copied());
++        let each = asks.into_iter().map(|p| async {
++            self.ask_back(id, &parties, p).await;
++            if let Some(r) = self.regaining().get_mut(id) {
++                r.asked.remove(p);
++            }
++        });
++        futures::future::join_all(each).await;
++        let _ = self.is_whole(id).await;
++    }
++
++    fn regaining(&self) -> std::sync::MutexGuard<'_, BTreeMap<[u8; 32], Regaining>> {
++        self.regaining
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++    }
++
++    /// Get everything `source` has of `id` and this node has not.
++    async fn ask_back(&self, id: &[u8; 32], parties: &[Address], source: &Address) {
++        let me = self.me();
++        let (mut came, mut whole) = (0, true);
++        for sender in std::iter::once(&me).chain(parties) {
++            match self.fetch_chain(id, sender, source).await {
++                Ok((taken, all)) => {
++                    came += taken;
++                    whole &= all;
++                }
++                // What somebody else said cannot be mended here.
++                Err(_) => whole &= *sender != me,
++            }
++        }
++        let again = {
++            let mut all = self.regaining();
++            let r = all.entry(*id).or_default();
++            if whole {
++                r.gave.insert(*source);
++                r.waits.remove(source);
++                false
++            } else {
++                let wait = longer(r.waits.get(source), MAX_PAUSE);
++                r.waits.insert(*source, wait);
++                wait.1 < MAX_PAUSE
++            }
++        };
++        // It is to be read now, or asked for again soon.
++        if came > 0 || again {
++            self.chain.pulse().stir();
++        }
++    }
++
++    /// Whether everybody gave back all of `id` they have: this node says
++    /// something in it again from then on.
++    async fn is_whole(&self, id: &[u8; 32]) -> Result<(), String> {
 +        let mut others = Vec::new();
-+        for &other in &parties {
++        for other in self.others_in(id) {
 +            // Whoever has left has no phone that could be asked.
 +            if self.peer_key(&other).await.is_some() {
 +                others.push(other);
 +            }
 +        }
-+        let asked: Vec<Address> = others
-+            .iter()
-+            .filter(|p| !gave.contains(*p))
-+            .copied()
-+            .collect();
-+        let answers = asked.iter().map(|from| self.fetch_all(id, &parties, from));
-+        let answers = futures::future::join_all(answers).await;
-+        gave.extend(
-+            asked
-+                .iter()
-+                .zip(answers)
-+                .filter_map(|(p, all)| all.then_some(*p)),
-+        );
++        let gave = self.regaining().get(id).map(|r| r.gave.clone());
++        let gave = gave.unwrap_or_default();
++        let mut st = self.lock();
++        if !st.store.is_lost(id) {
++            return Ok(());
++        }
 +        if others.is_empty() || others.iter().any(|p| !gave.contains(p)) {
 +            return Err(String::from("not everybody who has the session is here"));
 +        }
-+        {
-+            let mut st = self.lock();
-+            // Nobody knows any more who had not got all of it: each is offered
-+            // the last link, and says from where it lacks some.
-+            let me = *st.store.me();
-+            let said = st.store.head(id, &me).map_or(0, |hd| hd.objects);
-+            if let Some(last) = said.checked_sub(1) {
-+                for other in &others {
-+                    st.store.requeue(other, id, last).map_err(store_err)?;
-+                }
++        // Nobody knows any more who had not got all of it: each is offered the
++        // last link, and says from where it lacks some.
++        let me = *st.store.me();
++        let said = st.store.head(id, &me).map_or(0, |hd| hd.objects);
++        if let Some(last) = said.checked_sub(1) {
++            for other in &others {
++                st.store.requeue(other, id, last).map_err(store_err)?;
 +            }
-+            st.store.regained(id).map_err(store_err)?;
 +        }
-+        self.regaining
-+            .lock()
-+            .unwrap_or_else(PoisonError::into_inner)
-+            .remove(id);
++        st.store.regained(id).map_err(store_err)?;
++        drop(st);
++        self.regaining().remove(id);
 +        self.chain.pulse().stir();
 +        Ok(())
 +    }
@@ -847,7 +887,7 @@ index e39c4da..fbd4c8a 100644
      /// Close session `id` with every other party: `Closed` when every head
      /// agrees, `Mismatch` when one does not.
      ///
-@@ -941,7 +1181,7 @@ impl PartyService {
+@@ -941,7 +1221,7 @@ impl PartyService {
                  st.store.heads(id).ok_or_else(|| String::from("no heads"))?,
              )
          };
@@ -856,7 +896,7 @@ index e39c4da..fbd4c8a 100644
          let mut mismatch = None;
          for to in &others {
              match self
-@@ -967,58 +1207,154 @@ impl PartyService {
+@@ -967,58 +1247,152 @@ impl PartyService {
          Ok(json!({ "session": h(id), "state": format!("{state:?}") }))
      }
  
@@ -930,16 +970,10 @@ index e39c4da..fbd4c8a 100644
 +    /// those in backoff and those that something is on its way to already.
 +    fn round(self: &Arc<Self>) {
 +        self.flush_calls();
-+        let me = self.me();
 +        let lost = self.lock().store.lost();
-+        for id in lost.into_iter().filter(|id| !self.is_paused(id, &me)) {
-+            // Once at a time, and not at every beat while nobody answers.
-+            let Ok(gave) = self.regaining(&id).try_lock_owned() else {
-+                continue;
-+            };
-+            self.pause(&id, &me);
++        for id in lost {
 +            let service = Arc::clone(self);
-+            tokio::spawn(async move { service.regain_alone(&id, gave).await });
++            tokio::spawn(async move { service.regain_from_here(&id).await });
          }
 -        let (me, sessions) = {
 -            let st = self.lock();
@@ -1013,6 +1047,10 @@ index e39c4da..fbd4c8a 100644
 +        st.here.insert(peer);
 +        st.backoff.clear();
 +        st.pauses.clear();
++        drop(st);
++        for r in self.regaining().values_mut() {
++            r.waits.clear();
++        }
 +    }
 +
 +    /// The last connection to `peer` is over.
@@ -1048,7 +1086,7 @@ index e39c4da..fbd4c8a 100644
      }
  
      fn in_backoff(&self, to: &Address) -> bool {
-@@ -1034,23 +1370,25 @@ impl PartyService {
+@@ -1034,23 +1408,25 @@ impl PartyService {
  
      fn failed(&self, to: &Address) {
          let mut st = self.lock();
@@ -1087,7 +1125,7 @@ index e39c4da..fbd4c8a 100644
          let kind = PartyKind::from_byte(stored.kind).unwrap_or(PartyKind::Message);
          let receive_key = self.lock().receive.public_key().to_vec();
          let answer = self
-@@ -1059,7 +1397,11 @@ impl PartyService {
+@@ -1059,7 +1435,11 @@ impl PartyService {
                  PartyRequest::Hello {
                      session_id: *id,
                      parties: stored.parties.clone(),
@@ -1100,7 +1138,7 @@ index e39c4da..fbd4c8a 100644
                      kind,
                      receive_key,
                  },
-@@ -1067,9 +1409,11 @@ impl PartyService {
+@@ -1067,9 +1447,11 @@ impl PartyService {
              .await?;
          let their_key = match answer {
              PartyResponse::HelloAck { receive_key } => receive_key,
@@ -1114,7 +1152,7 @@ index e39c4da..fbd4c8a 100644
          match self
              .request(
                  to,
-@@ -1080,8 +1424,12 @@ impl PartyService {
+@@ -1080,8 +1462,12 @@ impl PartyService {
              )
              .await?
          {
@@ -1129,7 +1167,7 @@ index e39c4da..fbd4c8a 100644
          }
      }
  
-@@ -1097,9 +1445,22 @@ impl PartyService {
+@@ -1097,9 +1483,22 @@ impl PartyService {
                  .collect();
              (me, pending)
          };
@@ -1153,7 +1191,7 @@ index e39c4da..fbd4c8a 100644
                  continue;
              }
              let request = {
-@@ -1121,15 +1482,22 @@ impl PartyService {
+@@ -1121,15 +1520,22 @@ impl PartyService {
                          commitment,
                          bytes,
                      },
@@ -1178,7 +1216,7 @@ index e39c4da..fbd4c8a 100644
              let answer = match self.request(to, request).await {
                  Ok(a) => a,
                  Err(e) => {
-@@ -1149,6 +1517,7 @@ impl PartyService {
+@@ -1149,6 +1555,7 @@ impl PartyService {
                      }
                      let mut st = self.lock();
                      st.refusals.remove(&(id, *to));
@@ -1186,7 +1224,7 @@ index e39c4da..fbd4c8a 100644
                      // A link taken back while it was on its way stays queued:
                      // the party has it now and has still to be told.
                      if pushed.is_none() || st.store.withdrawn(&id, &me, seq).is_none() {
-@@ -1175,9 +1544,13 @@ impl PartyService {
+@@ -1175,9 +1582,13 @@ impl PartyService {
                  }
                  PartyResponse::Reject { reason } => {
                      self.lock().refusals.insert((id, *to), reason);
@@ -1200,7 +1238,7 @@ index e39c4da..fbd4c8a 100644
                      skip = Some(id);
                  }
                  other => return Err(format!("push answered {other:?}")),
-@@ -1186,6 +1559,18 @@ impl PartyService {
+@@ -1186,6 +1597,18 @@ impl PartyService {
          Ok(())
      }
  
@@ -1219,7 +1257,7 @@ index e39c4da..fbd4c8a 100644
      /// The answer to `request` from `peer`.
      pub async fn answer(&self, peer: PeerId, request: PartyRequest) -> PartyResponse {
          let asked = matches!(request, PartyRequest::Fetch { .. });
-@@ -1325,6 +1710,8 @@ impl PartyService {
+@@ -1325,6 +1748,8 @@ impl PartyService {
              }
          }
          let max = self.lock().max_parties;
@@ -1228,7 +1266,7 @@ index e39c4da..fbd4c8a 100644
          if session_id(&parties, &nonce) != id || check_parties(&parties, max).is_err() {
              return decline(DeclineReason::BadSession);
          }
-@@ -1340,18 +1727,24 @@ impl PartyService {
+@@ -1340,18 +1765,24 @@ impl PartyService {
          let Some(opener) = opener else {
              return decline(DeclineReason::NotParty);
          };
@@ -1257,7 +1295,7 @@ index e39c4da..fbd4c8a 100644
              let held = st
                  .store
                  .sessions()
-@@ -1371,13 +1764,18 @@ impl PartyService {
+@@ -1371,13 +1802,18 @@ impl PartyService {
          }
      }
  
@@ -1278,7 +1316,7 @@ index e39c4da..fbd4c8a 100644
              return PartyResponse::Decline {
                  reason: DeclineReason::NotParty,
              };
-@@ -1388,6 +1786,16 @@ impl PartyService {
+@@ -1388,6 +1824,16 @@ impl PartyService {
                  reason: RejectReason::BadLink,
              };
          };
@@ -1295,7 +1333,7 @@ index e39c4da..fbd4c8a 100644
          match st.store.set_secret(id, &secret) {
              Ok(()) => PartyResponse::Ok,
              Err(_) => PartyResponse::Reject {
-@@ -1399,14 +1807,14 @@ impl PartyService {
+@@ -1399,14 +1845,14 @@ impl PartyService {
      /// Deliver forever, one round every `DELIVERY_INTERVAL`, and in a Garden
      /// where nothing happens with everything else there.
      pub async fn run_delivery(self: Arc<Self>) {
@@ -1313,7 +1351,7 @@ index e39c4da..fbd4c8a 100644
              // What came and what went since the last one.
              if let Some(settle) = self.settle() {
                  let _ = tokio::task::spawn_blocking(settle).await;
-@@ -1499,9 +1907,24 @@ pub(crate) mod tests {
+@@ -1499,9 +1945,24 @@ pub(crate) mod tests {
      /// A chain whose validator directory holds validators `ids`, each with
      /// the transport key of its test node.
      pub(crate) fn chain_with(ids: &[u8]) -> ChainHandle {
@@ -1340,7 +1378,7 @@ index e39c4da..fbd4c8a 100644
              bc.state.add_validator(owner, 100_000);
              let reg = ValidatorRegistration {
                  owner,
-@@ -1544,7 +1967,11 @@ pub(crate) mod tests {
+@@ -1544,7 +2005,11 @@ pub(crate) mod tests {
  
      /// Start validator `i` of `ids` over `kv`, dialing `dial`.
      pub(crate) fn up(i: u8, ids: &[u8], kv: &SharedKv, config: &PartyConfig, dial: &[&str]) -> Up {
@@ -1353,7 +1391,7 @@ index e39c4da..fbd4c8a 100644
          let kp = libp2p::identity::Keypair::ed25519_from_bytes(seed(i)).unwrap();
          let mut node = Node::with_key(chain.clone(), kp, false, false).unwrap();
          node.enable_party(Box::new(kv.clone()), addr(i), &[i; 32], config)
-@@ -1749,6 +2176,7 @@ pub(crate) mod tests {
+@@ -1749,6 +2214,7 @@ pub(crate) mod tests {
          let waiting = a.party.status(&id).unwrap();
          assert_eq!(waiting["parties"][1]["hello_pending"], true);
          assert_eq!(waiting["parties"][1]["pending"], 2);
@@ -1361,7 +1399,7 @@ index e39c4da..fbd4c8a 100644
          // B comes back.
          let b = up(2, &ids, &kb, &cfg, &[&a.multiaddr]);
          eventually("A delivers to B once it returns", || {
-@@ -1768,6 +2196,252 @@ pub(crate) mod tests {
+@@ -1768,6 +2234,252 @@ pub(crate) mod tests {
          assert_eq!(b.party.next(&id).unwrap().unwrap().content, b"third");
      }
  
