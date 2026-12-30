@@ -1,18 +1,18 @@
 /**
  * What those in the garden do to each other, and to its floor. Every click of
- * the mouse throws a card. Whoever holds its button over somebody comes nearer
- * to them, up to twice as near, and the card flies when they let go: the longer
- * they looked the straighter. A key of its own, or a button where there are no
- * keys, is for the rest: whoever only taps it strikes at who stands close; and
- * whoever holds it for four seconds, and then lets go, does what only they can
- * do: to whom they point at, or to whoever is nearest. Lubo takes hold of the
- * cubes of the floor as well. Every page works out the same from what is said:
- * a card flies on each of them, and only the one it hits says that it did.
+ * the right button does what only they can do, as soon as somebody is in reach
+ * of it: to whom they point at, or to whoever is nearest. Where nobody is, or
+ * as long as they have to wait for it again, it throws a card. Whoever holds
+ * the button over somebody comes nearer to them, up to twice as near, and the
+ * card flies when they let go: the longer they looked the straighter. Lubo
+ * takes hold of the cubes of the floor as well. Every page works out the same
+ * from what is said: a card flies on each of them, and only the one it hits
+ * says that it did.
  */
 import { juggled, kept, LANDS, LETS_FLY, plays, ROPE, ROW, DECK, HEALED, type ActName } from './acts.ts';
 import { flight, laid, STAYS as CARDS_STAY, Throws, turned, WIDE, type Cards, type Flight } from './cards.ts';
 import type { Company, Guests } from './company.ts';
-import { ANEW, ASTRAY, bends, CLOSE, COSTS, Duelist, FAN, FOCUS, FORGETS, LATE, later, nextAstray, over, REACH, RESTS, SLIPS, SOON, STRONG, STROKES, TUGS, type Kin } from './duel.ts';
+import { ANEW, ASTRAY, bends, COSTS, Duelist, FAN, FOCUS, FORGETS, LATE, later, nextAstray, over, REACH, RESTS, SLIPS, SOON, STRONG, STROKES, TUGS, type Kin } from './duel.ts';
 import type { Eyes } from './eyes.ts';
 import type { Flowerbed } from './flowers.ts';
 import { DASH, RUN, type Walker, type Want } from './gait.ts';
@@ -29,8 +29,7 @@ import { shortOf, type Blow, type Duel } from './state.ts';
 import type { Town } from './towers.ts';
 
 export const KINS = ['lubo', 'bordo', 'green', 'white'] as const satisfies readonly Kin[];
-/** So long a key is held before it is no tap any more, and before what somebody holds is more than a card. */
-const TAP = 0.24; const SHOWS = 0.1; const LONG = 4; /** So long a card waits for a hand that has just thrown one, and so many do. */ const LATER = 3; const WAIT = 4; /** So long somebody holds a card over one of the others until they are as near to them as they come; and so soon they are where they were when they let go. */ const NEARS = 4.5; const LEAVES = 0.35;
+/** So long a button is down before a card is seen in the hand. */ const SHOWS = 0.1; /** So long a card waits for a hand that has just thrown one, and so many do. */ const LATER = 3; const WAIT = 4; /** So long somebody holds a card over one of the others until they are as near to them as they come; and so soon they are where they were when they let go. */ const NEARS = 4.5; const LEAVES = 0.35;
 /** How far a card can be thrown at the most. */ const FURTHEST = 1200; /** How far away Lubo builds; how long he holds the floor before he does, if his hand stays where it is; and how long it takes until his wall is one block higher. */ const FAR = 330; const TAKES = 0.22; const GROWS = 0.2; /** So many cubes of the floor he goes over at once, at the most. */ const LONGEST = 120;
 type Look = { across: V3; upward: V3; ahead: V3; eye: V3 };
 /** Everything of this picture that it needs. */
@@ -41,7 +40,7 @@ type Ghost = { id: string; walker: Walker; until: number; way: number };
 
 export class Arena {
   readonly raised = new Raisings(); readonly throws = new Throws(); readonly duel = new Duelist(); private readonly guests: Guests | null; private readonly me: string; private readonly luck: () => number; private readonly make: (who: number, was: Walker) => Walker | null; readonly land: Land;
-  private tasks: Task[] = []; /** Since when a card is held, whether something was thrown with it, and whether it is more than a card already. */ private arm: { at: number; used: boolean; full: boolean; /** How many seconds of it were seen. */ seen: number; /** It is held for what only they can do. */ own: boolean } | null = null; /** When they pulled at what holds them last. */ private pulled = -1e9; private free = 0; private bend = 1; /** Where a card goes as soon as the hand is free again. */ private flings: { id: string | null; at: V3; until: number }[] = []; /** Where they pointed last, while they held one. */ private points: readonly [number, number] | null = null; /** To whom they come nearer, and how much of it. */ private nears: { id: string; much: number; away: number } | null = null; /** At whom they look, how much, and for how long they did not. */ private looksAt: { id: string; much: number; away: number } | null = null;
+  private tasks: Task[] = []; /** Since when a card is held, whether something was thrown with it, and whether it is held with a button of the page, which says nothing of where it goes. */ private arm: { at: number; used: boolean; key: boolean } | null = null; /** When they pulled at what holds them last. */ private pulled = -1e9; private free = 0; private bend = 1; /** Whom the clicks meant, and where, that wait for a hand that is free again. */ private flings: { id: string | null; at: V3; until: number }[] = []; /** Where they pointed last, while they held one. */ private points: readonly [number, number] | null = null; /** To whom they come nearer, and how much of it. */ private nears: { id: string; much: number; away: number } | null = null; /** At whom they look, how much, and for how long they did not. */ private looksAt: { id: string; much: number; away: number } | null = null;
   private stroke: Stroke | null = null; /** Whom the black book runs at. */ private charge: { id: string; until: number } | null = null; /** Where Ebysa goes on her rope, and from where. */ private ropes: { id: string; from: readonly [number, number]; t: number; high: number } | null = null; /** Somebody has a rope round this user. */ private caught = -1; /** Whom they step up to for a blow. */ private steps: { id: string; until: number } | null = null;
   private binds: { at: number; does: 'bound' | 'kneel' } | null = null; private healed: ActName | null = null; /** What they do now, and for how long: whoever gets up too early has nothing of it. */ private eases: ActName | null = null; private eased = 0; private falling = false; private overAt: number | null = null; private aloneAt: number | null = null; private safe = 0; private astray = 0; ghost: Ghost | null = null; private held: number | null = null;
   constructor(guests: Guests | null, luck: () => number, make: (who: number, was: Walker) => Walker | null, land = new Land()) { this.guests = guests; this.me = guests ? shortOf(guests.me) : ''; this.luck = luck; this.make = make; this.land = land; land.raised = this.raised; this.raised.carries = (c, r) => this.stood(c, r); this.raised.lends = (c, r, to) => this.lies(c, r, to); this.throws.ground = (x, z) => land.at(x, z); }
@@ -60,12 +59,12 @@ export class Arena {
   /** What somebody presses, before they go anywhere. */
   presses(now: Now) {
     if (this.land.t !== now.t) this.land.begin(now.t, now.t, now.walker.x, now.walker.z); const { t, walker, hand, there } = now; const kin = KINS[now.who]; const holds = walker.held && !this.duel.lost && walker.acts !== 'lost'; const may = there && !walker.held && !this.duel.lost; const can = may && !walker.down && this.caught < t && !this.charge && !this.ropes;
-    for (let i = 0; i < hand.pulls; i++) { if (holds) { if (t - this.pulled > SOON) walker.tries = 0; this.pulled = t; walker.tug(); now.eyes.jolt(0.35); if (walker.tries >= TUGS) this.loose(now); } else if (may) this.arm = { at: t, used: false, full: false, seen: 0, own: hand.own }; }
+    for (let i = 0; i < hand.pulls; i++) { if (holds) { if (t - this.pulled > SOON) walker.tries = 0; this.pulled = t; walker.tug(); now.eyes.jolt(0.35); if (walker.tries >= TUGS) this.loose(now); } else if (may) this.arm = { at: t, used: false, key: hand.key }; }
     if (!may) { this.arm = null; this.flings = []; } this.focuses(now, can); if (hand.aim) this.points = hand.aim;
-    /* Every click is a card, however soon after the one before it. */ if (this.arm && now.look && !this.stroke?.on) for (const shot of hand.shots) { const { arm } = this; const aim = this.aims(now, ...shot); if (!(arm.own && arm.full && can && this.strongest(now, kin, aim.id))) this.flies(now, aim); arm.used = true; arm.at = t; arm.full = false; arm.seen = 0; }
-    if (this.arm && !hand.card) { const { arm } = this; this.arm = null; if (arm.own && !arm.used && can && now.look) { const [x, y] = this.points ?? [innerWidth / 2, innerHeight / 2]; const id = now.company?.under(x, y) ?? null; if (!(arm.full && this.strongest(now, kin, id))) { if (t - arm.at < TAP && this.close(now)) this.strikes(now, kin); else this.flies(now, id || this.points ? this.aims(now, x, y) : this.before(now)); } } } if (!hand.card) this.points = null;
-    this.flings = this.flings.filter((one) => t <= one.until); if (this.flings.length && can && t > this.free) { const { id, at } = this.flings.shift() as { id: string | null; at: V3 }; this.throw(now, kin, { id, at: (id && this.leads(now, id)) || at }); }
-    const { arm } = this; walker.carries = (arm && t - arm.at > SHOWS) || this.flings.length ? (kin === 'lubo' ? 2 : 1) : 0; if (arm?.own && !arm.full && t - arm.at > arm.seen + 1) { arm.seen += 1; arm.full = arm.seen >= LONG; const { at } = walker.grip('S'); now.signs.burst(t, at[0], at[1], at[2], now.still ? 0 : arm.full ? 14 : 2 + arm.seen, arm.full ? 24 : 12, 0.7, 0.8); }
+    /* Every click is one, however soon after the one before it. */ if (this.arm && now.look && !this.stroke?.on) for (const shot of hand.shots) { this.flies(now, this.aims(now, ...shot)); this.arm.used = true; this.arm.at = t; }
+    if (this.arm && !hand.card) { const { arm } = this; this.arm = null; if (arm.key && !arm.used && can && now.look) { const [x, y] = this.points ?? [innerWidth / 2, innerHeight / 2]; this.flies(now, this.points || now.company?.under(x, y) ? this.aims(now, x, y) : this.before(now)); } } if (!hand.card) this.points = null;
+    this.flings = this.flings.filter((one) => t <= one.until); if (this.flings.length && can && t > this.free) { const { id, at } = this.flings.shift() as { id: string | null; at: V3 }; /* Whoever is in reach gets more than a card. */ if (!this.strongest(now, kin, id)) this.throw(now, kin, { id, at: (id && this.leads(now, id)) || at }); }
+    const { arm } = this; walker.carries = (arm && t - arm.at > SHOWS) || this.flings.length ? (kin === 'lubo' ? 2 : 1) : 0;
     this.grips(now, kin, can);
   }
   /** Whoever looks at one of the others while they aim sees them clearer and clearer. A slip is nothing; somebody else is somebody else. */
@@ -101,19 +100,14 @@ export class Arena {
   private own: Walker | null = null; private nowAt = 0;
   private loose({ walker, signs, t, still }: Now) { walker.stop(); this.binds = null; const [x, y, z] = walker.heart; signs.burst(t, x, y - 14, z, still ? 0 : 12, 34, 0.7, 0.9); }
 
-  /** Who stands close enough to be struck. */
-  private close({ company, walker }: Now): string | null { let best: string | null = null; let least = REACH; for (const one of company?.list ?? []) { const w = one.walker; if (!w || one.state.duel?.life === 0) continue; const far = Math.hypot(w.x - walker.x, w.z - walker.z, Math.max(0, Math.abs(w.y - walker.y) - 16)); if (far < least) { least = far; best = one.id; } } return best; }
-  private strikes(now: Now, kin: Kin) {
-    const { t, walker, company } = now; if (t < this.free) return; const does = CLOSE[kin]; const id = this.close(now); this.free = t + (does === 'fist' ? 1.45 : does === 'pen' ? 0.85 : 0.6); walker.do(does); const target = id ? company?.one(id)?.walker : null; if (target) now.faces(() => [target.x, target.z], t + 0.9); const from = walker.heart; this.duel.say(t, does, id, from, target?.heart ?? from);
-    if (target && id) { this.steps = { id, until: t + (does === 'fist' ? 0.5 : 0.24) }; this.later(t + LANDS[does], () => this.sparks(now, target.heart, does === 'fist' ? 14 : 7)); if (does === 'fist' && this.duel.moved(2)) this.seizes(now, 1.5); }
-  }
   private sparks({ signs, still }: Now, [x, y, z]: V3, many: number) { signs.burst(this.nowAt, x, y, z, still ? 0 : many, 34, 0.6, 1); }
-  /** The same to whom they mean, or else to the nearest it can be done to: nobody has to look at them for it. */
-  private strongest(now: Now, kin: Kin, meant: string | null): boolean { const { company, walker } = now; const far = ({ x, z }: Walker) => Math.hypot(x - walker.x, z - walker.z); const all = (company?.list ?? []).flatMap((one) => (one.walker && one.state.duel?.life !== 0 ? [{ id: one.id, far: one.id === meant ? -1 : far(one.walker) }] : [])).sort((a, b) => a.far - b.far); return all.some(({ id }) => this.strong(now, kin, id)); }
-  /** What only one of them can do, to somebody who is near enough for it. False when it cannot be done now. */
+  /** What only they can do, to whom they mean, or else to the nearest it can be done to: nobody has to look at them for it. */
+  private strongest(now: Now, kin: Kin, meant: string | null): boolean { const { company, walker, t } = now; if (!this.duel.ready(kin, t)) return false; const far = ({ x, z }: Walker) => Math.hypot(x - walker.x, z - walker.z); const all = (company?.list ?? []).flatMap((one) => (one.walker && one.state.duel?.life !== 0 ? [{ id: one.id, far: one.id === meant ? -1 : far(one.walker) }] : [])).sort((a, b) => a.far - b.far); const does = all.some(({ id }) => this.strong(now, kin, id)); if (does) this.duel.spent(kin, t); return does; }
+  /** To one of them, if they are near enough for it. False when it cannot be done now. */
   private strong(now: Now, kin: Kin, id: string): boolean {
     const { t, walker, company } = now; const target = company?.one(id)?.walker; if (!target) return false; const far = Math.hypot(target.x - walker.x, target.z - walker.z);
-    if (kin === 'bordo') { if (far < STRONG.rope[0] || far > STRONG.rope[1] || !this.duel.ropeFree(t) || walker.air) return false; this.duel.roped(t); walker.do('rope'); walker.roped = () => target.heart; this.ropes = { id, from: [walker.x, walker.z], t, high: walker.y }; this.duel.say(t, 'rope', id, walker.heart, target.heart); now.faces(() => [target.x, target.z], t + ROPE.back); this.later(t + ROPE.kicks, () => { this.sparks(now, target.heart, 16); now.eyes.jolt(0.8); }); this.free = t + 2; return true; }
+    if (kin === 'lubo') { /* All he has goes into one hand. Nobody is struck by it who does not see it come: while he rolls it is a card. */ if (Math.hypot(far, Math.max(0, Math.abs(target.y - walker.y) - 16)) > REACH) return false; walker.do('fist'); if (walker.acts !== 'fist') return false; this.free = t + 1.45; now.faces(() => [target.x, target.z], t + 0.9); this.duel.say(t, 'fist', id, walker.heart, target.heart); this.steps = { id, until: t + 0.5 }; this.later(t + LANDS.fist, () => { this.sparks(now, target.heart, 14); }); if (this.duel.moved(2)) this.seizes(now, 1.5); return true; }
+    if (kin === 'bordo') { if (far < STRONG.rope[0] || far > STRONG.rope[1] || walker.air) return false; walker.do('rope'); walker.roped = () => target.heart; this.ropes = { id, from: [walker.x, walker.z], t, high: walker.y }; this.duel.say(t, 'rope', id, walker.heart, target.heart); now.faces(() => [target.x, target.z], t + ROPE.back); this.later(t + ROPE.kicks, () => { this.sparks(now, target.heart, 16); now.eyes.jolt(0.8); }); this.free = t + 2; return true; }
     if (kin === 'green') { if (far > STRONG.fan) return false; this.free = t + 0.95; now.faces(() => [target.x, target.z], t + 1); FAN.forEach((aside, i) => this.later(t + i * 0.13, () => { walker.do('throw'); this.later(this.nowAt + LETS_FLY[0], () => { const from = walker.grip('S').at; const to = sub(target.heart, from); const a = aside * RAD; const at: V3 = [from[0] + to[0] * Math.cos(a) + to[2] * Math.sin(a), from[1] + to[1], from[2] - to[0] * Math.sin(a) + to[2] * Math.cos(a)]; const bend = aside ? Math.sign(aside) * 0.5 : 0.25; const n = this.duel.say(this.nowAt, 'card', null, from, at, bend); this.throws.add(flight(this.me, n, from, at, bend, this.nowAt)); }, walker); }, walker)); return true; }
     if (kin === 'white') { if (far > STRONG.claw) return false; this.charge = { id, until: t + 3 }; this.free = t + 2.6; return true; } return false;
   }
@@ -197,15 +191,15 @@ export class Arena {
 
   /** Hands everything to the painters: the cards, and the vines that hold somebody. */
   give(cards: Cards, bed: Flowerbed, t: number, walker: Walker, bare: boolean, company: Company | null) {
-    cards.begin(); this.throws.give(cards, t); if (!bare) holds(cards, walker, (this.arm?.own && this.arm.full) ?? false, 1); stuckIn(cards, walker, this.duel.stuck.map((one) => ({ ...one, ago: t - one.t }))); vines(bed, walker);
-    for (const one of company?.list ?? []) { const w = one.seen; if (!w || one.far > 620) continue; holds(cards, w, false, one.who + 2); const { duel } = one.state; if (duel) stuckIn(cards, w, duel.stuck.map((card) => ({ ...card, ago: card.ago + t - one.came }))); vines(bed, w); }
+    cards.begin(); this.throws.give(cards, t); if (!bare) holds(cards, walker, 1); stuckIn(cards, walker, this.duel.stuck.map((one) => ({ ...one, ago: t - one.t }))); vines(bed, walker);
+    for (const one of company?.list ?? []) { const w = one.seen; if (!w || one.far > 620) continue; holds(cards, w, one.who + 2); const { duel } = one.state; if (duel) stuckIn(cards, w, duel.stuck.map((card) => ({ ...card, ago: card.ago + t - one.came }))); vines(bed, w); }
   }
 }
 /** The cards that are in somebody's hands, and those that lie before them. */
-function holds(cards: Cards, w: Walker, full: boolean, seed: number) {
-  const { acts, since } = w; const out_ = WIDE * 0.42; const one = (hand: 'S' | 'B', n: number, fan = 0) => { const { at, way, out } = w.grip(hand); const side = unit([way[1] * out[2] - way[2] * out[1], way[2] * out[0] - way[0] * out[2], way[0] * out[1] - way[1] * out[0]]); cards.add(turned(add(at, add(times(way, out_), times(out, 0.7 + fan * 0.12))), side, way, fan * 0.24), n); };
-  if (w.deck) tricks(cards, w, seed); if (acts === 'cards' || acts === 'lost') return;
-  if (!w.carries) return; const flown = (i: number) => (acts === 'throw' && !i) || acts === 'twin' ? since > LETS_FLY[i] && since < LETS_FLY[i] + 0.3 : false; const face = Math.floor(noted(Math.floor(w.deeds / 2), seed, 7) * 12); if (!flown(0)) { if (full && w.carries < 2) for (let i = 0; i < 4; i++) one('S', face + i, i - 1.5); else one('S', face); } if (w.carries > 1 && !flown(1)) one('B', face + 5);
+function holds(cards: Cards, w: Walker, seed: number) {
+  const { acts, since } = w; const out_ = WIDE * 0.42; const one = (hand: 'S' | 'B', n: number) => { const { at, way, out } = w.grip(hand); const side = unit([way[1] * out[2] - way[2] * out[1], way[2] * out[0] - way[0] * out[2], way[0] * out[1] - way[1] * out[0]]); cards.add(laid(add(at, add(times(way, out_), times(out, 0.7))), side, way), n); };
+  if (w.deck) tricks(cards, w, seed); if (acts === 'cards' || acts === 'lost' || acts === 'fist') return;
+  if (!w.carries) return; const flown = (i: number) => (acts === 'throw' && !i) || acts === 'twin' ? since > LETS_FLY[i] && since < LETS_FLY[i] + 0.3 : false; const face = Math.floor(noted(Math.floor(w.deeds / 2), seed, 7) * 12); if (!flown(0)) one('S', face); if (w.carries > 1 && !flown(1)) one('B', face + 5);
 }
 /** A card somewhere: its middle, and which ways its side and its upper edge are. */
 type Lies = { at: V3; side: V3; up: V3 };

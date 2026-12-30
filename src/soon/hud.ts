@@ -16,8 +16,8 @@ function draw(name: string, more: Record<string, string>, ...kids: Node[]): SVGE
 const PETAL = 'M92 92L92 88C96.42 88 100 84.42 100 80C100 35.82 135.82 0 180 0L184 0L184 4C184 48.18 148.18 84 104 84C99.58 84 96 87.58 96 92Z';
 /** A cube whose petals go out one after another: from above on the left, and round. */
 function cube(): { all: SVGElement; petals: SVGElement[] } { const petals = [270, 0, 90, 180].map((turn) => draw('g', { transform: `rotate(${turn} 92 92)`, class: 'life-petal' }, draw('path', { class: 'life-paper', d: 'M92 0H184V92H92Z' }), draw('path', { class: 'life-leaf', d: PETAL }))); return { all: draw('svg', { viewBox: '-4 -4 192 192', class: 'life-cube' }, ...petals, draw('rect', { class: 'life-edge', x: '0', y: '0', width: '184', height: '184' })), petals }; }
-/** A mouse of six cubes, as it lies on the floor: the button that is meant is in flower. */
-function mouse(): SVGElement { return draw('svg', { viewBox: '-8 -8 384 568', class: 'mouse' }, ...[270, 0, 90, 180].map((turn) => draw('path', { d: PETAL, transform: `rotate(${turn} 92 92)`, class: 'mouse-petal' })), draw('path', { d: 'M0 0H184V184H0ZM184 0H368V184H184ZM0 184H368V552H0Z', class: 'mouse-edge' })); }
+/** A mouse of six cubes, as it lies on the floor: the button that is meant, the right one, is in flower. */
+function mouse(): SVGElement { return draw('svg', { viewBox: '-8 -8 384 568', class: 'mouse' }, ...[270, 0, 90, 180].map((turn) => draw('path', { d: PETAL, transform: `translate(184 0) rotate(${turn} 92 92)`, class: 'mouse-petal' })), draw('path', { d: 'M0 0H184V184H0ZM184 0H368V184H184ZM0 184H368V552H0Z', class: 'mouse-edge' })); }
 /** Round whom, in points of the screen: their middle, how high they are, and how much. */
 export type Focus = { x: number; y: number; high: number; much: number };
 export type Line = { id: string; name: string; life: number | null; own: boolean };

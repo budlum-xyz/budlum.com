@@ -13,12 +13,12 @@ export type Kin = 'lubo' | 'bordo' | 'green' | 'white';
 export const WHOLE = 40; export const COSTS: Record<BlowKind, number> = { card: 4, strike: 1, pen: 2, fist: 4, claw: 2, rope: 8 };
 /** What flowers give back: to whoever strokes one, and to whoever lies among them. */
 export const STROKES = 2; export const RESTS = 4;
-/** How somebody strikes who stands close. */
-export const CLOSE: Record<Kin, 'strike' | 'pen' | 'fist'> = { lubo: 'fist', bordo: 'strike', green: 'pen', white: 'strike' };
-/** How near one has to be for that, and how much further whoever is struck may have gone meanwhile; and how far each of the strong things reaches. */
+/** How near Lubo has to be for his large fist, and how much further whoever is struck may have gone meanwhile; and how far each of the strong things reaches. */
 export const REACH = 40; export const LATE = 14; export const STRONG = { rope: [26, 210], fan: 290, claw: 380 } as const;
-/** So long Ebysa's arm needs until it can become a rope again; so often somebody has to pull at what holds them, one after another: whoever waits longer than this between two of them begins anew. Nothing else lets them go. */
-export const ROPES = 30; export const TUGS = 5; export const SOON = 1.2;
+/** So long each of them needs until they can do again what only they can do: until then a click is a card, whoever stands there. */
+export const COOLS: Record<Kin, number> = { lubo: 10, bordo: 30, green: 10, white: 10 };
+/** So often somebody has to pull at what holds them, one after another: whoever waits longer than this between two of them begins anew. Nothing else lets them go. */
+export const TUGS = 5; export const SOON = 1.2;
 /** After so many moves the floor wants something back from Lubo. A blow with his large hand counts for two. */
 export const MOVES = 4;
 /** So long after only one is left standing everybody begins anew. */
@@ -28,14 +28,15 @@ export const FAN = [0, -10, 10, -20] as const;
 
 type Said = Blow & { t: number }; type Card = Stuck & { t: number };
 export class Duelist {
-  life = WHOLE; round = 0; readonly stuck: Card[] = []; private blows: Said[] = []; private n = 0; private moves = 0; private struck = 0; private ropes = -1e9;
+  life = WHOLE; round = 0; readonly stuck: Card[] = []; private blows: Said[] = []; private n = 0; private moves = 0; private struck = 0; private readonly did: Partial<Record<Kin, number>> = {};
   get lost(): boolean { return this.life <= 0; }
   /** Say what was done, so that the others see it. */
   say(t: number, kind: BlowKind, to: string | null, from: V3, at: V3, bend = 0): number { this.n = (this.n + 1) & 255; this.blows.push({ n: this.n, kind, ago: 0, to, from, at, bend, t }); return this.n; }
   /** Lubo did something that takes strength. Says whether the floor holds him for it. */
   moved(many = 1): boolean { this.moves += many; if (this.moves < MOVES) return false; this.moves = 0; return true; }
-  ropeFree(t: number) { return t - this.ropes >= ROPES; }
-  roped(t: number) { this.ropes = t; }
+  /** Whether they can do now what only they can do; and that they have just done it. */
+  ready(kin: Kin, t: number) { return t - (this.did[kin] ?? -1e9) >= COOLS[kin]; }
+  spent(kin: Kin, t: number) { this.did[kin] = t; }
   /** Somebody was hit: what comes of it. The black book goes down on its knees at every second blow. */
   hurt(petals: number, kin: Kin): 'lost' | 'kneels' | 'hit' | null { if (this.lost) return null; this.life = Math.max(0, this.life - petals); if (this.lost) return 'lost'; if (kin === 'white') { this.struck += 1; if (this.struck % 2 === 0) return 'kneels'; } return 'hit'; }
   /** Says whether it did them any good. */

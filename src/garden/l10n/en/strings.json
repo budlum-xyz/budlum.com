@@ -419,8 +419,7 @@
   "land.free": "GET FREE",
   "land.roll": "ROLL",
   "land.look": "LOOK",
-  "land.own": "POWER",
   "land.rolls": "Roll",
   "land.speak": "Speak with whoever is beside you",
-  "land.long": "The garden of your group, under a star of stone. Walk with W A S D or the arrow keys, run with Shift, jump with Space and once more in the air, and roll with E. Hold the right mouse button and move the mouse to look around and up. Every click of the left button throws a card, and five of them pull you free. Hold it over somebody to see them from closer by, and let go to throw: the longer you point at them, the straighter it flies. Q strikes whoever stands close, and held for four seconds it does what only you can do. As Lubo, hold the left button on the floor and move the mouse to build. Whoever of the group is here has their name over them. C opens the chat with whoever stands beside you, and Enter sends."
+  "land.long": "The garden of your group, under a star of stone. Walk with W A S D or the arrow keys, run with Shift, jump with Space and once more in the air, and roll with E. Hold the left mouse button and move the mouse to look around and up. Every click of the right button throws a card, and five of them pull you free. Hold it over somebody to see them from closer by, and let go to throw: the longer you point at them, the straighter it flies. With somebody in reach the same click does what only you can do, and then it is cards again until you are ready for it once more. As Lubo, hold the right button on the floor and move the mouse to build. Whoever of the group is here has their name over them. C opens the chat with whoever stands beside you, and Enter sends."
 }
