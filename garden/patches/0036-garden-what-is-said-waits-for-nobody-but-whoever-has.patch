@@ -33,9 +33,9 @@ taken back.
  src/bud/party/session.rs |  25 ++
  src/bud/party/store.rs   | 130 ++++++-
  src/network/node.rs      |   8 +-
- src/network/party.rs     | 757 +++++++++++++++++++++++++++++++--------
+ src/network/party.rs     | 780 ++++++++++++++++++++++++++++++++-------
  src/rpc/server.rs        |  25 +-
- 5 files changed, 777 insertions(+), 168 deletions(-)
+ 5 files changed, 799 insertions(+), 169 deletions(-)
 
 diff --git a/src/bud/party/session.rs b/src/bud/party/session.rs
 index 5645689..72399ba 100644
@@ -309,7 +309,7 @@ index fdf8e72..c4177f7 100644
                                  let at = ways.iter().position(|way| way.id == connection_id);
                                  let over = at.map(|at| ways.remove(at));
 diff --git a/src/network/party.rs b/src/network/party.rs
-index e39c4da..3827a82 100644
+index e39c4da..72fa983 100644
 --- a/src/network/party.rs
 +++ b/src/network/party.rs
 @@ -7,8 +7,12 @@
@@ -911,20 +911,20 @@ index e39c4da..3827a82 100644
 +            Ok(()) => self.succeeded(to),
 +            Err(_) => self.failed(to),
 +        }
-+    }
-+
-+    /// `peer` connected: every party in backoff is tried on the next round.
-+    pub fn peer_connected(&self, peer: PeerId) {
-+        let mut st = self.lock();
-+        st.here.insert(peer);
-+        st.backoff.clear();
-+        st.pauses.clear();
      }
  
 -    /// A peer connected: every party in backoff is tried on the next
 -    /// round.
 -    pub fn peer_connected(&self) {
 -        self.lock().backoff.clear();
++    /// `peer` connected: every party in backoff is tried on the next round.
++    pub fn peer_connected(&self, peer: PeerId) {
++        let mut st = self.lock();
++        st.here.insert(peer);
++        st.backoff.clear();
++        st.pauses.clear();
++    }
++
 +    /// The last connection to `peer` is over.
 +    pub fn peer_gone(&self, peer: &PeerId) {
 +        self.lock().here.remove(peer);
@@ -1219,7 +1219,7 @@ index e39c4da..3827a82 100644
              // What came and what went since the last one.
              if let Some(settle) = self.settle() {
                  let _ = tokio::task::spawn_blocking(settle).await;
-@@ -1499,7 +1822,12 @@ pub(crate) mod tests {
+@@ -1499,9 +1822,24 @@ pub(crate) mod tests {
      /// A chain whose validator directory holds validators `ids`, each with
      /// the transport key of its test node.
      pub(crate) fn chain_with(ids: &[u8]) -> ChainHandle {
@@ -1227,13 +1227,26 @@ index e39c4da..3827a82 100644
 +        chain_of(45262, ids)
 +    }
 +
++    /// Who test node `i` is on `chain_id`: a member of a garden is named by
++    /// the key its phone has.
++    fn address_in(chain_id: u64, i: u8) -> Address {
++        if crate::garden::is_garden_chain_id(chain_id) {
++            peer_key(i)
++        } else {
++            addr(i)
++        }
++    }
++
 +    /// The same with a chain id of its own.
 +    fn chain_of(chain_id: u64, ids: &[u8]) -> ChainHandle {
 +        let mut bc = Blockchain::new(Arc::new(PoWEngine::new(0)), None, chain_id, None);
          for &i in ids {
-             let owner = crate::core::address::Address(addr(i));
+-            let owner = crate::core::address::Address(addr(i));
++            let owner = crate::core::address::Address(address_in(chain_id, i));
              bc.state.add_validator(owner, 100_000);
-@@ -1544,7 +1872,11 @@ pub(crate) mod tests {
+             let reg = ValidatorRegistration {
+                 owner,
+@@ -1544,7 +1882,11 @@ pub(crate) mod tests {
  
      /// Start validator `i` of `ids` over `kv`, dialing `dial`.
      pub(crate) fn up(i: u8, ids: &[u8], kv: &SharedKv, config: &PartyConfig, dial: &[&str]) -> Up {
@@ -1246,7 +1259,7 @@ index e39c4da..3827a82 100644
          let kp = libp2p::identity::Keypair::ed25519_from_bytes(seed(i)).unwrap();
          let mut node = Node::with_key(chain.clone(), kp, false, false).unwrap();
          node.enable_party(Box::new(kv.clone()), addr(i), &[i; 32], config)
-@@ -1749,6 +2081,7 @@ pub(crate) mod tests {
+@@ -1749,6 +2091,7 @@ pub(crate) mod tests {
          let waiting = a.party.status(&id).unwrap();
          assert_eq!(waiting["parties"][1]["hello_pending"], true);
          assert_eq!(waiting["parties"][1]["pending"], 2);
@@ -1254,7 +1267,7 @@ index e39c4da..3827a82 100644
          // B comes back.
          let b = up(2, &ids, &kb, &cfg, &[&a.multiaddr]);
          eventually("A delivers to B once it returns", || {
-@@ -1768,6 +2101,146 @@ pub(crate) mod tests {
+@@ -1768,6 +2111,157 @@ pub(crate) mod tests {
          assert_eq!(b.party.next(&id).unwrap().unwrap().content, b"third");
      }
  
@@ -1339,24 +1352,35 @@ index e39c4da..3827a82 100644
 +        // B was away while A opened it for the three of them, and C has left
 +        // the garden when B is back.
 +        let garden = crate::garden::derive_chain_id(&addr(1), 7);
-+        let parties = vec![addr(1), addr(2), addr(3)];
-+        let nonce = [9; 32];
-+        let hello = PartyRequest::Hello {
-+            session_id: session_id(&parties, &nonce),
-+            parties,
-+            nonce,
-+            kind: PartyKind::Message,
-+            receive_key: Vec::new(),
-+        };
 +        let a = crate::network::bud_protocol::ed25519_key_to_peer_id(&peer_key(1)).unwrap();
-+        let cfg = PartyConfig::default();
 +        for (chain_id, taken) in [(garden, true), (45262, false)] {
-+            let kv = SharedKv::default();
-+            let b = up_on(chain_of(chain_id, &[1, 2]), 2, &kv, &cfg, &[]);
-+            let answer = b.party.answer(a, hello.clone()).await;
++            let mut parties: Vec<Address> = (1..=3).map(|i| address_in(chain_id, i)).collect();
++            parties.sort_unstable();
++            let nonce = [9; 32];
++            let id = session_id(&parties, &nonce);
++            let b = PartyService::new(
++                Box::new(SharedKv::default()),
++                address_in(chain_id, 2),
++                &[2; 32],
++                &PartyConfig::default(),
++                chain_of(chain_id, &[1, 2]),
++                mpsc::channel(1).0,
++            )
++            .unwrap();
++            let hello = PartyRequest::Hello {
++                session_id: id,
++                parties,
++                nonce,
++                kind: PartyKind::Message,
++                receive_key: Vec::new(),
++            };
++            let answer = b.answer(a, hello).await;
 +            assert_eq!(
-+                matches!(answer, PartyResponse::HelloAck { .. }),
-+                taken,
++                (
++                    matches!(answer, PartyResponse::HelloAck { .. }),
++                    b.holds(&id)
++                ),
++                (taken, taken),
 +                "{chain_id}: {answer:?}"
 +            );
 +        }
