@@ -507,6 +507,28 @@ def main():
         until("one who wants to hear nothing is not rung", lambda: any(n["text"] == "Found one" for n in rosa.notices) and milo.talk()[-1] == "Found one", 60)
         assert not any(n["text"] == "Found one" for n in milo.notices)
 
+        # Ines walks away and nobody knows it yet. What is said to all of them
+        # is said at once, and is with whoever is there at once: neither whoever
+        # says it nor the others wait until it is clear that she is gone. The
+        # same goes for the first word in a chat with her.
+        def waits():
+            return rosa.ask("talk")["messages"][-1]["waiting"]
+        until("nobody waits for anything", lambda: not any(m["waiting"] for p in PHONES for m in p.ask("talk")["messages"]), 60)
+        sh("ip", "link", "set", "gv3", "down")
+        began = time.time()
+        rosa.ask("chat.send", group=True, text="It is in the shed")
+        alone = rosa.ask("chat.open", **{"with": [ines.ask("status")["address"]]})["session"]
+        rosa.ask("chat.send", session=alone, text="Where are you")
+        assert time.time() - began < 6, f"Rosa's words were held up for {time.time() - began:.1f} s"
+        assert rosa.said(alone) == ["Where are you"] and waits()
+        until("Ines walks away, and Milo reads at once what is said to all", lambda: milo.talk()[-1] == "It is in the shed", 8)
+        rosa.ask("chat.send", session=chat, text="She is gone")
+        until("and what is said to him", lambda: milo.said(chat)[-1] == "She is gone", 8)
+        assert waits(), "what Ines has not got is said to be there"
+        sh("ip", "link", "set", "gv3", "up")
+        until("she has it all when she is back", lambda: ines.talk()[-1] == "It is in the shed" and ines.chat_ending_in("Where are you"), 120)
+        until("and it waits no more", lambda: not waits(), 30)
+
         # Milo's phone lives in his own garden as well, whichever was opened
         # last: each is asked by its name.
         milo.ask("post", garden=his, text="Only for me")

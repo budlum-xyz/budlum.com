@@ -582,12 +582,15 @@ def outage(program, meeting, home):
     for homes, where in (((2,), "his home"), ((1, 2), "both homes")):
         cut(True, homes)
         gone = time.time()
+        # Neither of them knows it yet. What she says is said all the same.
+        rosa.ask("chat.send", session=chat, text=f"Cut off at {where}")
+        assert time.time() - gone < 6, f"her words were held up for {time.time() - gone:.1f} s"
         with rosa.looks(), milo.looks():
             until(f"the internet is gone at {where}, and they see it", lambda: rosa.here() == ["Rosa"] and milo.here() == ["Milo"], 100)
         rosa.ask("chat.send", session=chat, text=f"No internet at {where}")
         time.sleep(max(0, 100 - (time.time() - gone)))
         cut(False, homes)
-        until("it is back, and he reads what she said meanwhile", lambda: milo.chat_ending_in(f"No internet at {where}"), 30)
+        until("it is back, and he reads what she said meanwhile", lambda: milo.said(chat)[-2:] == [f"Cut off at {where}", f"No internet at {where}"], 30)
         until("and both are here", lambda: rosa.here() == milo.here() == names, 30)
     assert all(p.app.poll() is None for p in PHONES)
 
