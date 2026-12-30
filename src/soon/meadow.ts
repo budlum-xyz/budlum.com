@@ -94,7 +94,7 @@ export class Meadow {
     list.sort((a, b) => a[0] - b[0]); for (const [, bed, k] of list) { if (this.minds.length >= this.most) break; this.wake(bed, k, t, guest); }
   }
   /** Whether somebody stands there, or is on the way there. */
-  private stands(x: number, z: number, room = CELL * 0.9) { return this.minds.some((one) => !one.leaving && Math.hypot(one.rig.x.end - x, one.rig.z.end - z) < room); }
+  stands(x: number, z: number, room = CELL * 0.9) { return this.minds.some((one) => !one.leaving && Math.hypot(one.rig.x.end - x, one.rig.z.end - z) < room); }
   /** Whether a cube is free for one of them. */
   private free(x: number, z: number, but: Mind, room = 10.5) { return !this.taken(x, z) && Math.abs(this.over(x, z) - this.over(but.rig.x.end, but.rig.z.end)) < CLIMBS && this.minds.every((one) => one === but || one.leaving || !(one.roams || away(x, z) < 4) || Math.hypot(one.rig.x.end - x, one.rig.z.end - z) > (one.roams ? room : 5)); }
   /** One hop, onto the middle of a cube of the floor. The cube flowers where it lands. */

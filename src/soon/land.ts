@@ -49,12 +49,16 @@ export class Land {
   /** What is under a cube right now, as its rule has it. */
   private rule(c: number, r: number, out: Cell): Cell {
     const [x, z] = [(c + 0.5) * CELL, (r + 0.5) * CELL]; out.high = 0; out.cover = 0; out.open = -1; out.flower = -1; out.kind = -1; out.glow = 0; for (const one of this.near) { const far = Math.hypot(x - one.x, z - one.z); if (far < one.reach) one.cell(c, r, x, z, far, this.w, out); }
-    if (out.high > -30) { if (this.stir) out.high += this.stir.heave(x, z); for (const { x: wx, z: wz, hard } of this.weights) { const d = Math.hypot(x - wx, z - wz); if (d < CELL * 2.4) out.high -= hard * (1 - d / (CELL * 2.4)) ** 2; } } return out;
+    if (out.high > -30) { if (this.stir) out.high += this.stir.heave(x, z); for (const { x: wx, z: wz, hard } of this.weights) { const d = Math.hypot(x - wx, z - wz); if (d < CELL * 2.4) out.high -= hard * (1 - d / (CELL * 2.4)) ** 2; } } const gone = this.raised?.gone(c, r) ?? 0; if (gone > 0) { out.high -= this.raised!.deep * gone; if (out.cover === COVER.cube) out.cover = COVER.soil; out.flower = 0; out.open = 0; } return out;
   }
   /** It never leaps: what is heard of late is caught up with as fast as somebody can stand on it. */
   private keep(c: number, r: number, goal: number): number { const i = inKept(c, r); if (this.asked[i] === this.count && this.whose[i * 2] === c && this.whose[i * 2 + 1] === r) return this.high[i] + this.out[i]; const known = this.whose[i * 2] === c && this.whose[i * 2 + 1] === r && this.t - this.when[i] < 0.3; const most = HURRY * Math.max(this.past, this.t - this.when[i]); const now = known ? this.high[i] + clamp(goal - this.high[i], -most, most) : goal; this.high[i] = now; this.out[i] = this.raised?.top(c, r) ?? 0; this.when[i] = this.t; this.whose[i * 2] = c; this.whose[i * 2 + 1] = r; this.asked[i] = this.count; return now + this.out[i]; }
   /** How high a cube is. */
   top(c: number, r: number): number { const i = inKept(c, r); if (this.asked[i] === this.count && this.whose[i * 2] === c && this.whose[i * 2 + 1] === r) return this.high[i] + this.out[i]; return this.keep(c, r, this.rule(c, r, this.one).high); }
+  /** The same without what somebody has built on it. */
+  low(c: number, r: number): number { const i = inKept(c, r); this.top(c, r); return this.high[i]; }
+  /** Whether the floor is there as it was laid: a cube, and not what is under one. */
+  whole(c: number, r: number): boolean { return this.rule(c, r, this.lit).cover === COVER.cube; }
   /** And how high the ground is at a place. */
   at(x: number, z: number): number { return this.top(Math.floor(x / CELL), Math.floor(z / CELL)); }
 
@@ -73,10 +77,10 @@ export class Land {
     if (!best) return null; const [nx, nz, push] = best as [number, number, number]; return { x: x + nx * push, z: z + nz * push, from: [nx, nz] };
   }
   /** Where somebody who looks along a way from an eye sees the ground: how far that is, and which cube it is. */
-  seen(eye: V3, way: V3, most: number): { far: number; c: number; r: number; at: V3 } | null {
+  seen(eye: V3, way: V3, most: number, bare = false): { far: number; c: number; r: number; at: V3 } | null {
     let [c, r] = [Math.floor(eye[0] / CELL), Math.floor(eye[2] / CELL)]; const [sc, sr] = [way[0] < 0 ? -1 : 1, way[2] < 0 ? -1 : 1]; const next = (k: 0 | 2, i: number, s: number) => (Math.abs(way[k]) < 1e-9 ? Infinity : ((i + (s > 0 ? 1 : 0)) * CELL - eye[k]) / way[k]); let from = 0;
     /* Over what is far below them they go at once. */ const roof = Math.max(4, ...this.near.map((one) => one.peak)) + 4; if (eye[1] > roof) { if (way[1] >= 0) return null; from = (roof - eye[1]) / way[1]; if (from > most) return null; [c, r] = [Math.floor((eye[0] + way[0] * from) / CELL), Math.floor((eye[2] + way[2] * from) / CELL)]; }
-    for (let i = 0; i < 700 && from < most; i++) { const [tx, tz] = [next(0, c, sc), next(2, r, sr)]; const to = Math.min(tx, tz, most); const top = this.top(c, r); const low = eye[1] + way[1] * to; if (low <= top) { const far = eye[1] + way[1] * from <= top ? from : (top - eye[1]) / way[1]; return { far, c, r, at: [eye[0] + way[0] * far, top, eye[2] + way[2] * far] }; } if (to >= most) return null; from = to; if (tx < tz) c += sc; else r += sr; } return null;
+    for (let i = 0; i < 700 && from < most; i++) { const [tx, tz] = [next(0, c, sc), next(2, r, sr)]; const to = Math.min(tx, tz, most); const top = bare ? this.low(c, r) : this.top(c, r); const low = eye[1] + way[1] * to; if (low <= top) { const far = eye[1] + way[1] * from <= top ? from : (top - eye[1]) / way[1]; return { far, c, r, at: [eye[0] + way[0] * far, top, eye[2] + way[2] * far] }; } if (to >= most) return null; from = to; if (tx < tz) c += sc; else r += sr; } return null;
   }
 
   private put(c: number, r: number, wide: number, long: number, sides: readonly [number, number, number, number], high: number, dark: number, one: Cell | null) { const at = this.many * TOLD; if (at + TOLD > this.data.length) { const more = new Float32Array(this.data.length * 2); more.set(this.data); this.data = more; } const d = this.data; d[at] = c; d[at + 1] = r; d[at + 2] = wide; d[at + 3] = long; d[at + 4] = sides[0]; d[at + 5] = sides[1]; d[at + 6] = sides[2]; d[at + 7] = sides[3]; d[at + 8] = high; d[at + 9] = dark; d[at + 10] = one ? one.cover : 0; d[at + 11] = one ? one.open : -1; d[at + 12] = one ? one.flower + (one.kind < 0 ? 0 : 2 * (one.kind + 1)) : -1; d[at + 13] = one ? one.glow : 0; this.many += 1; }
@@ -90,7 +94,7 @@ export class Land {
     for (let j = pr - PIECES; j <= pr + PIECES; j++) for (let i = pc - PIECES; i <= pc + PIECES; i++) {
       const [mx, mz] = [(i + 0.5) * PIECE * CELL, (j + 0.5) * PIECE * CELL]; const alive = this.alive(i * PIECE, j * PIECE, PIECE); if (!alive) { if (sees(mx, 0, mz, half * 1.42)) flat.push([i * PIECE, j * PIECE]); continue; }
       const [low, high] = this.bounds(mx, mz, half, i * PIECE, j * PIECE); if (!sees(mx, (low + high) / 2, mz, half * 1.42 + (high - low) / 2)) continue;
-      for (let r = j * PIECE; r < (j + 1) * PIECE; r++) for (let c = i * PIECE; c < (i + 1) * PIECE; c++) { this.rule(c, r, own); Object.assign(lit, own); const top = this.keep(c, r, lit.high); if (this.out[inKept(c, r)] > 0.4) { lit.cover = COVER.drawn; lit.open = 1; } let dark = this.top(c, r + 1); for (let k = 2; k <= SHADED; k++) dark = Math.max(dark, this.top(c, r + k) - (k - 1) * SHADES); this.put(c, r, 1, 1, [this.top(c - 1, r), this.top(c + 1, r), this.top(c, r - 1), this.top(c, r + 1)], top, dark, lit); }
+      for (let r = j * PIECE; r < (j + 1) * PIECE; r++) for (let c = i * PIECE; c < (i + 1) * PIECE; c++) { this.rule(c, r, own); Object.assign(lit, own); this.keep(c, r, lit.high); let dark = this.top(c, r + 1); for (let k = 2; k <= SHADED; k++) dark = Math.max(dark, this.top(c, r + k) - (k - 1) * SHADES); this.put(c, r, 1, 1, [this.low(c - 1, r), this.low(c + 1, r), this.low(c, r - 1), this.low(c, r + 1)], this.high[inKept(c, r)], dark, lit); }
     }
     this.cubes = this.many; const level = [0, 0, 0, 0] as const; for (const [c, r] of flat) this.put(c, r, PIECE, PIECE, level, 0, -99, null); const most = Math.ceil(FAR / CELL); const [mc, mr] = [pc * PIECE, pr * PIECE];
     for (const [c, r, wide, long] of [[mc - most, mr - most, most * 2, r0 - mr + most], [mc - most, r1, most * 2, mr + most - r1], [mc - most, r0, c0 - mc + most, r1 - r0], [c1, r0, mc + most - c1, r1 - r0]]) this.put(c, r, wide, long, level, 0, -99, null);
