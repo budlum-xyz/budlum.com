@@ -180,26 +180,37 @@ jobs:
         run: garden/protocol.sh
       # keyring names two ways to the keeper of secrets on Linux. The app is
       # built with the one over libdbus, but the lockfile holds the other too,
-      # with the last zbus 4 there will be. What is in no build cannot be cut
-      # off from D-Bus: here it is proved each time that it is in none, and
-      # that every zbus which is in one has been corrected.
-      - name: No build for any system has the zbus of RUSTSEC-2026-0724
+      # with the last zbus 4 and zvariant 4 there will be. What is in no build
+      # cannot be reached over D-Bus: here it is proved each time that they are
+      # in none, and that every zbus and zvariant which is in one has been
+      # corrected.
+      - name: No build for any system has the zbus or zvariant of RUSTSEC-2026-0724, -0740 and -0741
         run: |
           set -euo pipefail
           cargo tree --manifest-path garden/desktop/Cargo.toml --locked --target all \
             --edges normal,build,dev --prefix none --format '{p}' > /tmp/built.txt
-          sed -nE 's/^zbus v([0-9]+)\.([0-9]+)\.([0-9]+).*/\1 \2 \3/p' /tmp/built.txt | sort -u > /tmp/zbus.txt
+          sed -nE 's/^(zbus|zvariant) v([0-9]+)\.([0-9]+)\.([0-9]+).*/\1 \2 \3 \4/p' /tmp/built.txt | sort -u > /tmp/dbus.txt
           # The list is the right one, and it is read.
           grep -q '^keyring v' /tmp/built.txt
-          test -s /tmp/zbus.txt
-          while read -r major minor patch; do
-            echo "built with zbus $major.$minor.$patch"
-            { [ "$major" -eq 5 ] && { [ "$minor" -gt 19 ] || { [ "$minor" -eq 19 ] && [ "$patch" -ge 1 ]; }; }; } ||
-              { [ "$major" -eq 6 ] && [ "$minor" -ge 9 ]; } || [ "$major" -gt 6 ] ||
-              { echo "::error::zbus $major.$minor.$patch can be cut off from D-Bus"; exit 1; }
-          done < /tmp/zbus.txt
+          grep -q '^zbus ' /tmp/dbus.txt
+          grep -q '^zvariant ' /tmp/dbus.txt
+          # at_least A.B.C D.E.F: the first is the second or newer.
+          at_least() { [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n 1)" = "$2" ]; }
+          while read -r name major minor patch; do
+            version="$major.$minor.$patch"
+            echo "built with $name $version"
+            case "$name $major" in
+              'zbus 5') corrected=5.19.2 ;;
+              zbus*) corrected=6.10.0 ;;
+              *) corrected=5.15.2 ;;
+            esac
+            at_least "$version" "$corrected" ||
+              { echo "::error::$name $version has a known vulnerability, corrected in $corrected"; exit 1; }
+          done < /tmp/dbus.txt
       - name: Advisories against garden/desktop/Cargo.lock
-        run: cargo audit --file garden/desktop/Cargo.lock --ignore RUSTSEC-2026-0724
+        run: >-
+          cargo audit --file garden/desktop/Cargo.lock
+          --ignore RUSTSEC-2026-0724 --ignore RUSTSEC-2026-0740 --ignore RUSTSEC-2026-0741
 
   garden-gradle:
     name: Garden app (Gradle wrapper and dependency checksums)
