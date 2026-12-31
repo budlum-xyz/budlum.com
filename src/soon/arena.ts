@@ -19,7 +19,7 @@ import { DASH, RUN, type Walker, type Want } from './gait.ts';
 import type { Hands } from './hands.ts';
 import type { Line } from './hud.ts';
 import type { Ground } from './cubes.ts';
-import { add, around, between, clamp, dot, mix, noted, RAD, smooth, sub, times, unit, type V3 } from './math.ts';
+import { add, around, between, dot, mix, noted, RAD, smooth, sub, times, unit, type V3 } from './math.ts';
 import type { Meadow } from './meadow.ts';
 import { CELL } from './plan.ts';
 import { Land, STEP } from './land.ts';
@@ -60,7 +60,7 @@ export class Arena {
 
   /** What somebody presses, before they go anywhere. */
   presses(now: Now) {
-    if (this.land.t !== now.t) this.land.begin(now.t, now.t, now.walker.x, now.walker.z); const { t, walker, hand, there } = now; const kin = KINS[now.who]; const holds = walker.held && !this.duel.lost && walker.acts !== 'lost'; const may = there && !walker.held && !this.duel.lost; const can = may && !walker.down && this.caught < t && !this.charge && !this.ropes;
+    if (this.land.t !== now.t) this.land.begin(now.t, now.t, now.walker.x, now.walker.z); const { t, walker, hand, there } = now; const kin = KINS[now.who]; const holds = walker.held && !this.duel.lost && walker.acts !== 'lost'; /* Whoever has all they have in one hand throws nothing with it: what is pressed meanwhile is no card, and neither is what waited. */ const may = there && !walker.held && !this.duel.lost && walker.acts !== 'fist'; const can = may && !walker.down && this.caught < t && !this.charge && !this.ropes;
     for (let i = 0; i < hand.pulls; i++) { if (holds) { if (t - this.pulled > SOON) walker.tries = 0; this.pulled = t; walker.tug(); now.eyes.jolt(0.35); if (walker.tries >= TUGS) this.loose(now); } else if (may) this.arm = { at: t, used: false, key: hand.key }; }
     if (!may) { this.arm = null; this.flings = []; } this.focuses(now, can); if (hand.aim) this.points = hand.aim;
     /* Every click is one, however soon after the one before it. */ if (this.arm && now.look && !this.stroke?.on) for (const shot of hand.shots) { this.flies(now, this.aims(now, ...shot)); this.arm.used = true; this.arm.at = t; }
@@ -171,7 +171,7 @@ export class Arena {
   private renews({ walker, t, signs, still }: Now, round: number) { const was = this.duel.lost; this.duel.anew(round); this.overAt = null; this.aloneAt = null; this.falling = false; this.safe = t + 1.5; this.binds = null; if (was || walker.held) walker.stop(); if (was) { const [x, y, z] = walker.heart; signs.burst(t, x, y, z, still ? 0 : 16, 40, 0.9, 1.1); signs.pop('sparkle', t); } }
   /** Whether a card has found somebody. */
   private meets(now: Now, one: Flight, a: V3, b: V3): boolean {
-    const { t, walker, company } = now; const through = (w: Walker): V3 | null => { const lies = w.lies[2]; const [cx, cz] = lies > 0.2 ? [w.lies[0], w.lies[1]] : [w.x, w.z]; const d = sub(b, a); const k = clamp(((cx - a[0]) * d[0] + (cz - a[2]) * d[2]) / (d[0] * d[0] + d[2] * d[2] || 1)); const p = add(a, times(d, k)); const high = w.build.top * (1 - 0.62 * lies) + 1; return Math.hypot(p[0] - cx, p[2] - cz) < 8 + 6 * lies && p[1] > w.y + 1 && p[1] < w.y + high ? p : null; };
+    const { t, walker, company } = now; /* Only what goes into the book counts: a card at a leg or an arm flies on. */ const through = (w: Walker): V3 | null => (Math.hypot(a[0] - w.x, a[2] - w.z) < 90 ? w.meets(a, b) : null);
     if (one.of !== this.me && !this.duel.lost && now.there) { const p = through(walker); if (p) { const way = sub(b, a); const { x, y, behind } = walker.struck(p, way); this.duel.sticks(t, { x, y, behind, turn: one.n * 1.7 }); this.takes(now, COSTS.card); return true; } }
     for (const other of company?.list ?? []) { const w = other.walker; if (!w || other.short === one.of || other.state.duel?.life === 0) continue; const p = through(w); if (p) { this.sparks(now, p, 6); return true; } } return false;
   }

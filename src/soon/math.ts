@@ -30,6 +30,7 @@ export function after(a: M34, b: M34, out: M34 = new Float32Array(12)): M34 {
   return out;
 }
 export const put = (m: M34, p: V3): V3 => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3], m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7], m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11]];
+/** The same the other way round, for one that only turns. */ export const turnBack = (m: M34, p: V3): V3 => [m[0] * p[0] + m[4] * p[1] + m[8] * p[2], m[1] * p[0] + m[5] * p[1] + m[9] * p[2], m[2] * p[0] + m[6] * p[1] + m[10] * p[2]];
 export const turnOnly = (m: M34, p: V3): V3 => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[4] * p[0] + m[5] * p[1] + m[6] * p[2], m[8] * p[0] + m[9] * p[1] + m[10] * p[2]];
 export const moved = (x: number, y: number, z: number): M34 => new Float32Array([1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z]);
 export function turnX(a: number): M34 { const [c, s] = [Math.cos(a), Math.sin(a)]; return new Float32Array([1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0]); }

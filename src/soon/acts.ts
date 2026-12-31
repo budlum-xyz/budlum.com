@@ -123,11 +123,13 @@ const sweeps = (u: number, a: number, b: number, from: number, to: number) => { 
  * and when they can go on.
  */
 export const ROLL = { touch: 0.2, flat: 0.53, lifts: 0.62, stands: 0.69, goes: 0.87, long: 1 } as const;
+/** So far before them they put their hands down, for how fast they came: somebody at a walk, at a run and at a dash. They throw themselves forwards for it, so that whoever rolls is always further than they would be on their feet. */
+const flungs = (fast: number) => 37 + 29 * clamp01(fast / 108) + 16 * clamp01(fast / 108 - 1);
 /** Nothing of a book is quite in the floor. */ const SKIN = 0.1;
 /** All of a roll: how the book lies, how far they have come, and how far before them their feet will stand. */
 export type Rolled = Thrown & { far: number; to: number };
 export function rolled(t: number, high: number, { fast, tall, thick, leg }: More): Rolled {
-  const { touch, flat, lifts, stands, goes, long } = ROLL; const [run, dash] = [clamp01(fast / 108), clamp01(fast / 108 - 1)]; const half = thick / 2; const over_ = 152 - 14 * run - 10 * dash; const falls = 13 + 13 * run + 26 * dash; const under = falls + thick + tall; const ends = under + 0.7 * leg;
+  const { touch, flat, lifts, stands, goes, long } = ROLL; const [run, dash] = [clamp01(fast / 108), clamp01(fast / 108 - 1)]; const half = thick / 2; const over_ = 152 - 14 * run - 10 * dash; const falls = flungs(fast); const under = falls + thick + tall; const ends = under + 0.7 * leg;
   const [began, left] = [Math.min(fast, (2.5 * ends) / goes), Math.min(Math.max(26, fast * 0.9), (2.2 * ends) / goes)]; const rest = long - goes; const goneAt = (at: number) => { const s = Math.min(rest, at - goes); return at < goes ? sweeps(at / goes, 0, ends, goes * began, goes * left) : ends + left * (s - (s * s) / (2 * rest)); }; const far = goneAt(t);
   /** Where the lower edge of the book is while it turns over another one, which stays where it is. */
   const pinned = (a: number, up: number, out: number, at: number): [number, number] => { const [c, s] = [Math.cos(a * RAD), Math.sin(a * RAD)]; return [SKIN - up * c + out * s, at - up * s - out * c]; }; const lies = (a: number) => (a <= 180 ? pinned(a, tall, half, falls) : a <= 270 ? pinned(a, tall, -half, falls + thick) : pinned(a, 0, -half, under));
@@ -272,7 +274,7 @@ export const ACTS = {
 
   /* Over their own edges, once, like a box that is heavy above: both hands go to the floor, and push them up again behind their back. */
   roll: { long: ROLL.long, moves: true, thuds: [[ROLL.touch, 0.3], [ROLL.flat, 1.05]], mien: (t) => (t < 0.12 ? 'will' : t < 0.64 ? 'shut' : 'glad'), thrown: (t, high, m = NO_MORE) => rolled(t, high, m),
-    paws: (t, m) => { const { far } = rolled(t, 31, m); const [run, dash] = [clamp01(m.fast / 108), clamp01(m.fast / 108 - 1)]; const at = 13 + 13 * run + 26 * dash + m.thick + m.tall - 7 - far; return { S: [15, 2, at], B: [-14, 2, at], how: smooth(0.54, 0.6, t) * smooth(0.8, 0.7, t) }; },
+    paws: (t, m) => { const { far } = rolled(t, 31, m); const at = flungs(m.fast) + m.thick + m.tall - 7 - far; return { S: [15, 2, at], B: [-14, 2, at], how: smooth(0.54, 0.6, t) * smooth(0.8, 0.7, t) }; },
     hold: (t) => { const reach = smooth(0, 0.1, t) * smooth(0.36, 0.22, t); const tuck = smooth(0.2, 0.32, t) * smooth(0.6, 0.52, t); const rise = smooth(0.66, 0.76, t) * smooth(1, 0.84, t); return { openS: 100 * (reach + tuck) + 60 * rise, outS: 6 * reach + 4 * tuck + 34 * rise, outB: 4 * reach + 2 * tuck + 30 * rise, swingS: 142 * reach + 76 * tuck - 12 * rise, swingB: 142 * reach + 76 * tuck - 12 * rise, foreS: 8 * reach + 44 * tuck, foreB: 8 * reach + 44 * tuck, front: -14 * smooth(0.12, 0.2, t) * smooth(0.52, 0.42, t) + 38 * smooth(0.52, 0.56, t) * smooth(0.82, 0.62, t), back: -16 * smooth(0.12, 0.2, t) * smooth(0.74, 0.62, t) + 14 * rise }; } },
   /* Through the air and round, forwards. */
   flip: { long: FLIP.long, moves: true, mien: (t) => (t < 0.2 ? 'will' : t < 0.68 ? 'shut' : 'joy'), thrown: (t, high, m = NO_MORE) => somersault(t, high, m, false),
