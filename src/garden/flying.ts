@@ -15,13 +15,15 @@ const watch = (told: () => void) => { watchers.add(told); return () => { watcher
 const put = (place: string, some: readonly Flying[]) => { if (some.length) all.set(place, some); else all.delete(place); watchers.forEach((told) => told()); };
 export const flyingIn = (place: string): readonly Flying[] => all.get(place) ?? NONE;
 export const useFlying = (place: string): readonly Flying[] => useSyncExternalStore(watch, () => flyingIn(place), () => NONE);
+/** What tells a message from every other one for as long as the chat is there. */
+export const standing = (message: Pick<Message, 'id' | 'place'>): string => message.place ?? message.id;
 /** What the app has of them already: the message each has become, told by what it says, and never one that was there before it. Of files that are called the same it cannot be said which is which: that is not `sure`. */
 export function became(some: readonly Flying[], messages: readonly Message[]): Map<number, { id: string; sure: boolean }> {
   const found = new Map<number, { id: string; sure: boolean }>(); const taken = new Set<string>();
   for (const one of some) {
     const { before } = one; if (!before) continue;
-    const could = messages.filter((message) => message.mine && message.kind === one.kind && !before.has(message.id) && !taken.has(message.id) && (message.to ?? null) === one.to); const same = could.find((message) => alike(one.kind, message.text, one.text)); const it = one.kind === 'text' ? same : same ?? could[0];
-    if (it) { taken.add(it.id); found.set(one.key, { id: it.id, sure: same !== undefined && (one.kind === 'text' || some.filter((other) => other.kind === one.kind && other.to === one.to && alike(one.kind, other.text, one.text)).length === 1) }); }
+    const could = messages.filter((message) => message.mine && message.kind === one.kind && !before.has(standing(message)) && !taken.has(standing(message)) && (message.to ?? null) === one.to); const same = could.find((message) => alike(one.kind, message.text, one.text)); const it = one.kind === 'text' ? same : same ?? could[0];
+    if (it) { taken.add(standing(it)); found.set(one.key, { id: standing(it), sure: same !== undefined && (one.kind === 'text' || some.filter((other) => other.kind === one.kind && other.to === one.to && alike(one.kind, other.text, one.text)).length === 1) }); }
   }
   return found;
 }

@@ -4,6 +4,12 @@ import { became } from '../../src/garden/flying.ts';
 
 const flies = (key, text, more = {}) => ({ key, kind: 'text', text, before: new Set(), joined: false, sent: false, failed: null, to: null, file: null, ...more });
 const is = (id, text, more = {}) => ({ id, sender: 'rosa', mine: true, at: 0, kind: 'text', text, type: '', bytes: 0, waiting: false, session: 's', ...more });
+// Another session of the same two comes first in the chat now: its messages have other names, and stand where they stood.
+test('garden_what_was_there_before_is_not_taken_for_what_did_not_go', () => {
+  const said = { mine: true, kind: 'text', text: 'Come over', to: null }; const flies = { key: 1, kind: 'text', text: 'Come over', to: null, before: new Set(['0x2/a-0']), file: null };
+  assert.deepEqual([...became([flies], [{ ...said, id: 'a-9223372036854775808', place: '0x2/a-0' }])], []);
+  assert.equal(became([flies], [{ ...said, id: 'a-1', place: '0x2/a-1' }]).get(1)?.id, '0x2/a-1');
+});
 const ids = (some, messages) => [...became(some, messages)].map(([key, { id, sure }]) => [key, id, sure]);
 
 test('garden_a_message_is_told_from_one_that_begins_the_same', () => {

@@ -13,7 +13,7 @@ import { startCall } from './Call';
 import { Codes, Gather } from './Codes';
 import { goesBy } from './columns';
 import { goOn } from './drafts';
-import { arrived, asks, became, change, flies, fly, flyingIn, goAlong, letGoOf, compared, onWay, unseen, useFlying, type Flying } from './flying';
+import { arrived, asks, became, change, flies, fly, flyingIn, goAlong, letGoOf, compared, onWay, standing as placeOf, unseen, useFlying, type Flying } from './flying';
 import { isGame, play, usePlaying } from './game';
 import { useHeld } from './held';
 import { messagePath, call, isOffline, LocalError } from './local';
@@ -81,7 +81,7 @@ function Conversing({ garden, session, group, over, title, sub, name, face, sign
   const at = (message: Message) => message.session;
   // What flies is there already when the app has it: it is shown once. From then on it is said, whatever comes of the question it was sent with: that one is answered only after everybody was tried, and somebody may be away.
   const come = useMemo(() => became(flying, had?.messages ?? BEGINS.messages), [flying, had]); useEffect(() => { for (const [key, { id, sure }] of come) if (sure) arrived(key, id); }, [come]); const hidden = new Set(flying.filter((one) => !one.failed || come.get(one.key)?.sure).map((one) => come.get(one.key)?.id));
-  const shown = messages.filter((message) => !hidden.has(message.id));
+  const shown = messages.filter((message) => !hidden.has(placeOf(message)));
   // What still flies when the tab goes is sent all the same.
   useEffect(() => () => unseen(draft), [draft]);
   /** What the app has now. Whatever of it was still flying has arrived. */
@@ -91,7 +91,7 @@ function Conversing({ garden, session, group, over, title, sub, name, face, sign
     try {
       await settled(garden); if (begins) { at = await chatWith(garden, begins.with); begins.on(at); } const where = { ...(group ? { garden, group: true } : { garden, session: at }), ...(one.to ? { to: one.to, ...(one.of ? { of: one.of } : {}) } : {}) };
       // Where a chat only begins here, it may be there all the same: its list is not here yet. What was said in it is not what is said now.
-      if (!compared(one.key)) { const was = await call<Conversation>('chat.messages', { garden, session: at }).catch((reason: unknown) => { if (isOffline(reason)) throw reason; return BEGINS; }); change(one.key, { before: new Set(was.messages.map((message) => message.id)) }); }
+      if (!compared(one.key)) { const was = await call<Conversation>('chat.messages', { garden, session: at }).catch((reason: unknown) => { if (isOffline(reason)) throw reason; return BEGINS; }); change(one.key, { before: new Set(was.messages.map(placeOf)) }); }
       if (one.file) { const seed = await plant(one.file); await call('chat.attach', { ...where, upload: seed.upload, kind: one.kind, type: seed.type, name: one.kind === 'voice' ? '' : one.text }, asks(one.key)); } else await call('chat.send', { ...where, text: one.text }, asks(one.key));
       await look(at); change(one.key, { sent: true });
     } catch (reason) { wrong = reason; } finally { window.clearInterval(looks); }
@@ -107,7 +107,7 @@ function Conversing({ garden, session, group, over, title, sub, name, face, sign
   // What did not go because the app was not there goes when it is again.
   useEffect(() => { if (!live) return; const some = flyingIn(draft).filter((one) => one.failed === 'offline'); if (some.length) void look(place).then(() => { /* By now somebody may have sent one of them again. */ for (const one of flyingIn(draft)) if (one.failed === 'offline') anew(one); }); }, [live, draft]);
   const say = (kind: Message['kind'], text: string, file: File | Blob | null) => {
-    const large = file && tooLarge(file); const one = fly(draft, { kind, text, before: begins ? null : new Set(messages.map((message) => message.id)), failed: large ? 'too_large' : null, to: answers?.id ?? null, of: answers?.session ?? null, file }); setAnswers(null); setTouched(null); if (!large) void send(one);
+    const large = file && tooLarge(file); const one = fly(draft, { kind, text, before: begins ? null : new Set(messages.map(placeOf)), failed: large ? 'too_large' : null, to: answers?.id ?? null, of: answers?.session ?? null, file }); setAnswers(null); setTouched(null); if (!large) void send(one);
   };
   const files = (list: FileList) => { for (const file of [...list].slice(0, 10)) say(/^(?:image|video)\//.test(file.type) ? 'image' : 'file', file.name, file); };
   // It begins at its end, and stays there as long as one does not look further up.

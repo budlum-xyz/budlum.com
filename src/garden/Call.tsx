@@ -59,15 +59,18 @@ function hang() { const { talk, session, garden } = now ?? {}; set(null); if (ta
 
 /** Who rang while another call went on, since when, and who is there: they may still wait when that one is over. */
 type Later = { garden: string; ring: Parameters<typeof rung>[1]; since: number; there: string[] };
-const later: Later[] = []; const isLate = (since: number) => Date.now() - since >= RINGS;
+const later: Later[] = []; let looksLater = false; const isLate = (since: number) => Date.now() - since >= RINGS;
 /** Ring for whoever still waits, the first of them first. What they said meanwhile tells whether they do. */
 async function ringsLater(me: string | null) {
-  while (!now && later.length) {
+  // One of them is asked about at a time, so they ring in their order.
+  if (looksLater) return; looksLater = true;
+  try { while (!now && later.length) {
     const one = later.shift(); if (!one) return; const { garden, ring, since } = one; const there = new Set(one.there); const gone = () => call('call.end', { garden, session: ring.session }).catch(() => undefined);
-    if (isLate(since)) { void gone(); continue; } const said = await call<{ frames: Frame[] }>('call.next', { garden, session: ring.session }).catch(() => null); if (!said) continue;
+    if (isLate(since)) { void gone(); continue; } const said = await call<{ frames: Frame[] }>('call.next', { garden, session: ring.session }).catch(() => null);
+    /* The app has no answer at this moment. */ if (!said) { later.unshift(one); await new Promise((wait) => { window.setTimeout(wait, 1000); }); continue; }
     waitsStill(there, said.frames); if (!there.size || isLate(since)) { void gone(); continue; } if (now) { later.unshift({ ...one, there: [...there] }); return; }
     rung(garden, ring, me, since, [...there]);
-  }
+  } } finally { looksLater = false; }
 }
 /** Who is there after these words. */
 function waitsStill(there: Set<string>, frames: Pick<Frame, 'from' | 'word'>[]) { for (const { from, word } of frames) { if (word === 'here') there.add(from); if (word === 'bye' || word === 'no') there.delete(from); } }

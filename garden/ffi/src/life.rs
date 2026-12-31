@@ -3338,6 +3338,8 @@ impl Life {
     fn message_in(&self, m: &Message, session: &str, first: &str, waiting: bool) -> Value {
         let mut message = self.message_json(m, session, waiting);
         message["id"] = json!(from_session(&m.id(), session, first));
+        // Where it stands stays, whichever session comes first later.
+        message["place"] = json!(format!("{session}/{}", m.id()));
         message["to"] = json!(m.to.as_ref().map(|to| from_session(to, session, first)));
         message
     }
@@ -3346,6 +3348,7 @@ impl Life {
     fn message_json(&self, m: &Message, session: &str, waiting: bool) -> Value {
         json!({
             "id": m.id(),
+            "place": m.id(),
             "session": session,
             "sender": m.sender,
             "mine": m.sender == self.me,
@@ -3853,8 +3856,18 @@ impl Life {
     ///
     /// The node's refusal.
     pub fn drop_chat(&self, session: &str) -> Result<(), Refusal> {
+        let named = session;
+        let sessions: Vec<String> = {
+            // One in which this phone has read nothing is perhaps the whole
+            // garden's, and what waits there is not thrown away unread.
+            let st = self.lock();
+            let holds = |c: &Chat| c.own().next().is_some() && !c.is_talk();
+            let all = names(&st, named).into_iter();
+            all.filter(|id| id == named || st.chats.get(id).is_some_and(holds))
+                .collect()
+        };
         let mut all = Ok(());
-        for session in self.names_of(session) {
+        for session in sessions {
             let gone = self
                 .operator
                 .call_sync("bud_partyClear", json!([session]))
