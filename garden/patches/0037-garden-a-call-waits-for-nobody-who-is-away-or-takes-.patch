@@ -1,0 +1,222 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 22:48:46 +0000
+Subject: [PATCH] garden: a call waits for nobody who is away or takes nothing
+
+What is said in a call goes into links, and no new link was made while one of
+the others had a full window of them still to take. That is right for two, where
+nobody else waits. In a call of several it was enough that one phone went out:
+after thirty-two links nothing was said to anybody any more, neither a word nor
+a sound.
+
+Now only those count who are connected and take what is sent, as long as there
+is one of them. Whoever is connected and takes nothing, as a phone does that
+went out of reach a moment ago, is waited for once, for two seconds, and not
+again until it has taken something.
+---
+ src/network/party.rs | 125 +++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 115 insertions(+), 10 deletions(-)
+
+diff --git a/src/network/party.rs b/src/network/party.rs
+index 8fed270..8327b79 100644
+--- a/src/network/party.rs
++++ b/src/network/party.rs
+@@ -84,6 +84,10 @@ fn once_more(nonce: [u8; 32]) -> [u8; 32] {
+     nonce.map(|byte| !byte)
+ }
+ 
++/// So long whoever says something in a call waits for one of the others to
++/// take it.
++const CALL_TAKES: Duration = Duration::from_secs(2);
++
+ /// How often the delivery loop runs.
+ const DELIVERY_INTERVAL: Duration = Duration::from_millis(500);
+ 
+@@ -221,6 +225,11 @@ struct PartyState {
+     pauses: BTreeMap<([u8; 32], Address), Wait>,
+     /// Whom this node is connected to.
+     here: BTreeSet<PeerId>,
++    /// Of each call the others who were connected when something was last
++    /// said in it, and whoever of all parties is connected and does not take
++    /// what is sent.
++    reached: BTreeMap<[u8; 32], BTreeSet<Address>>,
++    stuck: BTreeSet<Address>,
+     refusals: BTreeMap<([u8; 32], Address), RejectReason>,
+ }
+ 
+@@ -350,6 +359,8 @@ impl PartyService {
+                 backoff: BTreeMap::new(),
+                 pauses: BTreeMap::new(),
+                 here: BTreeSet::new(),
++                reached: BTreeMap::new(),
++                stuck: BTreeSet::new(),
+                 refusals: BTreeMap::new(),
+             }),
+             chain,
+@@ -542,11 +553,26 @@ impl PartyService {
+     }
+ 
+     /// Whether a party of `id` has [`UNACKED_WINDOW`] of this node's links
+-    /// still to take.
++    /// still to take. One who is away or takes nothing is not waited for as
++    /// long as there is another who does: a call does not stand still for all
++    /// of them because one phone went out.
+     fn window_full(st: &PartyState, id: &[u8; 32]) -> bool {
+         let me = *st.store.me();
++        let reached = st.reached.get(id);
++        let takes = |p: &Address| {
++            reached.is_some_and(|r| r.contains(p))
++                && !st.stuck.contains(p)
++                && !st.backoff.contains_key(p)
++                && !st.pauses.contains_key(&(*id, *p))
++                && !st.store.hello_pending(id, p)
++        };
+         st.store.session(id).is_some_and(|s| {
+-            s.parties.iter().filter(|p| **p != me).any(|p| {
++            let some = s.parties.iter().any(|p| *p != me && takes(p));
++            let mut counts = s.parties.iter().filter(|p| **p != me);
++            counts.any(|p| {
++                if some && !takes(p) {
++                    return false;
++                }
+                 st.store
+                     .pending(p)
+                     .iter()
+@@ -565,19 +591,41 @@ impl PartyService {
+     /// # Errors
+     ///
+     /// As [`Self::send`].
+-    pub async fn push_segment(&self, id: &[u8; 32], segment: &[u8]) -> Result<u64, String> {
+-        let seq = self.keep_segment(id, segment)?;
++    pub async fn push_segment(
++        self: &Arc<Self>,
++        id: &[u8; 32],
++        segment: &[u8],
++    ) -> Result<u64, String> {
+         // Those who are there hear it now. One who is not is tried by the
+         // delivery loop, and the others of the call do not stand still for it.
+-        let mut there = Vec::new();
++        let mut there = BTreeSet::new();
+         for to in self.others_in(id) {
+             if self.is_here(&to).await {
+-                there.push(to);
++                there.insert(to);
+             }
+         }
++        let waits: Vec<Address> = {
++            let mut st = self.lock();
++            st.reached.insert(*id, there.clone());
++            there
++                .into_iter()
++                .filter(|p| !st.stuck.contains(p))
++                .collect()
++        };
++        let seq = self.keep_segment(id, segment)?;
+         self.chain.pulse().stir();
+         self.flush_calls();
+-        self.deliver_to_all(there).await;
++        // Whoever is connected and still takes nothing, as a phone does that
++        // went out of reach a moment ago, is waited for once and not again
++        // until it has taken what it was sent.
++        let each = waits.into_iter().map(|to| async move {
++            let service = Arc::clone(self);
++            let sent = tokio::spawn(async move { service.deliver_to_all([to]).await });
++            if tokio::time::timeout(CALL_TAKES, sent).await.is_err() {
++                self.lock().stuck.insert(to);
++            }
++        });
++        futures::future::join_all(each).await;
+         Ok(seq)
+     }
+ 
+@@ -843,7 +891,10 @@ impl PartyService {
+     ///
+     /// A write that fails.
+     pub fn delete(&self, id: &[u8; 32]) -> Result<(), String> {
+-        self.lock().store.delete(id).map_err(store_err)
++        let mut st = self.lock();
++        st.reached.remove(id);
++        st.call_buffer.remove(id);
++        st.store.delete(id).map_err(store_err)
+     }
+ 
+     /// Forget the links of `id` as a disk that lost them would.
+@@ -1404,7 +1455,9 @@ impl PartyService {
+     }
+ 
+     fn succeeded(&self, to: &Address) {
+-        self.lock().backoff.remove(to);
++        let mut st = self.lock();
++        st.backoff.remove(to);
++        st.stuck.remove(to);
+     }
+ 
+     fn failed(&self, to: &Address) {
+@@ -2691,7 +2744,7 @@ pub(crate) mod tests {
+ 
+     /// Push `n` segments of `who` into `id`, each a distinct few hundred
+     /// bytes, as a call's 60 ms frames would be.
+-    async fn talk(who: &PartyService, id: &[u8; 32], tag: u8, n: u8) -> Vec<Vec<u8>> {
++    async fn talk(who: &Arc<PartyService>, id: &[u8; 32], tag: u8, n: u8) -> Vec<Vec<u8>> {
+         let mut said = Vec::new();
+         for i in 0..n {
+             let mut seg = noise(320, u64::from(tag) << 8 | u64::from(i));
+@@ -2740,6 +2793,58 @@ pub(crate) mod tests {
+         assert!(a.party.push_segment(&id, b"late").await.is_err());
+     }
+ 
++    /// What B hears of a call of three in which C is nowhere, or, when `deaf`,
++    /// still counts as connected and takes nothing.
++    async fn a_call_without_one(deaf: bool) {
++        let ids = [1, 2, 3];
++        let cfg = PartyConfig::default();
++        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++        let c = crate::network::bud_protocol::ed25519_key_to_peer_id(&peer_key(3)).unwrap();
++        let its = format!(
++            "/ip4/127.0.0.1/tcp/{}/p2p/{c}",
++            port.local_addr().unwrap().port()
++        );
++        let dials: &[&str] = if deaf { &[&its] } else { &[] };
++        let a = up(1, &ids, &SharedKv::default(), &cfg, dials);
++        let b = up(2, &ids, &SharedKv::default(), &cfg, &[&a.multiaddr]);
++        eventually("A and B are connected", || !a.party.lock().here.is_empty()).await;
++        if deaf {
++            a.party.lock().here.insert(c);
++        }
++        let all = [addr(2), addr(3)];
++        let id = a.party.open_here(&all, PartyKind::Call).await.unwrap();
++        a.party.deliver_soon(id);
++        eventually("B is in the call", || b.party.holds(&id)).await;
++        let began = Instant::now();
++        let mut said = Vec::new();
++        for i in 0..3 {
++            said.extend(talk(&a.party, &id, 0xA0 + i, 40).await);
++        }
++        let at_b = std::cell::RefCell::new(BTreeMap::new());
++        eventually("B has heard all of it", || {
++            let mut at_b = at_b.borrow_mut();
++            heard(&b.party, &id, &mut at_b);
++            at_b.get(&addr(1)).map(Vec::len) == Some(said.concat().len())
++        })
++        .await;
++        assert_eq!(at_b.borrow()[&addr(1)], said.concat());
++        assert!(
++            began.elapsed() < Duration::from_secs(12),
++            "{:?}",
++            began.elapsed()
++        );
++    }
++
++    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++    async fn garden_a_call_goes_on_without_whoever_is_away() {
++        a_call_without_one(false).await;
++    }
++
++    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++    async fn garden_a_call_goes_on_without_whoever_takes_nothing() {
++        a_call_without_one(true).await;
++    }
++
+     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+     async fn a_slow_receiver_coalesces_and_loses_nothing() {
+         let ids = [1, 2];

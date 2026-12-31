@@ -39,6 +39,8 @@ const PATIENCE = 0.08; const HASTE = 0.05; const MOST_PATIENCE = 0.3; const MORE
 const STILL_MS = 900; const GONE_MS = 7000;
 /** Somebody of whom nothing at all is heard for so long is not in the call any more. */
 const SILENT_MS = 25_000;
+/** Whoever answers says so to the others, and waits so long at most before the call begins here. */
+const TOLD_MS = 1500;
 /** More than so many are in no call. */
 const MOST_HEARD = 40;
 /** Whether this device has a lens and a battery of a phone: more than so many steps it does not do well. */
@@ -201,7 +203,11 @@ export class Talk {
     this.room = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
     void this.room.resume(); /* Something else on the phone took the sound: it goes on as soon as it may. */ this.room.onstatechange = () => { if (!this.over && this.room?.state !== 'running' && this.room?.state !== 'closed') void this.room?.resume().catch(() => undefined); };
     if (this.lively) this.open();
-    if (!this.mine) { await this.each('call.say', { word: 'here' }); if (this.over) return; void this.talk(); this.word('here'); }
+    if (!this.mine) {
+      // One who cannot be told at this moment, or slowly, does not keep the others waiting. Where it goes to nobody the call is not there any more.
+      let waits = true; const told = this.each('call.say', { word: 'here' }); told.catch(() => { if (!waits && !this.others.size && !this.there.size) void this.end('bye'); });
+      await Promise.race([told, new Promise((wait) => { window.setTimeout(wait, TOLD_MS); })]); waits = false; if (this.over) return; void this.talk(); this.word('here');
+    }
     this.timers.push(window.setInterval(() => this.push(), this.lively ? FLUSH_MS : PUSH_MS), window.setInterval(() => { this.tell(); this.others.forEach((other) => other.still()); this.misses(); }, 500)); void this.ask();
     if (this.mine) this.timers.push(window.setTimeout(() => { if (this.state.state === 'ringing') void this.end('silence'); }, 45_000));
   }
@@ -344,7 +350,8 @@ export class Talk {
     for (const [to, links] of this.links) { const heard = [...links].filter(([, link]) => now - link.at < HEARD).map(([from]) => bytesOf(from, 32).subarray(0, 8)); const bytes = new Uint8Array(heard.length * 8); heard.forEach((one, i) => bytes.set(one, i * 8)); this.queue.push({ kind: HEARS, at: 0, bytes, to }); }
   }
   /** Whoever says every second that they are there, and has not for so long, is not: their phone was switched off, or has no way left. */
-  private misses() { const now = performance.now(); for (const from of new Set([...this.others.keys(), ...this.there])) {
+  private misses() { const now = performance.now(); /* Nobody was ever heard, or whoever said that they are there did nothing else. */ const never = this.state.state === 'talking' && Date.now() - this.state.since > SILENT_MS && ![...this.links.values()].some((all) => all.size) && ![...this.others.values()].some((other) => other.via);
+    if (never && [...this.there].every((from) => now - (this.cameAt.get(from) ?? 0) > SILENT_MS)) { void this.end('bye'); return; } for (const from of new Set([...this.others.keys(), ...this.there])) {
     const other = this.others.get(from); const links = [...this.links.values()].flatMap((all) => all.get(from) ?? []); const last = Math.max(other?.came ?? 0, this.cameAt.get(from) ?? 0, ...links.map((one) => one.at));
     // A page from before may well say nothing for a while, and is not taken for gone.
     if (last && now - last > SILENT_MS && (other?.via || links.some((one) => one.hears))) this.hears(from, 'bye');

@@ -91,9 +91,36 @@ pub struct ChatMarks {
     /// Kept above the others by the user.
     #[serde(default)]
     pub pinned: bool,
-    /// How many of the others' messages were read here.
+    /// How many of the others' messages were read here, as versions before
+    /// noted it: `seen` says it once the chat was looked at with this one.
     #[serde(default)]
     pub read: u64,
+    /// How far what each of the others said was seen here.
+    #[serde(default)]
+    pub seen: Seen,
+}
+
+/// The first place that was not seen yet in the chain of each of the others,
+/// by the session and whose chain it is. Unlike a number of messages it stays
+/// right when some of them are taken back or the chat is emptied.
+pub type Seen = BTreeMap<String, u64>;
+
+impl ChatMarks {
+    /// Whether all of `seen` was seen here, and nobody marked it unread.
+    #[must_use]
+    pub fn covers(&self, seen: &Seen) -> bool {
+        let covered = |(chain, upto): (&String, &u64)| self.seen.get(chain) >= Some(upto);
+        !self.unread && seen.iter().all(covered)
+    }
+
+    /// It was looked at, up to there.
+    pub fn look(&mut self, seen: &Seen) {
+        for (chain, upto) in seen {
+            let known = self.seen.entry(chain.clone()).or_default();
+            *known = (*known).max(*upto);
+        }
+        self.unread = false;
+    }
 }
 
 impl Device {

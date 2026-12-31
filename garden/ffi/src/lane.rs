@@ -79,6 +79,9 @@ const UNKNOWN: Duration = Duration::from_secs(90);
 /// So often a lane is not opened to a phone that is here before that phone is
 /// taken for one that knows no lanes.
 const VAIN: u32 = 4;
+/// So often in a row a phone closes a lane that is being opened before it is
+/// taken for one from before: one that stops at that moment closes it as well.
+const CLOSED: u32 = 3;
 
 /// A member's key.
 pub type Member = [u8; 32];
@@ -124,6 +127,8 @@ struct Lane {
     /// The pieces of calls, in their order, and since when each waits.
     waits: Mutex<VecDeque<(Instant, Vec<u8>)>>,
     more: Notify,
+    /// The other phone has just spoken: it need not be waited for to open it.
+    wake: Notify,
     /// When somebody last had a use for it.
     used: Mutex<Option<Instant>>,
     /// When the other one last heard where this user is.
@@ -283,7 +288,8 @@ impl Lanes {
 
     /// Those of them a call goes to on lanes now. `None` when one of those who
     /// are `here` is from before there were lanes: then the call has to go the
-    /// way it went before, for all of them.
+    /// way it went before, for all of them. So it is when there is a lane to
+    /// nobody and one of them cannot have one, whatever the reason.
     ///
     /// Whoever is not in the list has no way at this moment. That holds up
     /// nobody else, and what they miss is not sent to them later.
@@ -291,19 +297,30 @@ impl Lanes {
     pub fn ways(&self, members: &[Member], here: &[Member]) -> Option<Vec<Member>> {
         let all = lock(&self.lanes);
         let mut open = Vec::new();
+        let mut vain = false;
         for member in members {
             let Some(lane) = all.get(member) else {
                 continue;
             };
             if lane.open.load(Ordering::SeqCst) {
                 open.push(*member);
-            } else if lane.before.load(Ordering::SeqCst)
-                || (here.contains(member) && lane.vain.load(Ordering::SeqCst) >= VAIN)
-            {
+            } else if lane.before.load(Ordering::SeqCst) {
                 return None;
+            } else if here.contains(member) && lane.vain.load(Ordering::SeqCst) >= VAIN {
+                // One that has said it knows lanes has only no way now, and
+                // the others do not go back to the slow one for that.
+                if !self.keep.all_know([member]) {
+                    return None;
+                }
+                vain = true;
             }
         }
-        Some(open)
+        (!vain || !open.is_empty()).then_some(open)
+    }
+
+    fn has_here(&self, member: &Member) -> bool {
+        let here = self.hears.here();
+        here.is_none_or(|here| here.contains(member))
     }
 
     // The game.
@@ -450,6 +467,13 @@ impl Lanes {
     {
         // The other one speaks to this phone, so this one can speak to it.
         self.want(&[from]);
+        let lane = lock(&self.lanes).get(&from).cloned();
+        if let Some(lane) = lane.filter(|l| !l.open.load(Ordering::SeqCst)) {
+            // Whatever was thought of it: it knows lanes, and it is there.
+            lane.before.store(false, Ordering::SeqCst);
+            lane.vain.store(0, Ordering::SeqCst);
+            lane.wake.notify_one();
+        }
         while !self.over() {
             let mut head = [0u8; 5];
             timeout(QUIET * 4, stream.read_exact(&mut head)).await??;
@@ -506,14 +530,19 @@ async fn run(lanes: Weak<Lanes>, lane: Arc<Lane>, member: Member) {
     let mut pause = FIRST;
     // Whoever had one knows them, however long there is none now.
     let mut knows = false;
+    let mut closed = 0;
     loop {
         let opened = {
             let Some(here) = lanes.upgrade().filter(|l| !l.over()) else {
                 return;
             };
-            if lane.idle() {
-                lock(&here.lanes).remove(&member);
-                return;
+            {
+                // Whoever wants it meanwhile waits, and gets a new one.
+                let mut all = lock(&here.lanes);
+                if lane.idle() {
+                    all.remove(&member);
+                    return;
+                }
             }
             let keep = here.keep.clone();
             drop(here);
@@ -523,6 +552,7 @@ async fn run(lanes: Weak<Lanes>, lane: Arc<Lane>, member: Member) {
             Ok(Ok(mut stream)) => {
                 pause = FIRST;
                 knows = true;
+                closed = 0;
                 *lock(&lane.told) = None;
                 lane.before.store(false, Ordering::SeqCst);
                 lane.vain.store(0, Ordering::SeqCst);
@@ -541,16 +571,32 @@ async fn run(lanes: Weak<Lanes>, lane: Arc<Lane>, member: Member) {
                 let _ = timeout(FIRST, stream.close()).await;
             }
             // It answered, and did not know what this is.
-            Ok(Err(why)) if why.kind() == io::ErrorKind::Unsupported => {
-                lane.before.store(true, Ordering::SeqCst);
-                pause = UNKNOWN;
+            Ok(Err(why)) if why.kind() == io::ErrorKind::Unsupported && !knows => {
+                closed += 1;
+                if closed >= CLOSED {
+                    lane.before.store(true, Ordering::SeqCst);
+                    pause = UNKNOWN;
+                }
             }
             _ if !knows => {
-                lane.vain.fetch_add(1, Ordering::SeqCst);
+                closed = 0;
+                // It says nothing about a phone that is not there.
+                let here = lanes.upgrade().is_none_or(|l| l.has_here(&member));
+                if here {
+                    lane.vain.fetch_add(1, Ordering::SeqCst);
+                } else {
+                    lane.vain.store(0, Ordering::SeqCst);
+                }
             }
             _ => {}
         }
-        let _ = timeout(pause, lane_left(&lanes, &lane)).await;
+        let _ = timeout(pause, async {
+            tokio::select! {
+                () = lane_left(&lanes, &lane) => {}
+                () = lane.wake.notified() => {}
+            }
+        })
+        .await;
         if pause < LAST {
             pause = (pause * 2).min(LAST);
         } else if pause == UNKNOWN {
@@ -931,6 +977,48 @@ mod tests {
             // One that is here and still has no lane is from before them.
             until("it is known to be old", || one.ways(&all, &all).is_none());
             assert_eq!(one.ways(&all, &[[2; 32]]), Some(vec![[2; 32]]));
+        });
+    }
+
+    #[test]
+    fn garden_one_that_knows_lanes_and_has_none_now_sends_nobody_back() {
+        on(|| {
+            let garden = Garden::new();
+            let (one, _) = phone(&garden, 1);
+            let (_two, _) = phone(&garden, 2);
+            let all = [[2; 32], [3; 32]];
+            one.keep.learn([3; 32]);
+            one.want(&all);
+            until("it was tried often enough", || {
+                let lane = lock(&one.lanes).get(&all[1]).cloned();
+                lane.is_some_and(|l| l.vain.load(Ordering::SeqCst) >= VAIN) && one.open(&all[..1])
+            });
+            // It counts as here, and the call goes on its way to the second.
+            assert_eq!(one.ways(&all, &all), Some(vec![[2; 32]]));
+            // A call with that one alone has no other way than the slow one.
+            assert_eq!(one.ways(&all[1..], &all), None);
+        });
+    }
+
+    #[test]
+    fn garden_a_phone_that_speaks_is_not_from_before() {
+        on(|| {
+            let garden = Garden::new();
+            let (one, _) = phone(&garden, 1);
+            let to = [[2; 32]];
+            one.want(&to);
+            let lane = lock(&one.lanes).get(&to[0]).cloned().unwrap();
+            // It was from before, and is not asked again for a long time.
+            until("it was tried in vain", || {
+                lane.vain.load(Ordering::SeqCst) >= VAIN
+            });
+            lane.before.store(true, Ordering::SeqCst);
+            assert_eq!(one.ways(&to, &to), None);
+            // The app is a new one now, and says something.
+            let (two, _) = phone(&garden, 2);
+            two.want(&[[1; 32]]);
+            until("there is a way back", || one.open(&to));
+            assert_eq!(one.ways(&to, &to), Some(to.to_vec()));
         });
     }
 

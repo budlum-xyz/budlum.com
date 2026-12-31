@@ -57,11 +57,21 @@ async function begin() {
 /** End it, or say no to it. */
 function hang() { const { talk, session, garden } = now ?? {}; set(null); if (talk) void talk.end(); else if (session) void call('call.say', { garden, session, word: 'no' }).then(() => call('call.end', { garden, session })).catch(() => undefined); }
 
+/** Who rang while another call went on, and since when: they may still wait when that one is over. */
+let later: { garden: string; ring: Parameters<typeof rung>[1]; at: number } | null = null;
+/** Ring for whoever still waits. What they said meanwhile tells whether they do. */
+function ringsLater(me: string | null) {
+  const one = later; later = null; if (!one || now || Date.now() - one.at > RINGS) return; const { garden, ring } = one;
+  void call<{ frames: Frame[] }>('call.next', { garden, session: ring.session }).then(({ frames }) => {
+    if (frames.some(({ from, word }) => from === ring.from && word === 'bye')) void call('call.end', { garden, session: ring.session }).catch(() => undefined); else rung(garden, ring, me);
+  }, () => undefined);
+}
+
 /** Somebody rings: the page is told by the app, or was opened by its notification. */
 export function rung(garden: string, ring: Pick<Ringing, 'session' | 'from' | 'with' | 'video'>, me: string | null) {
   // Two who call each other at the same time are in one call: the one of whoever has the lower address. The other lets go of their own and is in it.
   const both = !!now && !now.session && !now.group && ring.with.length <= 2 && now.garden === garden && now.with[0] === ring.from && now.talk?.state.state !== 'talking' && !past(now); const yields = both && !!me && ring.from < me; const video = now?.video === true;
-  if (now && !past(now) && !yields) return; const before = now?.talk; const others = ring.with.filter((one) => one !== me);
+  if (now && !past(now) && !yields) { if (now.session !== ring.session) later = { garden, ring, at: Date.now() }; return; } const before = now?.talk; const others = ring.with.filter((one) => one !== me);
   set({ garden, session: ring.session, from: ring.from, with: others, group: others.length > 1, video: yields ? video : ring.video, talk: null, failed: null }); void before?.end(); open('call'); if (yields) void begin();
 }
 /** So long somebody rings: whoever has not answered by then was not there. */
@@ -83,6 +93,7 @@ export function Calls({ tabs }: { tabs: readonly OneTab[] }) {
   const mine = useRing(); const me = useMe(); self = me ?? ''; members = useMembers(mine?.garden ?? ''); const stood = useRef(false); const stands = tabs.some((tab) => tab.kind === 'call'); const on = mine !== null; useStillRings(mine);
   useEvents((event) => { if (event.type === 'ring' && event.session && event.from) rung(event.garden ?? '', { session: event.session, from: event.from, with: event.with ?? [event.from], video: event.video === true }, me); });
   useEffect(() => { if (stands) { stood.current = true; if (!now) close(TAB); } else if (stood.current) { stood.current = false; if (now) hang(); } }, [stands]);
+  useEffect(() => { if (!on) ringsLater(me); }, [on]);
   useEffect(() => { if (!on) return; keepListening(true); return () => keepListening(false); }, [on]);
   // It is said why it ended, and then the tab is gone, also where it waits behind others and nobody sees it.
   const talk = mine?.talk ?? null; const { state, why } = useTalk(talk); useEffect(() => { if (state !== 'over') return; const wait = window.setTimeout(() => { if (now?.talk === talk) { set(null); close(TAB); } }, why === null || why === 'bye' ? 900 : 2400); return () => window.clearTimeout(wait); }, [state, why, talk]);

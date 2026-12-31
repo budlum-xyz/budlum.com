@@ -211,11 +211,12 @@ garden/tests/desktop.sh <budlum-garden>         # window, switch, door and closi
 ```bash
 sudo python3 garden/tests/phones.py <garden-dev>
 sudo python3 garden/tests/parted.py <garden-dev>
+sudo python3 garden/tests/pairs.py <garden-dev>
 sudo python3 garden/tests/far.py <garden-dev> <garden-public> [scenario]
 sudo python3 garden/tests/update.py <garden-dev of the version before> <garden-dev>
 ```
 
-`phones.py` puts three devices on one Wi-Fi. `parted.py` does too, and lets two of them reach only the third. `far.py` puts them into homes behind a router each, with a small internet of the test's own between them:
+`phones.py` puts three devices on one Wi-Fi. `parted.py` does too, and lets two of them reach only the third. In `pairs.py` two write to each other for the first time while apart, and one of three goes out in the middle of a call. `far.py` puts them into homes behind a router each, with a small internet of the test's own between them:
 
 | Scenario | What happens |
 | --- | --- |

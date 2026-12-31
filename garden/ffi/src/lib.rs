@@ -252,12 +252,12 @@ impl Shared {
     async fn apply(&self, effect: methods::Effect, garden: &str) -> Result<(), methods::Refusal> {
         match effect {
             methods::Effect::None => Ok(()),
-            methods::Effect::Read(session, count) => {
+            methods::Effect::Read(names, seen) => {
                 let mut inner = self.inner.lock().await;
                 let inner = &mut *inner;
-                let marks = inner.device.chats.entry(session).or_default();
-                marks.read = marks.read.max(count);
-                marks.unread = false;
+                for name in names {
+                    inner.device.chats.entry(name).or_default().look(&seen);
+                }
                 inner
                     .device
                     .save(&inner.data_dir)
@@ -989,7 +989,6 @@ impl Inner {
     /// What the page is told of each garden that runs, whichever is open.
     fn kept_now(&self) -> BTreeMap<String, Value> {
         let marks = &self.device.chats;
-        let read = |id: &str| marks.get(id).map_or(0, |m| m.read);
         let blocked: Vec<String> = self.device.blocked.iter().cloned().collect();
         self.gardens
             .iter()
@@ -1010,9 +1009,9 @@ impl Inner {
                     "members": now.get("members"),
                     "here": now.get("here"),
                     "people": people,
-                    "news": life.map_or(0, |l| l.news(&read)),
+                    "news": life.map_or(0, |l| l.news(marks)),
                 });
-                let line = life.map(|l| l.line(read(&id), &blocked));
+                let line = life.map(|l| l.line(marks.get(&id), &blocked));
                 if let (Some(map), Some(Value::Object(line))) = (one.as_object_mut(), line) {
                     map.extend(line);
                 }
@@ -1242,8 +1241,8 @@ fn sweep_uploads(dir: &std::path::Path) {
 fn bell(host: Option<Arc<dyn AppHost>>, data_dir: PathBuf) -> life::Bell {
     Arc::new(move |notice| {
         let device = Device::load(&data_dir);
-        let marks = device.chats.get(&notice.session);
-        let muted = marks.is_some_and(|marks| marks.muted_until > now());
+        let mut marks = notice.names.iter().filter_map(|n| device.chats.get(n));
+        let muted = marks.any(|marks| marks.muted_until > now());
         let from = match device.gardens.get(&notice.session) {
             Some(garden) => format!("{} \u{b7} {}", notice.from, garden.name),
             None => notice.from,
