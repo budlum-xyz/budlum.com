@@ -322,7 +322,7 @@ pub fn device_call(
             // A chat of several sessions is marked in all of them.
             let names = match ctx.life {
                 Some(life) => life.names_of(&session),
-                None => vec![session.clone()],
+                None => ctx.device.chat_names(&session),
             };
             let mut answer = Value::Null;
             for name in names.into_iter().rev() {
@@ -973,9 +973,13 @@ fn tell(life: &Life, view: &View, params: &Value, said: &Said<'_>) -> Result<(),
     if params.get("group").and_then(Value::as_bool) == Some(true) {
         life.say_to_all(&view.blocked, &|number| write(to.clone(), Some(number)))
     } else {
-        life.say(&need(params, "session")?, to.as_deref(), &|to| {
-            write(to, None)
-        })
+        // The one it answers is told by its place in the session it stands in.
+        let of = match text(params, "of") {
+            Some(_) => Some(address(params, "of")?),
+            None => None,
+        };
+        let to = to.as_deref().map(|to| (to, of.as_deref()));
+        life.say(&need(params, "session")?, to, &|to| write(to, None))
     }
 }
 

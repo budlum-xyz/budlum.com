@@ -20,7 +20,7 @@ import { canShare, canTalk, Talk, type Frame } from './talk';
 import type { Party, Ringing } from './types';
 import { useReason, useWords } from './words';
 
-type Ring = { garden: string; with: string[]; video: boolean; group: boolean; /** Set when somebody else rings. */ session?: string; from?: string; talk: Talk | null; failed: string | null };
+type Ring = { garden: string; with: string[]; video: boolean; group: boolean; /** Set when somebody else rings. */ session?: string; from?: string; /** Since when they do, and who is known to wait there. */ since?: number; there?: string[]; talk: Talk | null; failed: string | null };
 let now: Ring | null = null; let self = ''; let members: ReadonlyMap<string, unknown> = new Map(); const watchers = new Set<() => void>();
 const set = (next: Ring | null) => { now = next; watchers.forEach((watch) => watch()); };
 const useRing = () => useSyncExternalStore((watch) => { watchers.add(watch); return () => { watchers.delete(watch); }; }, () => now, () => null);
@@ -57,22 +57,27 @@ async function begin() {
 /** End it, or say no to it. */
 function hang() { const { talk, session, garden } = now ?? {}; set(null); if (talk) void talk.end(); else if (session) void call('call.say', { garden, session, word: 'no' }).then(() => call('call.end', { garden, session })).catch(() => undefined); }
 
-/** Who rang while another call went on, and since when: they may still wait when that one is over. */
-let later: { garden: string; ring: Parameters<typeof rung>[1]; at: number } | null = null;
-/** Ring for whoever still waits. What they said meanwhile tells whether they do. */
-function ringsLater(me: string | null) {
-  const one = later; later = null; if (!one || now || Date.now() - one.at > RINGS) return; const { garden, ring } = one;
-  void call<{ frames: Frame[] }>('call.next', { garden, session: ring.session }).then(({ frames }) => {
-    if (frames.some(({ from, word }) => from === ring.from && word === 'bye')) void call('call.end', { garden, session: ring.session }).catch(() => undefined); else rung(garden, ring, me);
-  }, () => undefined);
+/** Who rang while another call went on, since when, and who is there: they may still wait when that one is over. */
+type Later = { garden: string; ring: Parameters<typeof rung>[1]; since: number; there: string[] };
+const later: Later[] = []; const isLate = (since: number) => Date.now() - since >= RINGS;
+/** Ring for whoever still waits, the first of them first. What they said meanwhile tells whether they do. */
+async function ringsLater(me: string | null) {
+  while (!now && later.length) {
+    const one = later.shift(); if (!one) return; const { garden, ring, since } = one; const there = new Set(one.there); const gone = () => call('call.end', { garden, session: ring.session }).catch(() => undefined);
+    if (isLate(since)) { void gone(); continue; } const said = await call<{ frames: Frame[] }>('call.next', { garden, session: ring.session }).catch(() => null); if (!said) continue;
+    waitsStill(there, said.frames); if (!there.size || isLate(since)) { void gone(); continue; } if (now) { later.unshift({ ...one, there: [...there] }); return; }
+    rung(garden, ring, me, since, [...there]);
+  }
 }
+/** Who is there after these words. */
+function waitsStill(there: Set<string>, frames: Pick<Frame, 'from' | 'word'>[]) { for (const { from, word } of frames) { if (word === 'here') there.add(from); if (word === 'bye' || word === 'no') there.delete(from); } }
 
 /** Somebody rings: the page is told by the app, or was opened by its notification. */
-export function rung(garden: string, ring: Pick<Ringing, 'session' | 'from' | 'with' | 'video'>, me: string | null) {
+export function rung(garden: string, ring: Pick<Ringing, 'session' | 'from' | 'with' | 'video'>, me: string | null, since = Date.now(), there = [ring.from]) {
   // Two who call each other at the same time are in one call: the one of whoever has the lower address. The other lets go of their own and is in it.
   const both = !!now && !now.session && !now.group && ring.with.length <= 2 && now.garden === garden && now.with[0] === ring.from && now.talk?.state.state !== 'talking' && !past(now); const yields = both && !!me && ring.from < me; const video = now?.video === true;
-  if (now && !past(now) && !yields) { if (now.session !== ring.session) later = { garden, ring, at: Date.now() }; return; } const before = now?.talk; const others = ring.with.filter((one) => one !== me);
-  set({ garden, session: ring.session, from: ring.from, with: others, group: others.length > 1, video: yields ? video : ring.video, talk: null, failed: null }); void before?.end(); open('call'); if (yields) void begin();
+  if (now && !past(now) && !yields) { if (now.session !== ring.session && !later.some((one) => one.ring.session === ring.session)) later.push({ garden, ring, since, there }); return; } const before = now?.talk; const others = ring.with.filter((one) => one !== me);
+  set({ garden, session: ring.session, from: ring.from, with: others, group: others.length > 1, video: yields ? video : ring.video, since, there, talk: null, failed: null }); void before?.end(); open('call'); if (yields) void begin();
 }
 /** So long somebody rings: whoever has not answered by then was not there. */
 const RINGS = 45_000;
@@ -80,9 +85,9 @@ const RINGS = 45_000;
 function useStillRings(ring: Ring | null) {
   const { garden, session, from } = ring ?? {}; const waits = session !== undefined && !ring?.talk;
   useEffect(() => {
-    if (!waits || !session) return; const there = new Set([from]);
+    if (!waits || !session) return; const there = new Set(ring?.there ?? (from ? [from] : []));
     const over = () => { if (now?.session !== session || now.talk) return; set(null); close(TAB); void call('call.end', { garden, session }).catch(() => undefined); };
-    const timer = window.setInterval(() => void call<{ frames: Frame[] }>('call.next', { garden, session }).then(({ frames }) => { for (const { from: who, word } of frames) { /* It was let in while this was asked: the call hears it itself. */ if (word && now?.session === session && now.talk) { now.talk.hears(who, word); continue; } if (word === 'here') there.add(who); if (word === 'bye' || word === 'no') { there.delete(who); if (!there.size) over(); } } }).catch(() => undefined), 1000); const late = window.setTimeout(over, RINGS);
+    const timer = window.setInterval(() => void call<{ frames: Frame[] }>('call.next', { garden, session }).then(({ frames }) => { for (const { from: who, word } of frames) { /* It was let in while this was asked: the call hears it itself. */ if (word && now?.session === session && now.talk) { now.talk.hears(who, word); continue; } waitsStill(there, [{ from: who, word }]); if (!there.size) over(); } }).catch(() => undefined), 1000); const late = window.setTimeout(over, Math.max(0, RINGS - (Date.now() - (ring?.since ?? Date.now()))));
     return () => { window.clearInterval(timer); window.clearTimeout(late); };
   }, [waits, garden, session, from]);
 }
@@ -93,7 +98,7 @@ export function Calls({ tabs }: { tabs: readonly OneTab[] }) {
   const mine = useRing(); const me = useMe(); self = me ?? ''; members = useMembers(mine?.garden ?? ''); const stood = useRef(false); const stands = tabs.some((tab) => tab.kind === 'call'); const on = mine !== null; useStillRings(mine);
   useEvents((event) => { if (event.type === 'ring' && event.session && event.from) rung(event.garden ?? '', { session: event.session, from: event.from, with: event.with ?? [event.from], video: event.video === true }, me); });
   useEffect(() => { if (stands) { stood.current = true; if (!now) close(TAB); } else if (stood.current) { stood.current = false; if (now) hang(); } }, [stands]);
-  useEffect(() => { if (!on) ringsLater(me); }, [on]);
+  useEffect(() => { if (!on) void ringsLater(me); }, [on]);
   useEffect(() => { if (!on) return; keepListening(true); return () => keepListening(false); }, [on]);
   // It is said why it ended, and then the tab is gone, also where it waits behind others and nobody sees it.
   const talk = mine?.talk ?? null; const { state, why } = useTalk(talk); useEffect(() => { if (state !== 'over') return; const wait = window.setTimeout(() => { if (now?.talk === talk) { set(null); close(TAB); } }, why === null || why === 'bye' ? 900 : 2400); return () => window.clearTimeout(wait); }, [state, why, talk]);

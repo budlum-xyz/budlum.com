@@ -659,19 +659,25 @@ fn seen_of(theirs: &[(&str, &Message)]) -> Seen {
     seen
 }
 
-/// How many of `theirs` were not seen yet, by what was noted under any name
-/// the chat has.
-fn unread(theirs: &[(&str, &Message)], marks: &[&ChatMarks]) -> usize {
-    if marks.iter().all(|m| m.seen.is_empty()) {
-        // A version before noted how many they were.
-        let read = marks.iter().map(|m| m.read).max().unwrap_or(0);
-        return theirs
-            .len()
-            .saturating_sub(usize::try_from(read).unwrap_or(usize::MAX));
+/// How many of `theirs` were not seen yet, by what was noted under any of the
+/// `names` the chat has.
+fn unread(theirs: &[(&str, &Message)], names: &[&str], all: &BTreeMap<String, ChatMarks>) -> usize {
+    let marks = || names.iter().filter_map(|name| all.get(*name));
+    if marks().all(|m| m.seen.is_empty()) {
+        // A version before noted how many they were in each of its sessions.
+        let left = |name: &&str| {
+            let there = match names {
+                [_] => theirs.len(),
+                _ => theirs.iter().filter(|(session, _)| session == name).count(),
+            };
+            let read = all.get(*name).map_or(0, |m| m.read);
+            there.saturating_sub(usize::try_from(read).unwrap_or(usize::MAX))
+        };
+        return names.iter().map(left).sum();
     }
     let new = |(session, m): &&(&str, &Message)| {
         let chain = chain_of(session, m);
-        let upto = marks.iter().filter_map(|k| k.seen.get(&chain)).max();
+        let upto = marks().filter_map(|k| k.seen.get(&chain)).max();
         upto.is_none_or(|upto| m.seq >= *upto)
     };
     theirs.iter().filter(new).count()
@@ -1783,9 +1789,12 @@ impl Life {
             }
         }
         let mut came = Vec::new();
+        let was_behind = chat.behind.is_some();
         if said && !is_call {
             came = self.read_chat(session, &mut chat);
         }
+        // What was taken back goes from the page once the node says so.
+        let caught_up = was_behind && chat.behind.is_none();
         let call = chat.call;
         let gone: Vec<String> = {
             let mut st = self.lock();
@@ -1808,7 +1817,7 @@ impl Life {
         if news {
             self.notice(session, &came);
         }
-        if !call && (changed || !came.is_empty()) {
+        if !call && (changed || caught_up || !came.is_empty()) {
             self.said_in(session);
             if new {
                 self.tell(&json!({ "type": "chats" }));
@@ -3254,8 +3263,8 @@ impl Life {
     }
 
     fn unread_in(&self, all: &[(&String, &Chat)], marks: &BTreeMap<String, ChatMarks>) -> usize {
-        let marks: Vec<&ChatMarks> = all.iter().filter_map(|(id, _)| marks.get(*id)).collect();
-        unread(&self.theirs(all), &marks)
+        let names: Vec<&str> = all.iter().map(|(id, _)| id.as_str()).collect();
+        unread(&self.theirs(all), &names, marks)
     }
 
     /// The chats, the one spoken in last first. `marks` is what this phone
@@ -3404,12 +3413,11 @@ impl Life {
     /// The garden in a list: what was said last, how much of it is not seen
     /// yet, and how much was shared in it.
     #[must_use]
-    pub fn line(&self, marks: Option<&ChatMarks>, without: &[String]) -> Value {
+    pub fn line(&self, marks: &BTreeMap<String, ChatMarks>, without: &[String]) -> Value {
         let st = self.lock();
         let said = self.talked(&st, without);
         let theirs = said.iter().filter(|(m, ..)| m.sender != self.me);
         let theirs: Vec<(&str, &Message)> = theirs.map(|(m, id, _)| (id.as_ref(), *m)).collect();
-        let marks: Vec<&ChatMarks> = marks.into_iter().collect();
         let last = said.last().map(|(m, ..)| {
             let mine = m.sender == self.me;
             json!({
@@ -3423,7 +3431,7 @@ impl Life {
         let posts = st.shared.values();
         json!({
             "said": last,
-            "unread": unread(&theirs, &marks),
+            "unread": unread(&theirs, &[&self.garden], marks),
             "posts": posts.filter(|s| matches!(s.doc, Some(Doc::Post { .. }))).count(),
         })
     }
@@ -3613,8 +3621,10 @@ impl Life {
     }
 
     /// Say something in a chat: its QR video goes to the others. `to` is the
-    /// message it answers, as it is called in the chat, and `message` writes
-    /// it with that one's name in the session it goes into.
+    /// message it answers, as it is called in the chat, and the session that
+    /// one stands in where it is known: another session may be the chat's
+    /// first by now. `message` writes it with that one's name in the session
+    /// it goes into.
     ///
     /// # Errors
     ///
@@ -3622,7 +3632,7 @@ impl Life {
     pub fn say(
         &self,
         session: &str,
-        to: Option<&str>,
+        to: Option<(&str, Option<&str>)>,
         message: &dyn Fn(Option<String>) -> Vec<u8>,
     ) -> Result<(), Refusal> {
         self.node_is_there()?;
@@ -3642,7 +3652,8 @@ impl Life {
             let here = with.iter().all(|p| st.here.contains(p));
             (first.to_string(), into, with, here)
         };
-        let write = |into: &str| message(to.map(|to| from_session(to, &first, into)));
+        let write =
+            |into: &str| message(to.map(|(to, of)| from_session(to, of.unwrap_or(&first), into)));
         // Who is here gives it back at once. For who is away nobody waits: it
         // is said in a session that begins now, and it is one chat all the same.
         let new = into.is_none() && !with.is_empty();
@@ -4845,28 +4856,39 @@ mod tests {
         let said = |seq: u64| read_message("0xbb", seq, &raw).expect("a message");
         let (one, two, three) = (said(0), said(1), said(4));
         let all = [("0x1", &one), ("0x1", &two)];
+        let noted = |some: &[(&str, &ChatMarks)]| {
+            let all = some.iter().map(|(id, m)| (id.to_string(), (*m).clone()));
+            all.collect::<BTreeMap<String, ChatMarks>>()
+        };
         let mut marks = ChatMarks::default();
-        assert_eq!(unread(&all, &[]), 2);
-        assert_eq!(unread(&all, &[&marks]), 2);
+        assert_eq!(unread(&all, &["0x1"], &noted(&[])), 2);
+        assert_eq!(unread(&all, &["0x1"], &noted(&[("0x1", &marks)])), 2);
         assert!(!marks.covers(&seen_of(&all)));
         marks.look(&seen_of(&all));
         assert!(marks.covers(&seen_of(&all)));
-        assert_eq!(unread(&all, &[&marks]), 0);
-        assert_eq!(unread(&[("0x1", &two), ("0x1", &three)], &[&marks]), 1);
-        assert_eq!(unread(&[("0x1", &three)], &[&marks]), 1);
-        // It was seen under whichever name, and in no other session.
-        let none = ChatMarks::default();
-        assert_eq!(unread(&all, &[&none, &marks]), 0);
-        assert_eq!(unread(&[("0x2", &one)], &[&marks]), 1);
         // Looking at less later leaves what was seen.
         marks.look(&seen_of(&[]));
-        assert_eq!(unread(&all, &[&marks]), 0);
-        // A version before noted a number.
-        let before = ChatMarks {
-            read: 1,
+        let seen = noted(&[("0x1", &marks), ("0x2", &ChatMarks::default())]);
+        assert_eq!(unread(&all, &["0x1"], &seen), 0);
+        let less = [("0x1", &two), ("0x1", &three)];
+        assert_eq!(unread(&less, &["0x1"], &seen), 1);
+        assert_eq!(unread(&[("0x1", &three)], &["0x1"], &seen), 1);
+        // It was seen under whichever name, and in no other session.
+        assert_eq!(unread(&all, &["0x2", "0x1"], &seen), 0);
+        assert_eq!(unread(&[("0x2", &one)], &["0x2", "0x1"], &seen), 1);
+        // A version before noted a number, for each session its own.
+        let before = |read| ChatMarks {
+            read,
             ..ChatMarks::default()
         };
-        assert_eq!(unread(&all, &[&before]), 1);
+        assert_eq!(unread(&all, &["0x1"], &noted(&[("0x1", &before(1))])), 1);
+        let both = [("0x1", &one), ("0x2", &two)];
+        let read = noted(&[("0x1", &before(1)), ("0x2", &before(1))]);
+        assert_eq!(unread(&both, &["0x1", "0x2"], &read), 0);
+        let read = noted(&[("0x1", &before(2))]);
+        assert_eq!(unread(&both, &["0x1", "0x2"], &read), 1);
+        // What is said to all is read under the garden's name.
+        assert_eq!(unread(&all, &["0x9"], &noted(&[("0x9", &before(1))])), 1);
     }
 
     #[test]

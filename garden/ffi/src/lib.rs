@@ -1011,7 +1011,7 @@ impl Inner {
                     "people": people,
                     "news": life.map_or(0, |l| l.news(marks)),
                 });
-                let line = life.map(|l| l.line(marks.get(&id), &blocked));
+                let line = life.map(|l| l.line(marks, &blocked));
                 if let (Some(map), Some(Value::Object(line))) = (one.as_object_mut(), line) {
                     map.extend(line);
                 }

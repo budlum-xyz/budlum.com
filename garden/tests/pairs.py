@@ -74,9 +74,15 @@ def main():
 
         # An answer means the right one of two that stand in the same place.
         for one, other in ((rosa, milo), (milo, rosa)):
-            to = next(m["id"] for m in messages(one, first) if m["text"] == f"{other.name} is the first")
-            one.ask("chat.send", session=own[one.name], text=f"{one.name} answers", to=to)
+            asked = next(m for m in messages(one, first) if m["text"] == f"{other.name} is the first")
+            to = asked["id"]
+            one.ask("chat.send", session=own[one.name], text=f"{one.name} answers", to=to, of=asked["session"])
             until(f"{other.name} sees what {one.name} answers", lambda: next((m["to"] for m in messages(other, first) if m["text"] == f"{one.name} answers"), None) == to, 60)
+        # Whoever chose it before there was another session, which comes first
+        # now, called it by its place there.
+        asked = next(m for m in messages(rosa, first) if m["session"] != first)
+        rosa.ask("chat.send", session=first, text="To the other one", to=asked["id"].split("-")[0] + "-0", of=asked["session"])
+        until("an answer means the one it was chosen for", lambda: next((m["to"] for m in messages(milo, first) if m["text"] == "To the other one"), None) == asked["id"], 60)
         # What it carries is found, and what is taken back goes, in either session.
         voice = os.urandom(40_000)
         upload = json.loads(milo.http("POST", "/v1/upload", voice)[1])["result"]["upload"]

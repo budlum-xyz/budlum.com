@@ -1004,7 +1004,7 @@ test('garden_a_page_nobody_sees_says_so_while_a_call_goes_on_and_lets_go_after_i
   await look(page, false); await call.getByRole('button', { name: 'End', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0); await expect.poll(async () => (await (await fetch(`${APP}/listening`)).json() as number)).toBe(0);
 });
 test('garden_who_rings_during_a_call_is_heard_when_it_is_over', async ({ page }) => {
-  await control({ version: '1.2.1' }); await pair(page); const { chain, chat: id, theo, rosa } = await phone(); const theirs = `0x${'cd'.repeat(32)}`; const gone = `0x${'ce'.repeat(32)}`;
+  await control({ version: '1.2.1' }); await pair(page); const { chain, chat: id, theo, rosa, milo } = await phone(); const theirs = `0x${'cd'.repeat(32)}`; const gone = `0x${'ce'.repeat(32)}`;
   await answers(page, (method, params) => (method === 'call.next' && params.session === theirs ? { frames: [] } : method === 'call.next' && params.session === gone ? { frames: [{ from: theo, word: 'ring' }, { from: theo, word: 'bye' }] } : null));
   const call = tab(page, 'call'); const talks = async (session: string) => {
     await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Call', exact: true }).click(); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/);
@@ -1012,7 +1012,12 @@ test('garden_who_rings_during_a_call_is_heard_when_it_is_over', async ({ page })
   };
   // Whoever still waits is let in after it, and whoever gave up meanwhile does not ring.
   await talks(theirs); await expect(call.getByRole('alert')).toContainText('Theo'); await call.getByRole('button', { name: 'Decline', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0);
-  await talks(gone); await page.waitForTimeout(1500); await expect(page.locator('.tab.is-call')).toHaveCount(0); await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await talks(gone); await page.waitForTimeout(1500); await expect(page.locator('.tab.is-call')).toHaveCount(0);
+  // Two of them ring one after the other. In the call of the first whoever called has left, and somebody else is there.
+  const left = `0x${'cf'.repeat(32)}`; await page.unrouteAll({ behavior: 'ignoreErrors' }); await answers(page, (method, params) => (method === 'call.next' && params.session === left ? { frames: [{ from: theo, word: 'here' }, { from: milo, word: 'bye' }] } : method === 'call.next' && params.session === theirs ? { frames: [] } : null));
+  await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Call', exact: true }).click(); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/);
+  await control({ event: { type: 'ring', garden: chain, session: left, from: milo, with: [rosa, milo, theo], video: false } }); await control({ event: { type: 'ring', garden: chain, session: theirs, from: theo, with: [rosa, theo], video: false } }); await page.waitForTimeout(300); await call.getByRole('button', { name: 'End', exact: true }).click();
+  await expect(call.getByRole('alert')).toContainText('Milo'); await page.waitForTimeout(1500); await expect(call.getByRole('alert')).toContainText('Milo'); await call.getByRole('button', { name: 'Decline', exact: true }).click(); await expect(call.getByRole('alert')).toContainText('Theo'); await call.getByRole('button', { name: 'Decline', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0); await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('garden_two_without_a_way_to_each_other_are_seen_over_the_third', async ({ page, browser }) => {

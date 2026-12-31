@@ -124,6 +124,21 @@ impl ChatMarks {
 }
 
 impl Device {
+    /// The names of the chat called `name`, as far as they were noted when it
+    /// was looked at: its garden rests, and nobody else can say them.
+    #[must_use]
+    pub fn chat_names(&self, name: &str) -> Vec<String> {
+        let mut names = vec![name.to_string()];
+        if let Some(mine) = self.chats.get(name) {
+            let one = |m: &ChatMarks| m.seen.keys().any(|chain| mine.seen.contains_key(chain));
+            // What is said to a whole garden is noted under a shorter name.
+            let chats = self.chats.iter().filter(|(id, _)| id.len() == name.len());
+            let others = chats.filter(|(id, m)| *id != name && one(m));
+            names.extend(others.map(|(id, _)| id.clone()));
+        }
+        names
+    }
+
     /// A new phone: switch off, start on boot, serve the testnet, 512 MiB.
     #[must_use]
     pub fn fresh() -> Self {
@@ -240,6 +255,21 @@ mod tests {
             serve: false,
             seat: None,
         }
+    }
+
+    #[test]
+    fn garden_a_chat_is_known_by_all_its_names_while_its_garden_rests() {
+        let mut device = Device::fresh();
+        let (one, other, alone) = ("0x11111", "0x22222", "0x33333");
+        let seen: Seen = [(format!("{one}/0xbb"), 3)].into();
+        for name in [one, other, "0x9"] {
+            device.chats.entry(name.into()).or_default().look(&seen);
+        }
+        device.chats.entry(alone.into()).or_default().pinned = true;
+        assert_eq!(device.chat_names(one), [one, other]);
+        assert_eq!(device.chat_names(other), [other, one]);
+        assert_eq!(device.chat_names(alone), [alone]);
+        assert_eq!(device.chat_names("0x44444"), ["0x44444"]);
     }
 
     #[test]
