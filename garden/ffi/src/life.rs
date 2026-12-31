@@ -1018,6 +1018,11 @@ impl Life {
         self.events.receiver_count() > 0
     }
 
+    /// Whether somebody looks at one of the pages that are open.
+    fn looked_at(&self) -> bool {
+        self.events.receiver_count() > crate::rest::Unseen::pages()
+    }
+
     /// Whether what happens here should be seen at once: a page is open, and
     /// it asked something of this garden a moment ago.
     fn close_by(&self) -> bool {
@@ -1833,7 +1838,7 @@ impl Life {
     /// Tell the user of the newest of `messages` that another member said,
     /// unless a page is open and shows it.
     fn notice(&self, session: &str, messages: &[Message]) {
-        if self.watched() {
+        if self.looked_at() {
             return;
         }
         if let Some(m) = messages.iter().rev().find(|m| m.sender != self.me) {

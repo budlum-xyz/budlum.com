@@ -68,7 +68,7 @@ let again: number | undefined;
 let waiting = 500;
 /** A page nobody looks at lets go, so the app itself tells of messages. A call keeps it. */
 let keep = false;
-export function keepListening(on: boolean) { keep = on; }
+export function keepListening(on: boolean) { keep = on; /* The call ended where nobody looks: the app tells of what comes from now on. */ if (!on && document.visibilityState === 'hidden') rest(); }
 
 /** Whether the app tells this page what happens, and whether something was shown while it did not. */
 let hears = false; let missed = false;

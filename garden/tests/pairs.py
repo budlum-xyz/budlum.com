@@ -98,6 +98,21 @@ def main():
         milo.ask("chat.prefs", session=own["Milo"], pinned=False)
         assert [c["pinned"] for c in chats(milo)] == [False]
 
+        # A page shows what comes, and one that is open behind something else
+        # for a call does not: then the phone itself tells of it.
+        def told(text):
+            return any(n["text"] == text for n in milo.notices)
+        with milo.looks():
+            time.sleep(1)
+            rosa.ask("chat.send", session=first, text="You see this")
+            until("Milo has it on his page", lambda: milo.chat_ending_in("You see this"), 60)
+            time.sleep(1)
+            assert not told("You see this")
+        with milo.looks(seen=False):
+            time.sleep(1)
+            rosa.ask("chat.send", session=first, text="You do not see this")
+            until("and is told of what he does not see", lambda: told("You do not see this"), 30)
+
         # A call of three, of whom one is out of reach before it begins to be
         # one. What is said in it goes to the other one all the same.
         call = rosa.ask("call.start", **{"with": [address["Milo"], address["Ines"]], "video": False})["session"]

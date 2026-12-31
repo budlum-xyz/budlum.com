@@ -309,22 +309,24 @@ export type Event = { type: string; /** In which garden. */ garden?: string; ses
 /**
  * Listen to the app's events. The secret goes in the first message, never in
  * the address, so no log of the address holds it. `onHere` is told when the
- * app listens to this page as well.
+ * app listens to this page as well. A page in which a call goes on stays open
+ * where nobody sees it: the app is told, and rings for messages itself then.
  */
 export function events(onEvent: (event: Event) => void, onEnd: () => void, onHere: () => void = () => undefined): () => void {
   if (!secret || typeof WebSocket === 'undefined') return () => {};
   const mine = secret;
   const socket = new WebSocket(LOCAL_EVENTS);
-  let over = false;
-  socket.addEventListener('open', () => { socket.send(JSON.stringify({ secret: mine })); onHere(); });
+  let over = false; const hidden = () => document.visibilityState === 'hidden';
+  const seen = () => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ seen: !hidden() })); }; document.addEventListener('visibilitychange', seen);
+  socket.addEventListener('open', () => { socket.send(JSON.stringify({ secret: mine })); if (hidden()) seen(); onHere(); });
   socket.addEventListener('message', (message) => {
     try {
       const event = JSON.parse(String(message.data)) as Event;
       if (typeof event.type === 'string') onEvent(event);
     } catch { /* A frame that is not an event is ignored. */ }
   });
-  socket.addEventListener('close', () => { if (!over) onEnd(); });
-  return () => { over = true; socket.close(); };
+  socket.addEventListener('close', () => { document.removeEventListener('visibilitychange', seen); if (!over) onEnd(); });
+  return () => { over = true; document.removeEventListener('visibilitychange', seen); socket.close(); };
 }
 
 /**

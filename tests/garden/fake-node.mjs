@@ -229,7 +229,7 @@ async function serve() {
     const origin = request.headers.origin ?? ''; const { pathname: path } = new URL(request.url, 'http://127.0.0.1');
     const send = (status, body, type = 'application/json') => { response.writeHead(status, { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Private-Network': 'true', Vary: 'Origin', 'Content-Type': type, 'Cache-Control': 'no-store' }); response.end(Buffer.isBuffer(body) ? body : body === undefined ? undefined : JSON.stringify(body)); };
     const body = await read(request);
-    if (path === '/asked') { send(200, asked); return; }
+    if (path === '/asked') { send(200, asked); return; } if (path === '/listening') { send(200, pages.size); return; }
     if (path === '/uploads') { send(200, [...g.uploads.values()].map(([, bytes]) => bytes.toString('base64'))); return; }
     if (path === '/session') { send(200, { chain: g.chain, second: g.second, chat: g.chat, all: g.all, milo: g.milo.address, rosa: g.rosa.address, theo: g.theo.address, ines: g.ines.address, lena: g.lena.address }); return; }
     if (path === '/control') {
@@ -298,7 +298,7 @@ async function serve() {
       if (kind !== 3 || !g.call) return; const [session, media] = [body.subarray(0, 32), body.subarray(32)]; const scene = looks ? symbol(sealed(media.toString('base64url'), 2)) : Buffer.alloc(0); const long = Buffer.alloc(4); long.writeUInt32BE(media.length); now(3, chain, session, bytes(g.call.from), long, media, scene); if (looks) now(5, chain, session, scene);
     });
   };
-  const ways = new Map([['/v1/events', (socket) => { socket.once('message', (data) => { if (JSON.parse(String(data)).secret !== SECRET) { socket.close(4001); return; } pages.add(socket); }); socket.on('close', () => pages.delete(socket)); }], ['/v1/live', live]]); const sockets = new WebSocketServer({ noServer: true });
+  const ways = new Map([['/v1/events', (socket) => { socket.once('message', (data) => { if (JSON.parse(String(data)).secret !== SECRET) { socket.close(4001); return; } pages.add(socket); socket.on('message', (more) => asked.push(JSON.parse(String(more)).seen ? 'seen' : 'unseen')); }); socket.on('close', () => pages.delete(socket)); }], ['/v1/live', live]]); const sockets = new WebSocketServer({ noServer: true });
   server.on('upgrade', (request, socket, head) => { const on = ways.get(request.url); if (!on || !allowed(request.headers.origin ?? '') || mode === 'gone') { socket.destroy(); return; } sockets.handleUpgrade(request, socket, head, on); });
   server.listen(PORT, '127.0.0.1', () => console.log('listening'));
 }
