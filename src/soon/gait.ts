@@ -60,14 +60,14 @@ export const MANNERS: Record<string, Manner> = {
 };
 
 /** There is no key to run: whoever keeps to one way becomes faster by themselves. They begin at a walk, run before a second is over, and after that become faster still in three steps, one after another. A way is kept by whoever leaves it by no more than a quarter of a turn, to either side; whoever turns further than that breaks it, and begins again at a walk. The way comes after them, so that one quarter after another is no break, and with somebody who turns gently it goes nearly along. A little is let through beyond the quarter, for two keys make it exactly; and for as long as `LETS` nobody has stopped who only goes from one key to the next. */
-export const STRAIGHT = 92 * RAD; const FOLLOWS = 3; const STARTS = [0.3, 0.8] as const; const GEARS = [1.1, 2.7, 4.4] as const; const SHIFTS = 0.45; export const LETS = 0.15;
+export const STRAIGHT = 92 * RAD; const FOLLOWS = 4; const STARTS = [0.3, 0.8] as const; const GEARS = [1.1, 2.7, 4.4] as const; const SHIFTS = 0.45; export const LETS = 0.15;
 export class Streak {
   private way: number | null = null; private last = 0; private long = 0; private stops = 0; /** How many of the steps they have taken. */ get gear(): number { return GEARS.filter((at) => this.long > at).length; }
   /** `way` is where they run to, or nothing when they do not run. Says how fast they may be now: somebody in the air loses nothing, and gains nothing either. */
   step(dt: number, way: number | null, holds = false): number {
     if (way === null) { this.stops += dt; if (this.stops > LETS) { this.way = null; this.long = 0; } return this.fast; } this.stops = 0;
-    const turned = around(way - this.last); this.last = way; if (this.way !== null) { this.way = around(this.way + 0.75 * turned * smooth(1.6, 0.8, Math.abs(turned) / dt)); this.way = around(this.way + around(way - this.way) * ease(FOLLOWS, dt)); }
-    if (this.way === null || Math.abs(around(way - this.way)) > STRAIGHT) { this.way = way; this.long = 0; } else if (!holds) this.long += dt;
+    const turned = around(way - this.last); this.last = way; if (this.way !== null) { this.way = around(this.way + 0.75 * turned * smooth(1.6, 0.8, Math.abs(turned) / dt)); }
+    /* It is a break by how the way was before it comes after them: a slow picture lets nothing through. */ if (this.way === null || Math.abs(around(way - this.way)) > STRAIGHT) { this.way = way; this.long = 0; } else { this.way = around(this.way + around(way - this.way) * ease(FOLLOWS, dt)); if (!holds) this.long += dt; }
     return this.fast;
   }
   private get fast(): number { return mix(mix(WALK, RUN, smooth(...STARTS, this.long)), DASH, GEARS.reduce((all, at) => all + smooth(at, at + SHIFTS, this.long), 0) / GEARS.length); }

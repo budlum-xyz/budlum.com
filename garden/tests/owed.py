@@ -107,7 +107,8 @@ def main():
         until("and so has everybody else", lambda: milo.talk() == said and ines.talk() == said[since:], 180)
         until("with what it carries", lambda: has(milo, "cellar.bin", large[:700_000]) and has(ines, "cellar.bin", large[:700_000]), 60)
         until("and nothing waits any more", lambda: not any(m["waiting"] for m in rosa.ask("talk")["messages"]), 90)
-        assert not os.listdir(os.path.join(rosa.dir, "gardens", os.listdir(os.path.join(rosa.dir, "gardens"))[0], "outbox")), "something is still owed"
+        owes = os.path.join(rosa.dir, "gardens", os.listdir(os.path.join(rosa.dir, "gardens"))[0], "outbox")
+        until("nor is anything owed", lambda: not os.listdir(owes), 30)
         assert all(p.app.poll() is None for p in PHONES)
         print("nothing is refused, and everything arrives: done")
     finally:

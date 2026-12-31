@@ -118,6 +118,8 @@ export function Calls({ tabs }: { tabs: readonly OneTab[] }) {
 }
 
 /** Whether this user is in the call of this group, or it rings here. */
+/** Whether this user is in any call: there is one at a time. */
+export const useInAnyCall = () => { const mine = useRing(); return mine !== null && !past(mine); };
 export const useCallOf = (garden: string) => { const mine = useRing(); return mine !== null && mine.group && mine.garden === garden && !past(mine); };
 
 /** A canvas of the call itself, put where the page wants it. */

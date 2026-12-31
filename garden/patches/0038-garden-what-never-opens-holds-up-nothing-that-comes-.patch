@@ -8,17 +8,18 @@ whoever asked for the message in it. The next one was never come to: everything
 its sender said after it waited behind it for good, and an app could do nothing
 but ask again.
 
-It is passed over now. A message one of whose links does not open is left out as
-a whole, the next one that opens is read, and which links were passed over is
-said beside it, so that an app can show that something stands there. What is
+It is passed over now. The next message is read, and which links were
+passed over is said beside it, so that an app can show that something stands
+there. Where one of them stands right before the message, that may be the rest
+of the one that was lost, which only its content tells. What is
 read by its place says so in the same way, and is no error.
 ---
  docs/openrpc.json                       |   4 +-
- src/network/party.rs                    | 121 ++++++++++++++++++------
+ src/network/party.rs                    | 124 ++++++++++++++++++------
  src/rpc/api.rs                          |   5 +-
  src/rpc/server.rs                       |   7 +-
  src/tests/rpc_party_and_upload_doors.rs |  15 ++-
- 5 files changed, 107 insertions(+), 45 deletions(-)
+ 5 files changed, 110 insertions(+), 45 deletions(-)
 
 diff --git a/docs/openrpc.json b/docs/openrpc.json
 index 62d45dd..8b53540 100644
@@ -43,7 +44,7 @@ index 62d45dd..8b53540 100644
        "x-listener": "operator"
      },
 diff --git a/src/network/party.rs b/src/network/party.rs
-index 8327b79..3ef5ecd 100644
+index 8327b79..2b69201 100644
 --- a/src/network/party.rs
 +++ b/src/network/party.rs
 @@ -260,40 +260,47 @@ impl std::fmt::Debug for PartyService {
@@ -104,7 +105,7 @@ index 8327b79..3ef5ecd 100644
  }
  
  fn store_err(e: PartyError) -> String {
-@@ -323,6 +330,17 @@ pub struct PartyMessage {
+@@ -323,6 +330,20 @@ pub struct PartyMessage {
      pub content: Vec<u8>,
  }
  
@@ -115,14 +116,17 @@ index 8327b79..3ef5ecd 100644
 +    pub message: Option<PartyMessage>,
 +    /// Every link of the chain that was taken back.
 +    pub withdrawn: Vec<u64>,
-+    /// The links before the message that are not there or do not open.
++    /// The links before the message that are not there or do not open. A link
++    /// says whether it ends a message, and not whether it begins one: where one
++    /// of them stands right before the message, that may be the rest of what
++    /// was lost with it, which only its content tells.
 +    pub unopened: Vec<u64>,
 +}
 +
  impl PartyService {
      /// The service of the validator `me`, over `kv`, keeping secrets under
      /// the store key of `data_root`.
-@@ -675,11 +693,11 @@ impl PartyService {
+@@ -675,11 +696,11 @@ impl PartyService {
      }
  
      /// The next message of session `id` this node has not read, from any
@@ -136,7 +140,7 @@ index 8327b79..3ef5ecd 100644
      pub fn next(&self, id: &[u8; 32]) -> Result<Option<PartyMessage>, String> {
          let mut st = self.lock();
          let stored = st
-@@ -693,11 +711,15 @@ impl PartyService {
+@@ -693,11 +714,15 @@ impl PartyService {
          for sender in stored.parties.iter().filter(|p| **p != me) {
              let from = st.store.cursor(id, sender);
              let key = secret.sender_key(id, sender);
@@ -155,7 +159,7 @@ index 8327b79..3ef5ecd 100644
              }
          }
          Ok(None)
-@@ -965,7 +987,12 @@ impl PartyService {
+@@ -965,7 +990,12 @@ impl PartyService {
          for sender in &stored.parties {
              let key = secret.sender_key(id, sender);
              let mut from = 0;
@@ -169,7 +173,7 @@ index 8327b79..3ef5ecd 100644
                  from = message.last_seq + 1;
                  out.push(message);
              }
-@@ -974,29 +1001,27 @@ impl PartyService {
+@@ -974,29 +1004,27 @@ impl PartyService {
      }
  
      /// The first message of `sender`'s chain in session `id` that begins at
@@ -211,7 +215,7 @@ index 8327b79..3ef5ecd 100644
      }
  
      /// Check an archive read back from the network: it names session `id`,
-@@ -2306,6 +2331,42 @@ pub(crate) mod tests {
+@@ -2306,6 +2334,42 @@ pub(crate) mod tests {
          assert_eq!(there["waits_from"], Value::Null);
      }
  

@@ -31,6 +31,7 @@ const SEEN = 5;
 /** Nothing is shown any more; a picture of somebody cannot be seen until the next whole one, and whose; and a word, as it is said in the call. */
 const NONE = 6; const LOST = 7; const WORD = 8;
 /** Something of somebody else: whose (32), its kind (1), when it was said there (4), and what it is. And whom one hears oneself, eight bytes each. A page from before knows neither and leaves them. */
+/** So long after the first one the same piece may come once more, and so long somebody who came again is there whatever is heard of before, in milliseconds. */ const TWICE = 4000; const LATE_BYE = 8000;
 const PASSED = 9; const HEARS = 10;
 /** How often what was made is pushed and what came is asked for where the app is from before, how often on the new way, and how often it is still asked for there: words come that way too, and everything of somebody whose app is from before. */
 const PUSH_MS = 60; const PULL_MS = 50; const FLUSH_MS = 20; const ASK_MS = 400;
@@ -186,7 +187,7 @@ export class Talk {
   /** How often something was to be shown, or no longer. */ private shows = 0;
   private began = performance.now(); private timers: number[] = []; private waits = 0; private pulling = false; private over = false;
   /** The way for what is worth something only now, when the app has it; what lets go of it; whether somebody looks at the codes; and whose pictures were asked for anew. */
-  private readonly lively = isLively(); private lets: (() => void)[] = []; private looks = false; private asked = new Map<string, number>(); private awake: { release: () => Promise<void> } | null = null;
+  private readonly lively = isLively(); private lets: (() => void)[] = []; private looks = false; private asked = new Map<string, number>(); /** Which pieces of each came lately, and who came into which session of the call later. */ private readonly pieces = new Map<string, Map<string, number>>(); private readonly joined = new Map<string, { session: string; at: number }>(); private awake: { release: () => Promise<void> } | null = null;
 
   readonly garden: string; readonly sessions: string[]; readonly mine: boolean; readonly video: boolean; private readonly many: number;
   /** Who is there, who said no, and in each session who is heard and whom they hear; and who is shown to the other sessions. */
@@ -233,6 +234,7 @@ export class Talk {
   private word(word: NonNullable<Frame['word']>, to?: string) { if (!this.lively) return; this.queue.push({ kind: WORD, at: this.clock(), bytes: new TextEncoder().encode(word), ...(to && { to }) }); this.push(true); }
   /** Somebody else called the same group at the same time, or comes only now: what they opened is one more session of this call, and they are in it. */
   joins(session: string, from: string) {
+    this.joined.set(from, { session, at: performance.now() });
     if (this.over || this.links.has(session)) return; this.sessions.push(session); this.links.set(session, new Map()); if (this.lively) sayNow(LOOKS, this.garden, bytesOf(session, 32), Uint8Array.of(Number(this.looks)));
     void call('call.say', { garden: this.garden, session, word: 'here' }).catch(() => undefined); this.word('here', session); this.hears(from, 'here'); if (this.state.muted) this.word('mute', session);
   }
@@ -368,7 +370,7 @@ export class Talk {
   /** Somebody of the call said something of it. */
   hears(from: string, word: NonNullable<Frame['word']>, session?: string) {
     // Of several sessions they may have left one, and be in the call all the same.
-    if (word === 'bye' && session) { this.links.get(session)?.delete(from); const now = performance.now(); if ([...this.links.values()].some((links) => now - (links.get(from)?.at ?? -1e9) < HEARD)) return; }
+    if (word === 'bye' && session) { this.links.get(session)?.delete(from); const now = performance.now(); /* They hung up there, came again at once, and the first of it is heard only now. */ const again = this.joined.get(from); if (again && again.session !== session && now - again.at < LATE_BYE) return; if ([...this.links.values()].some((links) => now - (links.get(from)?.at ?? -1e9) < HEARD)) return; }
     if (word === 'here') { this.there.add(from); this.noes.delete(from); this.cameAt.set(from, performance.now()); this.again = true; void this.talk(); }
     // One of several who does not come leaves the others ringing.
     else if (word === 'no') { this.noes.add(from); this.there.delete(from); if (this.state.state === 'ringing' && this.noes.size >= this.many) void this.end('no'); }
@@ -382,14 +384,20 @@ export class Talk {
     if (!this.room || this.over) return; const parts = media ? [...unpack(media)] : []; const links = this.links.get(session); if (!links) return; const now = performance.now(); const link = links.get(from) ?? { at: now, hears: null }; link.at = now; links.set(from, link);
     const own: typeof parts = [];
     for (const part of parts) {
+      if (part.kind <= SCREEN && this.twice(from, part.kind, part.at, part.bytes)) continue;
       if (part.kind === HEARS) { const hears = new Set<string>(); for (let i = 0; i + 8 <= part.bytes.length; i += 8) hears.add(hexOf(part.bytes.subarray(i, i + 8)).slice(2)); link.hears = hears; const other = this.others.get(from); if (other) other.came = now; continue; }
       if (part.kind !== PASSED) { own.push(part); this.passes(session, from, part); continue; }
       if (part.bytes.length < 37) continue; const whose = hexOf(part.bytes.subarray(0, 32)); if (whose === this.me || !this.knows(whose) || (!this.others.has(whose) && this.others.size >= MOST_HEARD)) continue;
       // They are heard themselves, or over somebody else already.
       if ([...this.links.values()].some((all) => now - (all.get(whose)?.at ?? -1e9) < HEARD)) continue; const had = this.others.get(whose); if (had?.via && had.via !== from && now - had.came < 600) continue;
-      const view = new DataView(part.bytes.buffer, part.bytes.byteOffset); this.takes(whose, [{ kind: part.bytes[32], at: view.getUint32(33), bytes: part.bytes.subarray(37) }], from);
+      const view = new DataView(part.bytes.buffer, part.bytes.byteOffset); if (part.bytes[32] <= SCREEN && this.twice(whose, part.bytes[32], view.getUint32(33), part.bytes.subarray(37))) continue; this.takes(whose, [{ kind: part.bytes[32], at: view.getUint32(33), bytes: part.bytes.subarray(37) }], from);
     }
     if (own.length || scene?.length || !media) this.takes(from, own, null, scene, session);
+  }
+  /** Whether this piece of somebody came already: who is in two sessions of a call has it from both. */
+  private twice(from: string, kind: number, at: number, bytes: Uint8Array): boolean {
+    const now = performance.now(); const had = this.pieces.get(from) ?? new Map<string, number>(); this.pieces.set(from, had); /* Two that were made in one moment are two. */ let sum = bytes.length; for (const byte of bytes.subarray(-96)) sum = (Math.imul(sum, 31) + byte) | 0; const name = `${kind}-${at}-${sum}`; const was = had.get(name); had.set(name, now);
+    if (had.size > 900) for (const [one, when] of had) if (now - when > TWICE) had.delete(one); return was !== undefined && now - was < TWICE;
   }
   /** Say on what somebody said, to those who do not hear it. */
   private passes(session: string, from: string, part: { kind: number; at: number; bytes: Uint8Array }) {

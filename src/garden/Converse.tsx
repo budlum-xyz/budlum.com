@@ -9,7 +9,7 @@ import { aim, type Rig } from '../own/living.ts';
 import { HEAD, Meadow } from '../own/Meadow.tsx';
 import { Duo, Sign } from '../own/Sign.tsx';
 import { Film, Nothing, TakenLine, Voice, Waits } from './bits';
-import { startCall, useCallOf } from './Call';
+import { startCall, useCallOf, useInAnyCall } from './Call';
 import { Codes, Gather } from './Codes';
 import { goesBy } from './columns';
 import { goOn } from './drafts';
@@ -44,7 +44,7 @@ const LINK = /(https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]])/g;
 const said = (text: string): ReactNode => { const parts = text.split(LINK); return parts.length === 1 ? text : parts.map((part, i) => (i % 2 ? <a key={i} href={part} target="_blank" rel="noopener noreferrer">{part.replace(/^https?:\/\//, '')}</a> : part)); };
 
 /** Whether this app cannot open it: a later one wrote it. An app from before says of what a message only names that it is empty. */
-const shut = (message: Message) => message.kind === 'later' || (message.kind !== 'text' && !message.bytes && !message.object);
+const shut = (message: Message) => message.kind === 'later' || (message.kind !== 'text' && !message.bytes && !message.object && !message.empty);
 /** What stands in its place, and the way to the app that opens it. */
 function Shut() { const { t } = useWords(); const update = useUpdate(); return <span className="is-shut"><span>{t(update ? 'chat.shut' : 'chat.broken')}</span>{update && <a href={update.file} download>{t('chats.get', { version: update.version })}</a>}</span>; }
 
@@ -179,7 +179,7 @@ export function Group({ garden }: { garden: string }) {
   useEvents((event) => { if (event.type === 'posts' && event.garden === garden) setBloom((n) => n + 1); }); const [, setBloom] = useState(0); const opens = line?.state !== 'open'; const name = line?.name ?? t('tab.group');
   const there = [...members.values()].filter((one) => !one.you && one.here).map((one) => one.address);
   const over = <div className="land" style={{ height: Math.round(wide * (HEAD + 860 / 1080)) }}><Meadow people={opens ? people.map((one) => ({ ...one, here: one.id === line?.people?.[0]?.address && one.here })) : people} grows={grows} small={Math.min(22, 7 + (line?.posts ?? 4))} label={line ? t('garden.people', { garden: name, count: all.length }) : undefined} onPick={(id) => here.open('person', pair(garden, id))} act={voice ? (find, at) => speaks(voice.who)(find, at, ids) : undefined} cue={voice?.n} />{opens && line && <Waits>{line.state === 'joining' ? t('enter.joining') : t('enter.looking')}</Waits>}</div>;
-  const update = useUpdate(); const inCall = useInCall(garden).filter((id) => members.has(id)); const own = useCallOf(garden); const joins = canTalk() && !own && inCall.length > 0; const calls = (whom: string[]) => void startCall({ garden, with: whom, video: false, group: true }).then(() => here.open('call'));
+  const update = useUpdate(); const inCall = useInCall(garden).filter((id) => members.has(id)); const own = useCallOf(garden); const busy = useInAnyCall(); const joins = canTalk() && !busy && inCall.length > 0; const calls = (whom: string[]) => void startCall({ garden, with: whom, video: false, group: true }).then(() => here.open('call'));
   const now = joins ? <p className="now"><Sign name="phone" size={18} /><span>{t('call.goesOn', { count: inCall.length })}</span><button type="button" className="button" onClick={() => calls(inCall)}>{t('call.join')}</button></p> : update ? <p className="now"><span>{t('chat.older')}</span><a className="link" href={update.file} download>{t('chats.get', { version: update.version })}</a></p> : null;
   return <Conversing garden={garden} session={null} group draft={garden} now={now} name={name} title={name} onTitle={() => here.open('about', garden)} over={here.floats ? undefined : over} onSaid={(message) => setVoice((one) => ({ who: message.sender, n: (one?.n ?? 0) + 1 }))}
     signs={<>{canTalk() && members.size > 1 && <Press sign="phone" label={t('call.sound')} disabled={!there.length && !inCall.length && !own} onClick={() => (own ? here.open('call') : calls(inCall.length ? inCall : there))} />}<Press sign="gear" label={t('garden.more', { garden: name })} onClick={() => here.open('about', garden)} /></>} />;

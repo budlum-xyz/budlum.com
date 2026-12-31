@@ -17,7 +17,7 @@ import { hearNow, hexOf, holdNow, LAND, LEFT, sayNow } from './now.ts';
 
 /** The first byte of what says only this. Where somebody is begins with another one. */
 export const WRITES = 2; const PLACE = 8;
-/** The first byte of what says that somebody is in the call of the group; so often it is said, and so long after the last time they are not in it any more. The app lets something through every three seconds. */
+/** The first byte of what says that somebody is in the call of the group, and the last one of what says that they write there meanwhile: the app lets only one of two through; so often it is said, and so long after the last time they are not in it any more. Something goes through every three seconds. */
 export const CALLS = 3; const SAID = 1500; const HUNG = 8000;
 /** Nobody writes any more so long after their last letter; so often it is said meanwhile; and so long nothing has to be heard until it is over. */
 const RESTS = 3500; const AGAIN = 1200; const OVER = 4500;
@@ -27,7 +27,7 @@ const EVERYBODY: Bytes = new Uint8Array(PLACE).fill(1);
 /** Where somebody writes, as it is said: to everybody, or in a chat, whose name nobody learns from it. */
 export async function placeOf(garden: string, session: string | null): Promise<Bytes> { if (!session) return EVERYBODY; const said = new TextEncoder().encode(`writes ${garden} ${session.replace(/^0x/, '')}`); return new Uint8Array(await crypto.subtle.digest('SHA-256', said)).slice(0, PLACE); }
 /** What of a frame says it, if anything does: `alone` when they say nothing else, and are in no game. */
-export function placeIn(state: Uint8Array): { place: string | null; alone: boolean } | null { if (state[0] === WRITES) return state.length === 1 + PLACE ? { place: hexOf(state.subarray(1)), alone: true } : null; const game = read(state); return game && { place: game.writes ?? null, alone: false }; }
+export function placeIn(state: Uint8Array): { place: string | null; alone: boolean } | null { if (state[0] === WRITES) return state.length === 1 + PLACE || state.length === 2 + PLACE ? { place: hexOf(state.subarray(1, 1 + PLACE)), alone: true } : null; const game = read(state); return game && { place: game.writes ?? null, alone: false }; }
 
 /* What this user writes. */
 let own: { garden: string; session: string | null; place: Bytes | null; until: number } | null = null; let playing: string | null = null; let timer = 0;
@@ -35,8 +35,10 @@ let own: { garden: string; session: string | null; place: Bytes | null; until: n
 export function writesFrom(garden: string | null) { playing = garden; }
 /** Where this user writes now, for the game. */
 export const writesNow = (garden: string): Uint8Array | null => (own && own.garden === garden && own.until > Date.now() ? own.place : null);
-function tell() { window.clearTimeout(timer); if (!own) return; const { garden, place, until } = own; if (until <= Date.now()) { ends(garden); return; } if (place && playing !== garden) sayNow(LAND, garden, Uint8Array.of(WRITES), place); timer = window.setTimeout(tell, AGAIN); }
-function ends(garden: string) { if (own?.garden !== garden) return; const said = own.place !== null; own = null; window.clearTimeout(timer); if (said && playing !== garden && !callsNow(garden)) sayNow(LEFT, garden); }
+/** Say where this user writes, and that they are in the call when they are: outside the game that is all of it. */
+function says(garden: string, place: Uint8Array | null) { const calls = callsNow(garden); if (place) sayNow(LAND, garden, Uint8Array.of(WRITES), place, calls ? Uint8Array.of(CALLS) : new Uint8Array()); else if (calls) sayNow(LAND, garden, Uint8Array.of(CALLS, 1)); }
+function tell() { window.clearTimeout(timer); if (!own) return; const { garden, place, until } = own; if (until <= Date.now()) { ends(garden); return; } if (place && playing !== garden) says(garden, place); timer = window.setTimeout(tell, AGAIN); }
+function ends(garden: string) { if (own?.garden !== garden) return; const said = own.place !== null; own = null; window.clearTimeout(timer); if (!said || playing === garden) return; if (callsNow(garden)) says(garden, null); else sayNow(LEFT, garden); }
 /** A letter was written there, or nothing is left of what was. */
 export function writes(garden: string, session: string | null, some: boolean) {
   if (!isLively()) return; if (!some) { if (own?.garden === garden && own.session === session) ends(garden); return; } const until = Date.now() + RESTS;
@@ -48,8 +50,8 @@ let calling: { garden: string; over: () => void } | null = null;
 /** This user is in the call of a group now, or in none. In its game the game says it. */
 export function callsIn(garden: string | null) {
   if (calling?.garden === garden) return; calling?.over(); calling = null; if (!garden || !isLively()) return;
-  const tells = () => { if (playing !== garden) sayNow(LAND, garden, Uint8Array.of(CALLS, 1)); }; const lets = holdNow(tells); const clock = window.setInterval(tells, SAID); tells();
-  calling = { garden, over: () => { window.clearInterval(clock); if (playing !== garden) sayNow(LEFT, garden); lets(); } };
+  const tells = () => { if (playing !== garden) says(garden, writesNow(garden)); }; const lets = holdNow(tells); const clock = window.setInterval(tells, SAID);
+  calling = { garden, over: () => { window.clearInterval(clock); if (playing !== garden) sayNow(LEFT, garden); lets(); } }; tells();
 }
 /** Whether this user is in the call of this group, for the game. */
 export const callsNow = (garden: string) => calling?.garden === garden;
@@ -59,9 +61,9 @@ type Writer = { place: string | null; alone: boolean; at: number }; const others
 /** Who is in the call of each group, and when they said so last. */
 const callers = new Map<string, Map<string, number>>();
 function hears(garden: string, member: string, state: Uint8Array) {
-  const called = state[0] === CALLS && state.length === 2; const inGame = !called && read(state); const all_ = callers.get(garden) ?? new Map<string, number>(); callers.set(garden, all_); const was = all_.has(member);
-  if (called || (inGame && inGame.calls)) { all_.set(member, Date.now()); if (!was) changed(); } else if (inGame && was) { all_.delete(member); changed(); }
-  if (called) return; const said = placeIn(state); if (!said) return; const all = others.get(garden) ?? new Map<string, Writer>(); others.set(garden, all); const had = all.get(member); all.set(member, { ...said, at: Date.now() }); if (had?.place !== said.place || had.alone !== said.alone) changed(); }
+  const only = state[0] === CALLS && state.length === 2; const writing = state[0] === WRITES; const called = only || (writing && state.length === 2 + PLACE); const inGame = !only && !writing && read(state); const all_ = callers.get(garden) ?? new Map<string, number>(); callers.set(garden, all_); const was = all_.has(member);
+  if (called || (inGame && inGame.calls)) { all_.set(member, Date.now()); if (!was) changed(); } else if ((inGame || writing) && was) { all_.delete(member); changed(); }
+  /* They write no more. */ if (only) { const one = others.get(garden)?.get(member); if (one?.place) { one.place = null; changed(); } return; } const said = placeIn(state); if (!said) return; const all = others.get(garden) ?? new Map<string, Writer>(); others.set(garden, all); const had = all.get(member); all.set(member, { ...said, at: Date.now() }); if (had?.place !== said.place || had.alone !== said.alone) changed(); }
 /** What somebody wrote is there: they write no more until they are heard to. */
 export function wrote(garden: string, member: string) { const one = others.get(garden)?.get(member); if (one?.place) { one.place = null; changed(); } }
 let ears: (() => void)[] | null = null; let held = 0;

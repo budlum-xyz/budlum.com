@@ -528,6 +528,11 @@ pub fn read_message(sender: &str, seq: u64, raw: &[u8]) -> Option<Message> {
     } else {
         short(&head.n, 120)
     };
+    // What it names has no name anything here can have.
+    let named = |name: &str| crate::soil::parse32(name).is_some();
+    if head.o.as_ref().is_some_and(|(name, _)| !named(name)) {
+        return None;
+    }
     Some(Message {
         sender: sender.to_string(),
         seq,
@@ -541,9 +546,7 @@ pub fn read_message(sender: &str, seq: u64, raw: &[u8]) -> Option<Message> {
         media_type: head.t,
         to: head.r.filter(|id| is_message_id(id)),
         group: head.g,
-        kept: head
-            .o
-            .filter(|(name, _)| crate::soil::parse32(name).is_some()),
+        kept: head.o,
     })
 }
 
@@ -579,6 +582,11 @@ struct OwedTo {
     to: Option<BTreeSet<String>>,
     /// Who is not to have it.
     without: BTreeSet<String>,
+    /// Where the node has taken it already: each session, and the first link
+    /// it has there. A look that fails finds nothing of it, and what is taken
+    /// back is taken back there as well.
+    #[serde(default)]
+    places: BTreeSet<(String, u64)>,
 }
 
 /// What lies on the disk of one [`Owed`]: to whom, and what.
@@ -2115,7 +2123,7 @@ impl Life {
             let known = chat.next.get(&sender).copied();
             let mut chain = Chain::new(&sender, known.unwrap_or(0));
             let stands = |one: &Message, else_: u64| Message {
-                at: self.stood_at(session, one, if known.is_some() { now_ms() } else { else_ }),
+                at: self.stood_at(session, one, else_),
                 ..one.clone()
             };
             loop {
@@ -2131,15 +2139,19 @@ impl Life {
                     Took::Nothing => break,
                     Took::Shut => {}
                     Took::One(read) => {
-                        came.extend(chain.shut.drain(..).map(|one| stands(&one, read.at)));
+                        // It was said before what comes after it.
+                        let at = if known.is_some() { now_ms() } else { read.at };
+                        let shut = chain.shut.drain(..);
+                        came.extend(shut.map(|one| stands(&one, at.min(read.at))));
                         came.push(*read);
                     }
                 }
             }
             let before = chat.messages.iter().chain(&came);
             let before = before.filter(|m| m.sender == sender).map(|m| m.at).max();
-            let shut = chain.shut.iter();
-            came.extend(shut.map(|one| stands(one, before.unwrap_or_else(now_ms))));
+            let at = before.filter(|_| known.is_none()).unwrap_or_else(now_ms);
+            let shut: Vec<_> = chain.shut.iter().map(|one| stands(one, at)).collect();
+            came.extend(shut);
             let next = chain.next;
             chat.next.insert(sender, next);
         }
@@ -3627,6 +3639,8 @@ impl Life {
             "text": m.text,
             "type": m.media_type,
             "bytes": m.kept.as_ref().map_or(m.body.len() as u64, |k| k.1),
+            // There is nothing in it, and nothing is missing.
+            "empty": m.kind == "file" && m.kept.is_none() && m.body.is_empty(),
             "object": m.kept.as_ref().map(|k| &k.0),
             "away": m.kept.as_ref().is_some_and(|k| !self.soil.keep.has(&k.0)),
             "to": m.to,
@@ -4006,6 +4020,7 @@ impl Life {
         let list = OwedTo {
             to: None,
             without: without.iter().cloned().collect(),
+            places: BTreeSet::new(),
         };
         self.keep_owed(number, &list, &raw)
             .map_err(|e| refuse("storage", e))?;
@@ -4094,6 +4109,9 @@ impl Life {
                 };
                 if let Some(to) = &mut list.to {
                     to.retain(|m| !told.contains(m));
+                }
+                if let Some(first) = sent.get("first_seq").and_then(Value::as_u64) {
+                    list.places.insert((session.clone(), first));
                 }
                 // Said twice after a sudden end it stands once all the same.
                 let _ = self.keep_owed(number, &list, &raw);
@@ -4258,10 +4276,15 @@ impl Life {
             let number = all
                 .find(|(_, one)| one.message.id() == *id)
                 .map(|(n, _)| *n);
-            number.and_then(|number| Some((number, st.owed.remove(&number)?)))
+            // What stays on the disk goes out after the next start.
+            match number.map(|number| std::fs::remove_file(self.owed_at(number))) {
+                Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(refuse("storage", e));
+                }
+                _ => number.and_then(|number| st.owed.remove(&number)),
+            }
         };
-        if let Some((number, one)) = &owed {
-            let _ = std::fs::remove_file(self.owed_at(*number));
+        if let Some(one) = &owed {
             let kept = one.message.kept.iter().map(|(object, _)| object.clone());
             let kept: Vec<String> = {
                 let st = self.lock();
@@ -4272,8 +4295,9 @@ impl Life {
         }
         drop(posting);
         // Said to the whole garden it may stand in several sessions.
-        let places: Vec<(String, u64)> = {
+        let places: BTreeSet<(String, u64)> = {
             let st = self.lock();
+            let taken = owed.iter().flat_map(|one| one.list.places.iter().cloned());
             st.chats
                 .iter()
                 .flat_map(|(at, c)| c.messages.iter().map(move |m| (at, m)))
@@ -4281,6 +4305,7 @@ impl Life {
                     m.sender == self.me && m.id() == *id && (m.group.is_some() || *at == session)
                 })
                 .map(|(at, m)| (at.clone(), m.seq))
+                .chain(taken)
                 .collect()
         };
         if places.is_empty() && owed.is_none() {
@@ -5462,6 +5487,7 @@ what"#;
         let list = OwedTo {
             to: Some(BTreeSet::from(["0xbb".to_string()])),
             without: BTreeSet::from(["0xcc".to_string()]),
+            places: BTreeSet::from([("0x5".to_string(), 4)]),
         };
         let mut all = serde_json::to_vec(&list).expect("written");
         all.push(b'\n');
@@ -5477,6 +5503,7 @@ what"#;
         let one = owed.get(&18).expect("it is owed");
         assert_eq!(one.message.text, "selam");
         assert_eq!((&one.list.to, &one.list.without), (&list.to, &list.without));
+        assert_eq!(one.list.places, list.places);
         assert_eq!(owed_in(&at("0000000000000012")).expect("it").1, raw);
         // It is found under the garden's name, before and after a session has it.
         let mut st = State {
