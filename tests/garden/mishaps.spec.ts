@@ -190,8 +190,8 @@ test('garden_what_lies_far_away_does_not_hold_up_what_is_said', async ({ page })
 });
 
 test('garden_what_is_said_to_an_app_that_only_just_began_goes_into_the_chat_there_is', async ({ page }) => {
-  // It answers before it has looked at its chats: it knows of none then, and whoever asks for one gets another.
-  const { chain, chat, milo } = await phone(); let looked = false; const early: string[] = [];
+  // Up to 1.3.1 it answers before it has looked at its chats: it knows of none then, and whoever asks for one gets another. One after it looks first, which garden/tests/phones.py asks of the app itself.
+  await control({ version: '1.3.1' }); const { chain, chat, milo } = await phone(); let looked = false; const early: string[] = [];
   await page.route('**/v1/call', async (route) => {
     const { method } = route.request().postDataJSON() as { method: string }; if (looked || !['chats', 'chat.open', 'chat.send'].includes(method)) { await route.fallback(); return; }
     if (method !== 'chats') early.push(method); const headers = { 'Access-Control-Allow-Origin': await route.request().headerValue('origin') ?? '*' };

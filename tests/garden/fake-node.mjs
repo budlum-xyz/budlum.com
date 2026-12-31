@@ -26,6 +26,8 @@ import { qr } from '../../src/garden/qr.ts';
 
 export const SECRET = 'gArdEn_tEst_sEcrEt_0123456789abcdefghijklmn'.slice(0, 43);
 export const PORT = 47613;
+/** The version of the app this stands in for: the one in the tree, so that what lies on the site is never newer. */
+const VERSION = /^gardenVersion=(\S+)/m.exec(readFileSync(new URL('../../garden/android/gradle.properties', import.meta.url), 'utf8'))[1];
 /** When all of it is: half past nine in the morning where the design file was drawn. */
 export const NOW = Date.UTC(2026, 11, 23, 6, 30);
 const hex = (text) => createHash('sha256').update(text).digest('hex');
@@ -134,7 +136,7 @@ export function answer(g, method, params, tell = () => {}) {
   const speak = (one, session, more) => { const place = placeOf(one, session); const other = one.talk === place ? null : place.with[0]; place.messages.push({ id: `${g.rosa.address.slice(2)}-${place.messages.length + 100}`, sender: g.rosa.address, mine: true, at: NOW + place.messages.length * 1000, kind: 'text', text: '', type: '', bytes: 0, object: null, away: false, to: null, waiting: g.waits || (other ? !other.here : place === one.talk && one.people.some((who) => !who.here)), ...more }); told(one, session); return {}; };
   switch (method) {
     case 'status': { const now = phone().find((one) => one.chain === g.current); return {
-      version: g.version ?? '1.3.1', address: g.rosa.address, testnet: testnet(), settings: { ...g.settings }, wide: { around: 42, relays: 2, reachable: false }, current: now?.chain ?? null,
+      version: g.version ?? VERSION, address: g.rosa.address, testnet: testnet(), settings: { ...g.settings }, wide: { around: 42, relays: 2, reachable: false }, current: now?.chain ?? null,
       gardens: phone().map((one) => { const on = runs(g, one); const spoken = one.talk.messages.at(-1); return { chain_id: one.chain, name: one.name, serve: one.serve, runs: on, state: on ? one.state : null, members: one.people.length, here: on ? here(one) : null, people: one.people.slice(0, 24).map((who) => ({ address: who.address, here: on && who.here })), news: one.chats.filter((chat) => chat.unread && !chat.muted_until).length, said: spoken ? { ...last(one.talk.messages), from: spoken.mine ? null : bare(one.people.find((who) => who.address === spoken.sender) ?? g.theo) } : null, unread: one.unread, muted_until: one.muted_until, posts: one.posts.length }; }),
       garden: now ? { state: now.state, height: 34, here: here(now) - 1, members: now.people.length, join_refused: null, me: bare(g.rosa) } : null, paused: g.paused ?? null, trouble: null,
     }; }
@@ -265,7 +267,7 @@ async function serve() {
     if (mode === 'gone') { request.socket.destroy(); return; }
     if (!allowed(origin) || request.headers.host !== `127.0.0.1:${PORT}`) { response.writeHead(403).end(); return; }
     if (request.method === 'OPTIONS') { send(204); return; }
-    if (path === '/v1/hello') { send(200, { app: 'budlum-garden', version: g.version ?? '1.3.1' }); return; }
+    if (path === '/v1/hello') { send(200, { app: 'budlum-garden', version: g.version ?? VERSION }); return; }
     // A page that asked for the app comes for its secret: it is let in once it is told so here, and one from before knows no such question.
     if (path === '/v1/come') { if (g.lets === 'old') { send(404, {}); return; } const key = /^Page ([A-Za-z0-9_-]{43})$/.exec(request.headers.authorization ?? '')?.[1]; if (!key || !g.lets) { send(204); return; } g.lets = null; send(200, { secret: SECRET }); return; }
     // A film's element shows its pass and no secret.
