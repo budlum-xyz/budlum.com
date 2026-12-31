@@ -1046,6 +1046,7 @@ async fn websocket(
     let mut feed = events.subscribe();
     // The nodes keep their own pace for as long as this page listens.
     let _looks = crate::rest::Somebody::looks();
+    let mut unseen = None;
     loop {
         tokio::select! {
             changed = session_changes.changed() => {
@@ -1073,6 +1074,17 @@ async fn websocket(
                 }
                 match incoming {
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    // Its user looks at it, or at something else.
+                    Some(Ok(Message::Text(text))) => {
+                        let said = serde_json::from_str::<serde_json::Value>(&text).ok();
+                        match said.and_then(|said| said.get("seen")?.as_bool()) {
+                            Some(true) => unseen = None,
+                            Some(false) => {
+                                unseen.get_or_insert_with(crate::rest::Unseen::begins);
+                            }
+                            None => {}
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -1320,6 +1332,44 @@ mod tests {
         }
         assert_eq!(heard.first().map(String::as_str), Some(ANEW));
         assert_eq!(heard.last().map(String::as_str), Some("event 19"));
+    }
+
+    /// A page in which a call goes on stays open where nobody sees it. The app
+    /// knows that, and tells of messages itself meanwhile.
+    #[tokio::test]
+    async fn garden_a_page_says_whether_somebody_looks_at_it() {
+        use crate::rest::Unseen;
+        let port = 47_727;
+        let session = Arc::new(Mutex::new(Session::default()));
+        let secret = session.lock().await.pair().unwrap();
+        let (_listener, events) = (
+            start_with_limits(port, session.clone(), echo(), quiet(), REQUEST_TIMEOUT, 1)
+                .await
+                .unwrap(),
+            format!("ws://127.0.0.1:{port}/v1/events"),
+        );
+        let mut request = events.into_client_request().unwrap();
+        let headers = request.headers_mut();
+        headers.insert("origin", SITE_ORIGIN.parse().unwrap());
+        let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let entered = tokio_tungstenite::client_async(request, stream).await;
+        let (mut socket, _) = entered.unwrap();
+        let hello = serde_json::json!({ "secret": secret }).to_string();
+        socket.send(Message::text(hello)).await.unwrap();
+        for (said, pages) in [
+            (r#"{"seen":false}"#, 1),
+            (r#"{"seen":false}"#, 1),
+            ("what", 1),
+            (r#"{"seen":true}"#, 0),
+            (r#"{"seen":false}"#, 1),
+        ] {
+            socket.send(Message::text(said)).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(Unseen::pages(), pages, "after {said}");
+        }
+        drop(socket);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(Unseen::pages(), 0, "a page that is gone");
     }
 
     /// Says back what it hears, and counts who has gone.

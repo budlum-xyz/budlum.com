@@ -990,6 +990,36 @@ test('garden_two_who_call_each_other_at_once_are_in_one_call', async ({ page }) 
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('garden_a_call_of_whoever_is_gone_without_a_word_ends_by_itself', async ({ page }) => {
+  // Milo's phone goes off while his call rings here. Whoever lets it in is not left alone in it for ever, and one that is told slowly keeps nobody waiting.
+  test.slow(); await control({ version: '1.2.1' }); await pair(page); const { chain, milo, rosa } = await phone(); let ended = false;
+  await page.route('**/v1/call', async (route) => { const { method, params, id } = route.request().postDataJSON() ?? {}; if (method === 'call.say' && params.word === 'here') await new Promise((wait) => setTimeout(wait, 6000)); if (method === 'call.end') ended = true; if (String(method).startsWith('call.')) await route.fulfill({ json: { id, result: method === 'call.next' ? { frames: [] } : {} } }).catch(() => undefined); else await route.continue(); });
+  await control({ event: { type: 'ring', garden: chain, session: `0x${'ef'.repeat(32)}`, from: milo, with: [rosa, milo], video: false } }); const call = tab(page, 'call'); await call.getByRole('button', { name: 'Answer', exact: true }).click();
+  await expect(call.locator('.bar')).toContainText(/00:0[0-9]/, { timeout: 4000 }); await page.waitForTimeout(9000); await expect(call.locator('.bar')).toContainText(/00:/); await expect(page.locator('.tab.is-call')).toHaveCount(0, { timeout: 30_000 }); expect(ended).toBe(true); await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+test('garden_a_page_nobody_sees_says_so_while_a_call_goes_on_and_lets_go_after_it', async ({ page }) => {
+  await control({ version: '1.2.1' }); const listens = page.waitForEvent('websocket', (one) => one.url().endsWith('/v1/events')); await pair(page); const way = await listens; const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Call', exact: true }).click(); const call = tab(page, 'call'); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/); expect(await asked()).not.toContain('unseen');
+  await look(page, false); await expect.poll(asked).toContain('unseen'); expect(way.isClosed()).toBe(false); await look(page, true); await expect.poll(asked).toContain('seen');
+  // The call ends in a pocket: the app is told of nobody who looks, and rings for what is said then.
+  await look(page, false); await call.getByRole('button', { name: 'End', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0); await expect.poll(async () => (await (await fetch(`${APP}/listening`)).json() as number)).toBe(0);
+});
+test('garden_who_rings_during_a_call_is_heard_when_it_is_over', async ({ page }) => {
+  await control({ version: '1.2.1' }); await pair(page); const { chain, chat: id, theo, rosa, milo } = await phone(); const theirs = `0x${'cd'.repeat(32)}`; const gone = `0x${'ce'.repeat(32)}`;
+  await answers(page, (method, params) => (method === 'call.next' && params.session === theirs ? { frames: [] } : method === 'call.next' && params.session === gone ? { frames: [{ from: theo, word: 'ring' }, { from: theo, word: 'bye' }] } : null));
+  const call = tab(page, 'call'); const talks = async (session: string) => {
+    await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Call', exact: true }).click(); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/);
+    await control({ event: { type: 'ring', garden: chain, session, from: theo, with: [rosa, theo], video: false } }); await page.waitForTimeout(300); await expect(call.getByRole('alert')).toHaveCount(0); await call.getByRole('button', { name: 'End', exact: true }).click();
+  };
+  // Whoever still waits is let in after it, and whoever gave up meanwhile does not ring.
+  await talks(theirs); await expect(call.getByRole('alert')).toContainText('Theo'); await call.getByRole('button', { name: 'Decline', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0);
+  await talks(gone); await page.waitForTimeout(1500); await expect(page.locator('.tab.is-call')).toHaveCount(0);
+  // Two of them ring one after the other. In the call of the first whoever called has left, and somebody else is there.
+  const left = `0x${'cf'.repeat(32)}`; await page.unrouteAll({ behavior: 'ignoreErrors' }); await answers(page, (method, params) => (method === 'call.next' && params.session === left ? { frames: [{ from: theo, word: 'here' }, { from: milo, word: 'bye' }] } : method === 'call.next' && params.session === theirs ? { frames: [] } : null));
+  await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Call', exact: true }).click(); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/);
+  await control({ event: { type: 'ring', garden: chain, session: left, from: milo, with: [rosa, milo, theo], video: false } }); await control({ event: { type: 'ring', garden: chain, session: theirs, from: theo, with: [rosa, theo], video: false } }); await page.waitForTimeout(300); await call.getByRole('button', { name: 'End', exact: true }).click();
+  await expect(call.getByRole('alert')).toContainText('Milo'); await page.waitForTimeout(1500); await expect(call.getByRole('alert')).toContainText('Milo'); await call.getByRole('button', { name: 'Decline', exact: true }).click(); await expect(call.getByRole('alert')).toContainText('Theo'); await call.getByRole('button', { name: 'Decline', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0); await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('garden_two_without_a_way_to_each_other_are_seen_over_the_third', async ({ page, browser }) => {
   // Three pages of one garden, each told that it is somebody else. Milo reaches both of the others, and they reach nobody but Milo.
   test.slow(); await control({ version: '1.2.1' }); await pair(page); const { chain, milo, rosa, theo } = await phone(); const session = `0x${'ef'.repeat(32)}`; const waits = new Map<string, object[]>([[rosa, []], [milo, []], [theo, []]]); const ways: Record<string, string[]> = { [rosa]: [milo], [theo]: [milo], [milo]: [rosa, theo] };

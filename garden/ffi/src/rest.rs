@@ -6,6 +6,7 @@
 //! it waits for the next thing that happens in one of its nodes
 //! ([`budlum_core::garden::pulse`]), and comes once a minute with them.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,33 @@ impl Drop for Somebody {
         let mut pages = PAGES.lock().unwrap_or_else(PoisonError::into_inner);
         *pages = pages.saturating_sub(1);
         pulse::attend(*pages > 0);
+    }
+}
+
+/// How many of the open pages nobody looks at.
+static UNSEEN: AtomicUsize = AtomicUsize::new(0);
+
+/// A page is open and nobody looks at it, for as long as this is kept: a call
+/// goes on in it, and its user is somewhere else.
+pub struct Unseen(());
+
+impl Unseen {
+    #[must_use]
+    pub fn begins() -> Self {
+        UNSEEN.fetch_add(1, Ordering::SeqCst);
+        Self(())
+    }
+
+    /// How many pages that are.
+    #[must_use]
+    pub fn pages() -> usize {
+        UNSEEN.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Unseen {
+    fn drop(&mut self) {
+        UNSEEN.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

@@ -139,9 +139,10 @@ class Phone:
         return self._there(go)
 
     @contextlib.contextmanager
-    def looks(self):
+    def looks(self, seen=True):
         """Its user looks at the page, which listens to the app meanwhile. Only
-        then does a phone keep asking whether the others are still there."""
+        then does a phone keep asking whether the others are still there. One
+        that is not `seen` stays open for a call, behind something else."""
         def go():
             page = socket.create_connection(("127.0.0.1", 47613), 10)
             page.sendall("\r\n".join((
@@ -153,8 +154,9 @@ class Phone:
                 assert more, answer
                 answer += more
             assert answer.startswith(b"HTTP/1.1 101"), answer
-            first, mask = json.dumps({"secret": self.secret}).encode(), os.urandom(4)
-            page.sendall(bytes((0x81, 0x80 | len(first))) + mask + bytes(byte ^ mask[i % 4] for i, byte in enumerate(first)))
+            for word in ({"secret": self.secret}, {"seen": seen}):
+                said, mask = json.dumps(word).encode(), os.urandom(4)
+                page.sendall(bytes((0x81, 0x80 | len(said))) + mask + bytes(byte ^ mask[i % 4] for i, byte in enumerate(said)))
             page.settimeout(None)
             return page
 

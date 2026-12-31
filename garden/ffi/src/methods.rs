@@ -21,7 +21,7 @@ use budlum_core::garden::invite::{GardenInvite, InviteContext, InviteRefusal};
 use budlum_core::garden::GardenGenesis;
 use serde_json::{json, Value};
 
-use crate::device::{ChatMarks, Device, GardenEntry, MOST_KEPT};
+use crate::device::{ChatMarks, Device, GardenEntry, Seen, MOST_KEPT};
 use crate::life::{
     is_message_id, now, Doc, Kind, Life, Media, Pick, Seed, MAX_MEDIA, MAX_TEXT_BYTES,
 };
@@ -86,8 +86,9 @@ pub enum Effect {
     /// Stop the open garden's node and start it again with the device file
     /// as it is now (its deny list).
     Restart,
-    /// Note how many of the others' messages were read in a chat.
-    Read(String, u64),
+    /// Note how far what the others said was seen in a chat, under each of its
+    /// names.
+    Read(Vec<String>, Seen),
 }
 
 fn text(params: &Value, name: &str) -> Option<String> {
@@ -318,17 +319,25 @@ pub fn device_call(
         "chat.prefs" => (|| {
             // Muted, unread and pinned are this phone's own choices.
             let session = need(params, "session")?;
-            let marks = ctx.device.chats.entry(session.clone()).or_default();
-            if let Some(until) = params.get("muted_until").and_then(Value::as_u64) {
-                marks.muted_until = until;
+            // A chat of several sessions is marked in all of them.
+            let names = match ctx.life {
+                Some(life) => life.names_of(&session),
+                None => ctx.device.chat_names(&session),
+            };
+            let mut answer = Value::Null;
+            for name in names.into_iter().rev() {
+                let marks = ctx.device.chats.entry(name).or_default();
+                if let Some(until) = params.get("muted_until").and_then(Value::as_u64) {
+                    marks.muted_until = until;
+                }
+                if let Some(unread) = params.get("unread").and_then(Value::as_bool) {
+                    marks.unread = unread;
+                }
+                if let Some(pinned) = params.get("pinned").and_then(Value::as_bool) {
+                    marks.pinned = pinned;
+                }
+                answer = json!({ "session": session, "muted_until": marks.muted_until, "unread": marks.unread, "pinned": marks.pinned });
             }
-            if let Some(unread) = params.get("unread").and_then(Value::as_bool) {
-                marks.unread = unread;
-            }
-            if let Some(pinned) = params.get("pinned").and_then(Value::as_bool) {
-                marks.pinned = pinned;
-            }
-            let answer = json!({ "session": session, "muted_until": marks.muted_until, "unread": marks.unread, "pinned": marks.pinned });
             ctx.save()?;
             if let Some(life) = ctx.life {
                 life.tell(&json!({ "type": "chats" }));
@@ -749,9 +758,7 @@ pub fn garden_call(
         }
         "chats" => {
             let chats: Vec<Value> = life
-                .chats(&|id| view.chats.get(id).map_or(0, |m| m.read), &|id| {
-                    view.chats.get(id).is_some_and(|m| m.pinned)
-                })
+                .chats(&view.chats)
                 .into_iter()
                 .filter(|c| {
                     // A blocked member's chat is not shown on this phone.
@@ -764,16 +771,19 @@ pub fn garden_call(
                     })
                 })
                 .map(|mut c| {
-                    let marks = c
-                        .get("session")
-                        .and_then(Value::as_str)
-                        .and_then(|s| view.chats.get(s))
-                        .cloned()
-                        .unwrap_or_default();
+                    let names = c.as_object_mut().and_then(|map| map.remove("names"));
+                    let marks: Vec<&ChatMarks> = names
+                        .as_ref()
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|name| view.chats.get(name.as_str()?))
+                        .collect();
+                    let muted = marks.iter().map(|m| m.muted_until).max().unwrap_or(0);
                     if let Some(map) = c.as_object_mut() {
-                        map.insert("muted_until".into(), json!(marks.muted_until));
-                        map.insert("marked".into(), json!(marks.unread));
-                        map.insert("pinned".into(), json!(marks.pinned));
+                        map.insert("muted_until".into(), json!(muted));
+                        map.insert("marked".into(), json!(marks.iter().any(|m| m.unread)));
+                        map.insert("pinned".into(), json!(marks.iter().any(|m| m.pinned)));
                     }
                     c
                 })
@@ -786,30 +796,29 @@ pub fn garden_call(
         }
         "chat.messages" => {
             let session = session()?;
-            let (answer, theirs) = life.chat(&session)?;
-            let known = view
-                .chats
-                .get(&session)
-                .is_some_and(|m| m.read >= theirs && !m.unread);
-            let effect = if known {
+            let (answer, seen) = life.chat(&session)?;
+            // It is marked under every name it may be asked for by.
+            let names = life.names_of(&session);
+            let known = |name: &String| view.chats.get(name).is_some_and(|m| m.covers(&seen));
+            let effect = if names.iter().all(known) {
                 none
             } else {
-                Effect::Read(session, theirs)
+                Effect::Read(names, seen)
             };
             Ok((answer, effect))
         }
         "talk" => {
             // What everybody in the garden says to each other. It is marked
             // as read under the garden's own name.
-            let (mut answer, theirs) = life.talk(&view.blocked);
+            let (mut answer, seen) = life.talk(&view.blocked);
             let marks = view.chats.get(&view.garden).cloned().unwrap_or_default();
             if let Some(map) = answer.as_object_mut() {
                 map.insert("muted_until".into(), json!(marks.muted_until));
             }
-            let effect = if marks.read >= theirs {
+            let effect = if marks.covers(&seen) {
                 none
             } else {
-                Effect::Read(view.garden.clone(), theirs)
+                Effect::Read(vec![view.garden.clone()], seen)
             };
             Ok((answer, effect))
         }
@@ -873,8 +882,12 @@ pub fn garden_call(
         }
         "chat.delete" => {
             let session = session()?;
+            // What goes was seen, and what comes after it was not.
+            let seen = life.chat(&session).map(|(_, seen)| seen);
+            let names = life.names_of(&session);
             life.drop_chat(&session)?;
-            Ok((json!({ "session": session }), none))
+            let effect = seen.map_or(Effect::None, |seen| Effect::Read(names, seen));
+            Ok((json!({ "session": session }), effect))
         }
         "call.start" => {
             let with = parties(params, view)?;
@@ -946,21 +959,27 @@ struct Said<'a> {
 /// Say it in the chat the call names, or to the whole garden.
 fn tell(life: &Life, view: &View, params: &Value, said: &Said<'_>) -> Result<(), Refusal> {
     let to = answered(params)?;
-    let write = |group: Option<u64>| {
+    let write = |to: Option<String>, group: Option<u64>| {
         crate::life::write_message(
             said.kind,
             said.name,
             said.media,
-            to.clone(),
+            to,
             group,
             said.body,
             said.kept.clone(),
         )
     };
     if params.get("group").and_then(Value::as_bool) == Some(true) {
-        life.say_to_all(&view.blocked, &|number| write(Some(number)))
+        life.say_to_all(&view.blocked, &|number| write(to.clone(), Some(number)))
     } else {
-        life.say(&need(params, "session")?, &write(None))
+        // The one it answers is told by its place in the session it stands in.
+        let of = match text(params, "of") {
+            Some(_) => Some(address(params, "of")?),
+            None => None,
+        };
+        let to = to.as_deref().map(|to| (to, of.as_deref()));
+        life.say(&need(params, "session")?, to, &|to| write(to, None))
     }
 }
 
