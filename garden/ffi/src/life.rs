@@ -4270,34 +4270,34 @@ impl Life {
         let id = &from_session(id, session, session);
         // What nobody has yet goes to nobody any more.
         let posting = self.posting.lock().unwrap_or_else(PoisonError::into_inner);
-        let owed = {
+        let mut owed = {
             let mut st = self.lock();
             let mut all = st.owed.iter();
             let number = all
                 .find(|(_, one)| one.message.id() == *id)
                 .map(|(n, _)| *n);
+            let raw = number.and_then(|number| owed_in(&self.owed_at(number)));
             // What stays on the disk goes out after the next start.
             match number.map(|number| std::fs::remove_file(self.owed_at(number))) {
                 Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
                     return Err(refuse("storage", e));
                 }
-                _ => number.and_then(|number| st.owed.remove(&number)),
+                _ => number.and_then(|number| {
+                    let raw = raw.map(|(_, raw)| raw).unwrap_or_default();
+                    Some((number, st.owed.remove(&number)?, raw))
+                }),
             }
         };
-        if let Some(one) = &owed {
-            let kept = one.message.kept.iter().map(|(object, _)| object.clone());
-            let kept: Vec<String> = {
-                let st = self.lock();
-                kept.filter(|object| !is_named(&st, object)).collect()
-            };
-            self.let_go(&kept);
+        drop(posting);
+        if owed.is_some() {
             self.said_to_all();
         }
-        drop(posting);
         // Said to the whole garden it may stand in several sessions.
         let places: BTreeSet<(String, u64)> = {
             let st = self.lock();
-            let taken = owed.iter().flat_map(|one| one.list.places.iter().cloned());
+            let taken = owed
+                .iter()
+                .flat_map(|one| one.1.list.places.iter().cloned());
             st.chats
                 .iter()
                 .flat_map(|(at, c)| c.messages.iter().map(move |m| (at, m)))
@@ -4319,7 +4319,28 @@ impl Life {
                 .call_sync("bud_partyWithdraw", json!([session, first]))
                 .map(|_| self.look_at(&session))
                 .map_err(|e| refuse("node", e));
+            if let (Ok(()), Some((_, one, _))) = (&gone, &mut owed) {
+                one.list.places.remove(&(session, first));
+            }
             all = all.and(gone);
+        }
+        let Some((number, mut one, raw)) = owed else {
+            return all;
+        };
+        if all.is_ok() {
+            let kept = one.message.kept.iter().map(|(object, _)| object.clone());
+            let kept: Vec<String> = {
+                let st = self.lock();
+                kept.filter(|object| !is_named(&st, object)).collect()
+            };
+            self.let_go(&kept);
+        } else {
+            // It stands here still, to be taken back once more, and goes to
+            // nobody who has not got it.
+            one.list.to = Some(BTreeSet::new());
+            let _ = self.keep_owed(number, &one.list, &raw);
+            self.lock().owed.insert(number, one);
+            self.said_to_all();
         }
         all
     }

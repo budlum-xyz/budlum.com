@@ -63,7 +63,7 @@ export const MANNERS: Record<string, Manner> = {
 export const STRAIGHT = 92 * RAD; const FOLLOWS = 4; const STARTS = [0.3, 0.8] as const; const GEARS = [1.1, 2.7, 4.4] as const; const SHIFTS = 0.45; export const LETS = 0.15;
 export class Streak {
   private way: number | null = null; private last = 0; private long = 0; private stops = 0; /** How many of the steps they have taken. */ get gear(): number { return GEARS.filter((at) => this.long > at).length; }
-  /** `way` is where they run to, or nothing when they do not run. Says how fast they may be now: somebody in the air loses nothing, and gains nothing either. */
+  /** `way` is where they run to, or nothing when they do not run. Says how fast they may be now: somebody in the air gains nothing, and loses it only by turning or letting go, as on the ground. */
   step(dt: number, way: number | null, holds = false): number {
     if (way === null) { this.stops += dt; if (this.stops > LETS) { this.way = null; this.long = 0; } return this.fast; } this.stops = 0;
     const turned = around(way - this.last); this.last = way; if (this.way !== null) { this.way = around(this.way + 0.75 * turned * smooth(1.6, 0.8, Math.abs(turned) / dt)); }
