@@ -29,6 +29,7 @@
     <string name="message_image">Görsel</string>
     <string name="message_file">Dosya</string>
     <string name="message_call">Seni arıyor</string>
+    <string name="message_later">Bu sürümle açılamıyor</string>
     <string name="deed_words">Yedek kelimeleri göster</string>
     <string name="deed_restore">Başka bir cüzdan yükle</string>
     <string name="deed_send">%2$s %1$s BUD</string>

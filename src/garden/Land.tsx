@@ -29,7 +29,7 @@ import { close, leaveLand, nameOf, open, pair, parts, type Plan, type Tab } from
 import type { Chat, Member } from './types';
 import { onGiven } from './Wallet';
 import { count, useWords } from './words';
-import { writesFrom, writesNow } from './writes';
+import { callsNow, writesFrom, writesNow } from './writes';
 
 /** What is written on the world itself, and what the page calls it. */
 const WORDS: Record<string, Key> = {
@@ -68,7 +68,7 @@ export default function Land({ garden, tabs, plan, writes, show }: Props) {
     const name = (id: string): Member | undefined => now.current.members.get(id); let side: 1 | -1 = 1;
     const guests: Guests = {
       Company, Coins, me, who: chosen ?? born(me), chose: (who) => { chosen = who; }, look: writeLook(look), nameOf: (id) => { const one = name(id); return one ? called(one) : ''; }, hidden: (id) => name(id)?.blocked === true, looks: (ground, hue) => setWears({ ground, hue }),
-      say: (state) => carry.say(state), often: () => carry.busy, many: () => now.current.members.size, talks: (id) => { writesNext.current = true; talks.current(id); }, count: (n) => count(n, language), writes: () => { const at = writesNow(garden); return at && hexOf(at); },
+      say: (state) => carry.say(state), often: () => carry.busy, many: () => now.current.members.size, talks: (id) => { writesNext.current = true; talks.current(id); }, count: (n) => count(n, language), writes: () => { const at = writesNow(garden); return at && hexOf(at); }, calls: () => callsNow(garden),
       // The pane stands at the side of whoever it is about, on whichever there is room.
       at: (x, y, large, seen_) => {
         const box = pane.current; if (!box) return; if (!seen_ || box.classList.contains('is-low')) { box.classList.add('is-docked'); box.style.removeProperty('transform'); return; } box.classList.remove('is-docked'); const [w, h] = [box.offsetWidth, box.offsetHeight]; const gap = Math.max(26, 17 * large); /* This user stands in the middle: the pane is on the other side of whoever it is about, and does not go to and fro while they pass. */ if (x > window.innerWidth * 0.54) side = 1; else if (x < window.innerWidth * 0.46) side = -1;

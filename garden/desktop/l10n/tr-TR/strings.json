@@ -26,6 +26,7 @@
   "message.voice": "Sesli mesaj",
   "message.image": "Görsel",
   "message.file": "Dosya",
+  "message.later": "Bu sürümle açılamıyor",
   "message.call": "Seni arıyor",
   "close": "Kapat",
   "show": "Garden’ı göster",

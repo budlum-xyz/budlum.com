@@ -1,17 +1,15 @@
 /** Everybody one speaks with: the groups, and one by one. And how a group begins: it is founded, or one is invited into it. */
 import { useEffect, useMemo, useState } from 'react';
-import { pageHref } from '../metadata';
 import { Meadow } from '../own/Meadow.tsx';
 import { Code, Copy, Field, Nothing, Row, Waits } from './bits';
 import { call, LocalError } from './local';
 import { isGame } from './game';
 import { gardenName, linkOf } from './link';
 import { called, Face, flowerOf, GroupFace, useGarden, useKnown, useMe, useRunning } from './People';
-import { thisDevice } from './device';
-import { fileFor, loadRelease, newer } from './release';
 import { refreshStatus, use, useEach, useSession } from './session';
 import { Cut, Press, Tab, useHere } from './Tab';
 import { instead, pair, type Named } from './tabs';
+import { useUpdate } from './update';
 import type { Chat, GardenLine, Invite as Ticket, Last } from './types';
 import { moment, useReason, useWords } from './words';
 
@@ -23,12 +21,6 @@ export const muted = (until: number | undefined) => (until ?? 0) > Date.now();
 /** In how many places something new was said: the ribbon in the book. */
 export function useNews(): number { const { status } = useSession(); return (status?.gardens ?? []).reduce((sum, line) => sum + (muted(line.muted_until) ? 0 : line.unread ? 1 : 0) + (line.news ?? 0), 0); }
 
-/** What Budlum itself has to say: a newer app lies on the site. */
-function useUpdate(): { version: string; file: string } | null {
-  const { status } = useSession(); const [found, setFound] = useState<{ version: string; file: string } | null>(null); useEffect(() => { let here = true; void loadRelease(pageHref()).then((release) => { const mine = fileFor(release, thisDevice()); if (here && mine) setFound({ version: mine.version, file: pageHref(`garden/${mine.file}`) }); }); return () => { here = false; }; }, []);
-  return found && status?.version && newer(found.version, status.version) ? found : null;
-}
-
 export function Chats({ chosen, onPlay }: { /** The tab beside this one, so that its line is marked. */ chosen: Named | null; /** They came to play: then only the groups stand here, and each leads into its game. */ onPlay?: (garden: string) => void }) {
   const { t, language } = useWords(); const here = useHere(); const last = useLast(); const { status } = useSession(); const running = useRunning(); const { data, error, again } = useEach<{ chats: Chat[] }>('chats', running, {}, (event) => event.type === 'chats' || event.type === 'chat'); const known = useKnown(); const reason = useReason(); const update = useUpdate();
   const all = useMemo<Entry[]>(() => {
@@ -36,10 +28,10 @@ export function Chats({ chosen, onPlay }: { /** The tab beside this one, so that
     return [...groups.filter((one) => !onPlay || ('line' in one && one.line.runs !== false && one.line.state === 'open')), ...(onPlay ? [] : chats)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at);
   }, [status, data, onPlay]);
   return <Tab name={t(onPlay ? 'land.which' : 'tab.chats')} signs={<Press sign="plus" label={t('gardens.new')} onClick={() => here.open('found')} />}>
-    {error && !all.length ? <Nothing again={t('again')} onAgain={() => again()}>{reason(error)}</Nothing> : <ul className="rows">{all.map((one) => {
+    {error && !all.length ? <Nothing again={t('again')} onAgain={() => again()}>{reason(error)}</Nothing> : <ul className="rows">{update && !onPlay && <Row face={<GroupFace garden={{ chain_id: 'budlum', name: 'Budlum' }} className="is-budlum" />} title="Budlum" line={t('chats.update', { version: update.version })} news={1} newsLabel={t('chats.update', { version: update.version })} file={update.file} />}{all.map((one) => {
       if ('line' in one) { const { line } = one; const from = line.said && !line.said.mine && line.said.from ? called(known.get(line.said.from.address) ?? line.said.from) : null; const waits = line.runs !== false && line.state !== 'open'; return <Row key={one.key} face={<GroupFace garden={line} />} title={line.name} line={waits ? t(line.state === 'joining' ? 'enter.joining' : 'enter.starting') : line.said ? last(line.said, from) : line.runs === false ? t('gardens.asleep') : t('gardens.people', { count: line.members ?? line.people?.length ?? 1 })} time={line.said ? moment(line.said.at, language, t) : undefined} news={one.news} newsLabel={t('chat.unread', { count: one.news })} chosen={chosen?.kind === 'group' && chosen.rest === line.chain_id} onClick={() => (onPlay ? onPlay(line.chain_id) : here.open('group', line.chain_id))} />; }
       const { chat, garden } = one; const other = chat.with[0]; const who = other ? known.get(other.address) ?? other : null; const rest = pair(garden, chat.session); return <Row key={one.key} face={who && <Face who={who} />} title={chat.with.map((person) => called(known.get(person.address) ?? person)).join(', ')} line={last(chat.last)} time={chat.last ? moment(chat.last.at, language, t) : undefined} news={one.news} newsLabel={t('chat.unread', { count: one.news })} chosen={chosen?.kind === 'chat' && chosen.rest === rest} onClick={() => here.open('chat', rest)} />;
-    })}{update && !onPlay && <Row face={<GroupFace garden={{ chain_id: 'budlum', name: 'Budlum' }} className="is-budlum" />} title="Budlum" line={t('chats.update', { version: update.version })} file={update.file} />}</ul>}</Tab>;
+    })}</ul>}</Tab>;
 }
 
 /** Everything begins with one of the two. */

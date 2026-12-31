@@ -63,6 +63,13 @@ const LOOK_SOON: Duration = Duration::from_millis(400);
 const LOOK_KNOCKED: Duration = Duration::from_millis(100);
 /// How long what is said waits for a node that is only being started.
 const NODE_COMES: Duration = Duration::from_secs(20);
+/// Where what is still owed to somebody lies, one file for each message; and
+/// when this phone came upon what does not open.
+const OWED: &str = "outbox";
+/// How long what nobody is there for lies until it is looked at again.
+const POST_IDLE: Duration = Duration::from_secs(3600);
+/// See [`OWED`].
+const STOOD: &str = "later.json";
 /// How long a phone that asks to be let in hears nothing before it says so.
 const ASKED_LONG: Duration = Duration::from_secs(90);
 /// The longest title of a post, in characters.
@@ -359,7 +366,7 @@ pub struct Message {
     pub last: u64,
     /// When, by its sender's clock, in milliseconds.
     pub at: u64,
-    /// `text`, `voice`, `image` or `file`.
+    /// `text`, `voice`, `image` or `file`, or [`LATER`].
     pub kind: String,
     /// Its text, or its file name.
     pub text: String,
@@ -376,7 +383,32 @@ pub struct Message {
     pub kept: Option<(String, u64)>,
 }
 
+/// The kind of a message this app cannot open: a later one wrote it in a way it
+/// does not know, or what came of it does not open at all. It stands where it
+/// was said, so that whoever reads the chat knows of it and can come by a newer
+/// app, and nothing that was said after it waits for it.
+pub const LATER: &str = "later";
+
 impl Message {
+    /// One of [`LATER`]: all that is known of it is who said it and where it
+    /// stands, unless its `head` can be read.
+    fn later(sender: &str, (seq, last): (u64, u64), head: Option<MessageHead>) -> Self {
+        let head = head.unwrap_or_default();
+        Self {
+            sender: sender.to_string(),
+            seq,
+            last,
+            at: head.at.min(now_ms()),
+            kind: LATER.into(),
+            text: String::new(),
+            media_type: String::new(),
+            to: None,
+            group: head.g,
+            body: Vec::new(),
+            kept: None,
+        }
+    }
+
     /// What the page names it by: its sender, and its place in their chain or
     /// its number in the garden.
     fn id(&self) -> String {
@@ -475,12 +507,18 @@ pub fn write_message(
     out
 }
 
+/// The head line of a message, and what comes after it.
+fn head_of(raw: &[u8]) -> Option<(MessageHead, &[u8])> {
+    let end = raw.iter().position(|b| *b == b'\n')?;
+    let head = serde_json::from_slice(raw.get(..end)?).ok()?;
+    Some((head, raw.get(end + 1..)?))
+}
+
 /// Read the wire form back; anything else is no message.
 #[must_use]
 pub fn read_message(sender: &str, seq: u64, raw: &[u8]) -> Option<Message> {
-    let end = raw.iter().position(|b| *b == b'\n')?;
-    let head: MessageHead = serde_json::from_slice(raw.get(..end)?).ok()?;
-    let body = raw.get(end + 1..)?.to_vec();
+    let (head, body) = head_of(raw)?;
+    let body = body.to_vec();
     let known = matches!(head.k.as_str(), "text" | "voice" | "image" | "file");
     if !known {
         return None;
@@ -507,6 +545,139 @@ pub fn read_message(sender: &str, seq: u64, raw: &[u8]) -> Option<Message> {
             .o
             .filter(|(name, _)| crate::soil::parse32(name).is_some()),
     })
+}
+
+/// The number in the garden of a message that does not say its own: where it
+/// stands. It is above every place in a chain, marked like nothing else, and
+/// small enough for every reader of JSON.
+const PLACED: u64 = 1 << 52;
+fn placed(session: &str, seq: u64) -> u64 {
+    let mark = (mark_of(session) & !MARKED) >> 32;
+    PLACED | ((mark & 0xf_ffff) << 32) | (seq & 0xffff_ffff)
+}
+fn is_placed(number: u64) -> bool {
+    number & PLACED != 0
+}
+
+/// What this phone said to the whole garden and the node has not yet taken for
+/// everybody: a session could not be opened, or nothing could be put in it.
+/// It is said all the same. It stands in the talk from the moment it was
+/// written, on the disk as well, and goes to each of them as soon as it can.
+struct Owed {
+    message: Message,
+    list: OwedTo,
+    /// When it is tried again, and how often it was.
+    next: Instant,
+    tries: u32,
+}
+
+/// To whom, as it stands on the disk before the message as it is on the wire.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct OwedTo {
+    /// Whom it still has to go to. Nobody yet when nobody else was in the
+    /// garden: then it is for whoever comes first.
+    to: Option<BTreeSet<String>>,
+    /// Who is not to have it.
+    without: BTreeSet<String>,
+}
+
+/// What lies on the disk of one [`Owed`]: to whom, and what.
+fn owed_in(file: &Path) -> Option<(OwedTo, Vec<u8>)> {
+    let mut all = std::fs::read(file).ok()?;
+    let end = all.iter().position(|b| *b == b'\n')?;
+    let list = serde_json::from_slice(all.get(..end)?).ok()?;
+    Some((list, all.split_off(end + 1)))
+}
+
+/// What [`Owed`] lies in `dir`.
+fn read_owed(dir: &Path, me: &str) -> BTreeMap<u64, Owed> {
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let one = |file: std::fs::DirEntry| {
+        let name = file.file_name();
+        let number = u64::from_str_radix(name.to_str()?, 16).ok()?;
+        let (list, raw) = owed_in(&file.path())?;
+        let message = read_message(me, 0, &raw).filter(|m| m.group == Some(number))?;
+        let (next, tries) = (Instant::now(), 0);
+        let owed = Owed {
+            message,
+            list,
+            next,
+            tries,
+        };
+        Some((number, owed))
+    };
+    files.filter_map(one).collect()
+}
+
+/// What one party said, as it is read one message after the other.
+struct Chain {
+    sender: String,
+    /// The link the next message begins with.
+    next: u64,
+    /// What does not open, since the last one that does.
+    shut: Vec<Message>,
+}
+
+/// What came of one answer of the node.
+enum Took {
+    /// There is no more.
+    Nothing,
+    /// Something this app cannot open.
+    Shut,
+    One(Box<Message>),
+}
+
+impl Chain {
+    fn new(sender: &str, next: u64) -> Self {
+        Self {
+            sender: sender.to_string(),
+            next,
+            shut: Vec::new(),
+        }
+    }
+
+    /// Links that do not open, one after the other: that is one message that
+    /// is long, as far as anybody can tell.
+    fn shuts(&mut self, first: u64, last: u64, head: Option<MessageHead>) {
+        match self.shut.last_mut().filter(|one| one.last + 1 == first) {
+            Some(one) if head.is_none() => one.last = last,
+            _ => (self.shut).push(Message::later(&self.sender, (first, last), head)),
+        }
+    }
+
+    /// Take in what the node answered, and `play` the video in it. It has said
+    /// which links it passed over on its way to the next message.
+    fn takes(&mut self, answer: &Value, play: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Took {
+        for seq in links_of(answer, "unopened").range(self.next..) {
+            self.shuts(*seq, *seq, None);
+            self.next = seq + 1;
+        }
+        let place = |field: &str| answer.get("message")?.get(field)?.as_u64();
+        let (Some(first), Some(last)) = (place("first_seq"), place("last_seq")) else {
+            return Took::Nothing;
+        };
+        self.next = last + 1;
+        let content = |answer: &Value| {
+            let hex = answer.get("message")?.get("content_hex")?.as_str()?;
+            hex::decode(hex).ok()
+        };
+        let raw = content(answer).and_then(|video| play(&video));
+        let raw = raw.as_deref();
+        if let Some(read) = raw.and_then(|raw| read_message(&self.sender, first, raw)) {
+            return Took::One(Box::new(Message { last, ..read }));
+        }
+        // Without a beginning it is the rest of one whose beginning is lost.
+        self.shuts(first, last, raw.and_then(head_of).map(|(head, _)| head));
+        Took::Shut
+    }
+}
+
+/// The links an answer of the node names under `field`.
+fn links_of(answer: &Value, field: &str) -> BTreeSet<u64> {
+    let links = answer.get(field).cloned();
+    links
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
 }
 
 /// One chat or call as this phone knows it.
@@ -549,6 +720,18 @@ impl Chat {
     /// Whether it is one of those in which the whole garden talks.
     fn is_talk(&self) -> bool {
         self.talk || self.messages.iter().any(|m| m.group.is_some())
+    }
+
+    /// Whether this is said to the whole garden cannot be read in a message
+    /// that does not open. It is where everything else in its session is, and
+    /// where nothing else is, in one of more than two.
+    fn is_all_talk(&self) -> bool {
+        let opens = |m: &&Message| m.kind != LATER;
+        let of = |group: bool| {
+            let mut all = self.messages.iter().filter(opens);
+            all.any(|m| m.group.is_some() == group)
+        };
+        self.talk || of(true) || (self.parties.len() > 2 && !of(false))
     }
 
     /// Whether what the node did not say is asked for again now: soon at
@@ -685,6 +868,8 @@ fn unread(theirs: &[(&str, &Message)], names: &[&str], all: &BTreeMap<String, Ch
 
 /// The parties of a session at most, the node's own bound.
 const MOST_PARTIES: usize = 8;
+/// A session, and who of the others is told what is said in it.
+type Told = (String, BTreeSet<String>);
 
 /// Something for the user while no page is open to show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -697,7 +882,7 @@ pub struct Notice {
     pub who: String,
     /// What they are called: a name, or the start of that address.
     pub from: String,
-    /// `text`, `voice`, `image`, `file` or `call`.
+    /// `text`, `voice`, `image`, `file`, `call` or [`LATER`].
     pub kind: String,
     /// The text of a text message, its first words.
     pub text: String,
@@ -733,12 +918,43 @@ struct State {
     /// What somebody wanted to see while nobody who has it was here.
     wanted: BTreeSet<String>,
     chats: BTreeMap<String, Chat>,
+    /// What was said to everybody and is still to go to some, by its number.
+    owed: BTreeMap<u64, Owed>,
     lists: BTreeMap<u64, Vec<u64>>,
     /// Why the invite did not admit this phone, when it did not.
     join_refused: Option<String>,
 }
 
 impl State {
+    /// The message that is called `id` in `session`. What the whole garden is
+    /// told stands under the garden's name until a session has it, and is found
+    /// by that afterwards as well.
+    fn message(&self, garden: &str, session: &str, id: &str) -> Option<&Message> {
+        if session == garden {
+            let owed = self.owed.values().map(|one| &one.message);
+            let said = self.chats.values().flat_map(|chat| &chat.messages);
+            let mut all = owed.chain(said.filter(|m| m.group.is_some()));
+            return all.find(|m| m.id() == id);
+        }
+        let id = from_session(id, session, session);
+        let messages = &self.chats.get(session)?.messages;
+        messages.iter().find(|m| m.id() == id)
+    }
+
+    /// Whether a session has what this phone, `me`, said to everybody under
+    /// this number.
+    fn has_said(&self, me: &str, number: u64) -> bool {
+        let mut said = self.chats.values().flat_map(|chat| &chat.messages);
+        said.any(|m| m.group == Some(number) && m.sender == me)
+    }
+
+    /// Somebody came, or is new: what is owed is tried now.
+    fn hurry(&mut self) {
+        for one in self.owed.values_mut() {
+            (one.next, one.tries) = (Instant::now(), 0);
+        }
+    }
+
     /// These members are here now.
     fn now_here(&mut self, here: BTreeSet<String>) {
         self.since.retain(|who, _| here.contains(who));
@@ -907,6 +1123,11 @@ pub struct Life {
     reading: Mutex<()>,
     /// Held while a session is looked for and opened when there is none.
     opening: Mutex<()>,
+    /// Held while something is taken from what is owed to the others.
+    posting: Mutex<()>,
+    /// When this phone first came upon each message that does not open: it says
+    /// no time of its own that could be read.
+    stood: Mutex<BTreeMap<String, u64>>,
     /// The calls whose symbols a page looks at.
     looks: Mutex<BTreeSet<String>>,
     /// The calls this phone has left, whose last word is still on its way.
@@ -934,11 +1155,12 @@ impl Life {
             uploads,
             pages,
         } = place;
-        for name in ["pending", "uploads"] {
+        for name in ["pending", "uploads", OWED] {
             let _ = std::fs::create_dir_all(dir.join(name));
         }
         soil.keep.serve();
         let keep = soil.keep.clone();
+        let owed = read_owed(&dir.join(OWED), &me);
         let life = Arc::new_cyclic(|life| Self {
             lanes: Lanes::begin(keep, Box::new(Ear(life.clone()))),
             pages,
@@ -946,6 +1168,13 @@ impl Life {
             taken: Mutex::default(),
             reading: Mutex::default(),
             opening: Mutex::default(),
+            posting: Mutex::default(),
+            stood: Mutex::new(
+                std::fs::read(dir.join(STOOD))
+                    .ok()
+                    .and_then(|raw| serde_json::from_slice(&raw).ok())
+                    .unwrap_or_default(),
+            ),
             looks: Mutex::default(),
             leaving: Mutex::default(),
             soil,
@@ -956,6 +1185,7 @@ impl Life {
             me,
             state: Mutex::new(State {
                 pending: read_pending(&dir.join("pending")),
+                owed,
                 ..State::default()
             }),
             dir,
@@ -973,6 +1203,7 @@ impl Life {
             ("garden-look", Self::look_on as fn(&Arc<Self>)),
             ("garden-plant", |life| life.plant_on()),
             ("garden-keep", |life| life.keep_on()),
+            ("garden-post", |life| life.post_on()),
         ] {
             let life = life.clone();
             let _ = std::thread::Builder::new()
@@ -1205,6 +1436,7 @@ impl Life {
             if st.here != here || st.height.is_none() {
                 st.now_here(here);
                 st.height = Some(height);
+                st.hurry();
                 drop(st);
                 self.tell(&json!({ "type": "status" }));
                 self.tell(&json!({ "type": "members" }));
@@ -1245,6 +1477,8 @@ impl Life {
                 st.now_here(here);
             }
             st.members = members;
+            st.hurry();
+            self.wake();
             told.push(json!({ "type": "status" }));
             told.push(json!({ "type": "members" }));
         }
@@ -1479,9 +1713,7 @@ impl Life {
     pub fn open_attached(&self, session: &str, id: &str) -> Option<Result<PathBuf, Unread>> {
         let (object, owner) = {
             let st = self.lock();
-            let messages = &st.chats.get(session)?.messages;
-            let id = from_session(id, session, session);
-            let one = messages.iter().find(|m| m.id() == id)?;
+            let one = st.message(&self.garden, session, id)?;
             (one.kept.as_ref()?.0.clone(), one.sender.clone())
         };
         Some(self.fetch(&object, &owner, &|st| {
@@ -1873,50 +2105,72 @@ impl Life {
 
     /// Bring `chat` up to what its session holds: play the videos of the
     /// messages that came since the last look, and let go of those that were
-    /// taken back. Returns the ones that came. Where the node does not answer
-    /// the chat is `behind`, and is read again at the next look.
+    /// taken back. Returns the ones that came. One that does not open stands
+    /// there as such, and the next one is read all the same. Where the node does
+    /// not answer the chat is `behind`, and is read again at the next look.
     fn read_chat(&self, session: &str, chat: &mut Chat) -> Vec<Message> {
         let mut came = Vec::new();
         let failed = chat.behind.take().map_or(0, |(times, _)| times);
         for sender in chat.parties.clone() {
-            let mut next = chat.next.get(&sender).copied().unwrap_or(0);
+            let known = chat.next.get(&sender).copied();
+            let mut chain = Chain::new(&sender, known.unwrap_or(0));
+            let stands = |one: &Message, else_: u64| Message {
+                at: self.stood_at(session, one, if known.is_some() { now_ms() } else { else_ }),
+                ..one.clone()
+            };
             loop {
-                let read = json!([session, sender, next]);
+                let read = json!([session, sender, chain.next]);
                 let Ok(answer) = self.operator.call_sync("bud_partyRead", read) else {
                     chat.behind = Some((failed + 1, Instant::now()));
                     break;
                 };
-                let gone: BTreeSet<u64> = answer
-                    .get("withdrawn")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
+                let gone = links_of(&answer, "withdrawn");
                 chat.messages
                     .retain(|m| m.sender != sender || !gone.contains(&m.seq));
-                let Some(message) = answer.get("message").filter(|m| !m.is_null()) else {
-                    break;
-                };
-                let (Some(first), Some(last)) = (
-                    message.get("first_seq").and_then(Value::as_u64),
-                    message.get("last_seq").and_then(Value::as_u64),
-                ) else {
-                    break;
-                };
-                next = last + 1;
-                let read = message
-                    .get("content_hex")
-                    .and_then(Value::as_str)
-                    .and_then(|h| hex::decode(h).ok())
-                    .and_then(|video| self.play(&video))
-                    .and_then(|raw| read_message(&sender, first, &raw))
-                    .map(|m| Message { last, ..m });
-                came.extend(read);
+                match chain.takes(&answer, &|video| self.play(video)) {
+                    Took::Nothing => break,
+                    Took::Shut => {}
+                    Took::One(read) => {
+                        came.extend(chain.shut.drain(..).map(|one| stands(&one, read.at)));
+                        came.push(*read);
+                    }
+                }
             }
+            let before = chat.messages.iter().chain(&came);
+            let before = before.filter(|m| m.sender == sender).map(|m| m.at).max();
+            let shut = chain.shut.iter();
+            came.extend(shut.map(|one| stands(one, before.unwrap_or_else(now_ms))));
+            let next = chain.next;
             chat.next.insert(sender, next);
         }
         chat.messages.extend(came.iter().cloned());
+        let all = chat.is_all_talk();
+        for one in chat.messages.iter_mut().chain(&mut came) {
+            if one.kind == LATER && one.group.is_none_or(is_placed) {
+                one.group = all.then(|| placed(session, one.seq));
+            }
+        }
         chat.messages
             .sort_by(|a, b| (a.at, &a.sender, a.seq).cmp(&(b.at, &b.sender, b.seq)));
         came
+    }
+
+    /// When a message that does not open was said: what it says itself, or when
+    /// this phone first came upon it, `else_`.
+    fn stood_at(&self, session: &str, one: &Message, else_: u64) -> u64 {
+        if one.at > 0 {
+            return one.at;
+        }
+        let place = format!("{session}/{}/{}", one.sender, one.seq);
+        let mut stood = self.stood.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = stood.get(&place) {
+            return *at;
+        }
+        stood.insert(place, else_);
+        if let Ok(raw) = serde_json::to_vec(&*stood) {
+            let _ = std::fs::write(self.dir.join(STOOD), raw);
+        }
+        else_
     }
 
     /// What a message says that came as this video.
@@ -1932,12 +2186,26 @@ impl Life {
 
     /// The video a message came as, as the session keeps it.
     fn message_film(&self, session: &str, id: &str) -> Option<Vec<u8>> {
-        let (sender, first) = {
+        let (session, sender, first) = {
             let st = self.lock();
-            let messages = &st.chats.get(session)?.messages;
-            let id = from_session(id, session, session);
-            let m = messages.iter().find(|m| m.id() == id)?;
-            (m.sender.clone(), m.seq)
+            let m = st.message(&self.garden, session, id)?;
+            let owed = m.group.filter(|number| st.owed.contains_key(number));
+            if let Some(number) = owed.filter(|_| m.sender == self.me) {
+                // Perhaps nobody has it as a video yet.
+                drop(st);
+                let (_, raw) = owed_in(&self.owed_at(number))?;
+                return crate::film::film(&raw, Hand::New).ok();
+            }
+            let holds = |chat: &Chat| {
+                let mut all = chat.messages.iter();
+                all.any(|one| (&one.sender, one.seq, one.group) == (&m.sender, m.seq, m.group))
+            };
+            let mut all = st.chats.iter();
+            let place = match st.chats.get_key_value(session) {
+                Some((id, _)) => id,
+                None => all.find(|(_, chat)| holds(chat))?.0,
+            };
+            (place.clone(), m.sender.clone(), m.seq)
         };
         let answer = self
             .operator
@@ -1991,6 +2259,8 @@ impl Life {
             "from": chat.opener,
             "with": chat.parties,
             "video": ring.control.get("video"),
+            // To the whole garden, whoever of it is in it.
+            "group": ring.control.get("group").and_then(Value::as_bool) == Some(true),
             "at": at,
         });
         self.tell(&ring);
@@ -3372,7 +3642,7 @@ impl Life {
     /// it stands, and whether somebody has not taken it. What went out in
     /// several sessions stands once, and nothing of `without`.
     fn talked<'a>(
-        &self,
+        &'a self,
         st: &'a State,
         without: &[String],
     ) -> Vec<(&'a Message, &'a String, bool)> {
@@ -3390,6 +3660,11 @@ impl Life {
                     .and_modify(|one| one.2 |= waiting)
                     .or_insert((m, session, waiting));
             }
+        }
+        for Owed { message: m, .. } in st.owed.values() {
+            once.entry((&m.sender, m.group))
+                .and_modify(|one| one.2 = true)
+                .or_insert((m, &self.garden, true));
         }
         let mut said: Vec<_> = once.into_values().collect();
         said.sort_by_key(|(m, ..)| (m.at, &m.sender, m.group));
@@ -3494,13 +3769,8 @@ impl Life {
     #[must_use]
     pub fn message_body(&self, session: &str, id: &str) -> Option<(String, Vec<u8>)> {
         let st = self.lock();
-        let id = from_session(id, session, session);
-        st.chats
-            .get(session)?
-            .messages
-            .iter()
-            .find(|m| m.id() == id)
-            .map(|m| (m.media_type.clone(), m.body.clone()))
+        let one = st.message(&self.garden, session, id)?;
+        Some((one.media_type.clone(), one.body.clone()))
     }
 
     /// The chat with exactly these members, opened when there is none.
@@ -3535,64 +3805,88 @@ impl Life {
         }
     }
 
-    /// The sessions that reach everybody in the garden but `without`: one
-    /// while they are few enough, as many as it takes otherwise. Those there
-    /// are are used again, and what is missing is opened.
-    fn talk_sessions(&self, without: &[String]) -> Result<Vec<String>, Refusal> {
+    /// The sessions that reach as many of `whom` as can be reached, each with
+    /// whom it reaches: one while they are few enough, as many as it takes
+    /// otherwise. Those there are are used again, and what is missing is opened.
+    /// Somebody no session can be opened with keeps nobody else out of one.
+    fn talk_sessions(&self, whom: &BTreeSet<String>) -> Result<Vec<Told>, Refusal> {
         let _alone = self.opening.lock().unwrap_or_else(PoisonError::into_inner);
+        let whole = whom.len() < MOST_PARTIES;
         self.hear_of(&|parties| {
-            let st = self.lock();
-            let others = |m: &&String| **m != self.me && !without.contains(m);
-            let left: BTreeSet<String> = st.members.iter().filter(others).cloned().collect();
-            if left.len() < MOST_PARTIES {
-                *parties == left
+            if whole {
+                parties == whom
             } else {
-                !parties.is_empty() && parties.is_subset(&left)
+                !parties.is_empty() && parties.is_subset(whom)
             }
         })?;
-        let (mut sessions, left) = {
-            let st = self.lock();
-            let mut left: BTreeSet<&String> = st
-                .members
-                .iter()
-                .filter(|m| **m != self.me && !without.contains(m))
-                .collect();
-            if left.is_empty() {
-                return Err(refuse("alone", "nobody else is in the garden"));
+        let mut left = whom.clone();
+        let mut sessions = self.talks_among(&mut left, whole);
+        let all: Vec<String> = left.into_iter().collect();
+        let mut shut = BTreeSet::new();
+        for some in all.chunks(MOST_PARTIES - 1) {
+            match self.open_talk(some) {
+                Some(told) => sessions.push(told),
+                None => shut.extend(some.iter().cloned()),
             }
-            let whole = left.len() < MOST_PARTIES;
-            let mut known: Vec<(BTreeSet<&String>, &String)> = st
-                .chats
-                .iter()
-                .filter(|(_, c)| !c.call && c.is_talk() && !c.lost)
-                .map(|(id, c)| (c.parties.iter().filter(|p| **p != self.me).collect(), id))
-                .collect();
-            known.sort_by_key(|(parties, id)| (std::cmp::Reverse(parties.len()), *id));
-            let mut sessions = Vec::new();
-            for (parties, id) in known {
-                let fits = if whole {
-                    parties == left
-                } else {
-                    !parties.is_empty() && parties.is_subset(&left)
-                };
-                if fits {
-                    sessions.push(id.clone());
-                    left.retain(|m| !parties.contains(m));
+        }
+        sessions.extend(self.talks_among(&mut shut, false));
+        let mut parts = vec![shut.into_iter().collect::<Vec<_>>()];
+        while let Some(some) = parts.pop() {
+            // All of them together was tried.
+            if some.len() < all.len().min(MOST_PARTIES - 1) && !some.is_empty() {
+                if let Some(told) = self.open_talk(&some) {
+                    sessions.push(told);
+                    continue;
                 }
             }
-            (sessions, left.into_iter().cloned().collect::<Vec<_>>())
-        };
-        for some in left.chunks(MOST_PARTIES - 1) {
-            let session = self.open_session(some, "message")?;
-            // A look that goes on meanwhile puts back what it began with.
-            let reading = self.read_alone();
-            if let Some(chat) = self.lock().chats.get_mut(&session) {
-                chat.talk = true;
+            if some.len() > 1 {
+                let (one, two) = some.split_at(some.len() / 2);
+                parts.extend([one.to_vec(), two.to_vec()]);
             }
-            drop(reading);
-            sessions.push(session);
         }
         Ok(sessions)
+    }
+
+    /// The talks there are among `left`, the largest first: with exactly those,
+    /// or with some of them. Whoever is in one is no longer left.
+    fn talks_among(&self, left: &mut BTreeSet<String>, exactly: bool) -> Vec<Told> {
+        let st = self.lock();
+        let talks = st.chats.iter().filter(|(_, c)| {
+            // A phone that is new says nothing in one until it has back what it
+            // once said there.
+            !c.call && c.is_talk() && !c.lost
+        });
+        let mut known: Vec<Told> = talks
+            .map(|(id, c)| {
+                let others = c.parties.iter().filter(|p| **p != self.me);
+                (id.clone(), others.cloned().collect())
+            })
+            .collect();
+        known.sort_by_key(|(id, parties)| (std::cmp::Reverse(parties.len()), id.clone()));
+        known.retain(|(_, parties)| {
+            let fits = !parties.is_empty()
+                && if exactly {
+                    parties == left
+                } else {
+                    parties.is_subset(left)
+                };
+            if fits {
+                left.retain(|m| !parties.contains(m));
+            }
+            fits
+        });
+        known
+    }
+
+    fn open_talk(&self, with: &[String]) -> Option<Told> {
+        let session = self.open_session(with, "message").ok()?;
+        // A look that goes on meanwhile puts back what it began with.
+        let reading = self.read_alone();
+        if let Some(chat) = self.lock().chats.get_mut(&session) {
+            chat.talk = true;
+        }
+        drop(reading);
+        Some((session, with.iter().cloned().collect()))
     }
 
     fn open_session(&self, with: &[String], kind: &str) -> Result<String, Refusal> {
@@ -3692,37 +3986,176 @@ impl Life {
     }
 
     /// Say something to the whole garden but `without`. `message` writes it
-    /// with the number it has there.
+    /// with the number it has there. It is said once it is kept here, whoever
+    /// can be told of it now: [`Self::post_on`] sees to that.
     ///
     /// # Errors
     ///
-    /// `alone`, or the node's refusal when nobody can be told.
+    /// `storage`, when this phone cannot keep it.
     pub fn say_to_all(
         &self,
         without: &[String],
         message: &dyn Fn(u64) -> Vec<u8>,
     ) -> Result<(), Refusal> {
-        let sessions = self.talk_sessions(without)?;
         let mut number = [0u8; 8];
         getrandom::fill(&mut number).map_err(|e| refuse("storage", e))?;
-        // Small enough for every reader of JSON.
-        let message = message(u64::from_le_bytes(number) >> 11);
-        let mut hands: Vec<Hand> = sessions.iter().map(|s| self.hand(s)).collect();
-        hands.sort_by_key(|hand| *hand == Hand::New);
-        let hand = hands.first().copied().unwrap_or(Hand::Before);
-        let video = crate::film::film(&message, hand).map_err(|e| refuse("coding", e))?;
-        let video = hex::encode(video);
-        let mut told = Err(refuse("node", "nobody"));
-        for session in sessions {
-            let sent = self
-                .operator
-                .call_sync("bud_partySend", json!([session, video, false]))
-                .map(|sent| self.sent(&session, &sent))
-                .map_err(|e| refuse("node", e));
-            self.knock(&session);
-            told = told.or(sent);
+        // Small enough for every reader of JSON, and below what is placed.
+        let number = u64::from_le_bytes(number) >> 12;
+        let raw = message(number);
+        let one = read_message(&self.me, 0, &raw).ok_or_else(|| refuse("bad_request", "text"))?;
+        let list = OwedTo {
+            to: None,
+            without: without.iter().cloned().collect(),
+        };
+        self.keep_owed(number, &list, &raw)
+            .map_err(|e| refuse("storage", e))?;
+        let owed = Owed {
+            message: one,
+            list,
+            next: Instant::now(),
+            tries: 0,
+        };
+        self.lock().owed.insert(number, owed);
+        self.said_to_all();
+        self.wake();
+        Ok(())
+    }
+
+    fn said_to_all(&self) {
+        self.tell(&json!({ "type": "talk", "session": self.garden }));
+    }
+
+    fn owed_at(&self, number: u64) -> PathBuf {
+        self.dir.join(OWED).join(format!("{number:016x}"))
+    }
+
+    /// Keep on the disk to whom a message is still to go.
+    fn keep_owed(&self, number: u64, list: &OwedTo, raw: &[u8]) -> std::io::Result<()> {
+        let mut all = serde_json::to_vec(list)?;
+        all.push(b'\n');
+        all.extend_from_slice(raw);
+        let path = self.owed_at(number);
+        let begun = path.with_extension("new");
+        std::fs::write(&begun, all)?;
+        std::fs::rename(begun, path)
+    }
+
+    /// Hand on what was said to everybody, for as long as somebody has to have
+    /// it: whoever said it does not wait for that, and need not even know.
+    fn post_on(&self) {
+        let mut seen = 0;
+        while !self.ended() {
+            let due: Vec<u64> = {
+                let st = self.lock();
+                let now = Instant::now();
+                let due = st.owed.iter().filter(|(_, one)| one.next <= now);
+                let mut due: Vec<_> = due.map(|(n, one)| (one.message.at, *n)).collect();
+                due.sort_unstable();
+                due.into_iter().map(|(_, n)| n).collect()
+            };
+            for number in due {
+                if self.ended() {
+                    return;
+                }
+                self.post_to_all(number);
+            }
+            let next = {
+                let st = self.lock();
+                st.owed.values().map(|one| one.next).min()
+            };
+            let wait = next.map_or(POST_IDLE, |at| at.saturating_duration_since(Instant::now()));
+            self.rest(&mut seen, wait);
         }
-        told
+    }
+
+    /// Put one message into the sessions of whoever is still to have it. It
+    /// stays owed until all of them can get it, and is seen in one of those.
+    fn post_to_all(&self, number: u64) {
+        let _posting = self.posting.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((raw, mut list, whom)) = self.is_for(number) else {
+            // Whoever comes is seen, and it is looked at again then.
+            if let Some(one) = self.lock().owed.get_mut(&number) {
+                one.next = Instant::now() + POST_IDLE;
+            }
+            return;
+        };
+        let mut said = false;
+        if !whom.is_empty() {
+            for (session, told) in self.talk_sessions(&whom).unwrap_or_default() {
+                // Whoever has an app from before can play what is written with
+                // the machine from before, and all the others as well.
+                let hand = self.hand(&session);
+                let video = crate::film::film(&raw, hand);
+                let video = video.or_else(|_| crate::film::film(&raw, Hand::New));
+                let Ok(video) = video else { continue };
+                let sent = json!([session, hex::encode(video), false]);
+                let Ok(sent) = self.operator.call_sync("bud_partySend", sent) else {
+                    continue;
+                };
+                if let Some(to) = &mut list.to {
+                    to.retain(|m| !told.contains(m));
+                }
+                // Said twice after a sudden end it stands once all the same.
+                let _ = self.keep_owed(number, &list, &raw);
+                self.sent(&session, &sent);
+                self.knock(&session);
+                said = true;
+            }
+        }
+        let over = {
+            let mut st = self.lock();
+            let all = list.to.as_ref().is_some_and(BTreeSet::is_empty);
+            let over = all && st.has_said(&self.me, number);
+            if over {
+                st.owed.remove(&number);
+            } else if let Some(one) = st.owed.get_mut(&number) {
+                one.tries = if said { 0 } else { one.tries + 1 };
+                one.next = Instant::now() + Duration::from_secs(1 << one.tries.min(8));
+                one.list = list;
+            }
+            over
+        };
+        if over {
+            let _ = std::fs::remove_file(self.owed_at(number));
+        }
+        if over || said {
+            self.said_to_all();
+        }
+    }
+
+    /// What is owed under this number, and who of the garden is still to have
+    /// it. `None` when nothing is, or nobody can say yet.
+    fn is_for(&self, number: u64) -> Option<(Vec<u8>, OwedTo, BTreeSet<String>)> {
+        let mut st = self.lock();
+        // Before the garden has said who is in it nobody is known to be alone.
+        if !st.members.contains(&self.me) {
+            return None;
+        }
+        let members: BTreeSet<String> = st.members.iter().cloned().collect();
+        let had = st.has_said(&self.me, number);
+        let one = st.owed.get_mut(&number)?;
+        let others = |m: &&String| **m != self.me && !one.list.without.contains(*m);
+        let others: BTreeSet<String> = members.iter().filter(others).cloned().collect();
+        let whom: BTreeSet<String> = match &one.list.to {
+            // Who has left the garden is owed nothing any more.
+            Some(to) => to.intersection(&others).cloned().collect(),
+            None => others,
+        };
+        let gone = one.list.to.as_ref().is_none_or(|to| !to.is_empty());
+        if whom.is_empty() && !had && gone {
+            // Nobody else is there. It stands here, for whoever comes.
+            one.list.to = None;
+            return None;
+        }
+        one.list.to = Some(whom.clone());
+        let list = one.list.clone();
+        drop(st);
+        let raw = if whom.is_empty() {
+            Vec::new()
+        } else {
+            owed_in(&self.owed_at(number))?.1
+        };
+        Some((raw, list, whom))
     }
 
     /// The machine a chat's messages are written with: the one all its parties
@@ -3742,11 +4175,13 @@ impl Life {
 
     /// Keep what a message is to carry here, when it is large and everybody
     /// who gets the message can come for it. `session` is the chat; without
-    /// one it goes to the whole garden but `without`.
+    /// one it goes to the whole garden but `without`. What no message holds
+    /// stays here in any case: whoever has an app that cannot come for it is
+    /// told so by it, and everybody else has it.
     ///
     /// # Errors
     ///
-    /// `too_large` when somebody could not, and `storage`.
+    /// `storage`.
     pub fn attach(
         &self,
         session: Option<&str>,
@@ -3772,13 +4207,8 @@ impl Life {
                 }
             }
         };
-        if parties.is_empty() || !self.all_know(&parties) {
-            // As before: what a message holds goes, and no more.
-            return if long > MOST_BEFORE {
-                Err(refuse("too_large", MOST_BEFORE))
-            } else {
-                Ok(None)
-            };
+        if long <= MOST_BEFORE && (parties.is_empty() || !self.all_know(&parties)) {
+            return Ok(None);
         }
         let name = self.soil.keep.take(file);
         Ok(Some((name.map_err(|e| refuse("storage", e))?, long)))
@@ -3820,6 +4250,27 @@ impl Life {
     /// `not_yours`, or the node's refusal.
     pub fn unsay(&self, session: &str, id: &str) -> Result<(), Refusal> {
         let id = &from_session(id, session, session);
+        // What nobody has yet goes to nobody any more.
+        let posting = self.posting.lock().unwrap_or_else(PoisonError::into_inner);
+        let owed = {
+            let mut st = self.lock();
+            let mut all = st.owed.iter();
+            let number = all
+                .find(|(_, one)| one.message.id() == *id)
+                .map(|(n, _)| *n);
+            number.and_then(|number| Some((number, st.owed.remove(&number)?)))
+        };
+        if let Some((number, one)) = &owed {
+            let _ = std::fs::remove_file(self.owed_at(*number));
+            let kept = one.message.kept.iter().map(|(object, _)| object.clone());
+            let kept: Vec<String> = {
+                let st = self.lock();
+                kept.filter(|object| !is_named(&st, object)).collect()
+            };
+            self.let_go(&kept);
+            self.said_to_all();
+        }
+        drop(posting);
         // Said to the whole garden it may stand in several sessions.
         let places: Vec<(String, u64)> = {
             let st = self.lock();
@@ -3832,7 +4283,7 @@ impl Life {
                 .map(|(at, m)| (at.clone(), m.seq))
                 .collect()
         };
-        if places.is_empty() {
+        if places.is_empty() && owed.is_none() {
             return Err(refuse("not_yours", id));
         }
         // One of them that does not take it back keeps it in no other.
@@ -3882,17 +4333,18 @@ impl Life {
     // Calls. A call is a session of its own: each side puts about a second of
     // sound and picture in a frame and the other takes it from the session.
 
-    /// Call `with`.
+    /// Call `with`: a `group` call is the whole garden's, whoever of it is in
+    /// it.
     ///
     /// # Errors
     ///
     /// The node's refusal.
-    pub fn call(&self, with: &[String], video: bool) -> Result<String, Refusal> {
+    pub fn call(&self, with: &[String], video: bool, group: bool) -> Result<String, Refusal> {
         let session = self.open_session(with, "call")?;
         self.push_frame(
             &session,
             0,
-            json!({ "k": "ring", "video": video, "at": now_ms() })
+            json!({ "k": "ring", "video": video, "group": group, "at": now_ms() })
                 .to_string()
                 .as_bytes(),
         )?;
@@ -4415,6 +4867,7 @@ fn owner_of(st: &State, object: &str) -> Option<String> {
 /// What the messages of this phone's chats carry and do not hold themselves.
 fn attached(st: &State) -> impl Iterator<Item = &String> {
     let messages = st.chats.values().flat_map(|chat| &chat.messages);
+    let messages = messages.chain(st.owed.values().map(|one| &one.message));
     messages.filter_map(|m| Some(&m.kept.as_ref()?.0))
 }
 
@@ -4926,6 +5379,126 @@ mod tests {
         let all = format!("{sender}-{}", u64::MAX >> 11);
         assert_eq!(from_session(&all, &other, &other), all);
         assert_eq!(from_session("nothing", &other, &first), "nothing");
+    }
+
+    /// Whoever cannot open a message knows that it is there, and everything
+    /// said after it is there as well.
+    #[test]
+    fn garden_what_does_not_open_stands_there_and_holds_up_nothing() {
+        let said = |first: u64, last: u64, raw: &[u8], unopened: &[u64]| {
+            json!({ "message": { "first_seq": first, "last_seq": last,
+                "content_hex": hex::encode(raw) }, "withdrawn": [], "unopened": unopened })
+        };
+        let text = |group| write_message("text", "", "", None, group, b"selam", None);
+        let play = |raw: &[u8]| (raw != b"a film of tomorrow").then(|| raw.to_vec());
+        let mut chain = Chain::new("0xaa", 0);
+        let mut takes = |answer: Value| {
+            let one = match chain.takes(&answer, &play) {
+                Took::One(one) => Some(one.text),
+                _ => None,
+            };
+            let shut = chain.shut.iter().map(|one| (one.seq, one.last, one.group));
+            (one, shut.collect::<Vec<_>>(), chain.next)
+        };
+        let hello = Some("selam".to_string());
+        assert_eq!(
+            takes(said(0, 0, &text(None), &[])),
+            (hello.clone(), vec![], 1)
+        );
+        // Two of its links are lost, and what is left of it says nothing.
+        let one = (None, vec![(1, 4, None)], 5);
+        assert_eq!(takes(said(3, 4, b"the rest", &[1, 2])), one);
+        // A later app says something of a kind this one does not know, to all.
+        let poll = br#"{"k":"poll","at":7,"g":9}
+what"#;
+        let two = vec![(1, 4, None), (5, 5, Some(9))];
+        assert_eq!(takes(said(5, 5, poll, &[])), (None, two.clone(), 6));
+        // One more is a film of a machine that came after this app.
+        let mut three = two;
+        three.last_mut().expect("it").1 = 6;
+        let film = said(6, 6, b"a film of tomorrow", &[]);
+        assert_eq!(takes(film), (None, three.clone(), 7));
+        assert_eq!(takes(said(8, 8, &text(None), &[7])).0, hello);
+        // Nothing is left, and one link at the end does not open either.
+        three.last_mut().expect("it").1 = 7;
+        let end = json!({ "message": null, "withdrawn": [], "unopened": [9] });
+        three.push((9, 9, None));
+        assert_eq!(takes(end), (None, three, 10));
+    }
+
+    /// Whether it was said to everybody cannot be read: it stands where the
+    /// rest of its session is.
+    #[test]
+    fn garden_what_does_not_open_stands_in_the_talk_it_was_said_in() {
+        let shut = Message::later("0xaa", (3, 3), None);
+        let said = |group| {
+            let raw = write_message("text", "", "", None, group, b"selam", None);
+            read_message("0xbb", 0, &raw)
+        };
+        let chat = |many: usize, said: Option<Message>| Chat {
+            parties: (0..many).map(|n| format!("0x{n}")).collect(),
+            messages: said.into_iter().chain([shut.clone()]).collect(),
+            ..Chat::default()
+        };
+        assert!(!chat(2, None).is_all_talk() && !chat(2, said(None)).is_all_talk());
+        assert!(chat(2, said(Some(5))).is_all_talk() && chat(3, None).is_all_talk());
+        assert!(!chat(3, said(None)).is_all_talk());
+        // Its number there is nobody else's, and one every reader of JSON has.
+        let of = |session: &str, seq| placed(&format!("0x{}", session.repeat(32)), seq);
+        let all = [of("ab", 3), of("ab", 4), of("cd", 3)];
+        assert_eq!(BTreeSet::from(all).len(), 3);
+        for number in all {
+            assert!(is_placed(number) && number < 1 << 53);
+            assert!(!is_placed(u64::MAX >> 12));
+        }
+    }
+
+    /// What was said to everybody is on the disk before anybody has it, with
+    /// whom it is still to go to.
+    #[test]
+    fn garden_what_is_owed_is_still_owed_at_the_next_start() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let raw = write_message("text", "", "", None, Some(18), b"selam", None);
+        let list = OwedTo {
+            to: Some(BTreeSet::from(["0xbb".to_string()])),
+            without: BTreeSet::from(["0xcc".to_string()]),
+        };
+        let mut all = serde_json::to_vec(&list).expect("written");
+        all.push(b'\n');
+        all.extend_from_slice(&raw);
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("0000000000000012"), &all).expect("written");
+        // Neither one that was never written whole, nor one of another number.
+        std::fs::write(at("0000000000000012.new"), &all).expect("written");
+        std::fs::write(at("0000000000000013"), &all).expect("written");
+        std::fs::write(at("0000000000000014"), b"half").expect("written");
+        let owed = read_owed(dir.path(), "0xaa");
+        assert_eq!(owed.keys().copied().collect::<Vec<_>>(), [18]);
+        let one = owed.get(&18).expect("it is owed");
+        assert_eq!(one.message.text, "selam");
+        assert_eq!((&one.list.to, &one.list.without), (&list.to, &list.without));
+        assert_eq!(owed_in(&at("0000000000000012")).expect("it").1, raw);
+        // It is found under the garden's name, before and after a session has it.
+        let mut st = State {
+            owed,
+            ..State::default()
+        };
+        let id = one_id(&st);
+        assert!(st.message("0x7", "0x7", &id).is_some() && !st.has_said("0xaa", 18));
+        let said = read_message("0xaa", 4, &raw).expect("a message");
+        st.owed.clear();
+        st.chats
+            .entry("0x5".into())
+            .or_default()
+            .messages
+            .push(said);
+        assert!(st.has_said("0xaa", 18) && !st.has_said("0xbb", 18));
+        assert_eq!(st.message("0x7", "0x7", &id).map(|m| m.seq), Some(4));
+    }
+
+    fn one_id(st: &State) -> String {
+        let mut owed = st.owed.values();
+        owed.next().map(|one| one.message.id()).unwrap_or_default()
     }
 
     #[test]

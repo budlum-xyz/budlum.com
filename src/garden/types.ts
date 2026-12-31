@@ -16,14 +16,14 @@ export type Word = { id?: number; pending?: string; author: Person; mine: boolea
 export type List = { id: number; name: string; count: number; posts: number[]; cover: Media | null };
 export type GrowingList = { pending: string; name: string; failed: string | null };
 
-export type Last = { at: number; kind: 'text' | 'voice' | 'image' | 'file'; text: string; mine: boolean };
+export type Last = { at: number; /** What this app cannot open says so: `later`. */ kind: 'text' | 'voice' | 'image' | 'file' | 'later'; text: string; mine: boolean };
 /** The last word of a group, and whose it is. */
 export type Said = Last & { from: Person | null };
 export type Chat = { session: string; with: Person[]; last: Last | null; unread: number; waiting: number; muted_until: number; marked: boolean; pinned: boolean };
 export type Message = { id: string; /** Where it stands, which stays when a chat has another first session and its messages other names. */ place?: string; sender: string; mine: boolean; at: number; kind: Last['kind']; text: string; type: string; bytes: number; object?: string | null; away?: boolean; to?: string | null; waiting: boolean; /** In which session it stands: a group has had another one for everybody who came or went. */ session: string };
 export type Conversation = { session?: string; with: (Person & { here?: boolean })[]; messages: Message[]; muted_until?: number };
 /** Somebody rings, as the app tells it. */
-export type Ringing = { session: string; from: string; with: string[]; video: boolean; at: number };
+export type Ringing = { session: string; from: string; with: string[]; video: boolean; /** The whole group is called, however many of it are there. */ group?: boolean; at: number };
 /** Something that was said, found by its words. */
 export type Heard = { session: string; group: boolean; with: Person[]; message: Message };
 /** A person in a call. */

@@ -125,7 +125,9 @@ flowchart LR
 
 **What happens now.** Where everybody is in the game of a group, and what a call says and shows, is worth something only in that moment. It goes on lanes, one from each device to every other that is here, on the connection the two hold anyway (`garden/ffi/src/lane.rs`): the other device confirms what came, no more is sent than the way carries at that moment, what could not be sent in time is let go and never sent late, and nothing of it is kept. The page has a socket of its own for it. A chat uses them too: a device is told that something lies there, and does not have to look again and again. An app from before knows no lanes and is reached as before.
 
-**A whole group at once.** Not every device has a way to every other, and of a few hundred none has one to all. So the page hands on what it hears. In the game each says beside its own place where the others are, and how long ago that was, and whoever comes is known to everybody a moment later (`src/garden/carry.ts`, tested with three hundred). Everybody has a name in the game; the nearest have a body, as many as the device can draw. In a call one of those who hear two others passes on between them what each says and shows (`src/garden/passing.ts`). A session holds eight; whoever calls more, up to 28 others, holds several and passes on between them who speaks and who shows something.
+**A whole group at once.** Not every device has a way to every other, and of a few hundred none has one to all. So the page hands on what it hears. In the game each says beside its own place where the others are, and how long ago that was, and whoever comes is known to everybody a moment later (`src/garden/carry.ts`, tested with three hundred). Everybody has a name in the game; the nearest have a body, as many as the device can draw. In a call one of those who hear two others passes on between them what each says and shows (`src/garden/passing.ts`). A session holds eight; whoever calls more, up to 28 others, holds several and passes on between them who speaks and who shows something. A group has one call: whoever is in it says so to everybody who is here, and whoever calls the group at the same time or later is in the same one.
+
+**Said once and for all.** What is said to a whole group is said the moment it stands on the sender's own device. There it waits, as a post does that is still on its way into the garden, and goes to each of the others as soon as a session with them can take it, also after a restart (`Life::post_on` in `garden/ffi/src/life.rs`). Something a device cannot open, because a later app wrote it or because it is damaged, stands in the chat as such and holds up nothing that comes after it; the page says so and leads to the newer app, for the computer or the phone it is open on.
 
 **Taking back.** What its writer takes back is deleted on every member's device: posts, words under them, messages, voice messages and files, with their videos. A device that is away does it when it is back. A picture somebody took of a screen is beyond anybody's reach.
 
@@ -212,11 +214,12 @@ garden/tests/desktop.sh <budlum-garden>         # window, switch, door and closi
 sudo python3 garden/tests/phones.py <garden-dev>
 sudo python3 garden/tests/parted.py <garden-dev>
 sudo python3 garden/tests/pairs.py <garden-dev>
+sudo python3 garden/tests/owed.py <garden-dev> [<garden-dev of the version before>]
 sudo python3 garden/tests/far.py <garden-dev> <garden-public> [scenario]
 sudo python3 garden/tests/update.py <garden-dev of the version before> <garden-dev>
 ```
 
-`phones.py` puts three devices on one Wi-Fi. `parted.py` does too, and lets two of them reach only the third. In `pairs.py` two write to each other for the first time while apart, and one of three goes out in the middle of a call. `far.py` puts them into homes behind a router each, with a small internet of the test's own between them:
+`phones.py` puts three devices on one Wi-Fi. `parted.py` does too, and lets two of them reach only the third. In `pairs.py` two write to each other for the first time while apart, and one of three goes out in the middle of a call. In `owed.py` one speaks to the whole garden while nobody, or not everybody, can hear it. `far.py` puts them into homes behind a router each, with a small internet of the test's own between them:
 
 | Scenario | What happens |
 | --- | --- |

@@ -124,6 +124,7 @@ object Garden {
                 "voice" -> context.getString(R.string.message_voice)
                 "image" -> context.getString(R.string.message_image)
                 "call" -> context.getString(R.string.message_call)
+                "later" -> context.getString(R.string.message_later)
                 else -> context.getString(R.string.message_file)
             }
             val look = look()

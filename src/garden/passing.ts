@@ -11,10 +11,30 @@ export type Link = { at: number; hears: ReadonlySet<string> | null };
 /** So long after the last piece somebody counts as heard. */
 export const HEARD = 2600;
 
-/** Whether `me` says on what comes from `from`, to somebody of `links`. */
-export function carries(me: string, from: string, links: ReadonlyMap<string, Link>, now: number): boolean {
-  const [own, whose] = [shortOf(me), shortOf(from)]; const here = [...links].filter(([, link]) => now - link.at < HEARD).map(([id, link]) => [shortOf(id), link.hears] as const);
-  return here.some(([id, hears]) => id !== whose && hears && !hears.has(whose) && !here.some(([other, heard]) => other !== id && other < own && heard?.has(whose) && hears.has(other)));
+/** A call that goes over several sessions: who is heard in each. */
+export type Ways = ReadonlyMap<string, ReadonlyMap<string, Link>>;
+/** Who is heard in each of them now. */
+const heardIn = (ways: Ways, now: number) => [...ways].map(([way, links]) => [way, [...links].filter(([, link]) => now - link.at < HEARD)] as const);
+/**
+ * Into which sessions `me` says on what comes from `from`: into one for everybody of the call who does not hear them, where nobody whose
+ * address is lower does it. Whoever has not said whom they hear is in need of it when they are in none of the sessions `from` is in.
+ */
+export function carriesTo(me: string, from: string, ways: Ways, now: number): string[] {
+  const all = new Map<string, { at: number; hears: ReadonlySet<string> | null; on: string[] }>();
+  for (const [way, links] of heardIn(ways, now)) for (const [id, { at, hears }] of links) { const had = all.get(shortOf(id)); all.set(shortOf(id), { at: Math.max(at, had?.at ?? 0), hears: had?.hears && (!hears || had.at > at) ? had.hears : hears, on: [...(had?.on ?? []), way] }); }
+  const [own, whose] = [shortOf(me), shortOf(from)]; const theirs = all.get(whose)?.on ?? []; const to = new Set<string>();
+  for (const [id, { hears, on }] of all) {
+    if (id === whose || on.some((way) => to.has(way))) continue;
+    if (hears ? hears.has(whose) || [...all].some(([other, one]) => other !== id && other < own && one.hears?.has(whose) && hears.has(other)) : on.some((way) => theirs.includes(way))) continue;
+    to.add(on[0]);
+  }
+  return [...to];
+}
+/** The sessions that reach everybody of the call between them: two that began it at the same time hold the same people twice, and nothing is sent to them twice. One in which nobody is heard yet is among them. */
+export function covers(ways: Ways, now: number): string[] {
+  const out: string[] = []; const had = new Set<string>();
+  for (const [way, links] of heardIn(ways, now).sort(([a, some], [b, more]) => more.length - some.length || (a < b ? -1 : 1))) { if (links.length && links.every(([id]) => had.has(id))) continue; out.push(way); for (const [id] of links) had.add(id); }
+  return out;
 }
 
 /** How many voices, and how many pictures, go from one session of a large call into the others; and how long somebody keeps their place who is silent. */

@@ -236,7 +236,7 @@ async function serve() {
     if (path === '/session') { send(200, { chain: g.chain, second: g.second, chat: g.chat, all: g.all, milo: g.milo.address, rosa: g.rosa.address, theo: g.theo.address, ines: g.ines.address, lena: g.lena.address }); return; }
     if (path === '/control') {
       const next = JSON.parse(body.toString() || '{}');
-      if (next.reset) { g = next.turkish ? inTurkish(garden()) : garden(); mode = 'ready'; asked = []; walkers = []; writing = null; looks = false; for (const page of pages) page.close(); }
+      if (next.reset) { g = next.turkish ? inTurkish(garden()) : garden(); mode = 'ready'; asked = []; walkers = []; writing = null; calling = null; looks = false; for (const page of pages) page.close(); }
       if (next.mode) mode = next.mode;
       if (next.closed) { for (const one of g.gardens) one.open = false; g.current = null; }
       if (next.version) g.version = next.version; if (next.lets) g.lets = next.lets;
@@ -259,6 +259,8 @@ async function serve() {
       if (next.picture) { const one = g.gardens[0]; const [, { talk }] = [0, one]; talk.messages.push({ id: `${g.ines.address.slice(2)}-90`, sender: g.ines.address, mine: false, at: NOW, kind: 'image', text: 'bed.webp', type: 'image/webp', bytes: bed.length, object: null, away: false, to: null, waiting: false }); g.objects.set(`${talk.session}/${g.ines.address.slice(2)}-90`, ['image/webp', bed]); tell({ type: 'talk', session: talk.session, garden: one.chain }); }
       if (next.play !== undefined) plays(next.play);
       /* Somebody writes: to everybody, or to this user, as their page says it to all of the group. */ if (next.writes !== undefined) { const session = next.writes?.session; writing = next.writes ? { who: next.writes.who, place: session ? createHash('sha256').update(`writes ${g.chain} ${session.replace(/^0x/, '')}`).digest().subarray(0, 8) : Buffer.alloc(8, 1) } : null; }
+      /* Somebody is in the call of the group; and something stands in the talk that this app cannot open. */ if (next.calls !== undefined) calling = next.calls;
+      if (next.later) { const [one] = g.gardens; one.talk.messages.push({ id: `${g.ines.address.slice(2)}-95`, sender: g.ines.address, mine: false, at: NOW, kind: 'later', text: '', type: '', bytes: 0, object: null, away: false, to: null, waiting: false }); tell({ type: 'talk', session: one.talk.session, garden: one.chain }); }
       if (next.life) { const one = walkers.find(({ who }) => who === next.life.who); if (one) one.life = next.life.petals; }
       if (next.gives) { const one = walkers.find(({ who }) => who === next.gives.from); if (one) one.gifts = [...(one.gifts ?? []), { n: (one.gifts?.length ?? 0) + 1, to: g.rosa.address, coins: next.gives.coins }]; }
       if (next.event) tell(next.event);
@@ -287,8 +289,8 @@ async function serve() {
     try { const result = answer(g, method, params, tell); if (g.keeps !== method) send(200, { result }); } catch (error) { send(422, { error: { code: error.code ?? 'error', message: error.message } }); }
   });
   /** The way for what is worth something only now: whoever is called says back what they hear, and some of the group walk about in the game. */
-  const lively = new Set(); let walkers = []; let writing = null; let looks = false; const bytes = (hex_) => Buffer.from(hex_.replace(/^0x/, ''), 'hex'); const now = (kind, chain, ...parts) => { for (const page of lively) page.send(Buffer.concat([Buffer.from([kind]), chain, ...parts])); };
-  const steps = setInterval(() => { const chain = bytes(g.chain); const t = performance.now() / 1000; for (const one of walkers) { const [x, z, yaw, speed] = one.at(t); now(1, chain, bytes(g[one.who].address), Buffer.from(stateOf({ who: one.as, air: false, held: false, x, y: 0, z, yaw, speed, leaps: 0, deeds: one.deeds ?? 0, act: null, gifts: one.gifts ?? [], ...(one.life !== undefined ? { duel: { life: one.life, round: 0, carries: 0, tries: 0, blows: [], stuck: [], raised: [] } } : {}) }))); } if (writing) now(1, chain, bytes(g[writing.who].address), Buffer.from([2]), writing.place); }, 100); steps.unref();
+  const lively = new Set(); let walkers = []; let writing = null; let calling = null; let looks = false; const bytes = (hex_) => Buffer.from(hex_.replace(/^0x/, ''), 'hex'); const now = (kind, chain, ...parts) => { for (const page of lively) page.send(Buffer.concat([Buffer.from([kind]), chain, ...parts])); };
+  const steps = setInterval(() => { const chain = bytes(g.chain); const t = performance.now() / 1000; for (const one of walkers) { const [x, z, yaw, speed] = one.at(t); now(1, chain, bytes(g[one.who].address), Buffer.from(stateOf({ who: one.as, air: false, held: false, x, y: 0, z, yaw, speed, leaps: 0, deeds: one.deeds ?? 0, act: null, gifts: one.gifts ?? [], ...(one.life !== undefined ? { duel: { life: one.life, round: 0, carries: 0, tries: 0, blows: [], stuck: [], raised: [] } } : {}) }))); } if (writing) now(1, chain, bytes(g[writing.who].address), Buffer.from([2]), writing.place); if (calling) now(1, chain, bytes(g[calling].address), Buffer.from([3, 1])); }, 100); steps.unref();
   function plays(which) {
     const all = { theo: { who: 'theo', as: 1, at: () => [40, 12, -1.2, 0] }, ines: { who: 'ines', as: 2, at: (t) => { const a = t * 0.4; return [Math.sin(a) * 92, Math.cos(a) * 92, a + Math.PI / 2, 36.8]; } }, milo: { who: 'milo', as: 3, at: () => [-420, 380, 2, 0] } };
     const before = walkers; walkers = which.map((who) => all[who]); for (const one of before) if (!walkers.some(({ who }) => who === one.who)) now(2, bytes(g.chain), bytes(g[one.who].address)); g.playing = new Set([...walkers.map(({ who }) => g[who].address), ...([...(g.playing ?? [])].includes(g.rosa.address) ? [g.rosa.address] : [])]); tell({ type: 'land', garden: g.chain });

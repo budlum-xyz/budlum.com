@@ -16,9 +16,10 @@ import { called, Face, flowerOf, GroupFace, useGarden, useMembers, useMe } from 
 import { keepListening, useEvents } from './session';
 import { Cut, Press, Tab, useHere } from './Tab';
 import { close, open, pair, type Tab as OneTab } from './tabs';
-import { canShare, canTalk, Talk, type Frame } from './talk';
+import { canShare, canTalk, RINGS, Talk, type Frame } from './talk';
 import type { Party, Ringing } from './types';
 import { useReason, useWords } from './words';
+import { callsIn } from './writes';
 
 type Ring = { garden: string; with: string[]; video: boolean; group: boolean; /** Set when somebody else rings. */ session?: string; from?: string; /** Since when they do, and who is known to wait there. */ since?: number; there?: string[]; talk: Talk | null; failed: string | null };
 let now: Ring | null = null; let self = ''; let members: ReadonlyMap<string, unknown> = new Map(); const watchers = new Set<() => void>();
@@ -39,7 +40,7 @@ const TOGETHER = 4000;
 function starts(ring: Ring): Promise<{ ids: string[]; many: number }> {
   const parts = split(ring.with); return new Promise((done, fails) => {
     const ids: string[] = []; let many = 0; let open_ = parts.length; let over = false; let wait = 0; /* Whoever hangs up meanwhile waits for none of them. */ const looks = () => { if (now !== ring) goes(); }; const goes = () => { if (over) return; over = true; watchers.delete(looks); window.clearTimeout(wait); done({ ids, many }); };
-    watchers.add(looks); for (const some of parts) call<{ session: string }>('call.start', { garden: ring.garden, with: some, video: ring.video }).then(({ session }) => {
+    watchers.add(looks); for (const some of parts) call<{ session: string }>('call.start', { garden: ring.garden, with: some, video: ring.video, group: ring.group }).then(({ session }) => {
       open_ -= 1; if (over) { void call('call.end', { garden: ring.garden, session }).catch(() => undefined); return; }
       ids.push(session); many += some.length; if (!open_ || now !== ring) goes(); else wait ||= window.setTimeout(goes, TOGETHER);
     }, (reason: unknown) => { open_ -= 1; if (over || open_) return; if (ids.length) goes(); else { over = true; watchers.delete(looks); fails(reason as Error); } });
@@ -51,15 +52,23 @@ async function begin() {
     // Whom one session does not reach another may: only when none of them came about is it no call.
     const { ids, many } = mine.session ? { ids: [mine.session], many: mine.with.length } : await starts(mine);
     if (now !== mine) { for (const session of ids) void call('call.end', { garden: mine.garden, session }).catch(() => undefined); return; }
-    const talk = new Talk(mine.garden, ids, !mine.session, mine.video, self, many, (id) => members.has(id)); set({ ...mine, talk, failed: null }); await talk.begin();
+    const talk = new Talk(mine.garden, ids, !mine.session, mine.video, self, many, (id) => members.has(id)); set({ ...mine, talk, failed: null }); await talk.begin(); gathers();
   } catch (reason) { const one = now; if (one && (one === mine || (one.garden === mine.garden && one.with === mine.with))) { set({ ...one, talk: null, failed: (reason as { code?: string }).code ?? 'error' }); void one.talk?.end(); } }
 }
 /** End it, or say no to it. */
-function hang() { const { talk, session, garden } = now ?? {}; set(null); if (talk) void talk.end(); else if (session) void call('call.say', { garden, session, word: 'no' }).then(() => call('call.end', { garden, session })).catch(() => undefined); }
+function hang() { const { talk, session, garden, group } = now ?? {}; set(null); if (group && !talk) for (const one of alsoOf(garden)) says(one, 'no'); if (talk) void talk.end(); else if (session) void call('call.say', { garden, session, word: 'no' }).then(() => call('call.end', { garden, session })).catch(() => undefined); }
 
 /** Who rang while another call went on, since when, and who is there: they may still wait when that one is over. */
 type Later = { garden: string; ring: Parameters<typeof rung>[1]; since: number; there: string[] };
 const later: Later[] = []; let looksLater = false; const isLate = (since: number) => Date.now() - since >= RINGS;
+/** Let go of a call that rings, with a word or without one. */
+const says = ({ garden, ring }: Later, word?: 'no') => void (word ? call('call.say', { garden, session: ring.session, word }) : Promise.resolve()).catch(() => undefined).then(() => call('call.end', { garden, session: ring.session })).catch(() => undefined);
+/** Whether the whole group is called: an app from before does not say so. */
+const ofGroup = (ring: Later['ring'], me: string | null) => ring.group || ring.with.filter((one) => one !== me).length > 1;
+/** Take out what else rings in this group: there is one call in each, and whoever is in it hears all of them. */
+const alsoOf = (garden: string | undefined) => { const some = later.filter((one) => one.garden === garden && ofGroup(one.ring, self)); for (const one of some) later.splice(later.indexOf(one), 1); return some; };
+/** Whoever else called the group this user is in the call of, at the same time or later, is in the same call. */
+function gathers() { const { talk, group, garden } = now ?? {}; if (!talk || !group || past(now)) return; for (const one of alsoOf(garden)) { if (isLate(one.since)) says(one); else talk.joins(one.ring.session, one.ring.from); } }
 /** Ring for whoever still waits, the first of them first. What they said meanwhile tells whether they do. */
 async function ringsLater(me: string | null) {
   // One of them is asked about at a time, so they ring in their order.
@@ -76,14 +85,12 @@ async function ringsLater(me: string | null) {
 function waitsStill(there: Set<string>, frames: Pick<Frame, 'from' | 'word'>[]) { for (const { from, word } of frames) { if (word === 'here') there.add(from); if (word === 'bye' || word === 'no') there.delete(from); } }
 
 /** Somebody rings: the page is told by the app, or was opened by its notification. */
-export function rung(garden: string, ring: Pick<Ringing, 'session' | 'from' | 'with' | 'video'>, me: string | null, since = Date.now(), there = [ring.from]) {
+export function rung(garden: string, ring: Pick<Ringing, 'session' | 'from' | 'with' | 'video' | 'group'>, me: string | null, since = Date.now(), there = [ring.from]) {
   // Two who call each other at the same time are in one call: the one of whoever has the lower address. The other lets go of their own and is in it.
   const both = !!now && !now.session && !now.group && ring.with.length <= 2 && now.garden === garden && now.with[0] === ring.from && now.talk?.state.state !== 'talking' && !past(now); const yields = both && !!me && ring.from < me; const video = now?.video === true;
-  if (now && !past(now) && !yields) { if (now.session !== ring.session && !later.some((one) => one.ring.session === ring.session)) later.push({ garden, ring, since, there }); return; } const before = now?.talk; const others = ring.with.filter((one) => one !== me);
-  set({ garden, session: ring.session, from: ring.from, with: others, group: others.length > 1, video: yields ? video : ring.video, since, there, talk: null, failed: null }); void before?.end(); open('call'); if (yields) void begin();
+  if (now && !past(now) && !yields) { if (now.session !== ring.session && !later.some((one) => one.ring.session === ring.session)) later.push({ garden, ring, since, there }); gathers(); return; } const before = now?.talk; const others = ring.with.filter((one) => one !== me);
+  set({ garden, session: ring.session, from: ring.from, with: others, group: ofGroup(ring, me), video: yields ? video : ring.video, since, there, talk: null, failed: null }); void before?.end(); open('call'); if (yields) void begin();
 }
-/** So long somebody rings: whoever has not answered by then was not there. */
-const RINGS = 45_000;
 /** While somebody rings it is heard whether they still wait: one who gave up, or whose phone went away, does not ring on here. */
 function useStillRings(ring: Ring | null) {
   const { garden, session, from } = ring ?? {}; const waits = session !== undefined && !ring?.talk;
@@ -99,14 +106,19 @@ const useTalk = (talk: Talk | null) => useSyncExternalStore((watch) => talk?.wat
 /** Who rings is let in here, whichever tab is open; and a call whose tab is gone is over. */
 export function Calls({ tabs }: { tabs: readonly OneTab[] }) {
   const mine = useRing(); const me = useMe(); self = me ?? ''; members = useMembers(mine?.garden ?? ''); const stood = useRef(false); const stands = tabs.some((tab) => tab.kind === 'call'); const on = mine !== null; useStillRings(mine);
-  useEvents((event) => { if (event.type === 'ring' && event.session && event.from) rung(event.garden ?? '', { session: event.session, from: event.from, with: event.with ?? [event.from], video: event.video === true }, me); });
+  useEvents((event) => { if (event.type === 'ring' && event.session && event.from) rung(event.garden ?? '', { session: event.session, from: event.from, with: event.with ?? [event.from], video: event.video === true, group: event.group === true }, me); });
   useEffect(() => { if (stands) { stood.current = true; if (!now) close(TAB); } else if (stood.current) { stood.current = false; if (now) hang(); } }, [stands]);
   useEffect(() => { if (!on) void ringsLater(me); }, [on]);
   useEffect(() => { if (!on) return; keepListening(true); return () => keepListening(false); }, [on]);
+  // Whoever comes later finds the call of a group, and joins it.
+  const talks = mine?.group && mine.talk && !past(mine) ? mine.garden : null; useEffect(() => { callsIn(talks); return () => callsIn(null); }, [talks]);
   // It is said why it ended, and then the tab is gone, also where it waits behind others and nobody sees it.
   const talk = mine?.talk ?? null; const { state, why } = useTalk(talk); useEffect(() => { if (state !== 'over') return; const wait = window.setTimeout(() => { if (now?.talk === talk) { set(null); close(TAB); } }, why === null || why === 'bye' ? 900 : 2400); return () => window.clearTimeout(wait); }, [state, why, talk]);
   return null;
 }
+
+/** Whether this user is in the call of this group, or it rings here. */
+export const useCallOf = (garden: string) => { const mine = useRing(); return mine !== null && mine.group && mine.garden === garden && !past(mine); };
 
 /** A canvas of the call itself, put where the page wants it. */
 function Seen({ canvas, className, label, shaped }: { canvas: HTMLCanvasElement; className: string; label: string; /** It has the shape of what it shows, as far as there is room. */ shaped?: boolean }) { const place = useRef<HTMLDivElement>(null); useEffect(() => { place.current?.replaceChildren(canvas); }, [canvas]); return <div ref={place} className={className} role="img" aria-label={label} style={shaped && canvas.width ? { aspectRatio: String(Math.max(0.8, Math.min(1.8, canvas.width / canvas.height))) } : undefined} />; }

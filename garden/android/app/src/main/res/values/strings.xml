@@ -29,6 +29,7 @@
     <string name="message_image">Picture</string>
     <string name="message_file">File</string>
     <string name="message_call">Calling you</string>
+    <string name="message_later">Cannot be opened with this version</string>
     <string name="deed_words">Show the backup words</string>
     <string name="deed_restore">Restore another wallet</string>
     <string name="deed_send">%1$s BUD to %2$s</string>

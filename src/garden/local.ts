@@ -304,7 +304,7 @@ export const objectPath = (object: string) => `/v1/object/${object.replace(/^0x/
 export const messagePath = (session: string, message: string) => `/v1/chat/${session}/${message}`;
 
 /** What the app tells of as it happens. */
-export type Event = { type: string; /** In which garden. */ garden?: string; session?: string; object?: string; from?: string; with?: string[]; video?: boolean; post?: number; /** Of something that is coming: how much of it is there. */ have?: number; of?: number };
+export type Event = { type: string; /** In which garden. */ garden?: string; session?: string; object?: string; from?: string; with?: string[]; video?: boolean; group?: boolean; post?: number; /** Of something that is coming: how much of it is there. */ have?: number; of?: number };
 
 /**
  * Listen to the app's events. The secret goes in the first message, never in

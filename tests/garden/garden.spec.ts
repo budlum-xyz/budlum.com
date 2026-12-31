@@ -363,7 +363,20 @@ test('garden_newer_app_is_told_of_among_the_chats', async ({ page, isMobile }) =
   let newest = NEEDS; await page.route('**/garden/release.json', (route) => route.fulfill({ json: { ...release(newest), desktop: windows(newest) } })); await pair(page); const chats = tab(page, 'chats'); const line = chats.locator('.row').filter({ hasText: 'Budlum' });
   await open(page, 'chats'); await expect(chats.locator('.row')).not.toHaveCount(0); await page.waitForTimeout(400); await expect(line).toHaveCount(0); await open(page, ''); await expect(page.locator('.tab')).toHaveCount(0);
   // One touch fetches it: the site has the file.
-  newest = '9.9.9'; await open(page, 'chats'); await expect(line).toContainText('9.9.9 is ready'); await expect(chats.locator('.row').last()).toContainText('Budlum'); await expect(line.getByRole('link')).toHaveAttribute('href', `/garden/budlum-garden-9.9.9${isMobile ? '.apk' : '-windows-x64.exe'}`); await expect(line.getByRole('link')).toHaveAttribute('download', '');
+  newest = '9.9.9'; await open(page, 'chats'); await expect(line).toContainText('9.9.9 is ready'); await expect(chats.locator('.row').first()).toContainText('Budlum'); await expect(line.getByRole('link')).toHaveAttribute('href', `/garden/budlum-garden-9.9.9${isMobile ? '.apk' : '-windows-x64.exe'}`); await expect(line.getByRole('link')).toHaveAttribute('download', '');
+});
+
+test('garden_what_this_version_cannot_open_says_so_and_leads_to_the_new_one', async ({ page, isMobile }) => {
+  await page.route('**/garden/release.json', (route) => route.fulfill({ json: { ...release('9.9.9'), desktop: windows('9.9.9') } })); await pair(page); const { chain } = await phone(); await open(page, `group=${chain}`); const group = tab(page, 'group'); const file = `/garden/budlum-garden-9.9.9${isMobile ? '.apk' : '-windows-x64.exe'}`;
+  // Whoever has an app from before is told so where the group speaks, whether or not something came they cannot see.
+  await expect(group.locator('.now')).toContainText('Your version is old'); await expect(group.locator('.now a')).toHaveAttribute('href', file);
+  await control({ later: true }); const shut = group.locator('.is-shut'); await expect(shut).toContainText('This version cannot show this'); await expect(shut.getByRole('link', { name: 'Get 9.9.9' })).toHaveAttribute('href', file);
+  // What is said after it is there all the same.
+  await control({ talk: 'And this one opens' }); await expect(group.locator('.said').last()).toContainText('And this one opens'); await expect(shut).toBeVisible(); await group.getByLabel('Write', { exact: true }).fill('I got it'); await group.getByRole('button', { name: 'Send', exact: true }).click(); await expect(group.locator('.said').last()).toContainText('I got it');
+});
+test('garden_nobody_is_sent_for_a_newer_app_where_there_is_none', async ({ page }) => {
+  await page.route('**/garden/release.json', (route) => route.fulfill({ json: { ...release(NEEDS), desktop: windows(NEEDS) } })); await pair(page); const { chain } = await phone(); await open(page, `group=${chain}`); const group = tab(page, 'group'); await control({ later: true });
+  await expect(group.locator('.is-shut')).toContainText('This cannot be opened'); await expect(group.locator('.is-shut a')).toHaveCount(0); await expect(group.locator('.now')).toHaveCount(0);
 });
 
 test('garden_nothing_is_handed_over_with_its_place', async ({ page }) => {
@@ -951,7 +964,7 @@ test('garden_call_that_was_let_in_is_not_ended_by_what_was_asked_before', async 
 });
 
 /** What the app answers to one thing a call asks it, while the test has something else to say than the stand-in. */
-const answers = (page: Page, says: (method: string, params: { session?: string; word?: string; with?: string[] }) => object | null | undefined) => page.route('**/v1/call', async (route) => { const { method, params } = route.request().postDataJSON() ?? {}; const result = says(method, params ?? {}); if (!result) { await route.continue(); return; } const response = await route.fetch(); await route.fulfill({ response, json: { ...(await response.json() as object), result } }).catch(() => undefined); });
+const answers = (page: Page, says: (method: string, params: { session?: string; word?: string; with?: string[]; group?: boolean }) => object | null | undefined) => page.route('**/v1/call', async (route) => { const { method, params } = route.request().postDataJSON() ?? {}; const result = says(method, params ?? {}); if (!result) { await route.continue(); return; } const response = await route.fetch(); await route.fulfill({ response, json: { ...(await response.json() as object), result } }).catch(() => undefined); });
 test('garden_call_goes_where_the_browser_does_not_hand_over_sound_and_pictures', async ({ page }) => {
   await page.addInitScript(() => { Reflect.deleteProperty(window, 'MediaStreamTrackProcessor'); const heard = window as unknown as { heard: number }; heard.heard = 0; const start = AudioBufferSourceNode.prototype.start; AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, ...at: []) { heard.heard += 1; return start.apply(this, at); }; });
   await pair(page); const { chain, chat: id } = await phone(); await open(page, `chat=${chain}.${id}`); await tab(page, 'chat').getByRole('button', { name: 'Video', exact: true }).click(); const call = tab(page, 'call');
@@ -988,6 +1001,22 @@ test('garden_two_who_call_each_other_at_once_are_in_one_call', async ({ page }) 
   // Both know which of the two calls it is: the one of whoever has the lower address.
   if (milo < rosa) { await expect(call.locator('.bar')).toContainText(/00:0[1-9]/); expect(said).toContain(theirs); expect(own).toBe(theirs); await expect.poll(() => ended).toBe(true); } else { await page.waitForTimeout(1200); await expect(call.locator('.waits-for')).toBeVisible(); expect(said).toEqual([]); expect(ended).toBe(false); }
   await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('garden_two_who_call_their_group_at_once_are_in_one_call', async ({ page }) => {
+  await control({ version: '1.2.1' }); await pair(page); const { chain, theo, milo, rosa } = await phone(); const theirs = `0x${'ef'.repeat(32)}`; const started: { with?: string[]; group?: boolean }[] = []; const said: string[] = []; const ended: string[] = [];
+  await answers(page, (method, params) => { if (method === 'call.start') started.push(params); if (method === 'call.say') said.push(`${params.word} ${params.session}`); if (method === 'call.end') ended.push(params.session ?? ''); return method === 'call.next' ? { frames: [] } : null; });
+  await open(page, `group=${chain}`); await tab(page, 'group').getByRole('button', { name: 'Call', exact: true }).click(); const call = tab(page, 'call'); await expect(call.locator('.waits-for')).toBeVisible(); await expect.poll(() => started.length).toBe(1); expect(started[0].group).toBe(true);
+  // Theo called as well: his session is one more of this call, and nothing rings and nothing ends.
+  await control({ event: { type: 'ring', garden: chain, session: theirs, from: theo, with: [theo, milo, rosa], video: false, group: true } }); await expect(call.locator('.bar')).toContainText(/00:0[1-9]/); expect(said).toContain(`here ${theirs}`); expect(ended).toEqual([]); await expect(call.getByRole('alert')).toHaveCount(0);
+  await call.getByRole('button', { name: 'End', exact: true }).click(); await expect.poll(() => ended.length).toBe(2); expect(ended).toContain(theirs); await expect(page.locator('.tab.is-call')).toHaveCount(0); await page.waitForTimeout(500); await expect(page.locator('.tab.is-call')).toHaveCount(0); await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+test('garden_whoever_comes_later_joins_the_call_of_a_group', async ({ page }) => {
+  await pair(page); const { chain, milo } = await phone(); const started: { with?: string[]; group?: boolean }[] = []; await answers(page, (method, params) => { if (method === 'call.start') started.push(params); return null; });
+  await open(page, `group=${chain}`); const group = tab(page, 'group'); await expect(group.locator('.now')).toHaveCount(0); await control({ calls: 'milo' }); await expect(group.locator('.now')).toContainText('1 in the call');
+  // Only those who are in it are called, and nobody is rung anew.
+  await group.getByRole('button', { name: 'Join', exact: true }).click(); await expect.poll(() => started).toEqual([expect.objectContaining({ with: [milo], group: true })]); await expect(tab(page, 'call').locator('.bar')).toContainText(/00:0[1-9]/);
+  await control({ calls: null }); await tab(page, 'call').getByRole('button', { name: 'End', exact: true }).click(); await expect(page.locator('.tab.is-call')).toHaveCount(0); await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('garden_a_call_of_whoever_is_gone_without_a_word_ends_by_itself', async ({ page }) => {
