@@ -377,6 +377,8 @@ test('garden_what_this_version_cannot_open_says_so_and_leads_to_the_new_one', as
 test('garden_nobody_is_sent_for_a_newer_app_where_there_is_none', async ({ page }) => {
   await page.route('**/garden/release.json', (route) => route.fulfill({ json: { ...release(NEEDS), desktop: windows(NEEDS) } })); await pair(page); const { chain } = await phone(); await open(page, `group=${chain}`); const group = tab(page, 'group'); await control({ later: true });
   await expect(group.locator('.is-shut')).toContainText('This cannot be opened'); await expect(group.locator('.is-shut a')).toHaveCount(0); await expect(group.locator('.now')).toHaveCount(0);
+  // A file with nothing in it is a file all the same.
+  await control({ nothing: true }); await expect(group.getByText('nothing.txt')).toBeVisible(); await expect(group.locator('.is-shut')).toHaveCount(1);
 });
 
 test('garden_nothing_is_handed_over_with_its_place', async ({ page }) => {
