@@ -7,7 +7,7 @@ import { CUBE, PETALS } from './shapes.ts';
 
 /** Where each lies, in cubes from where somebody arrives: to the left as one looks at it, ahead, and how wide and long. Instead of a word there may be a mouse of six cubes: which of its two buttons is meant. */
 type Lie = readonly [code: string, text: string | 0 | 1, left: number, ahead: number, wide: number, long: number];
-const KEYS: readonly Lie[] = [['up', 'W', 12, 0, 2, 2], ['left', 'A', 14, -2, 2, 2], ['down', 'S', 12, -2, 2, 2], ['right', 'D', 10, -2, 2, 2], ['run', 'SHIFT', -8, 0, 5, 2], ['leap', 'SPACE', -8, -2, 5, 2],
+const KEYS: readonly Lie[] = [['up', 'W', 12, 0, 2, 2], ['left', 'A', 14, -2, 2, 2], ['down', 'S', 12, -2, 2, 2], ['right', 'D', 10, -2, 2, 2], ['leap', 'SPACE', -8, -1, 5, 2],
   /* It lies beside the W, as it does on a keyboard. */ ['roll', 'E', 10, 0, 2, 2], ['roll', 'ROLL', 8, 0, 4, 2],
   /* The button of the hand, with the two things it is for beside it: a card, and to be rid of what holds somebody. And the one that looks round. */ ['card', 1, -8, 3, 3, 7], ['card', 'CARD', -11, 7, 5, 3], ['card', 'FREE', -11, 3, 5, 3], ['look', 0, 14, 3, 3, 7], ['look', 'LOOK', 11, 5, 5, 3]];
 /** Where somebody else may be there is a key to speak with whoever stands beside them. */

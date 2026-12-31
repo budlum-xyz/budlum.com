@@ -150,10 +150,16 @@
   "chat.voice": "Voice",
   "chat.image": "Picture",
   "chat.file": "File",
+  "chat.later": "A message that cannot be opened",
+  "chat.shut": "This version cannot show this. Get the new one",
+  "chat.broken": "This cannot be opened",
+  "chat.older": "Your version is old, and some messages may not show",
   "chats.voice": "{name} sent a voice message",
   "chats.image": "{name} added a picture",
   "chats.file": "{name} added a file",
   "chats.update": "{version} is ready",
+  "chats.later": "{name} sent something this version cannot show",
+  "chats.get": "Get {version}",
   "chat.unread": "{count} unread",
   "chat.nick": "Nickname",
   "chat.quiet": "Mute",
@@ -181,6 +187,8 @@
   "call.ringsPicture": "Is calling with video",
   "call.from": "{name} is calling",
   "call.answer": "Answer",
+  "call.goesOn": "{count} in the call",
+  "call.join": "Join",
   "call.decline": "Decline",
   "call.ringing": "Ringing",
   "call.mute": "Mute",
@@ -424,5 +432,5 @@
   "land.look": "LOOK",
   "land.rolls": "Roll",
   "land.speak": "Speak with whoever is beside you",
-  "land.long": "The garden of your group, under a star of stone. Walk with W A S D or the arrow keys, run with Shift, jump with Space and once more in the air, and roll with E. Hold the left mouse button and move the mouse to look around and up. Every click of the right button throws a card, and five of them pull you free. Hold it over somebody to see them from closer by, and let go to throw: the longer you point at them, the straighter it flies. With somebody in reach the same click does what only you can do, and then it is cards again until you are ready for it once more. As Lubo, hold the right button on the floor and move the mouse to build. Whoever of the group is here has their name over them. C opens the chat with whoever stands beside you, and Enter sends."
+  "land.long": "The garden of your group, under a star of stone. Walk with W A S D or the arrow keys: whoever keeps to one way becomes faster and faster. Jump with Space and once more in the air, and roll with E. Hold the left mouse button and move the mouse to look around and up. Every click of the right button throws a card, and five of them pull you free. Hold it over somebody to see them from closer by, and let go to throw: the longer you point at them, the straighter it flies. With somebody in reach the same click does what only you can do, and then it is cards again until you are ready for it once more. As Lubo, hold the right button on the floor and move the mouse to build. Whoever of the group is here has their name over them. C opens the chat with whoever stands beside you, and Enter sends."
 }

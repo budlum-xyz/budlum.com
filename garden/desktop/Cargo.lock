@@ -887,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "budlum-garden-desktop"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "base64 0.22.1",
  "budlum-garden-ffi",
@@ -913,7 +913,7 @@ dependencies = [
 
 [[package]]
 name = "budlum-garden-ffi"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "base64 0.22.1",
  "bincode",

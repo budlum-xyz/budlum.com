@@ -26,6 +26,7 @@
   "message.voice": "Voice message",
   "message.image": "Picture",
   "message.file": "File",
+  "message.later": "Needs a newer version",
   "message.call": "Calling you",
   "close": "Close",
   "show": "Show Garden",

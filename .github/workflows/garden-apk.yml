@@ -80,6 +80,8 @@ jobs:
         run: sudo env "PATH=$PATH" python3 garden/tests/parted.py garden/ffi/target/release/garden-dev
       - name: Two who write to each other first while apart, and a call one of three drops out of
         run: sudo env "PATH=$PATH" python3 garden/tests/pairs.py garden/ffi/target/release/garden-dev
+      - name: One who speaks to a whole garden, whoever can hear it
+        run: sudo env "PATH=$PATH" python3 garden/tests/owed.py garden/ffi/target/release/garden-dev
       # And two phones in two homes, with an internet of the test's own
       # between them: apart at first, then each behind a router of its own.
       - name: Two homes begin the testnet each for itself, and it is one

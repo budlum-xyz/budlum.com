@@ -36,6 +36,13 @@ def wifi(phones):
     """A bridge with one namespace for each phone, and no way out of it."""
     for n in range(1, phones + 1):
         sh("ip", "netns", "del", f"g{n}", check=False)
+        # What was in a namespace goes a moment after it, and the next trial
+        # may begin sooner than that.
+        for _ in range(100):
+            sh("ip", "link", "del", f"gv{n}", check=False)
+            if not os.path.exists(f"/sys/class/net/gv{n}"):
+                break
+            time.sleep(0.1)
     sh("ip", "link", "del", "gwifi", check=False)
     sh("ip", "link", "add", "gwifi", "type", "bridge", "mcast_snooping", "0")
     sh("ip", "link", "set", "gwifi", "up")

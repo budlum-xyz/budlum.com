@@ -150,10 +150,16 @@
   "chat.voice": "Ses",
   "chat.image": "Resim",
   "chat.file": "Dosya",
+  "chat.later": "Açılamayan bir mesaj",
+  "chat.shut": "Bunu bu sürümle açamazsın. Yeni sürümü indir",
+  "chat.broken": "Bu açılamıyor",
+  "chat.older": "Sürümün eski, bazı mesajlar görünmeyebilir",
   "chats.voice": "{name} bir ses gönderdi",
   "chats.image": "{name} bir resim ekledi",
   "chats.file": "{name} bir dosya ekledi",
   "chats.update": "{version} hazır",
+  "chats.later": "{name} bu sürümle açılamayan bir şey gönderdi",
+  "chats.get": "{version} sürümünü indir",
   "chat.unread": "{count} okunmamış",
   "chat.nick": "Takma ad",
   "chat.quiet": "Sessiz",
@@ -181,6 +187,8 @@
   "call.ringsPicture": "Görüntülü arıyor",
   "call.from": "{name} arıyor",
   "call.answer": "Yanıtla",
+  "call.goesOn": "{count} kişi aramada",
+  "call.join": "Katıl",
   "call.decline": "Reddet",
   "call.ringing": "Çalıyor",
   "call.mute": "Sesi kapat",
@@ -424,5 +432,5 @@
   "land.look": "BAK",
   "land.rolls": "Yuvarlan",
   "land.speak": "Yanındakiyle konuş",
-  "land.long": "Grubunun taş bir yıldızın altındaki bahçesi. W A S D ya da ok tuşlarıyla yürü, Shift ile koş, Boşluk ile zıpla, havada bir kez daha zıpla, E ile yuvarlan. Farenin sol tuşunu basılı tutup hareket ettirerek etrafa ve yukarı bak. Sağ tuşa her tıklayışında bir kart atarsın, seni tutan şeyden de arka arkaya beş kez tıklayarak kurtulursun. Birinin üzerinde basılı tutunca onu daha yakından görürsün, bırakınca kart gider: üzerinde ne kadar uzun tutarsan kart o kadar düz gider. Menzilinde biri varsa aynı tıklama yalnız senin yapabildiğin şeyi yapar, ona yeniden hazır olana kadar da kart atarsın. Lubo'yken sağ tuşu zeminde basılı tutup fareyi gezdirerek inşa edersin. Gruptan burada olanların adı üstlerinde yazar. C yanındakiyle sohbeti açar, Enter gönderir."
+  "land.long": "Grubunun taş bir yıldızın altındaki bahçesi. W A S D ya da ok tuşlarıyla yürü: aynı yönde gittikçe hızlanırsın. Boşluk ile zıpla, havada bir kez daha zıpla, E ile yuvarlan. Farenin sol tuşunu basılı tutup hareket ettirerek etrafa ve yukarı bak. Sağ tuşa her tıklayışında bir kart atarsın, seni tutan şeyden de arka arkaya beş kez tıklayarak kurtulursun. Birinin üzerinde basılı tutunca onu daha yakından görürsün, bırakınca kart gider: üzerinde ne kadar uzun tutarsan kart o kadar düz gider. Menzilinde biri varsa aynı tıklama yalnız senin yapabildiğin şeyi yapar, ona yeniden hazır olana kadar da kart atarsın. Lubo'yken sağ tuşu zeminde basılı tutup fareyi gezdirerek inşa edersin. Gruptan burada olanların adı üstlerinde yazar. C yanındakiyle sohbeti açar, Enter gönderir."
 }

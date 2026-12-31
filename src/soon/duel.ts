@@ -9,18 +9,18 @@ import type { V3 } from './math.ts';
 import type { Blow, BlowKind, Duel, Raised, Stuck } from './state.ts';
 
 export type Kin = 'lubo' | 'bordo' | 'green' | 'white';
-/** A whole life, in petals; and what each blow costs: a card one cube, and the rest what whoever strikes is able to. */
-export const WHOLE = 40; export const COSTS: Record<BlowKind, number> = { card: 4, strike: 1, pen: 2, fist: 4, claw: 2, rope: 8 };
+/** A whole life, in petals; and what each blow costs: a card half a cube, and the rest what whoever strikes is able to. */
+export const WHOLE = 40; export const COSTS: Record<BlowKind, number> = { card: 2, strike: 1, pen: 2, fist: 4, claw: 2, rope: 8 };
 /** What flowers give back: to whoever strokes one, and to whoever lies among them. */
 export const STROKES = 2; export const RESTS = 4;
 /** How near Lubo has to be for his large fist, and how much further whoever is struck may have gone meanwhile; and how far each of the strong things reaches. */
-export const REACH = 40; export const LATE = 14; export const STRONG = { rope: [26, 210], fan: 290, claw: 380 } as const;
+export const REACH = 40; export const LATE = 14; export const STRONG = { rope: [26, 185], fan: 325, claw: 380 } as const;
 /** So long each of them needs until they can do again what only they can do: until then a click is a card, whoever stands there. */
 export const COOLS: Record<Kin, number> = { lubo: 10, bordo: 30, green: 10, white: 10 };
 /** So often somebody has to pull at what holds them, one after another: whoever waits longer than this between two of them begins anew. Nothing else lets them go. */
 export const TUGS = 5; export const SOON = 1.2;
 /** After so many moves the floor wants something back from Lubo. A blow with his large hand counts for two. */
-export const MOVES = 4;
+export const MOVES = 4; /** And at every so manieth blow the black book is tired, and goes down on its knees. */ export const KNEELS = 4;
 /** So long after only one is left standing everybody begins anew. */
 export const ANEW = 20; /** How long a card stays in a cover. */ export const STAYS = 30;
 /** Where the four cards of Stella go, in degrees from where she looks. */
@@ -37,8 +37,8 @@ export class Duelist {
   /** Whether they can do now what only they can do; and that they have just done it. */
   ready(kin: Kin, t: number) { return t - (this.did[kin] ?? -1e9) >= COOLS[kin]; }
   spent(kin: Kin, t: number) { this.did[kin] = t; }
-  /** Somebody was hit: what comes of it. The black book goes down on its knees at every second blow. */
-  hurt(petals: number, kin: Kin): 'lost' | 'kneels' | 'hit' | null { if (this.lost) return null; this.life = Math.max(0, this.life - petals); if (this.lost) return 'lost'; if (kin === 'white') { this.struck += 1; if (this.struck % 2 === 0) return 'kneels'; } return 'hit'; }
+  /** Somebody was hit: what comes of it. */
+  hurt(petals: number, kin: Kin): 'lost' | 'kneels' | 'hit' | null { if (this.lost) return null; this.life = Math.max(0, this.life - petals); if (this.lost) return 'lost'; if (kin === 'white') { this.struck += 1; if (this.struck % KNEELS === 0) return 'kneels'; } return 'hit'; }
   /** Says whether it did them any good. */
   heal(petals: number): boolean { if (this.lost || this.life >= WHOLE) return false; this.life = Math.min(WHOLE, this.life + petals); return true; }
   sticks(t: number, card: Omit<Stuck, 'ago'>) { this.stuck.push({ ...card, ago: 0, t }); if (this.stuck.length > 8) this.stuck.shift(); }
@@ -53,7 +53,7 @@ export const over = (lives: readonly number[]) => lives.length > 1 && lives.filt
 /** When Ebysa sees somebody next who is not there, so many seconds from now; and how long. */
 const AFTER = [12, 18, 6, 40, 36, 24, 9, 30] as const; export const ASTRAY = 4; export const nextAstray = (luck: number) => AFTER[Math.floor(luck * AFTER.length) % AFTER.length];
 /** Stella does not see what is far from her: up to the first of these everything is as it is, and from the last on it is nothing but large points. How large those become, of the height of the picture. */
-export const FAR_SIGHT = [110, 145, 195] as const; export const POINT = 1 / 60;
+export const FAR_SIGHT = [165, 218, 293] as const; export const POINT = 1 / 60;
 /** How large a point is for somebody's eyes, so far away from them: nothing where they see everything. Every step is twice as large as the one before, so that the small ones lie in the large ones. */
 export const pointOf = (kin: Kin, far: number) => (kin !== 'green' || far < FAR_SIGHT[0] ? 0 : far < FAR_SIGHT[1] ? POINT / 4 : far < FAR_SIGHT[2] ? POINT / 2 : POINT);
 /** So long somebody has to look at one of the others until a card flies straight at them; so long they may slip off; and so long it takes until it is forgotten. */

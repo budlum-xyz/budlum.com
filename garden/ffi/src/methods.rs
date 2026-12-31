@@ -891,11 +891,9 @@ pub fn garden_call(
         }
         "call.start" => {
             let with = parties(params, view)?;
-            let video = params
-                .get("video")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            Ok((json!({ "session": life.call(&with, video)? }), none))
+            let is = |field: &str| params.get(field).and_then(Value::as_bool) == Some(true);
+            let session = life.call(&with, is("video"), is("group"))?;
+            Ok((json!({ "session": session }), none))
         }
         "call.say" => {
             let word = need(params, "word")?;

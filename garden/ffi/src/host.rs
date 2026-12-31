@@ -31,8 +31,8 @@ pub trait AppHost: Send + Sync {
     fn post(&self, url: String, body: String) -> HttpAnswer;
     /// Tell the user of a message or a call while no page is open. `who` is
     /// the address of whoever it is from, `from` what they are called, `kind`
-    /// is `text`, `voice`, `image`, `file` or `call`, and `text` is the start
-    /// of a text message.
+    /// is `text`, `voice`, `image`, `file`, `call` or, where this app cannot
+    /// open it, `later`, and `text` is the start of a text message.
     fn notify(&self, session: String, who: String, from: String, kind: String, text: String);
     /// Listen for the phones on the same Wi-Fi from now on, or stop. A phone
     /// that listens hears whatever anybody there says to everybody, and wakes

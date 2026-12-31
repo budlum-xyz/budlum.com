@@ -21,7 +21,7 @@ import { ACTS, CROUCH, FLIP, HOLDS, ROLL, rolled, NO_MORE, ROPE, SEAT, TUMBLES, 
 import { Face, type Drawn, type MienName } from './face.ts';
 import { ARM, Arm, BENDS, BONE, BONES, Leg, REACHES as BRINGS, type Bend, type Ends, type Level, type Lines } from './limb.ts';
 import { STEP } from './land.ts';
-import { about, after, all, around, chance, clamp, ease, long, mix, moved, partly, put, RAD, smooth, still, sub, TAU, times, turnOnly, turnX, turnY, turnZ, unit, type M34, type V3 } from './math.ts';
+import { about, add, after, all, around, chance, clamp, ease, long, mix, moved, partly, put, RAD, smooth, still, sub, TAU, times, turnBack, turnOnly, turnX, turnY, turnZ, unit, type M34, type V3 } from './math.ts';
 import { curve, Spring } from './time.ts';
 
 type Side = 'L' | 'R'; const ARM_JOINTS = ARM + 1;
@@ -43,7 +43,7 @@ const goesAt = (u: number) => (u * (2 - u)) ** 2;
 const GIVE = { most: 1.07, near: 0.76, soon: 0.9 } as const;
 
 /** How long one pull takes at what holds them: nobody pulls all at once. */ const PULL = 0.09;
-/** How soon a hand is where it is held, how soon an arm is where it found that this has to be, and how soon both of that when it lies on something that moves. */ const HELD_AT = 26; const COMES = 42; const CLINGS = 90;
+/** How soon a hand is where it is held, how soon an arm is where it found that this has to be, and how soon both of that when it lies on something that moves. */ const HELD_AT = 26; const COMES = 42; const CLINGS = 90; /** A card is as wide as this beyond its middle, and finds the book with all of it: so far beside the book its middle may still be. Below, where the legs begin, it is less. */ const EDGE = 1.6;
 
 /** Each has a way of their own to go. */
 /** How far the pages open at the most, in degrees, before the layer and behind it. Hair lies over the covers and holds them: whoever has some opens a little in front, and behind not at all. */
@@ -51,25 +51,26 @@ const BARE = [8, 17] as const; const HELD = [3.4, 0] as const;
 /** A hand that is up beside the book, in degrees. With hair on both sides an arm goes out under it first, and up beside it. */
 type Raised = Partial<Bend> & { up?: number }; const FREE: Record<'B' | 'S', Raised> = { S: { open: 100, out: 60, bend: 80, up: 8 }, B: { out: 82, bend: 32, curl: -8 } }; const ASIDE: Record<'B' | 'S', Raised> = { S: { open: 100, out: 27, bend: 28, curl: 48, swing: 14 }, B: { out: 72, bend: 40, curl: 30, swing: 8 } };
 /** And how far the arm at the open side goes down and up along the layer: what hair lies over it cannot come out of. Whoever has their arms lower crouches less: a hand has to come over what it strokes. */
-export type Manner = { opens: readonly [front: number, back: number]; raised: Record<'B' | 'S', Raised>; slides: readonly [down: number, up: number]; crouch: number; /** How far they reach behind the middle of the book, with their hair; and how far a foot goes from its middle to its side, and a hand from its middle to the floor it leans on. */ behind: number; /** How far their hair stands out at the sides of the book. */ veil: number; broad: number; palm: number; pace: number; sway: number; bounce: number; lift: number; arms: number; airy: number };
+export type Manner = { opens: readonly [front: number, back: number]; raised: Record<'B' | 'S', Raised>; slides: readonly [down: number, up: number]; crouch: number; /** How far they reach behind the middle of the book, with their hair; and how far a foot goes from its middle to its side, and a hand from its middle to the floor it leans on. */ behind: number; /** How far their hair stands out at the sides of the book. */ veil: number; broad: number; palm: number; pace: number; sway: number; bounce: number; lift: number; arms: number; airy: number; /** How much what they do tires them: half as much is twice as long until they are. */ tires: number };
 export const MANNERS: Record<string, Manner> = {
-  lubo: { opens: BARE, raised: FREE, slides: [-4, 12], crouch: 1, behind: 2.7, veil: 0, broad: 2.4, palm: 1.5, pace: 1, sway: 1, bounce: 1, lift: 1, arms: 1, airy: 1 },
-  bordo: { opens: HELD, raised: ASIDE, slides: [-1.2, 0.8], crouch: 0.68, behind: 5.2, veil: 1.2, broad: 2.9, palm: 2.6, pace: 1.05, sway: 0.8, bounce: 0.8, lift: 0.9, arms: 0.85, airy: 0.9 },
-  green: { opens: HELD, raised: ASIDE, slides: [-1.4, 0.6], crouch: 0.8, behind: 4.8, veil: 2.8, broad: 3.6, palm: 2.6, pace: 1.03, sway: 1.3, bounce: 1.25, lift: 1.05, arms: 1.15, airy: 1.05 },
-  white: { opens: HELD, raised: FREE, slides: [-3.5, 2.6], crouch: 1.12, behind: 5.4, veil: 0.8, broad: 3.4, palm: 1.7, pace: 0.94, sway: 1.12, bounce: 0.85, lift: 1.15, arms: 0.95, airy: 1.1 },
+  lubo: { opens: BARE, raised: FREE, slides: [-4, 12], crouch: 1, behind: 2.7, veil: 0, broad: 2.4, palm: 1.5, pace: 1, sway: 1, bounce: 1, lift: 1, arms: 1, airy: 1, tires: 1 },
+  bordo: { opens: HELD, raised: ASIDE, slides: [-1.2, 0.8], crouch: 0.68, behind: 5.2, veil: 1.2, broad: 2.9, palm: 2.6, pace: 1.05, sway: 0.8, bounce: 0.8, lift: 0.9, arms: 0.85, airy: 0.9, tires: 1 },
+  green: { opens: HELD, raised: ASIDE, slides: [-1.4, 0.6], crouch: 0.8, behind: 4.8, veil: 2.8, broad: 3.6, palm: 2.6, pace: 1.03, sway: 1.3, bounce: 1.25, lift: 1.05, arms: 1.15, airy: 1.05, tires: 1 },
+  white: { opens: HELD, raised: FREE, slides: [-3.5, 2.6], crouch: 1.12, behind: 5.4, veil: 0.8, broad: 3.4, palm: 1.7, pace: 0.94, sway: 1.12, bounce: 0.85, lift: 1.15, arms: 0.95, airy: 1.1, tires: 0.5 },
 };
 
-/** Whoever runs straight ahead becomes faster with time, in three steps, one after another. Straight is whatever leaves the way they are on by no more than this, to either side; whoever turns further at once runs as before, and may begin again. That way comes after them little by little, and with somebody who turns gently it goes nearly along: a long bow is no turn. */
-export const STRAIGHT = 54 * RAD; const FOLLOWS = 0.22; const GEARS = [1.1, 2.7, 4.4] as const; const SHIFTS = 0.45;
+/** There is no key to run: whoever keeps to one way becomes faster by themselves. They begin at a walk, run before a second is over, and after that become faster still in three steps, one after another. A way is kept by whoever leaves it by no more than a quarter of a turn, to either side; whoever turns further than that breaks it, and begins again at a walk. The way comes after them, so that one quarter after another is no break, and with somebody who turns gently it goes nearly along. A little is let through beyond the quarter, for two keys make it exactly; and for as long as `LETS` nobody has stopped who only goes from one key to the next. */
+export const STRAIGHT = 92 * RAD; const FOLLOWS = 4; const STARTS = [0.3, 0.8] as const; const GEARS = [1.1, 2.7, 4.4] as const; const SHIFTS = 0.45; export const LETS = 0.15;
 export class Streak {
-  private way: number | null = null; private last = 0; private long = 0; /** How many of the steps they have taken. */ get gear(): number { return GEARS.filter((at) => this.long > at).length; }
-  /** `way` is where they run to, or nothing when they do not run. Says how fast they may be now. */
+  private way: number | null = null; private last = 0; private long = 0; private stops = 0; /** How many of the steps they have taken. */ get gear(): number { return GEARS.filter((at) => this.long > at).length; }
+  /** `way` is where they run to, or nothing when they do not run. Says how fast they may be now: somebody in the air gains nothing, and loses it only by turning or letting go, as on the ground. */
   step(dt: number, way: number | null, holds = false): number {
-    if (way === null) { this.way = null; this.long = 0; return RUN; }
-    const turned = around(way - this.last); this.last = way; if (this.way !== null) { this.way = around(this.way + 0.75 * turned * smooth(1.6, 0.8, Math.abs(turned) / dt)); this.way = around(this.way + around(way - this.way) * ease(FOLLOWS, dt)); }
-    if (this.way === null || Math.abs(around(way - this.way)) > STRAIGHT) { this.way = way; this.long = 0; } else if (!holds) this.long += dt;
-    return mix(RUN, DASH, GEARS.reduce((all, at) => all + smooth(at, at + SHIFTS, this.long), 0) / GEARS.length);
+    if (way === null) { this.stops += dt; if (this.stops > LETS) { this.way = null; this.long = 0; } return this.fast; } this.stops = 0;
+    const turned = around(way - this.last); this.last = way; if (this.way !== null) { this.way = around(this.way + 0.75 * turned * smooth(1.6, 0.8, Math.abs(turned) / dt)); }
+    /* It is a break by how the way was before it comes after them: a slow picture lets nothing through. */ if (this.way === null || Math.abs(around(way - this.way)) > STRAIGHT) { this.way = way; this.long = 0; } else { this.way = around(this.way + around(way - this.way) * ease(FOLLOWS, dt)); if (!holds) this.long += dt; }
+    return this.fast;
   }
+  private get fast(): number { return mix(mix(WALK, RUN, smooth(...STARTS, this.long)), DASH, GEARS.reduce((all, at) => all + smooth(at, at + SHIFTS, this.long), 0) / GEARS.length); }
 }
 export type Want = { /** Where to, over the floor, as fast as it is long. */ x: number; z: number; /** Pressed right now. */ leap?: boolean; /** Still pressed: the leap goes higher. */ held?: boolean; /** Where to look while nobody goes anywhere. */ face?: number; /** Nobody told them to: they go there because they would like to, and rest as much as before. */ own?: boolean; /** So fast they are, tired or not: somebody else knows it better. */ told?: boolean };
 type Foot = { side: Side; x: number; z: number; yaw: number; /** At which part of its round it left the floor, and how far it is on its way from there to where it comes down. */ from: number; gone: number; down: boolean; /** Right now: how high, and how its sole leans, to the front and to its side; and what is left of how it leaned before it began to do something else. */ y: number; pitch: number; toe: number; roll: number; left: { pitch: number; toe: number; y: number; roll: number }; fresh: boolean; /** Whether it stood when they left the floor; how far it is free of it, from nothing to one; and what keeps it away from where its leg begins, in their own measure. */ stood: boolean; free: number; kept: V3; at: V3; /** How high the ground is that it is over, or on, and how high it was where it left it; where it goes; and how far that is from where it would be on flat ground. */ on: number; since: number; goal: readonly [x: number, z: number, high: number] | null; off: readonly [number, number] };
@@ -158,7 +159,7 @@ export class Walker {
     else { this.flung = name === 'flip' ? clamp(this.came * 0.86, goes ? 34 : 15, RUN) : name === 'back' ? -36 : 0; if (this.air) { this.began = this.aloft; this.flight = Math.max(0.3, this.sinks(this.rise)); } else { this.ready = FLIP.lifts; this.buffered = 0; } }
   }
   /** It costs them strength. */
-  private tires(much: number) { this.tired = Math.min(1, this.tired + much); this.eased = 0; }
+  private tires(much: number) { this.tired = Math.min(1, this.tired + much * this.manner.tires); this.eased = 0; }
   /** Whether nothing is left. Then it takes a while until there is enough again for another roll. */ private spent = false; private get empty(): boolean { this.spent = this.tired > (this.spent ? 0.7 : SPENT); return this.spent; }
   /** How fast they can still be. A dash is lost first, and then the run comes down to a jog. */
   private get most(): number { return Math.min(this.gasps > 0 ? WALK * 1.3 : DASH, this.tired < 0.72 ? mix(DASH, RUN, smooth(FELT, 0.72, this.tired)) : mix(RUN, 0.65 * RUN, smooth(0.72, 1, this.tired))); }
@@ -345,7 +346,7 @@ export class Walker {
   private ends() { const { act, next_ } = this; if (!act) return; this.last = act.name; this.over_ = this.time; this.thrown = null; if (act.name === 'roll') this.act = null; this.next_ = null; if (this.air) { this.act = null; return; } if (next_) this.do(next_); else if (this.asks > 0) { if (this.empty) { this.asks = 0; this.gasps = 1.3; } else this.tumble(); } }
   /** What they do takes strength, or gives it back: whoever goes as fast as they can loses it, and whoever stands, sits or lies has all of it again soon. */
   private strains(dt: number, asked: number, turns: boolean) {
-    this.eased += dt; const v = Math.abs(this.speed); if (!turns && asked > WALK * 1.3 && v > WALK * 0.8) { this.tired = Math.min(1, this.tired + dt * mix(0.02, 0.058, smooth(RUN * 1.05, DASH * 0.96, v))); this.eased = 0.2; } else if (!this.air && !turns) this.tired = Math.max(0, this.tired - (dt * smooth(0.15, 0.9, this.eased)) / (asked > 1 ? 17 : this.lies[2] > 0.3 ? 5.5 : 7));
+    this.eased += dt; const v = Math.abs(this.speed); if (!turns && asked > WALK * 1.3 && v > WALK * 0.8) { this.tired = Math.min(1, this.tired + dt * this.manner.tires * mix(0.02, 0.058, smooth(RUN * 1.05, DASH * 0.96, v))); this.eased = 0.2; } else if (!this.air && !turns) this.tired = Math.max(0, this.tired - (dt * smooth(0.15, 0.9, this.eased)) / (asked > 1 ? 17 : this.lies[2] > 0.3 ? 5.5 : 7));
     const shows = Math.max(smooth(FELT - 0.05, 0.95, this.tired), smooth(0, 0.4, this.gasps)); this.weary += (shows - this.weary) * ease(3, dt);
   }
   /** The feet of somebody who rolls. The one that stands does so until the leg has to go along, one that was on its way comes down before them; and both of them are where they will stand before any weight is on them. */
@@ -365,7 +366,7 @@ export class Walker {
   /** How far a book that lies like this has to be lifted so that nothing of it is in the floor, however uneven that is; or let down to lie on it, for as much of its weight as rests there. What is higher than a step is a wall, and nobody is lifted onto that. */
   private upon(body: M34, rests: number): number {
     const { book } = this.build; let need = -Infinity; const [s, c] = [Math.sin(this.yaw), Math.cos(this.yaw)]; const most = this.base + STEP + 1; const under = (x: number, z: number, most: number) => { const { ground } = this; if (!ground) return this.base; let high = -Infinity; for (const d of [0, -2.2, 2.2, -4.4, 4.4]) { const h = ground(x + s * d, z + c * d); if (h < most) high = Math.max(high, h - 0.85 * Math.abs(d)); } return high; };
-    const middle = (book.x[0] + book.x[1]) / 2; for (const x of [book.x[0], middle, book.x[1]]) for (const y of [book.y[0], (book.y[0] + book.y[1]) / 2, book.y[1]]) for (const z of [book.back, book.front]) { const p = put(body, [x, y, z]); if (this.y + p[1] > this.base + 14) continue; const on = this.ground && this.tumbles ? Math.min(this.ground(...this.over(put(body, [middle, y, z])[0], p[2])), most + STEP) : this.base; need = Math.max(need, under(...this.over(p[0], p[2]), Math.max(most, on + STEP + 1)) + 0.04 - this.y - p[1]); } return need > 0 ? need : rests > 0 ? rests * Math.max(need, -SPREAD) : 0;
+    const middle = (book.x[0] + book.x[1]) / 2; for (const x of [book.x[0], middle, book.x[1]]) for (const y of [book.y[0], (book.y[0] + book.y[1]) / 2, book.y[1]]) for (const z of [book.back, book.front]) { const p = put(body, [x, y, z]); if (this.y + p[1] > this.base + 14 + 1.5 * STEP) continue; const on = this.ground && this.tumbles ? Math.min(this.ground(...this.over(put(body, [middle, y, z])[0], p[2])), most + 2.5 * STEP) : this.base; need = Math.max(need, under(...this.over(p[0], p[2]), Math.max(most, on + STEP + 1)) + 0.04 - this.y - p[1]); } return need > 0 ? need : rests > 0 ? rests * Math.max(need, -SPREAD) : 0;
   }
 
   /** Where all of it stands. Nothing here makes it larger or smaller: a book is stiff. */
@@ -374,6 +375,13 @@ export class Walker {
   trail(limb: 'legL' | 'legR' | 'armB' | 'armS'): V3[] { const { at } = this.build.lines[limb]; const n = at.length - 1; const first = BONE[limb]; const root = this.root(); return at.map((p, i) => put(root, put(this.bones.subarray((i ? (limb.startsWith('leg') && i === n ? BONE[limb === 'legL' ? 'footL' : 'footR'] : first + i - 1) : limb === 'armS' ? BONE.rootS : BONE.body) * 12), p))); }
   /** A place on the cover in the world, from the spine to the open edge and from below to above, and so far before it, or behind the book; and which way it looks there. */
   cover(x: number, y: number, before: number, behind = false): { at: V3; side: V3; up: V3; out: V3 } { const { book } = this.build; const root = this.root(); const p: V3 = [mix(book.x[0], book.x[1], x), mix(book.y[0], book.y[1], y), behind ? book.back - before : book.front + before]; const way = (v: V3) => { const m = this.body; return turnOnly(root, turnOnly(m, v)); }; const s = behind ? -1 : 1; return { at: put(root, put(this.body, p)), side: way([s, 0, 0]), up: way([0, 1, 0]), out: way([0, 0, s]) }; }
+  /** Where something that goes from one place to another goes into the book, through either cover or an edge of it, or nothing. Legs and arms are soft, and what comes at them goes by: only the book is hurt. */
+  meets(a: V3, b: V3): V3 | null {
+    const { book } = this.build; const root = this.root(); const [p, d] = [this.within(root, a), sub(b, a)]; const way = turnBack(this.body, turnBack(root, d)); const sides = [[book.x[0] - EDGE, book.x[1] + EDGE], [book.y[0] - EDGE * 0.3, book.y[1] + EDGE], [book.back - EDGE, book.front + EDGE]]; let [from, to] = [0, 1];
+    for (let k = 0; k < 3; k++) { const [low, high] = sides[k]; if (Math.abs(way[k]) < 1e-9) { if (p[k] < low || p[k] > high) return null; continue; } const [u, v] = [(low - p[k]) / way[k], (high - p[k]) / way[k]]; from = Math.max(from, Math.min(u, v)); to = Math.min(to, Math.max(u, v)); if (from > to) return null; } return add(a, times(d, from));
+  }
+  /** A place in the world, in the measure the book is drawn in. */
+  private within(root: M34, [x, y, z]: V3): V3 { const m = this.body; const one = turnBack(root, [x - root[3], y - root[7], z - root[11]]); return turnBack(m, [one[0] - m[3], one[1] - m[7], one[2] - m[11]]); }
   /** Where something from outside is on that cover. */
   struck(p: V3, way: V3): { x: number; y: number; behind: boolean } { const [x, y] = this.onBook(p); const front = turnOnly(this.root(), turnOnly(this.body, [0, 0, 1])); return { x: clamp(x, 0.14, 0.86), y: clamp(y, 0.12, 0.88), behind: way[0] * front[0] + way[1] * front[1] + way[2] * front[2] > 0 }; }
   /** The middle of the book in the world: that is what one aims at. */

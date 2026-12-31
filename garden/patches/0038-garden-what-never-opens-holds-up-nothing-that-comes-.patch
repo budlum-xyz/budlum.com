@@ -1,0 +1,339 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 09:32:17 +0000
+Subject: [PATCH] garden: what never opens holds up nothing that comes after it
+
+A link that does not open, or that is counted and not there, was an error for
+whoever asked for the message in it. The next one was never come to: everything
+its sender said after it waited behind it for good, and an app could do nothing
+but ask again.
+
+It is passed over now. The next message is read, and which links were
+passed over is said beside it, so that an app can show that something stands
+there. Where one of them stands right before the message, that may be the rest
+of the one that was lost, which only its content tells. What is
+read by its place says so in the same way, and is no error.
+---
+ docs/openrpc.json                       |   4 +-
+ src/network/party.rs                    | 124 ++++++++++++++++++------
+ src/rpc/api.rs                          |   5 +-
+ src/rpc/server.rs                       |   7 +-
+ src/tests/rpc_party_and_upload_doors.rs |  15 ++-
+ 5 files changed, 110 insertions(+), 45 deletions(-)
+
+diff --git a/docs/openrpc.json b/docs/openrpc.json
+index 62d45dd..8b53540 100644
+--- a/docs/openrpc.json
++++ b/docs/openrpc.json
+@@ -2438,7 +2438,7 @@
+       "x-listener": "operator"
+     },
+     {
+-      "description": "Operator-only: the first message of `sender`'s chain in a party session\nthat begins at link `from_seq` or after it, opened, or null, and the\nlinks of that chain its sender took back. It moves no cursor.",
++      "description": "Operator-only: the first message of `sender`'s chain in a party session\nthat begins at link `from_seq` or after it, opened, or null, the links\nof that chain its sender took back, and those before the message that\ndo not open and were passed over. It moves no cursor.",
+       "name": "bud_partyRead",
+       "paramStructure": "by-position",
+       "params": [
+@@ -2469,7 +2469,7 @@
+         "name": "result",
+         "schema": {}
+       },
+-      "summary": "Operator-only: the first message of `sender`'s chain in a party session that begins at link `from_seq` or after it, opened, or null, and the links of that chain its sender took back.",
++      "summary": "Operator-only: the first message of `sender`'s chain in a party session that begins at link `from_seq` or after it, opened, or null, the links of that chain its sender took back, and those before the message that do not open and were passed over.",
+       "x-effect": "read",
+       "x-listener": "operator"
+     },
+diff --git a/src/network/party.rs b/src/network/party.rs
+index 8327b79..2b69201 100644
+--- a/src/network/party.rs
++++ b/src/network/party.rs
+@@ -260,40 +260,47 @@ impl std::fmt::Debug for PartyService {
+ /// The first message of `sender`'s chain that begins at link `from` or after
+ /// it and is whole, opened. What was taken back is passed over, and a message
+ /// it cut goes on nowhere.
++///
++/// So is a link that is not there or does not open: it will not do so later
++/// either, and whatever its sender says after it must not wait for it. Those
++/// links are named beside the message, so that a reader can say that something
++/// was there: all of them up to it, or up to the end of the chain when no
++/// message follows.
+ fn message_from(
+     store: &PartyStore<Box<dyn PartyKv + Send>>,
+     id: &[u8; 32],
+     sender: &Address,
+     key: &SenderKey,
+     from: u64,
+-) -> Result<Option<PartyMessage>, String> {
++) -> (Option<PartyMessage>, Vec<u64>) {
+     let objects = store.head(id, sender).map_or(0, |head| head.objects);
+     let mut content = Vec::new();
++    let mut unopened = Vec::new();
+     let mut first = from;
+     for seq in from..objects {
+-        let Some(link) = store.link(id, sender, seq) else {
++        let opened = store
++            .link(id, sender, seq)
++            .and_then(|link| open_link(&link, key, seq).ok());
++        let Some((flag, data)) = opened.as_deref().and_then(<[u8]>::split_first) else {
+             if store.withdrawn(id, sender, seq).is_none() {
+-                return Err(String::from("a link is missing: refill first"));
++                unopened.push(seq);
+             }
+             content.clear();
+             first = seq + 1;
+             continue;
+         };
+-        let body = open_link(&link, key, seq).map_err(store_err)?;
+-        let (flag, data) = body
+-            .split_first()
+-            .ok_or_else(|| String::from("an empty link"))?;
+         content.extend_from_slice(data);
+         if *flag == PART_LAST {
+-            return Ok(Some(PartyMessage {
++            let message = PartyMessage {
+                 sender: *sender,
+                 first_seq: first,
+                 last_seq: seq,
+                 content,
+-            }));
++            };
++            return (Some(message), unopened);
+         }
+     }
+-    Ok(None)
++    (None, unopened)
+ }
+ 
+ fn store_err(e: PartyError) -> String {
+@@ -323,6 +330,20 @@ pub struct PartyMessage {
+     pub content: Vec<u8>,
+ }
+ 
++/// What a reader that keeps its own place hears of one sender.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Read {
++    /// The next message, when there is one.
++    pub message: Option<PartyMessage>,
++    /// Every link of the chain that was taken back.
++    pub withdrawn: Vec<u64>,
++    /// The links before the message that are not there or do not open. A link
++    /// says whether it ends a message, and not whether it begins one: where one
++    /// of them stands right before the message, that may be the rest of what
++    /// was lost with it, which only its content tells.
++    pub unopened: Vec<u64>,
++}
++
+ impl PartyService {
+     /// The service of the validator `me`, over `kv`, keeping secrets under
+     /// the store key of `data_root`.
+@@ -675,11 +696,11 @@ impl PartyService {
+     }
+ 
+     /// The next message of session `id` this node has not read, from any
+-    /// other party, opened.
++    /// other party, opened. Links that do not open are passed over.
+     ///
+     /// # Errors
+     ///
+-    /// An unknown session, a missing secret, or a link that does not open.
++    /// An unknown session, or a store that takes nothing.
+     pub fn next(&self, id: &[u8; 32]) -> Result<Option<PartyMessage>, String> {
+         let mut st = self.lock();
+         let stored = st
+@@ -693,11 +714,15 @@ impl PartyService {
+         for sender in stored.parties.iter().filter(|p| **p != me) {
+             let from = st.store.cursor(id, sender);
+             let key = secret.sender_key(id, sender);
+-            if let Some(message) = message_from(&st.store, id, sender, &key, from)? {
++            let (message, unopened) = message_from(&st.store, id, sender, &key, from);
++            let read = message.as_ref().map(|message| message.last_seq);
++            if let Some(last) = read.or(unopened.last().copied()) {
+                 st.store
+-                    .set_cursor(id, sender, message.last_seq + 1)
++                    .set_cursor(id, sender, last + 1)
+                     .map_err(store_err)?;
+-                return Ok(Some(message));
++            }
++            if message.is_some() {
++                return Ok(message);
+             }
+         }
+         Ok(None)
+@@ -965,7 +990,12 @@ impl PartyService {
+         for sender in &stored.parties {
+             let key = secret.sender_key(id, sender);
+             let mut from = 0;
+-            while let Some(message) = message_from(&st.store, id, sender, &key, from)? {
++            loop {
++                let (message, unopened) = message_from(&st.store, id, sender, &key, from);
++                if let Some(seq) = unopened.first() {
++                    return Err(format!("link {seq} of {} does not open", h(sender)));
++                }
++                let Some(message) = message else { break };
+                 from = message.last_seq + 1;
+                 out.push(message);
+             }
+@@ -974,29 +1004,27 @@ impl PartyService {
+     }
+ 
+     /// The first message of `sender`'s chain in session `id` that begins at
+-    /// link `from` or after it, opened, and the links of that chain its
+-    /// sender took back: what a reader that keeps its own place asks for. It
+-    /// moves no cursor.
++    /// link `from` or after it, opened, the links of that chain its sender
++    /// took back, and those that were passed over on the way to the message
++    /// because they do not open: what a reader that keeps its own place asks
++    /// for. It moves no cursor.
+     ///
+     /// # Errors
+     ///
+-    /// An unknown session, a missing secret, or a link that does not open.
+-    pub fn read(
+-        &self,
+-        id: &[u8; 32],
+-        sender: &Address,
+-        from: u64,
+-    ) -> Result<(Option<PartyMessage>, Vec<u64>), String> {
++    /// An unknown session, or a missing secret.
++    pub fn read(&self, id: &[u8; 32], sender: &Address, from: u64) -> Result<Read, String> {
+         let st = self.lock();
+         let secret = st
+             .store
+             .secret(id)
+             .ok_or_else(|| String::from("no session secret"))?;
+         let key = secret.sender_key(id, sender);
+-        Ok((
+-            message_from(&st.store, id, sender, &key, from)?,
+-            st.store.withdrawn_links(id, sender),
+-        ))
++        let (message, unopened) = message_from(&st.store, id, sender, &key, from);
++        Ok(Read {
++            message,
++            withdrawn: st.store.withdrawn_links(id, sender),
++            unopened,
++        })
+     }
+ 
+     /// Check an archive read back from the network: it names session `id`,
+@@ -2306,6 +2334,42 @@ pub(crate) mod tests {
+         assert_eq!(there["waits_from"], Value::Null);
+     }
+ 
++    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++    async fn garden_what_never_opens_holds_up_nothing_that_comes_after_it() {
++        let ids = [1, 2];
++        let kv = SharedKv::default();
++        let a = up(1, &ids, &kv, &PartyConfig::default(), &[]);
++        let id = a.party.open(&[addr(2)], PartyKind::Message).await.unwrap();
++        let said: [&[u8]; 5] = [b"one", b"two", b"three", b"four", b"five"];
++        for one in said {
++            a.party.append(&id, one, true).unwrap();
++        }
++        // The second is spoiled, the third is gone and the fourth taken back.
++        let mut store = kv.clone();
++        let link = |seq: u64| {
++            let end = [&addr(1)[..], &seq.to_be_bytes()].concat();
++            let all = kv.keys(PARTY_PREFIX).into_iter();
++            let ends = all.filter(|key| key.ends_with(&end));
++            ends.max_by_key(|key| kv.get(key).map_or(0, |v| v.len()))
++                .unwrap()
++        };
++        store.put(&link(1), b"nothing that opens").unwrap();
++        store.delete(&link(2)).unwrap();
++        a.party.withdraw_here(&id, 3).unwrap();
++
++        let first = a.party.read(&id, &addr(1), 0).unwrap();
++        assert_eq!(first.message.unwrap().content, b"one");
++        assert!(first.unopened.is_empty());
++        let next = a.party.read(&id, &addr(1), 1).unwrap();
++        let five = next.message.unwrap();
++        assert_eq!((five.content.as_slice(), five.first_seq), (&b"five"[..], 4));
++        assert_eq!((next.unopened, next.withdrawn), (vec![1, 2], vec![3]));
++        let after = a.party.read(&id, &addr(1), 5).unwrap();
++        assert_eq!((after.message, after.unopened), (None, vec![]));
++        // Whoever wants all of it as it was is told that it is not.
++        assert!(a.party.export_open(&id).unwrap_err().contains("link 1"));
++    }
++
+     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+     async fn garden_a_member_who_does_not_answer_holds_up_nobody_else() {
+         let ids = [1, 2, 3];
+diff --git a/src/rpc/api.rs b/src/rpc/api.rs
+index 612b254..aaa820d 100644
+--- a/src/rpc/api.rs
++++ b/src/rpc/api.rs
+@@ -822,8 +822,9 @@ pub trait BudlumApi {
+     async fn party_delete(&self, session: String) -> Result<serde_json::Value, ErrorObjectOwned>;
+ 
+     /// Operator-only: the first message of `sender`'s chain in a party session
+-    /// that begins at link `from_seq` or after it, opened, or null, and the
+-    /// links of that chain its sender took back. It moves no cursor.
++    /// that begins at link `from_seq` or after it, opened, or null, the links
++    /// of that chain its sender took back, and those before the message that
++    /// do not open and were passed over. It moves no cursor.
+     #[method(name = "bud_partyRead")]
+     async fn party_read(
+         &self,
+diff --git a/src/rpc/server.rs b/src/rpc/server.rs
+index b9c01e5..bb8564d 100644
+--- a/src/rpc/server.rs
++++ b/src/rpc/server.rs
+@@ -5265,7 +5265,7 @@ impl BudlumApiServer for RpcServer {
+         from_seq: u64,
+     ) -> Result<serde_json::Value, ErrorObjectOwned> {
+         self.require_operator("bud_partyRead")?;
+-        let (message, withdrawn) = self
++        let read = self
+             .party_service()?
+             .read(
+                 &party_hex32(&session, "session")?,
+@@ -5274,8 +5274,9 @@ impl BudlumApiServer for RpcServer {
+             )
+             .map_err(party_err)?;
+         Ok(serde_json::json!({
+-            "message": message.as_ref().map(party_message_json),
+-            "withdrawn": withdrawn,
++            "message": read.message.as_ref().map(party_message_json),
++            "withdrawn": read.withdrawn,
++            "unopened": read.unopened,
+         }))
+     }
+ 
+diff --git a/src/tests/rpc_party_and_upload_doors.rs b/src/tests/rpc_party_and_upload_doors.rs
+index 0b8c5d6..54db801 100644
+--- a/src/tests/rpc_party_and_upload_doors.rs
++++ b/src/tests/rpc_party_and_upload_doors.rs
+@@ -76,6 +76,7 @@ async fn the_party_message_doors_answer_and_refuse() {
+         hex::encode(b"only for B").as_str()
+     );
+     assert!(read["withdrawn"].as_array().unwrap().is_empty());
++    assert!(read["unopened"].as_array().unwrap().is_empty());
+     let after = sb.party_read(session.clone(), me.clone(), 1).await.unwrap();
+     assert!(after["message"].is_null());
+     assert!(sb
+@@ -88,19 +89,17 @@ async fn the_party_message_doors_answer_and_refuse() {
+     let sent = sa.party_send(session.clone(), regret, None).await.unwrap();
+     assert_eq!(sent["first_seq"], 1);
+     eventually("B has the second message", || {
+-        matches!(
+-            b.party.read(&decode(&session), &addr(1), 1),
+-            Ok((Some(_), _))
+-        )
++        let read = b.party.read(&decode(&session), &addr(1), 1);
++        read.is_ok_and(|read| read.message.is_some())
+     })
+     .await;
+     assert!(sb.party_withdraw(session.clone(), 1).await.is_err());
+     let back = sa.party_withdraw(session.clone(), 1).await.unwrap();
+     assert_eq!(back["last_seq"], 1);
+-    eventually(
+-        "and has none of it any more",
+-        || matches!(b.party.read(&decode(&session), &addr(1), 1), Ok((None, gone)) if gone == [1]),
+-    )
++    eventually("and has none of it any more", || {
++        let read = b.party.read(&decode(&session), &addr(1), 1);
++        read.is_ok_and(|read| read.message.is_none() && read.withdrawn == [1])
++    })
+     .await;
+ 
+     // Status, list and refill.

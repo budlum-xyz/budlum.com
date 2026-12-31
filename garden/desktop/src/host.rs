@@ -33,7 +33,9 @@ impl AppHost for Host {
         let words = &self.0.state::<Desk>().words;
         let body = match kind.as_str() {
             "text" => text,
-            "voice" | "image" | "call" => words.say(&format!("message.{kind}")).to_string(),
+            "voice" | "image" | "call" | "later" => {
+                words.say(&format!("message.{kind}")).to_string()
+            }
             _ => words.say("message.file").to_string(),
         };
         let _ = self

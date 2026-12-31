@@ -20,7 +20,7 @@ import { ROUND, WORD } from '../own/pointer.ts';
 export type Guests = {
   /** Those who are there, and what one gives them: the world has neither where one is alone. */ Company: typeof Company; Coins: typeof Coins;
   /** This user's address. */ me: string; /** Which of the four this user is at first, and whom they chose from then on. */ who: number; chose: (who: number) => void; /** The colours the page has, as its addresses say them; and what they are now, when somebody turns them here. */ look: string; looks: (floor: Kind, hue: number) => void; nameOf: (id: string) => string; /** Whoever this user does not want to see. */ hidden: (id: string) => boolean;
-  /** Say where this user is. */ say: (state: Uint8Array) => void; /** Where this user writes just now, as those who may know it are told. */ writes?: () => string | null; /** How many of them there may be. */ many?: () => number; /** Whether somebody waits to hear of others from here: then it is said as often as if this user walked. */ often?: () => boolean; /** A number, as this user's language writes it. */ count?: (n: number) => string; /** This user wants to speak with whoever stands beside them: with them. */ talks: (id: string) => void;
+  /** Say where this user is. */ say: (state: Uint8Array) => void; /** Where this user writes just now, as those who may know it are told. */ writes?: () => string | null; /** Whether this user is in the call of their group. */ calls?: () => boolean; /** How many of them there may be. */ many?: () => number; /** Whether somebody waits to hear of others from here: then it is said as often as if this user walked. */ often?: () => boolean; /** A number, as this user's language writes it. */ count?: (n: number) => string; /** This user wants to speak with whoever stands beside them: with them. */ talks: (id: string) => void;
   /** Where the one who is followed is on the screen now: beside them, how large a step of the world is there, and whether they are in sight. */ at: (x: number, y: number, large: number, seen: boolean) => void;
 };
 /** How near one stands to speak with somebody or to give them something, and how far one goes away before that is over. */
@@ -114,7 +114,7 @@ export class Company {
     }
   }
   /** Tell the others where this user is: ten times a second while something happens, and now and then when nothing does. */
-  tell(t: number, own: Walker, who: number, held: boolean, rests = false, more: Pick<State, 'duel' | 'writes' | 'pair' | 'clock'> = {}) {
+  tell(t: number, own: Walker, who: number, held: boolean, rests = false, more: Pick<State, 'duel' | 'writes' | 'calls' | 'pair' | 'clock'> = {}) {
     const busy = own.speed > 1 || own.air || own.acts !== null || own.carries > 0; if (t < this.due && !rests) return; /* The more there are, the less often each of them says it: all of it has to come to every device. */ const often = 0.1 * clamp(this.all.size / 60, 1, 2.5); if (!rests && !busy && this.due > 0 && t - this.told < 0.4 && !this.guests.often?.()) { this.due = t + 0.05; return; } this.told = t; this.due = t + often; const act = own.acts ? DEEDS.indexOf(own.acts) : -1;
     this.guests.say(write_(own, { who, held: held && !rests, leaps: this.leaps, act: act < 0 ? null : act, speed: rests ? 0 : own.speed, gifts: this.gifts, ...more }));
   }
@@ -149,4 +149,4 @@ export class Company {
   under(x: number, y: number): string | null { let found: string | null = null; let far = Infinity; for (const one of this.all.values()) { const at = one.box; if (!at || one.far > far) continue; if (Math.abs(x - at[0]) < at[2] && y > at[1] - 16 && y < at[1] + at[3] + 6) { found = one.id; far = one.far; } } return found; }
   end() { for (const one of [...this.all.values()]) one.name.remove(); this.all.clear(); this.layer.remove(); }
 }
-const write_ = (own: Walker, more: Pick<State, 'who' | 'held' | 'leaps' | 'act' | 'speed' | 'gifts' | 'duel' | 'writes' | 'pair' | 'clock'>) => write({ ...more, air: own.air, x: own.x, y: own.y, z: own.z, yaw: own.yaw, deeds: own.deeds });
+const write_ = (own: Walker, more: Pick<State, 'who' | 'held' | 'leaps' | 'act' | 'speed' | 'gifts' | 'duel' | 'writes' | 'calls' | 'pair' | 'clock'>) => write({ ...more, air: own.air, x: own.x, y: own.y, z: own.z, yaw: own.yaw, deeds: own.deeds });
