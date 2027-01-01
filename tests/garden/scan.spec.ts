@@ -41,3 +41,13 @@ test('garden_entry_shows_twenty_four_codes_become_one_picture', async ({ page })
   await page.goto('garden/'); const film = page.locator('.becomes'); await film.scrollIntoViewIfNeeded(); await expect(film).toContainText('24 codes'); await expect(film.getByRole('img')).toHaveAccessibleName(/twenty-four QR codes/);
   await expect.poll(() => film.locator('canvas').evaluate((one) => { const canvas = one as HTMLCanvasElement; const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? []; const colours = new Set<number>(); for (let i = 0; i < data.length; i += 4) if (data[i + 3] === 255) colours.add((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]); return colours.size; })).toBeGreaterThan(60);
 });
+
+test('garden_entry_ends_with_the_film_in_the_language_of_the_page', async ({ page }) => {
+  await page.goto('garden/'); const place = page.locator('.film'); await expect(place).toHaveCount(1);
+  const film = place.locator('video'); for (const [language, name] of [['en', /film of one minute/], ['tr-TR', /sessiz film/]] as const) {
+    if (language !== 'en') await page.locator('.menu-words button').dispatchEvent('click');
+    await place.scrollIntoViewIfNeeded(); await expect(film).toHaveAttribute('src', new RegExp(`/garden-${language.slice(0, 2)}-[^/]+\\.mp4$`)); await expect(film).toHaveAttribute('aria-label', name);
+  }
+  // It is the last thing of the page, and what is said of the codes stands over it.
+  const [codes, own] = [await page.locator('.becomes').boundingBox(), await place.boundingBox()]; expect(codes && own && own.y >= codes.y + codes.height).toBe(true); expect(Math.abs((own?.width ?? 0) / (own?.height ?? 1) - 16 / 9)).toBeLessThan(0.1);
+});
