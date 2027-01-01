@@ -27,13 +27,14 @@ export class Hands {
   get buttons(): readonly string[] { return [...(this.does && !this.does.grips ? ['card'] : []), ...(this.looks ? ['look'] : [])]; }
   /** Somebody has something else in their hands: the keys are not for the world now. */
   rests(on: boolean) { this.rest_ = on; if (on) this.drop(); }
+  /** They are at something else in this world: nothing they do is for whoever walks in it. */ away = false; leaves(on: boolean) { this.away = on; this.drop(); }
   constructor(place: HTMLElement, pad: HTMLElement, knob: HTMLElement, signal?: AbortSignal) {
-    this.place = place; this.pad = pad; this.knob = knob; const free = (event: KeyboardEvent) => !event.ctrlKey && !event.metaKey && !event.altKey && !this.rest_; const till = { signal };
+    this.place = place; this.pad = pad; this.knob = knob; const free = (event: KeyboardEvent) => !event.ctrlKey && !event.metaKey && !event.altKey && !this.rest_ && !this.away; const till = { signal };
     addEventListener('keydown', (event) => { const what = CODES[event.code]; if (!what || !free(event)) return; const [target] = event.composedPath(); /* Where somebody writes the keys are letters. */ if (target instanceof Element && target.closest('input, textarea, select, [contenteditable], dialog')) return; const at = target instanceof Element ? target.closest('button, a[href], [role="slider"]') : null; if (at && (what === 'leap' || at.getAttribute('role') === 'slider')) return; event.preventDefault(); this.used = true; const fresh = !event.repeat && !this.downs.has(event.code) && event.timeStamp - (this.lets.get(event.code) ?? -1e9) > AGAIN; if (what === 'leap' && fresh) this.leaps = true; if (what === 'roll' && fresh) this.turnings += 1; if (what === 'talk' && fresh) this.talks += 1; this.downs.add(event.code); this.held.add(what); }, till);
     /* While a Mac has its command key down it does not say that another key came up: once it is up itself nobody knows of any of them. */ addEventListener('keyup', (event) => { if (event.key === 'Meta') this.downs.clear(); if (this.downs.delete(event.code)) this.lets.set(event.code, event.timeStamp); this.count(); }, till); addEventListener('blur', () => this.drop(), till); document.addEventListener('visibilitychange', () => { if (document.hidden) this.drop(); }, till);
-    place.addEventListener('pointerdown', (event) => this.down(event)); pad.addEventListener('pointerdown', (event) => { event.stopPropagation(); this.push(event, true); });
+    place.addEventListener('pointerdown', (event) => this.down(event)); pad.addEventListener('pointerdown', (event) => { event.stopPropagation(); if (!this.away) this.push(event, true); });
     addEventListener('pointermove', (event) => this.move(event), till); for (const over of ['pointerup', 'pointercancel'] as const) addEventListener(over, (event) => this.over(event, over === 'pointerup'), till);
-    place.addEventListener('wheel', (event) => { this.near *= Math.exp(clamp(event.deltaY, -120, 120) * 0.0016); }, { passive: true }); place.addEventListener('contextmenu', (event) => event.preventDefault()); /* The second button is the hand, wherever it is let go. */ addEventListener('contextmenu', (event) => { if (this.does || event.timeStamp - this.done < 300) event.preventDefault(); }, till);
+    place.addEventListener('wheel', (event) => { if (!this.away) this.near *= Math.exp(clamp(event.deltaY, -120, 120) * 0.0016); }, { passive: true }); place.addEventListener('contextmenu', (event) => event.preventDefault()); /* The second button is the hand, wherever it is let go. */ addEventListener('contextmenu', (event) => { if (this.does || event.timeStamp - this.done < 300) event.preventDefault(); }, till);
   }
   /** Two keys may do the same: it goes on until both are up. */
   private count() { this.held.clear(); for (const code of this.downs) this.held.add(CODES[code]); }
@@ -44,6 +45,7 @@ export class Hands {
   private rest() { this.pad.style.removeProperty('translate'); this.pad.classList.remove('is-held'); this.knob.style.removeProperty('translate'); }
   private steer(event: PointerEvent) { const [dx, dy] = [event.clientX - this.home[0], event.clientY - this.home[1]]; const far = Math.hypot(dx, dy); const k = far > REACH ? REACH / far : 1; this.knob.style.setProperty('translate', `${dx * k}px ${dy * k}px`); const part = clamp((far - 5) / (REACH - 5)); this.stick = far > 5 ? [(dx / far) * part, (-dy / far) * part] : [0, 0]; if (part > 0.3) this.walked = true; }
   private down(event: PointerEvent) {
+    if (this.away) return;
     if (event.pointerType === 'mouse') { if (event.button !== 0 && event.button !== 2) return; this.mice = event.pointerId; this.place.setPointerCapture(event.pointerId); this.mouse(event, true); return; } if (this.thumb < 0 && event.clientX < innerWidth * 0.46 && event.clientY > innerHeight * 0.4 && this.pad.offsetParent !== null && !this.pad.classList.contains('is-away')) { this.push(event); return; }
     this.used = true; this.fingers.set(event.pointerId, { x: event.clientX, y: event.clientY, from: performance.now(), moved: 0, grips: false, aims: this.card_, seen: 0 }); if (this.fingers.size === 1 && !this.card_) this.holds = true; this.apart = this.wide(); this.place.setPointerCapture(event.pointerId);
   }
@@ -62,6 +64,7 @@ export class Hands {
     else if (this.does) { const one = this.does; one.moved = Math.max(one.moved, Math.hypot(x - one.x, y - one.y)); if (does) { if (one.grips && was && (was[0] !== x || was[1] !== y)) for (const at of event.getCoalescedEvents?.() ?? []) this.takes(at.clientX, at.clientY); if (one.grips) this.takes(x, y); return; } this.does = null; this.done = event.timeStamp; if (!one.grips) { this.shots.push([x, y]); return; } this.letsGo(); /* A click on the floor builds nothing: it throws a card there, as every click does. */ if (one.moved < STILL && performance.now() - one.from < CLICK) { this.pulls += 1; this.shots.push([x, y]); } }
   }
   private move(event: PointerEvent) {
+    if (this.away) return;
     if (event.pointerType === 'mouse') { if (event.pointerId === this.mice) this.mouse(event); return; } if (event.pointerId === this.thumb) { this.steer(event); return; } const one = this.fingers.get(event.pointerId); if (!one) return; const [dx, dy] = [event.clientX - one.x, event.clientY - one.y]; one.x = event.clientX; one.y = event.clientY; one.moved += Math.hypot(dx, dy); if (one.grips) this.takes(one.x, one.y); if (one.grips || one.aims) return;
     if (this.loose.length > 1) { const now = this.wide(); if (this.apart > 20 && now > 20) this.near *= this.apart / now; this.apart = now; return; } if (one.moved < STILL * 0.5) return; this.turns(dx, dy, 4.1);
   }

@@ -32,12 +32,13 @@ const SIDES = 44; /** In how many steps it goes up from the cover to its middle.
 /** How far an eye stands out. */
 export const bulges = (wide: number) => Math.min(MOST, wide * OUT);
 
+/** The line round one of the eyes, from its middle, as it is drawn: the one at the right first. */
+export function outlineOf(face: Drawn, k: number): (readonly [x: number, y: number])[] { const eye = face.eyes[k]; if (!eye) return []; /* Where somebody has only the other one it is that one in a mirror. */ const round = ROUND[face.tile][k] ?? ROUND[face.tile][1].map((_, i, all) => all[(SIDES * 1.5 - i) % SIDES]); const [wide, high] = eye.inner; return round.map((far, i) => { const a = (i / SIDES) * Math.PI * 2; return [Math.cos(a) * wide * far * 0.01, Math.sin(a) * high * far * 0.01] as const; }); }
 /** Both eyes of a face, each with its lids over it: where every point is from the middle of its eye, which way it looks, and what it belongs to. Nothing for an eye that is not there. */
 export function bodies(face: Drawn): { at: Float32Array; order: Uint16Array } {
   const at: number[] = []; const order: number[] = [];
   face.eyes.forEach((eye, k) => {
-    if (!eye) return; /* Where somebody has only the other one it is that one in a mirror. */ const round = ROUND[face.tile][k] ?? ROUND[face.tile][1].map((_, i, all) => all[(SIDES * 1.5 - i) % SIDES]); const [wide, high] = eye.inner; const out = bulges(wide);
-    const edge = round.map((far, i) => { const a = (i / SIDES) * Math.PI * 2; const [x, y] = [Math.cos(a) * wide * far * 0.01, Math.sin(a) * high * far * 0.01]; const k = 1 + UNDER / Math.hypot(x, y); return [x * k, y * k] as const; });
+    if (!eye) return; const out = bulges(eye.inner[0]); const edge = outlineOf(face, k).map(([x, y]) => { const far = 1 + UNDER / Math.hypot(x, y); return [x * far, y * far] as const; });
     for (const lid of [0, 1]) {
       const first = at.length / 8; const tall = out + lid * LID; const put = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => { const l = Math.hypot(nx, ny, nz) || 1; at.push(x, y, z, nx / l, ny / l, nz / l, k, lid); };
       for (let s = 0; s < STEPS; s++) {

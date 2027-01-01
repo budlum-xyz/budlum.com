@@ -9,7 +9,7 @@
  * can be.
  */
 import type { Layer } from '../garden/plays.ts';
-import { duo, sign } from './menu.ts';
+import { duo, sign, tag } from './menu.ts';
 
 /** What is written on it, in the language of whoever reads it. */
 export type Words = { layers: string; net: string; garden: string; ground: string; seek: string; seekGroup: string; go: string; connect: string; groups: string };
@@ -24,7 +24,6 @@ export type Host = {
 export type Says = { text: string; href?: string; does?: () => void } | null;
 export type Shown = { net: boolean; garden: boolean; groups?: readonly { id: string; name: string }[]; group?: string | null };
 
-function tag<K extends keyof HTMLElementTagNameMap>(name: K, more: Record<string, string>, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] { const made = document.createElement(name); for (const [key, value] of Object.entries(more)) made.setAttribute(key, value); made.append(...kids); return made; }
 /** An eye that opens and shuts. */
 const eye = () => tag('span', { class: 'lid', 'aria-hidden': 'true' }, sign('eye', 'lid-open'), sign('shut', 'lid-shut'));
 

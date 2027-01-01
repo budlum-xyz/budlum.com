@@ -106,6 +106,7 @@ export type Dress = { readonly worn: Float32Array; readonly brows: WebGLTexture 
 export const dressed = ({ cover, limb, hair, lid, line, skin, brows, tile, eyes }: Record<'cover' | 'limb' | 'hair' | 'lid' | 'line' | 'skin', readonly number[]> & { brows: WebGLTexture | null; tile: number; eyes: Dress['eyes'] }): Dress => ({ worn: new Float32Array([...cover, 1, ...limb, 0, ...hair, 0, ...lid, 0, ...line, 0, ...skin, tile]), brows, eyes });
 /** How far round an eye its brow and its lashes go, to each side, down and up (art/own.webp). */
 const BROWS = [2.8, -1.3, 4.3] as const; const UNWORN = new Float32Array(24);
+/** Where hair can be at all, from its middle to every side: a strip in a hand goes further than any that lies. */ const HELD = [0.1, -4, 0.4, 46] as const;
 /** How wide the line is round hair, as it is with the others. */
 const ROUND = 0.15;
 /** Which loose piece of the face each point belongs to is written beside its kind. Pieces that touch in a point are one. */
@@ -138,8 +139,8 @@ class Body {
 class Grown {
   private readonly gl: GL; readonly mesh: WebGLVertexArrayObject; private readonly lists: WebGLBuffer[]; private readonly order: WebGLBuffer; i = 0;
   constructor(gl: GL) { this.gl = gl; this.lists = [0, 1, 2].map(() => numbers(gl, 4, true)); const [place, normal, tone] = this.lists; this.mesh = form(gl, [[place, [{ at: 0, size: 3, type: gl.SHORT, part: true, step: 8 }]], [normal, [{ at: 1, size: 3, type: gl.BYTE, part: true }]], [tone, [{ at: 2, size: 2, type: gl.UNSIGNED_BYTE, part: true }]]]); this.order = gl.createBuffer(); gl.bindVertexArray(this.mesh); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.order); gl.bindVertexArray(null); }
-  grow(skin: Skin | null, { mid, half }: Head) {
-    const { gl } = this; this.i = skin?.i ?? 0; if (!skin) return; const place = new Int16Array(skin.v * 4); for (let i = 0; i < skin.v; i++) for (let a = 0; a < 3; a++) place[i * 4 + a] = Math.max(-32767, Math.min(32767, Math.round(((skin.place[i * 3 + a] - mid[a]) / half) * 32767)));
+  grow(skin: Skin | null) {
+    const { gl } = this; this.i = skin?.i ?? 0; if (!skin) return; const place = new Int16Array(skin.v * 4); for (let i = 0; i < skin.v; i++) for (let a = 0; a < 3; a++) place[i * 4 + a] = Math.max(-32767, Math.min(32767, Math.round(((skin.place[i * 3 + a] - HELD[a]) / HELD[3]) * 32767)));
     [place, skin.normal, skin.tone].forEach((data, i) => { gl.bindBuffer(gl.ARRAY_BUFFER, this.lists[i]); gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW); }); gl.bindVertexArray(this.mesh); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, skin.order, gl.DYNAMIC_DRAW); gl.bindVertexArray(null);
   }
   end() { const { gl } = this; for (const one of [...this.lists, this.order]) gl.deleteBuffer(one); gl.deleteVertexArray(this.mesh); }
@@ -153,7 +154,7 @@ export class Figure {
   another(shape: Shape | Figure, own: Drawn, lubo: Drawn): Figure { return new Figure(this.easels, shape instanceof Figure ? shape.body : new Body(this.gl, shape, lubo), this.paints, this.easels.glass.make(own)); }
   /** What they wear, and the hair they have. */
   wear(dress: Dress) { this.dress = dress; this.eyes.dye(dress.eyes); }
-  grow(skin: Skin | null) { this.hair ??= skin && new Grown(this.gl); this.hair?.grow(skin, this.head); }
+  grow(skin: Skin | null) { this.hair ??= skin && new Grown(this.gl); this.hair?.grow(skin); }
   /** What is theirs alone is let go of: their hair and their eyes. */
   end() { this.hair?.end(); this.hair = null; this.eyes.end(); }
   /** The large picture, for the one who goes about. */
@@ -162,8 +163,8 @@ export class Figure {
   /** `bare` paints the limbs without the book: what one sees of oneself. `cast` is the plain shape, for a shadow. */
   paint(view: M44Like, eye: readonly number[], m: Moment, air: Air, pixel: number, { cast = false, bare = false, there = 1, line = 1 }: { cast?: boolean; bare?: boolean; there?: number; line?: number } = {}) {
     const { gl, head, body, dress } = this; const hair = this.hair?.i ? this.hair : null; const p = this.easels.body; const { book } = head; const u = p.at; p.use(); show(gl, 2, dress?.brows ?? this.easels.kit, u('brow')); show(gl, 0, this.paints.art, u('art')); gl.uniform4fv(u('worn'), dress?.worn ?? UNWORN); if (dress) gl.uniform4fv(u('brows'), this.eyes.at.flatMap(([x, y]) => [x, y + BROWS[1], BROWS[0], BROWS[2] - BROWS[1]]));
-    const draws = () => { gl.bindVertexArray(body.mesh); gl.drawElements(gl.TRIANGLES, head.i, gl.UNSIGNED_SHORT, 0); if (!hair) return; gl.bindVertexArray(hair.mesh); gl.vertexAttribI4ui(3, 0, 0, 0, 3); gl.vertexAttrib4f(4, 0, 0, 0, ROUND); gl.drawElements(gl.TRIANGLES, hair.i, gl.UNSIGNED_SHORT, 0); };
-    gl.uniform4fv(u('bones'), m.bones); gl.uniformMatrix4fv(u('view'), false, view); gl.uniform4fv(u('root'), m.root); gl.uniform4f(u('mid'), head.mid[0], head.mid[1], head.mid[2], head.half); gl.uniform1f(u('sole'), head.sole); gl.uniform3f(u('eye'), eye[0], eye[1], eye[2]);
+    const draws = () => { gl.uniform4f(u('mid'), head.mid[0], head.mid[1], head.mid[2], head.half); gl.bindVertexArray(body.mesh); gl.drawElements(gl.TRIANGLES, head.i, gl.UNSIGNED_SHORT, 0); if (!hair) return; gl.uniform4f(u('mid'), ...HELD); gl.bindVertexArray(hair.mesh); gl.vertexAttribI4ui(3, 0, 0, 0, 3); gl.vertexAttrib4f(4, 0, 0, 0, ROUND); gl.drawElements(gl.TRIANGLES, hair.i, gl.UNSIGNED_SHORT, 0); };
+    gl.uniform4fv(u('bones'), m.bones); gl.uniformMatrix4fv(u('view'), false, view); gl.uniform4fv(u('root'), m.root); gl.uniform1f(u('sole'), head.sole); gl.uniform3f(u('eye'), eye[0], eye[1], eye[2]);
     gl.uniform4f(u('book'), book.silx[0] + 0.4, book.x[1] - book.silx[0] - 0.4, book.sil[1], book.inner); gl.uniform4f(u('open'), m.opens[0], m.opens[1], 0, m.flutters); gl.uniform4fv(u('leaf'), m.pages); gl.uniform2f(u('slip'), m.slips[0], m.slips[1]); gl.uniform4f(u('layer'), (book.silx[0] + book.silx[1]) / 2, (book.sily[0] + book.sily[1]) / 2 - head.sole, m.press * 0.17, m.press * 2.1); gl.uniform4f(u('hair'), m.hair[0], m.hair[1], m.hair[2], 0); gl.uniform2f(u('hairAt'), book.y[1] - head.sole, (book.y[1] - book.y[0]) / 2);
     gl.uniform4fv(u('spot'), body.spots); gl.uniform4fv(u('under'), body.under); gl.uniform2f(u('paper'), body.paper[0], body.paper[1]); gl.uniform4fv(u('plan'), body.plan); gl.uniform1f(u('front'), book.front); gl.uniform4f(u('mouth'), m.face.mouth[0], m.face.mouth[1], m.face.mouth[2], m.face.mouth[3]); gl.uniform4fv(u('rim'), air.rim ?? NONE);
     gl.uniform4fv(u('light'), air.light); gl.uniform4fv(u('fog'), air.fog); gl.uniform2f(u('fogAt'), air.far, 0); gl.uniform1f(u('there'), there); gl.uniform1f(u('shade'), air.shade ?? 1); gl.uniform1f(u('bare'), bare ? 1 : 0);

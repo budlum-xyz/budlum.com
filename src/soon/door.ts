@@ -15,11 +15,15 @@ import { Panel, type Says } from './panel.ts';
 /** Where the button stands: on the left, in the middle, where the garden has it as well; a phone has it above. */
 export function stands(one: HTMLElement) { const { cell, row, rows } = cells(innerWidth, innerHeight); one.style.setProperty('--c', `${cell}px`); one.style.setProperty('--r', `${row}px`); one.style.setProperty('--y', `${layersRow(rows)}`); }
 
+const wordsOf = (language: string) => (/^tr\b/i.test(language) ? tr : en); const leads = (wish: Wish, language: string): Says => ({ text: wordsOf(language).connect, href: `../garden/#invite=${saysPlays(wish)}` });
+/** What is written on the world itself there, and where somebody is led who wants to make a character: it belongs to a wallet, and there is none here. */
+export const says = (word: string, language = navigator.language): string => (wordsOf(language).maker as Record<string, string>)[word] ?? word; export const makes = (language = navigator.language): Says => leads({ layer: 'garden', make: true }, language);
+
 export function door(place: HTMLElement, over: (one: HTMLElement, dark?: () => HTMLElement | null) => void, language = navigator.language) {
-  const turkish = /^tr\b/i.test(language); const words = turkish ? tr : en; const leads = (wish: Wish): Says => ({ text: words.connect, href: `../garden/#invite=${saysPlays(wish)}` });
+  const words = wordsOf(language); const turkish = words === tr;
   const panel = new Panel({
-    asks: (layer, open) => (open ? leads({ layer }) : null), picks: () => undefined,
+    asks: (layer, open) => (open ? leads({ layer }, language) : null), picks: () => undefined,
     // Alone on the ground there is nobody to be found by a name. A coordinate and an address are of the land.
-    seeks: async (text) => { const to = readSought(text); if (!to) return { text: words.noPlace }; return 'name' in to ? { text: words.noAddress } : leads({ layer: 'net', to: 'spot' in to ? to.spot : to.address }); },
+    seeks: async (text) => { const to = readSought(text); if (!to) return { text: words.noPlace }; return 'name' in to ? { text: words.noAddress } : leads({ layer: 'net', to: 'spot' in to ? to.spot : to.address }, language); },
   }, words); panel.root.lang = turkish ? 'tr' : 'en'; panel.tell({ net: false, garden: false }); place.append(panel.root); over(panel.root, panel.dark); stands(panel.root); addEventListener('resize', () => stands(panel.root)); return panel;
 }

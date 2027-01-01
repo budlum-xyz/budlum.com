@@ -77,6 +77,8 @@ export class Face {
     this.mouth.set([clamp(1 + (v.mouth * (1 - 0.05 * chat) - 1) * MOUTH, 0.92, 1.05), clamp(1 + (v.tall * mix(1, 0.86 + 0.36 * chat, say) - 1) * MOUTH + (mien === 'laugh' ? 0.018 * Math.sin(time * 21) : 0), 0.86, 1.15), 0, 0]);
   }
   /** For whoever is seen for the first time: at once as it should be. */
+  /** Their lids were down a moment ago, as in a blink, and go up now. */
+  opens() { for (const one of this.shuts) { one.x = 0.85; one.v = 0; } }
   settle(mien: MienName = 'calm') { for (let i = 0; i < 60; i++) this.step(0.03, mien, 0); this.time = 0; }
 }
 /** The places of the parts, middle and half their size, as the painter wants them. What a face does not have lies where nothing is. */

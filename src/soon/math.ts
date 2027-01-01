@@ -32,6 +32,10 @@ export function after(a: M34, b: M34, out: M34 = new Float32Array(12)): M34 {
 export const put = (m: M34, p: V3): V3 => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3], m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7], m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11]];
 /** The same the other way round, for one that only turns. */ export const turnBack = (m: M34, p: V3): V3 => [m[0] * p[0] + m[4] * p[1] + m[8] * p[2], m[1] * p[0] + m[5] * p[1] + m[9] * p[2], m[2] * p[0] + m[6] * p[1] + m[10] * p[2]];
 export const turnOnly = (m: M34, p: V3): V3 => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[4] * p[0] + m[5] * p[1] + m[6] * p[2], m[8] * p[0] + m[9] * p[1] + m[10] * p[2]];
+/** The way back: what a turn, a size and a place did is undone. */
+export function inverse(m: M34): M34 {
+  const [a, b, c, x, d, e, f, y, g, h, i, z] = m; const A = e * i - f * h; const B = c * h - b * i; const C = b * f - c * e; const k = 1 / (a * A + d * B + g * C || 1e-9); const out = new Float32Array([A * k, B * k, C * k, 0, (f * g - d * i) * k, (a * i - c * g) * k, (c * d - a * f) * k, 0, (d * h - e * g) * k, (b * g - a * h) * k, (a * e - b * d) * k, 0]); for (let r = 0; r < 12; r += 4) out[r + 3] = -(out[r] * x + out[r + 1] * y + out[r + 2] * z); return out;
+}
 export const moved = (x: number, y: number, z: number): M34 => new Float32Array([1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z]);
 export function turnX(a: number): M34 { const [c, s] = [Math.cos(a), Math.sin(a)]; return new Float32Array([1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0]); }
 export function turnY(a: number): M34 { const [c, s] = [Math.cos(a), Math.sin(a)]; return new Float32Array([c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0]); }
