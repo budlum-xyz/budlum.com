@@ -593,7 +593,7 @@ test('one word on the first page leads to the world at /soon/ and nothing else d
 
 test('nothing here is drawn anew: every picture is one that came out of the design file', () => {
   const pictures = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src/soon'], { cwd: root, encoding: 'utf8' }).split('\n').filter((name) => /\.(webp|png|jpe?g|svg|avif)$/.test(name) && existsSync(root + name)).map((name) => name.replace('src/soon/', '')).sort();
-  assert.deepEqual(pictures, [...['cube', 'eyes', 'lines', 'meteor', 'painting', 'petal', 'signs', 'sparkles', 'star', 'stones', 'valley'].map((name) => `art/${name}.webp`), ...NAMES.toSorted().flatMap((name) => [`figures/${name}-small.webp`, `figures/${name}.webp`]), 'ring.webp']); const code = readFileSync(`${root}src/soon/world.ts`, 'utf8'); for (const name of pictures.filter((one) => one.startsWith('art/'))) assert.ok(code.includes(`'./${name}?url'`), `${name} is used`);
+  assert.deepEqual(pictures, [...['cube', 'eyes', 'lines', 'meteor', 'own', 'painting', 'petal', 'signs', 'sparkles', 'star', 'stones', 'valley'].map((name) => `art/${name}.webp`), ...NAMES.toSorted().flatMap((name) => [`figures/${name}-small.webp`, `figures/${name}.webp`]), 'ring.webp']); /* The brows of the four are cut out of their own pictures, for whoever is made with their eyes. */ const code = ['world', 'wardrobe'].map((name) => readFileSync(`${root}src/soon/${name}.ts`, 'utf8')).join(); for (const name of pictures.filter((one) => one.startsWith('art/'))) assert.ok(code.includes(`'./${name}?url'`), `${name} is used`);
 });
 
 test('what somebody says of themselves in a shared garden is small, comes out as it went in, and nothing else is taken for it', () => {
