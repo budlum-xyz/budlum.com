@@ -11,14 +11,17 @@ import type { Coins } from './coin.ts';
 import type { Figure } from './figure.ts';
 import { DASH, WALK, type Walker, type Want } from './gait.ts';
 import type { M44Like } from './gl.ts';
+import type { Homes } from './homes.ts';
+import type { Layers } from './layers.ts';
 import type { Ground as Kind } from './look.ts';
 import { clamp, ease, type V3 } from './math.ts';
+import type { Plots } from './plots.ts';
 import { carried, read, shortOf, write, type Blow, type Site, type State } from './state.ts';
 import { ROUND, WORD } from '../own/pointer.ts';
 
 /** What a shared garden needs of the page it is on. */
 export type Guests = {
-  /** Those who are there, and what one gives them: the world has neither where one is alone. */ Company: typeof Company; Coins: typeof Coins;
+  /** Those who are there, what one gives them, and where they live: the world has nothing of it where one is alone. */ Company: typeof Company; Coins: typeof Coins; Layers: typeof Layers; Plots: typeof Plots; Homes: typeof Homes;
   /** This user's address. */ me: string; /** Which of the four this user is at first, or the name of one of their own; and whom they chose from then on. */ who: number | string; chose: (who: number | string) => void;
   /** Those this user made, in the order they made them: the name the app has for each, and what they are made of. */ made?: () => readonly (readonly [id: string, look: unknown])[]; /** Keep one of them: a new one, or what became of `before`. Its name. */ keep?: (before: string | null, look: unknown) => Promise<string>; /** What somebody else is made of, by its name. */ recipe?: (id: string) => Promise<unknown>; /** Somebody is being made here, or that is over: whatever the page has put over the world makes room. */ makes?: (on: boolean) => void;
   /** The colours the page has, as its addresses say them; and what they are now, when somebody turns them here. */ look: string; looks: (floor: Kind, hue: number) => void; nameOf: (id: string) => string; /** Whoever this user does not want to see. */ hidden: (id: string) => boolean;

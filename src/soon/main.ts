@@ -1,5 +1,4 @@
 /** The world at /soon/, a page of its own, with the page's own pointer over it. */
-import '@fontsource/bricolage-grotesque/400.css';
 import './soon.css';
 import { point } from '../own/pointing.ts';
 import { door, makes, says } from './door.ts';

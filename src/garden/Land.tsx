@@ -20,6 +20,9 @@ import { Duo, Sign } from '../own/Sign.tsx';
 import { useLook, writeLook } from '../look/look';
 import { Coins } from '../soon/coin.ts';
 import { Company, type Guests, type Lane } from '../soon/company.ts';
+import { Homes } from '../soon/homes.ts';
+import { Layers as Lots } from '../soon/layers.ts';
+import { Plots } from '../soon/plots.ts';
 import { stands } from '../soon/door.ts';
 import { readSought, type Lot, type Spot } from '../soon/lots.ts';
 import { Panel, type Says, type Words } from '../soon/panel.ts';
@@ -95,7 +98,7 @@ export default function Land({ layers, wish, onWish, tabs, plan, writes, show }:
   useEffect(() => {
     const host = place.current; if (!host || !me || !ready) return; const shade = host.shadowRoot ?? host.attachShadow({ mode: 'open' }); const style = document.createElement('style'); style.textContent = styles; const root = document.createElement('div'); root.className = 'soon'; shade.replaceChildren(style, root); let side: 1 | -1 = 1; let wearing = 0; const over = new AbortController();
     const guests: Guests = {
-      Company, Coins, me, who: chosen ?? 0, made: () => mine.current, makes: setMaking,
+      Company, Coins, Layers: Lots, Plots, Homes, me, who: chosen ?? 0, made: () => mine.current, makes: setMaking,
       keep: async (before, look_) => { const { name } = await call<{ name: string }>('made.keep', { ...(before && { before }), look: look_ }).catch(() => { throw new Error(says('This could not be kept. Is the Garden app still open?')); }); const at = mine.current.findIndex(([id]) => id === before); mine.current = at < 0 ? [...mine.current.filter(([id]) => id !== name), [name, look_]] : mine.current.map((one, i) => (i === at ? [name, look_] as const : one)); known.current.set(name, look_); return name; },
       // Whoever walks here says what they are made of themself, and everybody on the land has said it on its chain.
       recipe: async (id) => { for (let round = 0; round < 3; round++) { if (known.current.has(id)) return known.current.get(id); const said = await call<{ looks: Record<string, unknown> }>('land.looks', { names: [id] }).catch(() => null); const one = said?.looks[id]; if (one) { known.current.set(id, one); return one; } await new Promise((done) => { window.setTimeout(done, 600); }); } return known.current.get(id); },
