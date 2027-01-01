@@ -172,7 +172,7 @@ export class Arena {
   /** Whether a card has found somebody. */
   private meets(now: Now, one: Flight, a: V3, b: V3): boolean {
     const { t, walker, company } = now; /* Only what goes into the book counts: a card at a leg or an arm flies on. */ const through = (w: Walker): V3 | null => (Math.hypot(a[0] - w.x, a[2] - w.z) < 90 ? w.meets(a, b) : null);
-    if (one.of !== this.me && !this.duel.lost && now.there) { const p = through(walker); if (p) { const way = sub(b, a); const { x, y, behind } = walker.struck(p, way); this.duel.sticks(t, { x, y, behind, turn: one.n * 1.7 }); this.takes(now, COSTS.card); return true; } }
+    /* What those throw who live here while their owner is away is a game among themselves. */ if (one.of !== this.me && !this.duel.lost && now.there && !company?.one(one.of)?.alone) { const p = through(walker); if (p) { const way = sub(b, a); const { x, y, behind } = walker.struck(p, way); this.duel.sticks(t, { x, y, behind, turn: one.n * 1.7 }); this.takes(now, COSTS.card); return true; } }
     for (const other of company?.list ?? []) { const w = other.walker; if (!w || other.short === one.of || other.state.duel?.life === 0) continue; const p = through(w); if (p) { this.sparks(now, p, 6); return true; } } return false;
   }
 
@@ -193,7 +193,7 @@ export class Arena {
 
   /** What is told to the others. */
   told(t: number, walker: Walker): Duel { return this.duel.told(t, walker.carries, walker.held ? walker.tries : 0, this.raised.told(t)); }
-  lines(company: Company | null): Line[] { if (!company || !this.guests) return []; const { guests } = this; return [{ id: guests.me, name: guests.nameOf(guests.me), life: this.duel.life, own: true }, ...company.list.slice(0, LINES).map((one) => ({ id: one.id, name: guests.nameOf(one.id), life: one.state.duel?.life ?? null, own: false })), /* The nearest of a crowd, and how many more there are. */ ...(company.many > LINES ? [{ id: '', name: `+${guests.count?.(company.many - LINES) ?? company.many - LINES}`, life: undefined, own: false }] : [])]; }
+  lines(company: Company | null): Line[] { if (!company || !this.guests) return []; const { guests } = this; /* Whose owner is away plays with nobody. */ const all = company.list.filter((one) => !one.alone); const many = company.many; return [{ id: guests.me, name: guests.nameOf(guests.me), life: this.duel.life, own: true }, ...all.slice(0, LINES).map((one) => ({ id: one.id, name: guests.nameOf(one.id), life: one.state.duel?.life ?? null, own: false })), /* The nearest of a crowd, and how many more there are. */ ...(many > LINES ? [{ id: '', name: `+${guests.count?.(many - LINES) ?? many - LINES}`, life: undefined, own: false }] : [])]; }
 
   /** Hands everything to the painters: the cards, and the vines that hold somebody. */
   give(cards: Cards, bed: Flowerbed, t: number, walker: Walker, bare: boolean, company: Company | null) {

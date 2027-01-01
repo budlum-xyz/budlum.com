@@ -10,7 +10,7 @@
 import { KISSED, KISSES, KNOCKS, PERCH, SMELLS, SNIFFS, strokes, sways, TWIRLS } from './acts.ts';
 import type { Walker, Want } from './gait.ts';
 import { around, clamp, long, RAD, smooth, times, type V3 } from './math.ts';
-import type { Meadow, Mind } from './meadow.ts';
+import type { Mind, Tends } from './meadow.ts';
 import { SIZE, STAND } from './flowers.ts';
 import { CELL } from './plan.ts';
 import type { Tower, Town } from './towers.ts';
@@ -48,7 +48,7 @@ export class Care {
   /** Where the middle of its head has to be when they bow over it. */
   private nears(walker: Walker, does: 'sniff' | 'kiss'): { side: number; ahead: number; high: number } { const bow = does === 'sniff' ? SNIFFS : KISSES; const at = walker.brow(bow, does === 'sniff' ? 0.5 : 0); const a = bow.nod * RAD; return { side: at.side, ahead: at.ahead + GAPS[does] * Math.cos(a), high: at.high - GAPS[does] * Math.sin(a) }; }
   /** Looks for a flower. `sees` is the way to whoever watches them, and `taken` says where nobody can stand. Nothing happens if there is none. */
-  begin(t: number, walker: Walker, meadow: Meadow, sees: number, taken: (x: number, z: number) => boolean, does?: With): boolean {
+  begin(t: number, walker: Walker, meadow: Tends, sees: number, taken: (x: number, z: number) => boolean, does?: With): boolean {
     let best: (Visit & { one: Mind }) | null = null; let least = FAR; const near = meadow.idle(t, walker.x, walker.z, 90); /* It is for those who stand as high as they do. */ const even = (x: number, z: number) => Math.abs(meadow.over(x, z) - walker.base) < 1.2; const visit = (one: Mind, x: number, z: number, yaw: number, to: Visit['to']): Visit & { one: Mind } => ({ ...VISIT, does: 'pet', x, z, yaw, since: t, to, one });
     for (const one of near) { const { rig } = one; const [fx, fz] = [rig.x.end, rig.z.end]; if (Math.hypot(fx - walker.x, fz - walker.z) > FAR + 18 || !even(fx, fz)) continue; for (const turned of ASIDE) {
       const yaw = around(sees - turned); const [x, z] = this.stand(walker, fx, fz, rig.s.end, yaw); const [dx, dz] = [x - walker.x, z - walker.z]; const way = Math.hypot(dx, dz); const k = clamp(((fx - walker.x) * dx + (fz - walker.z) * dz) / (way * way || 1)); const past = Math.hypot(fx - walker.x - dx * k, fz - walker.z - dz * k); const crowd = near.reduce((n, two) => n + (two !== one && Math.hypot(two.rig.x.end - x, two.rig.z.end - z) < 9 ? 1 : 0), 0);
@@ -57,6 +57,8 @@ export class Care {
     if (!best) { const friends = near.filter((one) => one.roams).sort((a, b) => Math.hypot(a.rig.x.end - walker.x, a.rig.z.end - walker.z) - Math.hypot(b.rig.x.end - walker.x, b.rig.z.end - walker.z)); for (const one of friends.slice(0, 3)) for (const turned of ASIDE) { if (best) break; const yaw = around(sees - turned); const [ox, oz] = this.stand(walker, 0, 0, one.rig.s.end, yaw); const [cx, cz] = [(Math.floor((walker.x - ox) / CELL) + 0.5) * CELL, (Math.floor((walker.z - oz) / CELL) + 0.5) * CELL]; if (!meadow.room(cx, cz, one) || !even(cx, cz)) continue; const [x, z] = this.stand(walker, cx, cz, one.rig.s.end, yaw); if (!taken(x, z) && even(x, z)) best = visit(one, x, z, yaw, [cx, cz]); } }
     if (!best) return false; { /* Only now they know which one it is, and what they would like to do with it. */ const { rig } = best.one; const wants = does ?? this.picks(best.one); const [fx, fz] = best.to ?? [rig.x.end, rig.z.end]; if (wants !== 'pet') for (const turned of FROM[wants]) { const yaw = around(sees - turned); const [x, z] = this.stand(walker, fx, fz, rig.s.end, yaw, wants); const crowd = near.some((two) => two !== best?.one && Math.hypot(two.rig.x.end - x, two.rig.z.end - z) < 7); if (taken(x, z) || !even(x, z) || crowd) continue; best = { ...best, does: wants, x, z, yaw }; break; } best.stem = rig.stem.end; if (isWith(best.does)) this.had = [best.does, this.had[0]]; } this.visit = best; meadow.hold(best.one, t); /* It shows its face to both of them, and a hand comes to it from the side. */ const back = best.yaw + Math.PI; meadow.faces = back + clamp(around(sees - back), -1.4, 1.4); if (best.does === 'crown') meadow.faces = sees; best.faces = meadow.faces; return true;
   }
+  /** Somebody whose life is laid down goes to this one, and does this with it, looking that way: it is the same for whoever watches them. Nothing happens where they cannot stand. */
+  tends(t: number, walker: Walker, meadow: Tends, one: Mind, does: With, yaw: number): boolean { const { rig } = one; const [x, z] = this.stand(walker, rig.x.end, rig.z.end, rig.s.end, yaw, does); if (Math.abs(meadow.over(x, z) - meadow.over(rig.x.end, rig.z.end)) > 1.2) return false; this.visit = { ...VISIT, does, x, z, yaw, since: t, one, stem: rig.stem.end }; meadow.hold(one, t); meadow.faces = yaw + Math.PI; this.visit.faces = meadow.faces; return true; }
   /** Looks for a wall that is near and as wide and as high as they are, and that whoever watches them looks at as well: they stand with their back to it. */
   leans(t: number, walker: Walker, town: Town, sees: number): boolean {
     const found = town.hit(walker.x, walker.z, 0, NEAR); if (!found) return false; const { wall, from: [nx, nz] } = found; const yaw = Math.atan2(nx, nz); if (Math.cos(sees - yaw) < 0.55) return false; const [x, z] = [found.x - nx * (NEAR - GAP), found.z - nz * (NEAR - GAP)];
@@ -64,9 +66,9 @@ export class Care {
     this.visit = { ...VISIT, does: 'lean', x, z, yaw, since: t, wall, u: at(BESIDE, HAND)?.u ?? 0 }; walker.wallAt = GAP; return true;
   }
   /** Somebody wants something else of them. */
-  end(t: number, walker: Walker, meadow: Meadow) { const { visit } = this; if (!visit) return; this.visit = null; walker.touch = null; if (visit.does === 'waltz') walker.mate = null; meadow.hold(null, t); const { one } = visit; if (one && visit.from !== null && visit.does !== 'pet') { const { rig } = one; if (visit.does !== 'crown') rig.settle(t, STAND); rig.open(t, 1); rig.rises(t, 0.5, visit.stem); } if (walker.acts === visit.does) walker.stop(); }
+  end(t: number, walker: Walker, meadow: Tends) { const { visit } = this; if (!visit) return; this.visit = null; walker.touch = null; if (visit.does === 'waltz') walker.mate = null; meadow.hold(null, t); const { one } = visit; if (one && visit.from !== null && visit.does !== 'pet') { const { rig } = one; if (visit.does !== 'crown') rig.settle(t, STAND); rig.open(t, 1); rig.rises(t, 0.5, visit.stem); } if (walker.acts === visit.does) walker.stop(); }
   /** What they would like to do now, if anything. `knock` lets a wall know about it. */
-  step(t: number, walker: Walker, meadow: Meadow, knock: (wall: Tower, u: number, y: number, hard: number) => void): Want | null {
+  step(t: number, walker: Walker, meadow: Tends, knock: (wall: Tower, u: number, y: number, hard: number) => void): Want | null {
     const { visit } = this; if (!visit) return null; const rests: Want = { x: 0, z: 0, own: true, face: visit.yaw };
     if (visit.from === null) {
       if (t - visit.since > LONG) { this.end(t, walker, meadow); return null; } const [dx, dz] = [visit.x - walker.x, visit.z - walker.z]; const far = Math.hypot(dx, dz); const there = !visit.to || meadow.comes(t, visit.to[0], visit.to[1], [walker.x, walker.z]);
@@ -82,7 +84,7 @@ export class Care {
     if (!visit.laughs && at > 4.7) { visit.laughs = true; meadow.glad(t); } return rests;
   }
   /** What the flower does for its part, and what of it they have to know: where its face is, where its leaves are. */
-  private shares(t: number, at: number, visit: Visit, walker: Walker, meadow: Meadow) {
+  private shares(t: number, at: number, visit: Visit, walker: Walker, meadow: Tends) {
     const { one, does } = visit; if (!one) return; const { rig } = one; /* Each thing it does begins once, when its time has come. */ const does_ = (...list: readonly (readonly [at: number, act: () => void])[]) => { while (visit.told < list.length && at > list[visit.told][0]) { list[visit.told][1](); visit.told += 1; } }; const [s, c] = [Math.sin(visit.yaw), Math.cos(visit.yaw)]; const { book } = walker.build;
     if (does === 'sniff' || does === 'kiss') {
       const bow = does === 'sniff' ? SNIFFS : KISSES; const [from, to] = does === 'sniff' ? SMELLS : [KISSED - 0.35, 2.4]; const { high } = this.nears(walker, does); const stem = clamp((high - 0.9 + walker.y - meadow.over(rig.x.end, rig.z.end)) / rig.s.end, visit.stem * 0.8, visit.stem * 2); meadow.lifts = at < to + 0.3 ? bow.nod * smooth(0.2, 0.8, at) + 13 * smooth(0.8, 0.2, at) : 26; const jerk = does === 'sniff' ? smooth(to, to + 0.15, at) * smooth(to + 1.3, to + 0.5, at) : 0; meadow.bows = [s * 7 * jerk, c * 7 * jerk]; meadow.faces = visit.yaw + Math.PI;

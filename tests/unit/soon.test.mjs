@@ -212,7 +212,7 @@ test('nobody walks through the ground or over it: up and down small steps, over 
 });
 test('the floor lies flat where nothing is the matter, and somebody walks over a garden as over everything else', () => {
   for (const one of [...BED, ...PLACES]) assert.ok(!('high' in one)); const land = new Land(); land.begin(1, 1, 0, 0); for (let r = -40; r <= 40; r += 5) for (let c = -40; c <= 40; c += 5) { assert.equal(land.top(c, r), 0); assert.ok(land.whole(c, r)); } land.gather(0, 0, () => true); assert.equal(land.cubes, 0, 'and no cube of it has sides'); assert.ok(land.many < 1100, `${land.many} pieces`);
-  const floor = readFileSync(`${root}src/soon/cubes.ts`, 'utf8'); assert.match(floor, /vec4\(p\.x, \.05, p\.y, 1\.\)/, 'and what is written on it lies on it');
+  const floor = readFileSync(`${root}src/soon/cubes.ts`, 'utf8'); assert.match(floor, /vec4\(p\.x, aHow\.w \+ \.05, p\.y, 1\.\)/, 'and what is written on it lies on it');
   const walker = walkerOf('lubo'); const [x, z] = middle(0, 0); walker.place(x, z - SPAN, 0); go(walker, 9, { x: 0, z: WALK }, () => { assert.equal(walker.y, 0); });
 });
 
@@ -324,7 +324,7 @@ test('with a card in one hand the other finger shows where it goes: it flies whe
 });
 
 test('the keys are words that lie on the floor, and go when somebody knows them', () => {
-  assert.equal(new Keys(false, undefined, true).list.length, 14, 'and one to speak where there are others'); { const [w] = new Keys(false).list; const [there] = new Keys(false, undefined, true, [3, -2]).list; assert.ok(Math.abs(there.x - w.x - 3 * CELL) < 1e-9 && Math.abs(there.z - w.z + 2 * CELL) < 1e-9, 'they lie where somebody arrives'); } for (const touch of [false, true]) { const keys = new Keys(touch); keys.shown = true; const none = new Set(); for (let i = 0; i < 90; i++) keys.step(1 / 60, none, true, () => undefined); const { list } = keys; assert.equal(list.length, touch ? 3 : 12); for (const one of list) { assert.ok(one.there > 0.9 && one.wide > 0 && one.long > 0); assert.ok(!('high' in one)); } keys.shown = false; for (let i = 0; i < 90; i++) keys.step(1 / 60, none, true, () => undefined); assert.ok(keys.list.every((one) => one.there < 0.05)); }
+  assert.equal(new Keys(false, undefined, true).list.length, 14, 'and one to speak where there are others'); { const [w] = new Keys(false).list; const moved_ = new Keys(false, undefined, true); moved_.lies(3, -2); const [there] = moved_.list; assert.ok(Math.abs(there.x - w.x - 3 * CELL) < 1e-9 && Math.abs(there.z - w.z + 2 * CELL) < 1e-9, 'they lie where somebody arrives'); } for (const touch of [false, true]) { const keys = new Keys(touch); keys.shown = true; const none = new Set(); for (let i = 0; i < 90; i++) keys.step(1 / 60, none, true, () => undefined); const { list } = keys; assert.equal(list.length, touch ? 3 : 12); for (const one of list) { assert.ok(one.there > 0.9 && one.wide > 0 && one.long > 0); assert.ok(!('high' in one)); } keys.shown = false; for (let i = 0; i < 90; i++) keys.step(1 / 60, none, true, () => undefined); assert.ok(keys.list.every((one) => one.there < 0.05)); }
 });
 
 test('the first friends come up right beside whoever arrives, each on a cube of its own that flowers under it', () => {

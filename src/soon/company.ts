@@ -50,7 +50,7 @@ const JUMP = 130;
 const NS = 'http://www.w3.org/2000/svg';
 
 export class Other {
-  /** What they said, as they said it: where that is can change while they stand there. */ said: State; /** Nobody says anything of them: their owner is away, and they live as their lot has it. */ alone = false;
+  /** What they said, as they said it: where that is can change while they stand there. */ said: State; /** Nobody says anything of them: their owner is away, and they live as their lot has it. And how long they have been doing what they do when one comes to see them. */ alone = false; since = 0;
   readonly id: string; readonly short: string; state: State; came: number; walker: Walker | null = null; who = -1; leaps: number; deeds: number; gifts = new Set<number>(); private leaping = 0;
   /** Which way they are to look while they have to do with somebody. */ faces: { to: () => readonly [number, number]; until: number } | null = null;
   /** They do something together with this user: then both go where this page sees them for it. */ meets: Want | null = null; readonly name: HTMLElement; private readonly word: HTMLElement; private readonly pin: SVGElement; /** Where they are on the screen, for whoever touches them. */ box: [x: number, y: number, wide: number, high: number] | null = null; root: Float32Array | null = null; /** Somebody who is seen in their place, and is not there. */ double: Walker | null = null; get seen(): Walker | null { return this.double ?? this.walker; } private known = new Map<number, number>(); far = 0; /** Which of a crowd this is, the nearest first; whether they have gone on in this frame, and what time they have not gone on for. */ nth = 0; fresh = true; saved = 0; /** They are too far away to have a body. */ out = false; /** The same with how much higher one of the two is than a leap goes: whoever flies over somebody's head does not stand beside them. */ away = 0;
@@ -109,7 +109,7 @@ export class Company {
   }
   one(id: string): Other | undefined { return this.all.get(id) ?? [...this.all.values()].find((other) => other.short === id); }
   /** Everybody who is there, with a body or without. */ get everyone(): readonly Other[] { return [...this.all.values()]; }
-  get many() { return this.all.size; }
+  /** How many say that they are here: nobody counts who only lives here. */ get many() { let n = 0; for (const one of this.all.values()) if (!one.alone) n += 1; return n; }
   /** Whether one speaks with them still, and whether one stands close enough to give them something. */
   beside(id: string) { return (this.one(id)?.away ?? Infinity) < PARTED; }
   close(id: string) { return (this.one(id)?.away ?? Infinity) < NEAR * 1.6; }
@@ -124,7 +124,7 @@ export class Company {
   step(dt: number, t: number, own: Walker) {
     this.turn = (this.turn + 1) % TURNS; for (const one of [...this.all.values()]) if (t - one.came > GONE || this.guests.hidden(one.id)) this.left(one.id); this.sorts(t, own);
     for (const one of this.all.values()) {
-      if (one.out) { one.far = Math.hypot(own.x - one.state.x, own.z - one.state.z); one.away = Math.hypot(one.far, Math.max(0, Math.abs(own.y - one.state.y) - LEAP)); continue; } if (one.who !== one.state.who) { const made = this.make(one.state.who, one.walker); if (made) { const first = !one.walker; if (first) { made.base = this.floor(one.state.x, one.state.z, one.state.y); made.place(one.state.x, one.state.z, one.state.yaw); if (one.state.air) made.drop(one.state.y); } one.walker = made; one.who = one.state.who; one.deeds = one.state.deeds; /* Whoever sleeps when one comes is asleep. */ const does = one.state.act === null ? null : DEEDS[one.state.act]; const act: Act | null = does && ACTS[does]; if (does && act?.stays) made.do(does); } }
+      if (one.out) { one.far = Math.hypot(own.x - one.state.x, own.z - one.state.z); one.away = Math.hypot(one.far, Math.max(0, Math.abs(own.y - one.state.y) - LEAP)); continue; } if (one.who !== one.state.who) { const made = this.make(one.state.who, one.walker); if (made) { const first = !one.walker; if (first) { made.base = this.floor(one.state.x, one.state.z, one.state.y); made.place(one.state.x, one.state.z, one.state.yaw); if (one.state.air) made.drop(one.state.y); } one.walker = made; one.who = one.state.who; one.deeds = one.state.deeds; /* Whoever sleeps when one comes is asleep. */ const does = one.state.act === null ? null : DEEDS[one.state.act]; const act: Act | null = does && ACTS[does]; if (does && (act?.stays || (one.alone && first))) made.do(does, one.alone ? one.since : 0); } }
       const w = one.walker; if (!w) continue; one.fresh = one.nth < NEAREST || one.nth % TURNS === this.turn; one.saved += dt; if (one.fresh) { one.step(Math.min(0.1, one.saved), t, this.floor); one.saved = 0; } const [dx, dz] = [own.x - w.x, own.z - w.z]; one.far = Math.hypot(dx, dz); one.away = Math.hypot(one.far, Math.max(0, Math.abs(own.y - w.y) - LEAP)); if (one.far < 21 && !one.meets && !one.double && Math.abs(own.y - w.y) < 40 && own.acts !== 'rope' && w.acts !== 'rope') { const k = (21 - one.far) * ease(9, dt); const [nx, nz] = one.far > 0.1 ? [dx / one.far, dz / one.far] : [1, 0]; own.x += nx * k; own.z += nz * k; }
     }
   }
@@ -155,7 +155,7 @@ export class Company {
         // Out of sight: at the edge, on the side where they are, with the tip towards them.
         let [dx, dy] = [hx - wide / 2, hy - high / 2]; if (!before) { dy = Math.abs(dy) + high; } const k = Math.min((wide / 2 - 58) / Math.max(1, Math.abs(dx)), (high / 2 - 62) / Math.max(1, Math.abs(dy))); dx *= Math.min(1, k); dy *= Math.min(1, k); [x, y] = [wide / 2 + dx, high / 2 + dy]; turn = Math.atan2(-dx, dy);
       }
-      name.classList.toggle('is-left', pinned && x > wide * 0.72); name.style.opacity = (own && one.far < 12) || (pinned && one.nth >= PINS && one !== follows) ? '0' : there(one.far).toFixed(2); name.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; name.style.setProperty('--turn', `${turn.toFixed(3)}rad`); name.style.setProperty('--small', `${(pinned ? 1 : clamp(1.12 - far / 640, 0.86, 1)).toFixed(3)}`);
+      name.classList.toggle('is-left', pinned && x > wide * 0.72); /* A pin leads to somebody who is here. Who only lives here has a name for whoever comes near. */ name.style.opacity = (own && one.far < 12) || (pinned && (one.nth >= PINS || one.alone) && one !== follows) ? '0' : there(one.far).toFixed(2); name.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; name.style.setProperty('--turn', `${turn.toFixed(3)}rad`); name.style.setProperty('--small', `${(pinned ? 1 : clamp(1.12 - far / 640, 0.86, 1)).toFixed(3)}`);
       if (one === follows) { const [mx, my] = project(w.x, w.y + w.build.top * 0.62, w.z); this.guests.at(mx, my, (fy - hy) / w.build.top, before && mx > -60 && mx < wide + 60 && my > -60 && my < high + 60); }
     }
     if (this.follows && !follows?.walker) this.guests.at(wide / 2, high / 2, 1, false);
