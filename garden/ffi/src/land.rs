@@ -974,7 +974,9 @@ impl Wish {
             return None;
         };
         let id = hex::encode(id);
-        if self.worn == json!(before) {
+        // Whoever becomes another is still worn. Somebody new is not before
+        // this user says so.
+        if before.is_some_and(|name| self.worn == name) {
             self.worn = json!(id);
         }
         let old = before.and_then(|name| self.made.iter().position(|(one, _)| one == name));

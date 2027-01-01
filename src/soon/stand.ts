@@ -16,7 +16,7 @@ export type Aim = { at: V3; a: number; b: number; high: number; yaw: number; pit
 type Eye = { at: V3; yaw: number; pitch: number; fov: number };
 
 /** One sees them as through a longer lens than the world: nothing of a face is drawn out. */ const FOV = 34 * RAD;
-/** So far what is under a hand may be from where it would be otherwise. */ const ASIDE = [0.22, 0.14] as const;
+/** So far what is under a hand may be from where it would be otherwise. */ const ASIDE = [0.22, 0.3] as const;
 const ways = (yaw: number, pitch: number): readonly [ahead: V3, right: V3, up: V3] => { const [s, c, e, l] = [Math.sin(yaw), Math.cos(yaw), Math.sin(pitch), Math.cos(pitch)]; return [[s * l, e, c * l], [-c, 0, s], [-s * e, l, -c * e]]; };
 /** Where a place is in the picture, and how high the picture is there. */
 function places({ at, yaw, pitch, fov }: Eye, p: V3, aspect: number): [a: number, b: number, high: number] { const [f, r, u] = ways(yaw, pitch); const v = sub(p, at); const half = Math.tan(fov / 2); const d = Math.max(0.5, dot(v, f)); return [dot(v, r) / (d * half * aspect), dot(v, u) / (d * half), 2 * d * half]; }

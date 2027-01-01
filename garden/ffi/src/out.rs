@@ -36,10 +36,17 @@ const MOST_ASKED: usize = 64;
 /// How long a page waits for the chain to say that somebody stands somewhere.
 const STANDS: Duration = Duration::from_secs(40);
 
+/// Somebody who makes a character keeps it again and again while they do. Only
+/// when they wear it, or have left it alone for so long, does the chain hear of
+/// it: one word for all of their work.
+const WORKS: Duration = Duration::from_secs(45);
+
 /// What this user wants to be on the land, and where that is kept.
 pub struct Wishes {
     file: PathBuf,
     kept: Mutex<Wish>,
+    /// When somebody they made was kept last, while it is still being made.
+    works: Mutex<Option<Instant>>,
 }
 
 impl Wishes {
@@ -47,12 +54,22 @@ impl Wishes {
     pub fn load(file: PathBuf) -> Self {
         Self {
             kept: Mutex::new(Wish::load(&file)),
+            works: Mutex::new(None),
             file,
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, Wish> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn works(&self, since: Option<Instant>) {
+        *self.works.lock().unwrap_or_else(PoisonError::into_inner) = since;
+    }
+
+    fn is_at_work(&self) -> bool {
+        let since = *self.works.lock().unwrap_or_else(PoisonError::into_inner);
+        since.is_some_and(|since| since.elapsed() < WORKS)
     }
 
     /// Another wallet is another person, and stands somewhere else. Those this
@@ -72,7 +89,11 @@ impl Wishes {
     /// See [`Wish::to_say`].
     #[must_use]
     pub fn to_say(&self, land: &Land, me: &Member) -> Option<Word> {
-        self.lock().to_say(land, me)
+        let mut word = self.lock().to_say(land, me)?;
+        if self.is_at_work() {
+            word.look = None;
+        }
+        (word.at.is_some() || word.look.is_some()).then_some(word)
     }
 
     /// See [`Wish::settle`].
@@ -245,6 +266,7 @@ pub fn answer(asked: &Asked) -> Result<Value, Refusal> {
                 let kept = wish.keep(before, look);
                 kept.ok_or_else(|| refuse("bad_request", "look"))
             })?;
+            wishes.works(Some(Instant::now()));
             changed();
             return Ok(json!({ "name": kept }));
         }
@@ -257,6 +279,7 @@ pub fn answer(asked: &Asked) -> Result<Value, Refusal> {
                     .then_some(())
                     .ok_or_else(|| refuse("bad_request", "worn"))
             })?;
+            wishes.works(None);
             changed();
             return Ok(json!({}));
         }
@@ -441,7 +464,19 @@ mod tests {
         let look = json!({ "v": 1, "name": "Ayaz" });
         let kept = call("made.keep", json!({ "look": look })).unwrap()["name"].clone();
         assert_eq!(kept.as_str().map(str::len), Some(16));
+        // It is there, and nobody wears it yet; and while it is still being
+        // made the chain hears nothing of it.
+        assert_eq!(call("made", json!({})).unwrap()["worn"], Value::Null);
+        assert!(wishes.is_at_work());
         call("made.wear", json!({ "worn": kept })).unwrap();
+        assert!(!wishes.is_at_work());
+        let more = json!({ "v": 1, "name": "Ayaz", "eye": 2 });
+        let params = json!({ "before": kept, "look": more });
+        let other = call("made.keep", params).unwrap()["name"].clone();
+        assert_eq!(call("made", json!({})).unwrap()["worn"], other);
+        assert!(wishes.is_at_work());
+        let back = json!({ "before": other, "look": look });
+        assert_eq!(call("made.keep", back).unwrap()["name"], kept);
         for no in [json!(4), json!("0011223344556677"), Value::Null] {
             assert!(call("made.wear", json!({ "worn": no })).is_err());
         }
