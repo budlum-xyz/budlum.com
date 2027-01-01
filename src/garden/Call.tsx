@@ -2,12 +2,13 @@
  * A call between phones: codes going both ways, and no server that hears
  * them. On the page those who speak are their flowers. They grow when somebody
  * is there, open and close with what is said, turn to whoever says it, and are
- * gone when it is over. The call goes on while its tab waits behind others;
- * closing the tab, or all that came out of its button, ends it.
+ * gone when it is over. Whoever shows a picture has it where their flower was,
+ * and everybody else stays beside it: nobody is out of sight because somebody
+ * else is seen. The call goes on while its tab waits behind others; closing
+ * the tab, or all that came out of its button, ends it.
  */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { Stand } from '../own/living.ts';
-import { Meadow, type Scene } from '../own/Meadow.tsx';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { Meadow } from '../own/Meadow.tsx';
 import { Duo, Sign } from '../own/Sign.tsx';
 import { clock } from './bits';
 import { Live } from './Codes';
@@ -15,6 +16,7 @@ import { call } from './local';
 import { called, Face, flowerOf, GroupFace, useGarden, useMembers, useMe } from './People';
 import { keepListening, useEvents } from './session';
 import { Cut, Press, Tab, useHere } from './Tab';
+import { alone, columnsOf, speakers } from './stands.ts';
 import { close, open, pair, type Tab as OneTab } from './tabs';
 import { canShare, canTalk, RINGS, Talk, type Frame } from './talk';
 import type { Party, Ringing } from './types';
@@ -129,37 +131,35 @@ function Shown({ canvas, name, large, screen, shaped }: { canvas: HTMLCanvasElem
 
 /** So many stand there: whoever joins after them is heard, and is among the codes and the pictures. */
 const STAND = 14;
-/** Where they stand when they speak: two face each other, and more of them stand in a half circle with the tall ones behind. */
-function speakers(count: number, small: boolean, phone: boolean, rings: boolean) {
-  return (width: number, height: number): Scene => {
-    /* Above the one who rings stands who it is. */ const s = Math.min((phone ? (small ? 0.18 : rings ? 0.38 : 0.343) : small ? 0.25 : rings ? 0.5 : 0.46) * Math.min(1, 2.7 / Math.max(2, count * 0.82)), rings ? (height - 88) / 372 : height / 440); const stands: Stand[] = Array.from({ length: count }, (_, i) => {
-      if (count === 1) return { x: width / 2, y: height, s, stem: 210, bend: 8, rx: 14, ry: -10 }; const u = i / (count - 1); const spread = small ? 0.2 : Math.min(0.68, 0.24 + 0.16 * (count - 1)); const x = 0.5 + (u - 0.5) * spread; const middle = 1 - Math.abs(u - 0.5) * 2;
-      const stem = count === 2 ? (small ? 165 : i ? 225 : 250) : 190 + middle * 120 + (i % 2) * 22; return { x: x * width, y: height, s, stem, bend: (0.5 - u) * 32, rx: 12, ry: Math.max(-36, Math.min(36, (0.5 - u) * 70)), leafAt: count > 2 && middle > 0.5 ? 0.3 : 0.42 };
-    }); return { stands };
-  };
-}
+/** Somebody who shows no picture, among those who do: their flower, which speaks as it does on the ground. */
+function StandIn({ id, name, level, className = '' }: { id: string; name: string; level: () => number; className?: string }) { const people = useMemo(() => [flowerOf({ address: id })], [id]); return <div className={`stage-flower ${className}`}><Meadow people={people} scene={alone} grows shadow={false} voices={() => [level()]} plays={false} label={name} /></div>; }
 export function OneCall() {
   const { t } = useWords(); const reason = useReason(); const here = useHere(); const mine = useRing(); const garden = mine?.garden ?? ''; const members = useMembers(garden); const line = useGarden(garden); const me = useMe() ?? ''; const talk = mine?.talk ?? null; const [coded, setCoded] = useState(false);
   const state = useTalk(talk); const [, tick] = useState(0); const talking = state.state === 'talking';
   useEffect(() => { if (!talking) return; const timer = window.setInterval(() => tick((n) => n + 1), 1000); return () => window.clearInterval(timer); }, [talking]);
   useEffect(() => { talk?.look(coded); return () => talk?.look(false); }, [talk, coded]);
-  const rings = mine !== null && mine.session !== undefined && !talk; const others = talk ? [...talk.others] : []; const pictured = others.filter(([, other]) => other.pictured); const screens = pictured.filter(([, other]) => other.screen); const faces = pictured.filter(([, other]) => !other.screen); const shares = screens.length > 0; const shown = screens[0] ?? faces[0]; const over = state.state === 'over'; const here_ = mine ? (rings ? [mine.from ?? mine.with[0]] : talking ? mine.with : []) : []; const crowd = mine?.group ? (rings ? here_ : talking ? others.map(([id]) => id).slice(0, STAND) : []) : here_; const standing = over ? [] : rings ? crowd : [...crowd, me];
-  const scene = useMemo(() => speakers(Math.max(standing.length, rings ? 1 : mine?.group ? standing.length : 2), shown !== undefined, here.plan.phone, rings), [standing.length, shown !== undefined, rings, mine?.group, here.plan.phone]);
+  const rings = mine !== null && mine.session !== undefined && !talk; const others = talk ? [...talk.others] : []; const pictured = others.filter(([, other]) => other.pictured); const screens = pictured.filter(([, other]) => other.screen); const faces = pictured.filter(([, other]) => !other.screen); const own = talk !== null && state.picture === 'face'; const shows = talk !== null && state.picture === 'screen'; const over = state.state === 'over'; const here_ = mine ? (rings ? [mine.from ?? mine.with[0]] : talking ? mine.with : []) : []; const crowd = mine?.group ? (rings ? here_ : talking ? others.map(([id]) => id).slice(0, STAND) : []) : here_; const standing = over ? [] : rings ? crowd : [...crowd, me]; /* A screen stands over everybody, and the faces of a group stand where its flowers were. */ const shares = !over && (screens.length > 0 || shows); const tiles = !over && !shares && mine?.group === true && (faces.length > 0 || own); const shown = shares || tiles || faces.length > 0;
+  const faced = new Set([...faces.map(([id]) => id), ...(own ? [me] : [])]); const stood = shares ? standing.filter((id) => !faced.has(id)) : standing;
+  const scene = useMemo(() => speakers(Math.max(stood.length, rings || mine?.group || shares ? 1 : 2), shares, here.plan.phone, rings), [stood.length, shares, rings, mine?.group, here.plan.phone]);
   if (!mine) return <Tab name={t('tab.call')} title={null}><span /></Tab>;
   const people: Party[] = mine.with.map((address) => members.get(address) ?? { address }); const caller = members.get(mine.from ?? '') ?? people[0]; const group = mine.group && line; const name = group ? line.name : people.map(called).join(', '); const nameOf = (address: string) => called(members.get(address) ?? { address });
   const sub = !canTalk() ? t('call.cannot') : mine.failed ? reason(mine.failed) : over ? t(state.why === 'no' ? 'call.no' : state.why === 'silence' ? 'call.silence' : state.why === 'microphone' ? 'call.microphone' : 'call.over') : talking ? clock(Math.max(0, Math.floor((Date.now() - state.since) / 1000)), 2) : <span className="waits-for">{t('call.ringing')}</span>;
-  const end = () => { hang(); close(TAB); }; const levels = talking && talk && !over ? () => standing.map((id) => (id === me ? talk.level : talk.others.get(id)?.level ?? 0)) : undefined; const flowers = <Meadow people={standing.map((address) => flowerOf({ address }))} scene={scene} grows shadow={false} voices={levels} rings={rings} plays={!talking} className="call-flowers" />;
+  const end = () => { hang(); close(TAB); }; const levelOf = (id: string) => (id === me ? talk?.level : talk?.others.get(id)?.level) ?? 0; const levels = talking && talk && !over ? () => stood.map(levelOf) : undefined; const flowers = <Meadow people={stood.map((address) => flowerOf({ address }))} scene={scene} grows glides shadow={false} voices={levels} rings={rings} plays={!talking} className="call-flowers" />;
   if (rings) return <Tab name={name} title={null} asks fixed className="is-ringing" foot={<div className="call-answer"><button type="button" className="button is-line" onClick={end}>{t('call.decline')}</button>{canTalk() && <button type="button" className="button" onClick={() => void begin()}>{t('call.answer')}</button>}</div>}><div className="call-from" role="alert"><strong>{group ? line.name : called(caller)}</strong><span>{canTalk() ? (group ? t('call.from', { name: called(caller) }) : t(mine.video ? 'call.ringsPicture' : 'call.rings')) : t('call.cannot')}</span></div><div className="call-stage">{flowers}</div><Cut /></Tab>;
-  const face = group ? <GroupFace garden={line} size={30} /> : people[0] && <Face who={people[0]} size={30} />; const own = talk && state.picture === 'face';
+  const face = group ? <GroupFace garden={line} size={30} /> : people[0] && <Face who={people[0]} size={30} />; const you = t('member.you'); const large = t('call.large');
+  /* Each of them at a place that stays theirs, whether they show a picture or not. */ const everybody = tiles ? [...new Set([...standing, ...faces.map(([id]) => id)])] : []; const columns = columnsOf(everybody.length, here.plan.phone || here.floats === true);
   return <Tab name={name} title={name} sub={sub} face={face} fixed onTitle={() => (group ? here.open('group', garden) : people[0] && here.open('person', pair(garden, people[0].address)))} signs={talking && <Press sign={<Duo name="take" on={coded} />} label={t(coded ? 'film.hide' : 'call.codes')} onClick={() => setCoded(!coded)} />}
     foot={<div className="call-signs">
       <button type="button" className="press" aria-label={t(state.muted ? 'call.unmute' : 'call.mute')} title={t(state.muted ? 'call.unmute' : 'call.mute')} aria-pressed={state.muted} disabled={!talking} onClick={() => talk?.mute(!state.muted)}><Sign name="mic" size={24} off={state.muted} /></button>
       <button type="button" className="press" aria-label={t(own ? 'call.hide' : 'call.show')} title={t(own ? 'call.hide' : 'call.show')} aria-pressed={own === true} disabled={!talking} onClick={() => void talk?.show(own ? null : 'face')}><Duo name="camera" on={own === true} size={24} /></button>
       {canShare() && <button type="button" className="press" aria-label={t(state.picture === 'screen' ? 'call.unshare' : 'call.share')} title={t(state.picture === 'screen' ? 'call.unshare' : 'call.share')} aria-pressed={state.picture === 'screen'} disabled={!talking} onClick={() => void talk?.show(state.picture === 'screen' ? null : 'screen')}><Duo name="screen" on={state.picture === 'screen'} size={24} /></button>}
       <button type="button" className="press" aria-label={t('call.end')} title={t('call.end')} onClick={end}><Sign name="cross" size={24} /></button></div>}>
-    <div className={`call-stage${shown ? ' has-picture' : ''}${shown?.[1].screen ? ' is-screen' : ''}${coded ? ' is-coded' : ''}`}>
-      {coded && talk ? <div className="call-codes">{others.map(([id, other]) => <span key={id}><Live canvas={other.scene.canvas} size={others.length > 1 ? 118 : 168} label={t('film.label')} /><small>{nameOf(id)}</small></span>)}<span><Live canvas={talk.scene.canvas} size={others.length > 1 ? 118 : 168} label={t('film.label')} /><small>{t('member.you')}</small></span></div>
-        : <>{shown && <div className="call-picture">{shares && <div className="stage-screens">{screens.map(([id, other]) => <Shown key={id} canvas={other.canvas} name={nameOf(id)} large={t('call.large')} screen shaped={false} />)}</div>}
-          {faces.length > 0 && <div className={`stage-faces${shares ? ' is-beside' : faces.length > 1 ? ' is-many' : ''}`}>{faces.map(([id, other]) => <Shown key={id} canvas={other.canvas} name={nameOf(id)} large={t('call.large')} screen={false} shaped={!shares && faces.length === 1} />)}{own && talk && (shares || faces.length > 1) && <Seen canvas={talk.own} className="stage-picture" label={t('call.ownPicture')} />}</div>}
-          {own && talk && !(faces.length && (shares || faces.length > 1)) && <Seen canvas={talk.own} className="stage-own" label={t('call.ownPicture')} />}</div>}{!shown && own && talk && <Seen canvas={talk.own} className="stage-own is-alone" label={t('call.ownPicture')} />}{(!shown || shown[1].screen) && flowers}</>}</div><Cut /></Tab>;
+    <div className={`call-stage${shown ? ' has-picture' : ''}${shares ? ' is-screen' : ''}${shares && !stood.length ? ' is-full' : ''}${coded ? ' is-coded' : ''}`}>
+      {coded && talk ? <div className="call-codes">{others.map(([id, other]) => <span key={id}><Live canvas={other.scene.canvas} size={others.length > 1 ? 118 : 168} label={t('film.label')} /><small>{nameOf(id)}</small></span>)}<span><Live canvas={talk.scene.canvas} size={others.length > 1 ? 118 : 168} label={t('film.label')} /><small>{you}</small></span></div>
+        : <>{shown && <div key="picture" className={`call-picture${shares ? ' has-screen' : ''}`}>
+          {shares && talk && <div className={`stage-screens${screens.length + Number(shows) > 1 ? ' is-many' : ''}`}>{screens.map(([id, other]) => <Shown key={id} canvas={other.canvas} name={nameOf(id)} large={large} screen shaped={false} />)}{shows && <Shown key={me} canvas={talk.own} name={t('call.ownPicture')} large={large} screen shaped={false} />}</div>}
+          {shares && talk && faced.size > 0 && <div className="stage-faces is-beside">{faces.map(([id, other]) => <Shown key={id} canvas={other.canvas} name={nameOf(id)} large={large} screen={false} shaped={false} />)}{own && <Seen canvas={talk.own} className="stage-picture" label={t('call.ownPicture')} />}</div>}
+          {tiles && talk && <div className={`stage-faces is-many${columns === 2 && !here.plan.phone ? ' is-wide' : ''}`} style={{ '--columns': columns } as CSSProperties}>{everybody.map((id) => { const other = talk.others.get(id); return id === me ? (own ? <Seen key={id} canvas={talk.own} className="stage-picture" label={t('call.ownPicture')} /> : <StandIn key={id} id={id} name={you} level={() => levelOf(id)} />) : other?.pictured ? <Shown key={id} canvas={other.canvas} name={nameOf(id)} large={large} screen={false} shaped={false} /> : <StandIn key={id} id={id} name={nameOf(id)} level={() => levelOf(id)} />; })}</div>}
+          {!shares && !tiles && talk && <>{faces.map(([id, other]) => <Shown key={id} canvas={other.canvas} name={nameOf(id)} large={large} screen={false} shaped={faces.length === 1} />)}{own ? <Seen canvas={talk.own} className="stage-own" label={t('call.ownPicture')} /> : me && <StandIn id={me} name={you} level={() => levelOf(me)} className="stage-own" />}</>}</div>}
+        {!shown && own && talk && <Seen key="own" canvas={talk.own} className="stage-own is-alone" label={t('call.ownPicture')} />}{(!shown || (shares && stood.length > 0)) && flowers}</>}</div><Cut /></Tab>;
 }
