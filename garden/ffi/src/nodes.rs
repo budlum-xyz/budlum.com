@@ -61,11 +61,16 @@ pub struct Spec {
     /// Addresses whose party sessions this node refuses: the members this
     /// phone blocked. Nobody else is affected.
     pub deny: Vec<String>,
-    /// This phone's own address, for a chain everybody can enter: its node
-    /// is found by nobody but over the ways this app opens, and keeps no
-    /// session of a stranger's.
-    pub open: Option<String>,
+    /// Everybody can enter the chain, and nobody in it knows the others: its
+    /// node is found by nobody but over the ways this app opens, and takes no
+    /// more of a stranger than a few words until this user answers.
+    pub open: bool,
 }
+
+/// What the sessions with strangers may take of a phone, and how much of it in
+/// a second one of them may send.
+const STRANGERS_BYTES: u64 = 512 << 20;
+const STRANGERS_KBPS: u32 = 2_000;
 
 impl Spec {
     /// The p2p port.
@@ -139,7 +144,7 @@ impl Spec {
                     // The phones of a garden find each other on one Wi-Fi
                     // without a server.
                     "--mdns-enabled".into(),
-                    self.open.is_none().to_string(),
+                    (!self.open).to_string(),
                 ]);
             }
         }
@@ -173,10 +178,7 @@ impl Spec {
 
     /// The `[party]` section: whose sessions the node takes.
     fn party_section(&self) -> String {
-        if let Some(me) = &self.open {
-            return format!("\n[party]\nallow = [{}]\n", toml_string(me));
-        }
-        if self.deny.is_empty() {
+        if self.deny.is_empty() && !self.open {
             return String::new();
         }
         let list: Vec<String> = self
@@ -189,7 +191,12 @@ impl Spec {
             })
             .map(|a| format!("\"{a}\""))
             .collect();
-        format!("\n[party]\ndeny = [{}]\n", list.join(", "))
+        let open = if self.open {
+            format!("strangers = true\nstore_max_bytes = {STRANGERS_BYTES}\nmax_kbps = {STRANGERS_KBPS}\n")
+        } else {
+            String::new()
+        };
+        format!("\n[party]\n{open}deny = [{}]\n", list.join(", "))
     }
 }
 
@@ -298,7 +305,7 @@ mod tests {
             key_file: PathBuf::from("/data/key"),
             key_env: "K".into(),
             deny: Vec::new(),
-            open: None,
+            open: false,
         }
     }
 
@@ -350,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn garden_node_of_an_open_chain_takes_no_strangers_session() {
+    fn garden_node_of_an_open_chain_takes_a_little_of_strangers() {
         let mut s = spec(
             Network::Garden {
                 chain_id: 0x4741_0000_0000_0002,
@@ -366,9 +373,12 @@ mod tests {
         };
         assert_eq!(mdns(&s).as_deref(), Some("true"));
         assert!(!s.config().contains("[party]"));
-        s.open = Some("0xaa".into());
+        s.open = true;
+        s.deny = vec!["0xaa".into(), "no address".into()];
         assert_eq!(mdns(&s).as_deref(), Some("false"));
-        assert!(s.config().contains("[party]\nallow = [\"0xaa\"]"));
+        let config = s.config();
+        assert!(config.contains("[party]\nstrangers = true\n"));
+        assert!(config.contains("deny = [\"0xaa\"]"));
     }
 
     #[test]

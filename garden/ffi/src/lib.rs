@@ -14,15 +14,19 @@ pub mod device;
 pub mod film;
 pub mod host;
 pub mod keep;
+pub mod land;
 pub mod lane;
 pub mod life;
 pub mod link;
 pub mod listener;
 pub mod methods;
+pub mod near;
 pub mod nodes;
+pub mod out;
 pub mod peers;
 pub mod rest;
 pub mod rpc;
+pub mod seats;
 pub mod soil;
 pub mod testnet;
 pub mod trouble;
@@ -46,9 +50,12 @@ use zeroize::Zeroizing;
 
 use crate::device::Device;
 use crate::host::{AppHost, Group, NetworkDefinition, Shown, BUDLUM};
-use crate::life::{Life, Place};
+use crate::land::Land;
+use crate::life::{Life, Open, Place};
 use crate::listener::{Content, Handler, Listener, Session};
+use crate::near::Near;
 use crate::nodes::{Network, Running, Spec};
+use crate::out::{Out, Seen, Wishes};
 use crate::wide::{Meet, Meeting, Wide};
 use crate::yes::{Deed, Word, Yes};
 
@@ -123,6 +130,12 @@ struct Inner {
     commons: commons::View,
     /// The newest blocks of the testnet that were read.
     blocks: Arc<blocks::Blocks>,
+    /// This phone out on the land all wallets of the testnet share, while its
+    /// node runs, and what this user wants to be there.
+    out: Option<Out>,
+    wishes: Option<Arc<Wishes>>,
+    /// What the others were last seen to look like in the game.
+    seen: Option<Arc<Seen>>,
     /// It is being begun: another node of it runs until that is done.
     beginning: bool,
     /// Whom to ask first in the open network, and the name servers of the
@@ -187,7 +200,9 @@ impl Shared {
         if let Ok(mut lives) = self.lives.write() {
             let mut all = inner.lived();
             all.sort_by_key(|(.., open)| !open);
-            *lives = all.into_iter().map(|(_, life, ..)| life).collect();
+            let gardens = all.into_iter().map(|(_, life, ..)| life);
+            let out = inner.out.iter().map(|out| out.life.clone());
+            *lives = gardens.chain(out).collect();
         }
         if inner.runs() != before {
             // Whoever looks after the ways has something else to look after.
@@ -276,6 +291,8 @@ impl Shared {
                     let mut inner = shared.inner.blocking_lock();
                     if restart {
                         inner.close_gardens();
+                        // Somebody who is blocked is a stranger there as well.
+                        inner.close_testnet();
                     }
                     let done = shared.reconcile(&mut inner);
                     // The user wants something else: no node has to start or
@@ -487,7 +504,7 @@ impl Shared {
 
     fn tend(&self, tending: &mut Tending) -> Duration {
         // What this look needs, and no longer than it takes to copy it.
-        let (wide, gardens, testnet, key, leaving, meeting, data_dir, open, moved, host) = {
+        let (wide, gardens, testnet, key, leaving, meeting, data_dir, open, moved, host, out) = {
             let mut inner = self.inner.blocking_lock();
             if !inner.device.switch_on || inner.paused.is_some() {
                 let host = inner.host.clone();
@@ -517,6 +534,7 @@ impl Shared {
                 inner.events.receiver_count() > 0,
                 inner.moved.take(),
                 inner.host.clone(),
+                inner.out.clone(),
             )
         };
         let seen = wide.as_ref().map(|w| w.seen()).unwrap_or_default();
@@ -575,6 +593,9 @@ impl Shared {
                 moved,
             },
         );
+        if let (Some(out), Some(wide)) = (&out, &wide) {
+            close |= self.tend_out(out, wide, &operator, &key, &tended.connected);
+        }
         // Somebody is met whom the node has not taken in yet.
         close |= tended.connected.len() < commons::LINKS
             && tended
@@ -624,6 +645,37 @@ impl Shared {
         } else {
             TEND_IDLE
         }
+    }
+
+    /// Look after the ways out on the land: to whoever is near there, to those
+    /// something is to be said to, and to those who have come to this phone's
+    /// own door. Whether somebody waits for one of them.
+    fn tend_out(
+        &self,
+        out: &Out,
+        wide: &Wide,
+        operator: &rpc::Rpc,
+        key: &budlum_core::crypto::primitives::KeyPair,
+        connected: &BTreeSet<[u8; 32]>,
+    ) -> bool {
+        let near = &out.open.near;
+        self.inner.blocking_lock().meet_out(key);
+        let seen = wide.seen();
+        let mut waits = near.is_out();
+        for want in near.wants(&seen) {
+            let whom = &want.whom;
+            let here = ways::lead(wide, operator, want.number, whom, want.enough, connected);
+            // Where nobody certain is looked for, it is for as many as there
+            // may be. At one's own door nobody is.
+            let missing = match want.misses {
+                Some(who) => !connected.contains(&who),
+                None => want.enough > here.len(),
+            };
+            waits |= want.misses.is_some() && missing;
+            wide.here(want.number, here, missing, waits);
+        }
+        near.set_near(&seen, connected);
+        waits
     }
 
     /// What a look at the testnet has the app do.
@@ -841,13 +893,14 @@ impl Inner {
 
     /// Start the node of one garden, and live in it.
     fn keep_garden(
-        &self,
+        &mut self,
         chain_id: u64,
         seat: u16,
         key_file: &std::path::Path,
         keys: &ValidatorKeys,
     ) -> Result<Kept, GardenError> {
         let dir = nodes::garden_dir(&self.data_dir, chain_id);
+        let seen = self.seen();
         let (peers, _) = peers::invited(&dir);
         let spec = Spec {
             network: Network::Garden {
@@ -860,7 +913,7 @@ impl Inner {
             key_file: key_file.to_path_buf(),
             key_env: format!("BUDLUM_GARDEN_RPC_KEY_{seat}"),
             deny: self.device.blocked.iter().cloned().collect(),
-            open: None,
+            open: false,
         };
         let node = nodes::start(spec).map_err(|detail| GardenError::Start { detail })?;
         // Without its key a garden's content cannot be opened or shared; the
@@ -885,11 +938,16 @@ impl Inner {
                 dir,
                 uploads: self.data_dir.join(UPLOADS),
                 pages: self.pages.clone(),
+                open: None,
+                seen: Some(seen),
             },
             self.events.clone(),
             bell(self.host.clone(), self.data_dir.clone()),
         );
         life.set_nicks(&self.device.nicks);
+        if let Some(look) = self.wishes().look() {
+            life.wear(&look);
+        }
         Ok(Kept {
             node,
             life: Some(life),
@@ -924,7 +982,7 @@ impl Inner {
                     key_file: key_file.to_path_buf(),
                     key_env: "BUDLUM_GARDEN_TESTNET_RPC_KEY".into(),
                     deny: Vec::new(),
-                    open: None,
+                    open: false,
                 };
                 self.testnet = Some(nodes::start(spec).map_err(start)?);
             }
@@ -936,17 +994,135 @@ impl Inner {
         }
         // Another month, or a node that ended.
         self.close_testnet();
+        let deny = self.device.blocked.iter().cloned().collect();
         let spec = season
-            .spec(
-                &self.data_dir,
-                key_file.to_path_buf(),
-                &key.public_key_bytes(),
-            )
+            .spec(&self.data_dir, key_file.to_path_buf(), deny)
             .map_err(storage)?;
-        self.testnet = Some(nodes::start(spec).map_err(start)?);
+        let node = nodes::start(spec).map_err(start)?;
+        self.out = Some(self.go_out(&season, &node, key)?);
+        self.testnet = Some(node);
         self.commons.step = commons::Step::Looking;
         self.commons.month = season.name();
         Ok(())
+    }
+
+    fn seen(&mut self) -> Arc<Seen> {
+        let file = self.data_dir.join("seen.json");
+        let seen = self.seen.get_or_insert_with(|| Arc::new(Seen::load(file)));
+        seen.clone()
+    }
+
+    /// What this user wants to be on the land, as the app keeps it.
+    fn wishes(&mut self) -> Arc<Wishes> {
+        let file = self.data_dir.join("land.json");
+        let wishes = self
+            .wishes
+            .get_or_insert_with(|| Arc::new(Wishes::load(file)));
+        wishes.clone()
+    }
+
+    /// Live out on the land of this month, whose chain `node` keeps. What was
+    /// said there and what was sent stays beside the month, and is there in the
+    /// next one as well.
+    fn go_out(
+        &mut self,
+        season: &commons::Season,
+        node: &Running,
+        key: &budlum_core::crypto::primitives::KeyPair,
+    ) -> Result<Out, GardenError> {
+        let chain = season.chain_id();
+        let dir = self.data_dir.join("out");
+        std::fs::create_dir_all(&dir).map_err(storage)?;
+        // No garden's key is behind it: what is sent there is sealed for two,
+        // and the name of a file is worked out with what everybody has.
+        let secret = budlum_core::core::hash::hash_fields_bytes(&[b"BDLM_LAND_KEEP_V1"]);
+        let soil = soil::Soil::new(
+            node.rpc.clone(),
+            key.clone(),
+            chain,
+            dir.join("soil"),
+            &secret,
+        )
+        .map_err(storage)?;
+        let door = commons::door().map(|door| door.sig_key.public_key_bytes());
+        let file = season.dir(&self.data_dir).join("land.json");
+        let ring = self.ring.clone();
+        let near = Near::new(
+            season.land(),
+            key.public_key_bytes(),
+            Box::new(move || ring.ring()),
+        );
+        let blocked = self
+            .device
+            .blocked
+            .iter()
+            .filter_map(|who| soil::parse32(who));
+        near.set_blocked(blocked.collect());
+        let open = Open {
+            land: Arc::new(Land::new(chain, door, file)),
+            near: Arc::new(near),
+            wishes: self.wishes(),
+        };
+        let life = Life::begin(
+            soil,
+            node.rpc.clone(),
+            node.operator.clone(),
+            Place {
+                garden: format!("0x{chain:016x}"),
+                dir,
+                uploads: self.data_dir.join(UPLOADS),
+                pages: self.pages.clone(),
+                open: Some(open.clone()),
+                seen: None,
+            },
+            self.events.clone(),
+            bell(self.host.clone(), self.data_dir.clone()),
+        );
+        life.set_nicks(&self.device.nicks);
+        if let Some(look) = open.wishes.look() {
+            life.wear(&look);
+        }
+        Ok(Out {
+            life,
+            open,
+            rpc: node.rpc.clone(),
+            chain,
+            month: season.name(),
+        })
+    }
+
+    /// Be where this phone is to be met out on the land now, and nowhere it was
+    /// before.
+    fn meet_out(&mut self, key: &budlum_core::crypto::primitives::KeyPair) {
+        let (Some(wide), Some(out)) = (self.wide.clone(), &self.out) else {
+            return;
+        };
+        let meets = out
+            .open
+            .near
+            .meets(key, nodes::TESTNET_PORTS, Instant::now());
+        let gone: Vec<u64> = self
+            .met
+            .keys()
+            .filter(|n| near::is_place(**n) && meets.iter().all(|m| m.chain_id != **n))
+            .copied()
+            .collect();
+        for number in gone {
+            self.unmeet(number);
+        }
+        for meet in meets {
+            match self.met.entry(meet.chain_id) {
+                std::collections::btree_map::Entry::Vacant(new) => {
+                    self.meetings += 1;
+                    new.insert(self.meetings);
+                    wide.meet(meet);
+                }
+                // Whoever is there hears where this user is now.
+                std::collections::btree_map::Entry::Occupied(_) => {
+                    wide.note(meet.chain_id, meet.note);
+                }
+            }
+        }
     }
 
     /// The chain the testnet's node keeps, when it is the phones' own.
@@ -962,9 +1138,14 @@ impl Inner {
         self.device.current.as_deref().and_then(chain_number)
     }
 
-    /// A garden as this phone lives in it, while its node runs.
+    /// A garden as this phone lives in it, while its node runs, or the land of
+    /// the testnet under that one's number.
     fn life(&self, id: &str) -> Option<&Arc<Life>> {
-        self.gardens.get(&chain_number(id)?)?.life.as_ref()
+        let chain = chain_number(id)?;
+        if let Some(out) = self.out.as_ref().filter(|out| out.chain == chain) {
+            return Some(&out.life);
+        }
+        self.gardens.get(&chain)?.life.as_ref()
     }
 
     /// Which nodes run, and which garden is shown.
@@ -1023,6 +1204,14 @@ impl Inner {
     fn close_testnet(&mut self) {
         if let Some(chain_id) = self.testnet_chain() {
             self.unmeet(chain_id);
+        }
+        let places = self.met.keys().filter(|n| near::is_place(**n));
+        for number in places.copied().collect::<Vec<u64>>() {
+            self.unmeet(number);
+        }
+        if let Some(out) = self.out.take() {
+            out.open.land.save();
+            out.life.end();
         }
         if let Some(mut node) = self.testnet.take() {
             node.stop();
@@ -1094,14 +1283,11 @@ impl Inner {
     /// one it has come with itself.
     fn code_meets(&mut self, key: &budlum_core::crypto::primitives::KeyPair) -> Vec<Meet> {
         let meet = |place: code::Place, note: Vec<u8>| Meet {
-            chain_id: place.number,
-            secret: place.secret,
-            key: key.clone(),
-            // No node is behind it: what is to be said is said in the note.
-            port: 0,
             most: methods::INVITE_USES as usize,
             note,
-            known: Vec::new(),
+            tells: false,
+            // No node is behind it: what is to be said is said in the note.
+            ..Meet::of(place.number, place.secret, key.clone(), 0)
         };
         let gardens = &self.device.gardens;
         let given = self.device.codes.iter();
@@ -1134,26 +1320,17 @@ impl Inner {
                 continue;
             };
             meets.push(Meet {
-                chain_id: *chain_id,
-                secret,
-                key: key.clone(),
-                port: kept.node.spec.first_port,
-                most: usize::MAX,
-                note: Vec::new(),
                 known: peers::invited(&dir).1,
+                ..Meet::of(*chain_id, secret, key.clone(), kept.node.spec.first_port)
             });
         }
         let season = commons::Season::at(now());
         if let (Some(chain_id), Some(season)) = (self.testnet_chain(), season) {
             if season.chain_id() == chain_id {
                 meets.push(Meet {
-                    chain_id,
-                    secret: season.place(),
-                    key: key.clone(),
-                    port: nodes::TESTNET_PORTS,
                     most: commons::LINKS * 2,
-                    note: Vec::new(),
-                    known: Vec::new(),
+                    tells: false,
+                    ..Meet::of(chain_id, season.place(), key.clone(), nodes::TESTNET_PORTS)
                 });
             }
         }
@@ -1187,6 +1364,7 @@ impl Inner {
                 wide.meet(meet);
             }
         }
+        self.meet_out(key);
     }
 
     /// Where this phone stands in the testnet it serves.
@@ -1355,6 +1533,16 @@ impl Handler for Shared {
         Some(self.pages.subscribe())
     }
 
+    fn public(&self, method: &str, params: Value) -> listener::CallFuture<'_> {
+        let method = method.to_string();
+        Box::pin(async move {
+            if !out::PUBLIC.contains(&method.as_str()) {
+                return Err(methods::refuse("unknown_method", method));
+            }
+            self.answer(method, params, false).await
+        })
+    }
+
     fn now_over(&self, page: u64) {
         let lives = self.lives();
         self.player.over(page, |garden| {
@@ -1436,6 +1624,7 @@ impl Shared {
                         })
                         .unwrap_or_default();
                     restore_wallet(inner, &words).map_err(|e| methods::refuse("bad_words", e))?;
+                    inner.wishes().is_another();
                     drop(guard);
                     self.restart_all().await?;
                     return Ok(json!({ "restored": true }));
@@ -1450,6 +1639,26 @@ impl Shared {
                     let chain_id = inner.testnet_chain().unwrap_or(inner.network.chain_id);
                     drop(guard);
                     return methods::wallet_call(node, &key, chain_id, &method, &params).await;
+                }
+                // What stands on the land, and what this user is there.
+                if out::is_about_it(&method) {
+                    let asked = out::Asked {
+                        method,
+                        params,
+                        out: inner.out.clone(),
+                        wishes: inner.wishes(),
+                        seen: inner.seen(),
+                        gardens: inner
+                            .lived()
+                            .into_iter()
+                            .map(|(_, life, ..)| life)
+                            .collect(),
+                        me: key.public_key_bytes(),
+                    };
+                    drop(guard);
+                    return tokio::task::spawn_blocking(move || out::answer(&asked))
+                        .await
+                        .map_err(lost)?;
                 }
                 // The testnet is no garden: its blocks are all there is of it.
                 if method == "node" && named.as_deref() == Some("budlum") {
@@ -1474,7 +1683,9 @@ impl Shared {
                     if inner.device.gardens.contains_key(what) {
                         return Ok(json!({ "chain_id": what, "group": true, "ring": null }));
                     }
-                    let found = inner.lived().into_iter().find_map(|(_, life, ..)| {
+                    let gardens = inner.lived().into_iter().map(|(_, life, ..)| life);
+                    let out = inner.out.iter().map(|out| out.life.clone());
+                    let found = gardens.chain(out).find_map(|life| {
                         let (talk, ring) = life.has_chat(what)?;
                         Some((life.garden().to_string(), talk, ring))
                     });
@@ -1503,6 +1714,14 @@ impl Shared {
                     TestnetStep::WaitingFaucet { retry_at } => Some(retry_at),
                     _ => None,
                 };
+                let land = inner.out.as_ref().map_or(Value::Null, |out| {
+                    json!({
+                        "chain_id": format!("0x{:016x}", out.chain),
+                        "month": out.month,
+                        "read": out.open.land.height(),
+                        "news": out.life.news(&inner.device.chats),
+                    })
+                });
                 // The one it serves, also between two starts of its node.
                 let testnet_chain = if inner.network.open() {
                     inner.network.chain_id
@@ -1532,6 +1751,10 @@ impl Shared {
                                 "trouble".into(),
                                 json!(ended.then(trouble::last).flatten()),
                             );
+                            // The land all wallets of the testnet share, for
+                            // an app that can go out on it. What is said there
+                            // is news as in a garden.
+                            map.insert("land".into(), land);
                             // How far this phone sees into the open network.
                             map.insert(
                                 "wide".into(),
@@ -1548,6 +1771,11 @@ impl Shared {
                     return Ok(answer);
                 }
                 let life = life.ok_or_else(|| methods::refuse("no_garden", "it does not run"))?;
+                // Out on the land people talk with each other, and there is no
+                // garden around them.
+                if life.open().is_some() && !methods::is_between_people(&method) {
+                    return Err(methods::refuse("no_garden", method));
+                }
                 life.asked();
                 let view = inner.view(&garden);
                 (life, key, view, garden)
@@ -1623,6 +1851,9 @@ fn empty_inner() -> Inner {
         network: NetworkDefinition::default(),
         commons: commons::View::default(),
         blocks: Arc::default(),
+        out: None,
+        wishes: None,
+        seen: None,
         beginning: false,
         meeting: Meeting::default(),
         dns: Vec::new(),

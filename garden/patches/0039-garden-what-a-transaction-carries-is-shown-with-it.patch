@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 21:36:14 +0300
+Subject: [PATCH] garden: what a transaction carries is shown with it
+
+A transfer may carry bytes its sender signed, and the hash the view shows
+commits to them. The view itself left them out, so whoever read a chain over
+RPC could not know that a transfer said anything.
+
+They are shown in hex now, and `null` where there are none. Nothing about what
+is valid changes: a chain holds such transfers already.
+---
+ src/rpc/server.rs | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/src/rpc/server.rs b/src/rpc/server.rs
+index bb8564d..b94e132 100644
+--- a/src/rpc/server.rs
++++ b/src/rpc/server.rs
+@@ -1568,6 +1568,10 @@ impl RpcServer {
+             // does not read the empty signature as an unsigned transaction.
+             "authClaim": t.auth_claim.map(|claim| format!("0x{}", hex::encode(claim))),
+             "claimRefs": t.claim_refs.iter().map(|claim| format!("0x{}", hex::encode(claim))).collect::<Vec<_>>(),
++            // What its sender signed with it. The hash above commits to these
++            // bytes, and a reader who is not shown them cannot tell one
++            // transfer that says something from another that says nothing.
++            "data": (!t.data.is_empty()).then(|| format!("0x{}", hex::encode(&t.data))),
+         })
+     }
+ 
+@@ -10423,6 +10427,21 @@ mod tests {
+         req
+     }
+ 
++    #[test]
++    fn garden_a_transaction_is_shown_with_what_it_carries() {
++        let who = Address::from([7; 32]);
++        let kind = crate::core::transaction::TransactionType::Transfer;
++        let of = |data: &[u8]| {
++            let kind = kind.clone();
++            let data = data.to_vec();
++            RpcServer::tx_to_json(Transaction::new_with_chain_id(
++                who, who, 1, 0, 0, data, 45262, kind,
++            ))
++        };
++        assert_eq!(of(b"here")["data"], "0x68657265");
++        assert_eq!(of(b"")["data"], serde_json::Value::Null);
++    }
++
+     #[test]
+     fn default_config_has_a_rate_limit() {
+         assert!(RpcSecurityConfig::default().rate_limit_per_minute.is_some());

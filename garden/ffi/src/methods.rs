@@ -163,6 +163,17 @@ impl Ctx<'_> {
     }
 }
 
+/// Whether a call is about what people say to each other, and about nothing a
+/// garden has.
+#[must_use]
+pub fn is_between_people(method: &str) -> bool {
+    ["chat.", "call."].iter().any(|of| method.starts_with(of))
+        || matches!(
+            method,
+            "chats" | "members" | "profile" | "land.who" | "data"
+        )
+}
+
 /// Answer a device call; `None` when `method` is not one.
 ///
 /// # Errors
@@ -1291,7 +1302,7 @@ mod tests {
             key_file: "/k".into(),
             key_env: "K".into(),
             deny: vec![who.clone()],
-            open: None,
+            open: false,
         };
         assert!(spec
             .config()

@@ -321,9 +321,15 @@ impl Soil {
         };
         while !done() {
             let nonce = self.nonce().map_err(|e| refuse("node", e))?;
+            // A transfer goes to somebody, and one that only carries a word of
+            // this wallet's own goes to itself.
+            let to = match tx_type {
+                TransactionType::Transfer => self.me(),
+                _ => Address::zero(),
+            };
             let mut tx = Transaction::new_with_chain_id(
                 self.me(),
-                Address::zero(),
+                to,
                 0,
                 0,
                 nonce,

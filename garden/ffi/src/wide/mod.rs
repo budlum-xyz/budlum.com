@@ -44,6 +44,24 @@ use tokio::sync::mpsc;
 
 pub use greeting::MAX_NOTE;
 
+/// What a phone does at a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Part {
+    /// It says there where it is, and looks who else has. So those do who
+    /// have something in common.
+    #[default]
+    Both,
+    /// It only says where it is, for whoever looks for it.
+    Host,
+    /// It only looks for whoever is at home there. That it came is known to
+    /// nobody else.
+    Guest,
+}
+
+/// How long a place has one name, in seconds, where nothing says otherwise: a
+/// name of a phone that has moved on since stands there until then.
+pub const WATCH: u64 = 3 * 60 * 60;
+
 /// One network this phone wants to be met in.
 #[derive(Clone)]
 pub struct Meet {
@@ -61,6 +79,36 @@ pub struct Meet {
     pub note: Vec<u8>,
     /// Where one of the others said it is, when it invited this phone.
     pub known: Vec<String>,
+    /// What this phone does there.
+    pub part: Part,
+    /// How long the place keeps its name ([`WATCH`]): where people come and go
+    /// it is a short time, or the names of those who have gone fill it.
+    pub watch: u64,
+    /// Whoever has met two of them tells each where the other is.
+    pub tells: bool,
+    /// So many phones are let in by this one. Whoever comes after that finds
+    /// the others there.
+    pub room: usize,
+}
+
+impl Meet {
+    /// Everybody of one chain this phone keeps with them.
+    #[must_use]
+    pub fn of(chain_id: u64, secret: [u8; 32], key: KeyPair, port: u16) -> Self {
+        Self {
+            chain_id,
+            secret,
+            key,
+            port,
+            most: usize::MAX,
+            note: Vec::new(),
+            known: Vec::new(),
+            part: Part::Both,
+            watch: WATCH,
+            tells: true,
+            room: usize::MAX,
+        }
+    }
 }
 
 /// Another phone, as this one reaches it.

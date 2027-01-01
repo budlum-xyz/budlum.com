@@ -1,0 +1,321 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 21:36:14 +0300
+Subject: [PATCH] garden: a stranger says a few words until somebody answers
+
+The phones' testnet lets everybody in, and the validators of one are not the
+friends of each other that the members of a garden are. What may be laid at a
+node was bounded for friends: 256 open sessions, and eight megabytes a second in
+each of them.
+
+`strangers = true` in the party section is for such a chain. Until the node has
+said something in a session, or has opened it itself, somebody else lays eight
+links of 64 KiB there and no more; the rest waits where it was written and is
+taken once there is an answer. One address rings three times and then once a
+minute. A chain of friends is as it was.
+---
+ docs/BUD.md           |  10 ++-
+ src/bud/party/wire.rs |   8 ++
+ src/network/party.rs  | 165 +++++++++++++++++++++++++++++++++++++++++-
+ 3 files changed, 178 insertions(+), 5 deletions(-)
+
+diff --git a/docs/BUD.md b/docs/BUD.md
+index 02495ef..6e2d835 100644
+--- a/docs/BUD.md
++++ b/docs/BUD.md
+@@ -1411,8 +1411,14 @@ Configuration (`[party]` in the node file): `store_max_bytes` (default
+ 64 GiB), `max_kbps` (the kilobytes a second one peer may push into one session,
+ default 8000),
+ `allow` and `deny` (validator addresses whose sessions the node takes or
+-refuses) and `max_parties`. One opener holds at most 256 open sessions at a
+-node, and a peer opens at most 30 sessions a minute.
++refuses), `max_parties` and `strangers`. One opener holds at most 256 open
++sessions at a node, and a peer opens at most 30 sessions a minute.
++
++`strangers = true` is for a chain whose door stands open, where whoever says
++hello may be somebody nobody here has heard of. Until this node has said
++something in a session itself, or has opened it, there is room in it for eight
++links of at most 64 KiB; what is more waits with its sender. One address rings
++three times and then once a minute, and has at most eight sessions open.
+ 
+ | Command | What it does |
+ |---|---|
+diff --git a/src/bud/party/wire.rs b/src/bud/party/wire.rs
+index 3ee6bb5..e2538e9 100644
+--- a/src/bud/party/wire.rs
++++ b/src/bud/party/wire.rs
+@@ -51,6 +51,9 @@ pub enum RejectReason {
+     StoreFull,
+     /// The session is over its rate.
+     RateLimited,
++    /// Nobody here knows the sender, and nobody has answered yet: what is more
++    /// than a few words waits until somebody does.
++    Unanswered,
+ }
+ 
+ /// A request.
+@@ -296,6 +299,7 @@ const fn reject_byte(r: RejectReason) -> u8 {
+         RejectReason::BadLink => 2,
+         RejectReason::StoreFull => 3,
+         RejectReason::RateLimited => 4,
++        RejectReason::Unanswered => 5,
+     }
+ }
+ 
+@@ -306,6 +310,7 @@ const fn reject_of(b: u8) -> Result<RejectReason, PartyError> {
+         2 => RejectReason::BadLink,
+         3 => RejectReason::StoreFull,
+         4 => RejectReason::RateLimited,
++        5 => RejectReason::Unanswered,
+         _ => return Err(PartyError::Wire("reject reason")),
+     })
+ }
+@@ -620,6 +625,9 @@ mod tests {
+             PartyResponse::Reject {
+                 reason: RejectReason::StoreFull,
+             },
++            PartyResponse::Reject {
++                reason: RejectReason::Unanswered,
++            },
+             PartyResponse::Objects {
+                 from_seq: 1,
+                 objects: vec![vec![1; 10], vec![2; 20]],
+diff --git a/src/network/party.rs b/src/network/party.rs
+index 2b69201..5681d6b 100644
+--- a/src/network/party.rs
++++ b/src/network/party.rs
+@@ -53,6 +53,21 @@ const HELLOS_PER_MINUTE: u32 = 30;
+ /// The open sessions one opener may hold at this node.
+ const MAX_SESSIONS_PER_OPENER: usize = 256;
+ 
++/// What a chain whose door stands open adds to that, where whoever says hello
++/// may be somebody nobody here has ever heard of ([`PartyConfig::strangers`]):
++/// the hellos one peer may open in a minute, and the open sessions of one.
++const STRANGERS_HELLOS: u32 = 10;
++const STRANGERS_SESSIONS: usize = 8;
++
++/// So many links somebody may lay here, and each of so many bytes at the most,
++/// before they have an answer. What is more waits with whoever said it.
++const UNANSWERED: u64 = 8;
++const UNANSWERED_LINK: usize = 64 * 1024;
++
++/// So often in a row somebody may ring, and how long it is until once more.
++const RINGS: u64 = 3;
++const RINGS_AGAIN: Duration = Duration::from_mins(1);
++
+ /// The longest wait before a party that is away is tried again.
+ const MAX_BACKOFF: Duration = Duration::from_mins(5);
+ 
+@@ -106,6 +121,10 @@ pub struct PartyConfig {
+     pub deny: Vec<String>,
+     /// The most parties of a session; the chain's own bound caps it.
+     pub max_parties: usize,
++    /// The chain's door stands open and its validators do not know each other:
++    /// somebody who was never answered is heard a few times and no more, and
++    /// rings as seldom.
++    pub strangers: bool,
+ }
+ 
+ impl Default for PartyConfig {
+@@ -116,6 +135,7 @@ impl Default for PartyConfig {
+             allow: Vec::new(),
+             deny: Vec::new(),
+             max_parties: MAX_PARTIES_CEILING,
++            strangers: false,
+         }
+     }
+ }
+@@ -217,6 +237,9 @@ struct PartyState {
+     deny: Vec<Address>,
+     max_kbps: u32,
+     max_parties: usize,
++    /// See [`PartyConfig::strangers`], and how often each of them has rung.
++    strangers: bool,
++    rings: BTreeMap<Address, Bucket>,
+     pushes: BTreeMap<(PeerId, [u8; 32]), Bucket>,
+     call_buffer: BTreeMap<[u8; 32], Vec<u8>>,
+     hellos: BTreeMap<PeerId, Bucket>,
+@@ -233,6 +256,43 @@ struct PartyState {
+     refusals: BTreeMap<([u8; 32], Address), RejectReason>,
+ }
+ 
++impl PartyState {
++    /// Whether `sender` may lay one more link of `bytes` into session `id`.
++    /// Where the door stands open nobody fills this node with what nobody here
++    /// has asked for: until this node has said something in it itself, or has
++    /// begun it, there is room for a few short words.
++    fn has_room(&self, id: &[u8; 32], sender: &Address, seq: u64, bytes: usize) -> bool {
++        if !self.strangers {
++            return true;
++        }
++        let Some(session) = self.store.session(id) else {
++            return true;
++        };
++        let said = |who: &Address| self.store.head(id, who).map_or(0, |head| head.objects);
++        let me = self.store.me();
++        // What is pushed once more is here already, and is only said to be.
++        if session.opener == *me || said(me) > 0 || seq < said(sender) {
++            return true;
++        }
++        said(sender) < UNANSWERED && bytes <= UNANSWERED_LINK
++    }
++
++    /// Whether `who` may ring once more.
++    fn may_ring(&mut self, who: &Address, now: Instant) -> bool {
++        if !self.strangers {
++            return true;
++        }
++        let again = u64::try_from(RINGS_AGAIN.as_millis()).unwrap_or(u64::MAX);
++        let full = |b: &Bucket| now.saturating_duration_since(b.at) < RINGS_AGAIN * 4;
++        self.rings.retain(|_, bucket| full(bucket));
++        let bucket = self.rings.entry(*who).or_insert(Bucket {
++            tokens: RINGS,
++            at: now,
++        });
++        bucket.take(1, 1, again, RINGS, now)
++    }
++}
++
+ /// The node's party service: the store, the receive key and the way out to
+ /// the network.
+ pub struct PartyService {
+@@ -374,6 +434,8 @@ impl PartyService {
+                 deny: PartyConfig::list(&config.deny)?,
+                 max_kbps: config.max_kbps,
+                 max_parties: config.max_parties.min(MAX_PARTIES_CEILING),
++                strangers: config.strangers,
++                rings: BTreeMap::new(),
+                 pushes: BTreeMap::new(),
+                 call_buffer: BTreeMap::new(),
+                 hellos: BTreeMap::new(),
+@@ -1746,7 +1808,18 @@ impl PartyService {
+                         };
+                     }
+                 }
+-                st.store.accept_push(&sender, &id, &sender, seq, &object)
++                if !st.has_room(&id, &sender, seq, object.len()) {
++                    return PartyResponse::Reject {
++                        reason: RejectReason::Unanswered,
++                    };
++                }
++                let taken = st.store.accept_push(&sender, &id, &sender, seq, &object);
++                if st.refusals.get(&(id, sender)) == Some(&RejectReason::Unanswered) {
++                    // That was the answer: what waited for it goes now.
++                    st.refusals.remove(&(id, sender));
++                    st.pauses.remove(&(id, sender));
++                }
++                taken
+             }
+             PartyRequest::Withdraw {
+                 session_id: id,
+@@ -1820,7 +1893,12 @@ impl PartyService {
+         {
+             let mut st = self.lock();
+             let now = Instant::now();
+-            let per_min = u64::from(HELLOS_PER_MINUTE);
++            let per_min = if st.strangers {
++                STRANGERS_HELLOS
++            } else {
++                HELLOS_PER_MINUTE
++            };
++            let per_min = u64::from(per_min);
+             let bucket = st.hellos.entry(peer).or_insert(Bucket {
+                 tokens: per_min,
+                 at: now,
+@@ -1872,7 +1950,13 @@ impl PartyService {
+                 .filter_map(|s| st.store.session(s))
+                 .filter(|s| s.opener == opener && s.state == SessionState::Open)
+                 .count();
+-            if held >= MAX_SESSIONS_PER_OPENER {
++            let most = if st.strangers {
++                STRANGERS_SESSIONS
++            } else {
++                MAX_SESSIONS_PER_OPENER
++            };
++            let rings = kind == PartyKind::Call;
++            if held >= most || rings && !st.may_ring(&opener, Instant::now()) {
+                 return decline(DeclineReason::RateLimited);
+             }
+         }
+@@ -2755,6 +2839,81 @@ pub(crate) mod tests {
+         assert_eq!(a.party.status(&id).unwrap()["parties"][1]["pending"], 1);
+     }
+ 
++    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++    async fn garden_a_stranger_says_a_few_words_until_somebody_answers() {
++        let ids = [1, 2];
++        let open = PartyConfig {
++            strangers: true,
++            ..PartyConfig::default()
++        };
++        let a = up(1, &ids, &SharedKv::default(), &open, &[]);
++        let b = up(2, &ids, &SharedKv::default(), &open, &[&a.multiaddr]);
++        let id = a.party.open(&[addr(2)], PartyKind::Message).await.unwrap();
++        let total = UNANSWERED + 4;
++        for n in 0..total {
++            a.party.append(&id, &[n as u8], true).unwrap();
++        }
++        a.party.deliver_soon(id);
++        let has = |who: &Arc<PartyService>, n: u64| {
++            who.status(&id)
++                .is_ok_and(|s| s["parties"][0]["objects"] == n)
++        };
++        eventually("B has the first words", || has(&b.party, UNANSWERED)).await;
++        tokio::time::sleep(Duration::from_millis(1_500)).await;
++        assert!(has(&b.party, UNANSWERED), "and no more than those");
++        let waits = &a.party.status(&id).unwrap()["parties"][1];
++        assert_eq!(waits["refused"], "Unanswered");
++        // One word of an answer, and all of it is heard.
++        b.party.append(&id, b"yes?", true).unwrap();
++        b.party.deliver_soon(id);
++        eventually("B has all of them", || has(&b.party, total)).await;
++        // What somebody was asked for may be long, and what nobody asked for not.
++        // It holds up nothing else that goes to them.
++        let long = noise(UNANSWERED_LINK * 2, 5);
++        let other = a.party.open(&[addr(2)], PartyKind::Message).await.unwrap();
++        a.party.append(&other, &long, true).unwrap();
++        a.party.append(&id, &long, true).unwrap();
++        a.party.deliver_soon(other);
++        a.party.deliver_soon(id);
++        eventually("the long one is there", || has(&b.party, total + 1)).await;
++        let asked = b.party.status(&other).unwrap();
++        assert_eq!(asked["parties"][0]["objects"], 0);
++    }
++
++    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++    async fn garden_a_stranger_rings_a_few_times_and_no_more() {
++        let ids = [1, 2];
++        let open = PartyConfig {
++            strangers: true,
++            ..PartyConfig::default()
++        };
++        let a = up(1, &ids, &SharedKv::default(), &open, &[]);
++        let b = up(2, &ids, &SharedKv::default(), &open, &[&a.multiaddr]);
++        let mut rung = Vec::new();
++        for _ in 0..RINGS + 2 {
++            let id = a.party.open(&[addr(2)], PartyKind::Call).await.unwrap();
++            a.party.deliver_soon(id);
++            rung.push(id);
++            tokio::time::sleep(Duration::from_millis(300)).await;
++        }
++        let rings = || {
++            let heard = rung.iter().filter(|id| b.party.status(id).is_ok());
++            heard.count() as u64
++        };
++        eventually("B hears it ring", || rings() == RINGS).await;
++        tokio::time::sleep(Duration::from_millis(1_500)).await;
++        assert_eq!(rings(), RINGS);
++        // A chat is no call, and is begun all the same.
++        let id = a.party.open(&[addr(2)], PartyKind::Message).await.unwrap();
++        a.party.append(&id, b"call me", true).unwrap();
++        a.party.deliver_soon(id);
++        eventually("B has the word", || taken_by_all(&a.party, &id)).await;
++        // Among friends nobody counts.
++        let mut st = a.party.lock();
++        st.strangers = false;
++        assert!((0..100).all(|_| st.may_ring(&addr(2), Instant::now())));
++    }
++
+     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+     async fn no_third_node_ever_holds_a_party_object() {
+         let ids = [1, 2, 3];
