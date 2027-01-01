@@ -7,6 +7,8 @@
 export type Cells = { width: number; height: number; columns: number; rows: number; /** One of them: how wide and how high. */ cell: number; row: number; phone: boolean };
 /** In which row the lowest of the buttons on the left stands on a wide page, the garden's book: it takes two. */
 export const bookRow = (rows: number): number => Math.min(rows - 3, Math.max(12, rows - Math.round(rows * 0.39) - 8) + 6);
+/** And the layers in the game stand there, with the book right under them: where the page is low both move up together. */
+export const layersRow = (rows: number): number => Math.min(bookRow(rows), Math.max(0, rows - 5));
 export function cells(width: number, height: number): Cells {
   // A page that was opened where nobody sees it has no size yet. It is laid out as if somebody did, and anew when it has one.
   if (!(width > 0 && height > 0)) return { ...cells(width > 0 ? width : 1440, height > 0 ? height : 900), width, height };

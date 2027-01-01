@@ -1,1 +1,18 @@
-{ "book": "Chats", "chat": "Chat with your friends", "connect": "Connect to Garden" }
+{
+  "book": "Chats",
+  "chat": "Chat with your friends",
+  "connect": "Connect to Garden",
+  "layers": "Layers",
+  "net": "Budlum network",
+  "garden": "Garden",
+  "ground": "Playground",
+  "seek": "Coordinate or address",
+  "seekGroup": "Address or name",
+  "go": "Go",
+  "noPlace": "There is no such coordinate",
+  "noAddress": "This address has no place on the testnet",
+  "noName": "Nobody in the group has this name",
+  "older": "Update the Garden app to open the Budlum network",
+  "waits": "The network is not here yet. Try again in a moment.",
+  "groups": "Your groups"
+}

@@ -68,7 +68,7 @@ export const KEPT = 512; export const BLOCK = 16; const BLOCKS = KEPT / BLOCK; c
 export type Reach = { c: number; r: number; d: number; high: number; up: boolean };
 /** So many numbers are said of each piece that is painted. */ export const TOLD = 14;
 /** How heavy a cube is: how hard it is drawn to where it belongs, how soon it is quiet there, and from how far it is drawn as hard as ever. */ const DRAWN = 92; const QUIET = 13.4; const PULL = 9;
-/** Further than this from whoever looks a square is looked through again only every third time. */ const DISTANT = 46;
+/** Further than this from whoever looks a square is looked through again only every third time. */ const DISTANT = 46; /** How fast it goes over the ground that something else lies there now. */ const TURNS_AT = 1100;
 
 const at = (c: number, r: number) => ((r & LAST) * KEPT + (c & LAST)) | 0; const cellOf = (v: number) => Math.floor(v / CELL); const plain = (): Cell => ({ cover: 0, open: -1, flower: -1, kind: -1, glow: 0 });
 /** A list that grows. */
@@ -82,7 +82,7 @@ type Part = { cubes: Told; flat: Told; low: number; high: number };
 
 export class Land {
   /** What the clock says that everybody has in common, in seconds, and that of this page. */ w = 0; t = -1; private readonly stir: Stir | null; /** Who stands where. */ readonly weights: Weight[] = []; /** What somebody has built on it. */ raised: Raisings | null = null; /** Where and when it began for this user, on the time of this page; and nothing as soon as all of it is there. */ dawn: { x: number; z: number; t: number } | null = null;
-  private readonly plan: Plan; private readonly lay: Lay; private readonly bare: Bare; private readonly known = new Map<string, readonly Spot[]>(); private spots: readonly Spot[] = []; private now: Moment = { t: 0, dt: 0, people: [], calm: false };
+  private readonly plan: Plan; private readonly lay: Lay; private readonly bare: Bare; /** Squares whose places are others than before: how far each is from where that began. */ private waits: { a: number; b: number; d: number }[] = []; private waited = 0; private readonly known = new Map<string, readonly Spot[]>(); private spots: readonly Spot[] = []; private now: Moment = { t: 0, dt: 0, people: [], calm: false };
   /** For every cube of the window: how high it is, how high the light passes over its far edge, how fast it goes, where it belongs, and how hard it is drawn there. */ private readonly high = new Float32Array(ALL); private readonly edge = new Float32Array(ALL); private readonly fast = new Float32Array(ALL); private readonly goal = new Float32Array(ALL); private readonly pull = new Float32Array(ALL).fill(PULL); private readonly alive = new Set<number>(); /** Which cube each place of the sheet stands for now. */ private readonly own = new Int32Array(ALL * 2);
   /** What goes over it just now besides, for those that somebody asked for in this picture. */ private readonly asked = new Int32Array(ALL); private readonly more = new Float32Array(ALL); private count = 0; private stirs = false;
   /** The first cube of the window, and whether there is one yet. */ private c0 = 0; private r0 = 0; private begun = false; /** Which squares have to be looked through again, and what there is to be painted of each. */ private readonly stale = new Uint8Array(BLOCKS * BLOCKS).fill(1); private readonly parts: Part[] = Array.from({ length: BLOCKS * BLOCKS }, () => ({ cubes: told(1), flat: told(1), low: 0, high: 0 }));
@@ -144,9 +144,22 @@ export class Land {
     for (let j = b; j < b + BLOCKS; j++) for (let i = a; i < a + BLOCKS; i++) if (!had || i < a0 || j < b0 || i >= a0 + BLOCKS || j >= b0 + BLOCKS) this.fill(i, j);
     this.spots = this.plan(this.c0, this.r0, this.c0 + KEPT, this.r0 + KEPT); this.shades.from.fill(this.r0 + KEPT - 1); this.shades.to.fill(this.r0); return !had;
   }
+  /** What lies where is another thing than before, from one cube to another, or everywhere: every cube goes to where it belongs now, the nearest to somebody first. `at` once is for whoever did not see how it was. */
+  anew(x: number, z: number, [c0, r0, c1, r1]: readonly [c0: number, r0: number, c1: number, r1: number] = [-1e9, -1e9, 1e9, 1e9], at = false) {
+    if (!this.begun) { this.known.clear(); return; } if (at) { this.known.clear(); this.begun = false; this.waits = []; this.alive.clear(); this.hanging = []; this.free_.clear(); this.dawn = null; return; }
+    for (const key of this.known.keys()) { const [a, b] = key.split(' ').map(Number); if (a * BLOCK < c1 && b * BLOCK < r1 && a * BLOCK + BLOCK > c0 && b * BLOCK + BLOCK > r0) this.known.delete(key); } this.spots = this.plan(this.c0, this.r0, this.c0 + KEPT, this.r0 + KEPT); if (!this.waits.length) this.waited = this.t;
+    const half = BLOCK / 2; for (let b = Math.max(this.r0, Math.floor(r0 / BLOCK) * BLOCK); b < Math.min(this.r0 + KEPT, r1); b += BLOCK) for (let a = Math.max(this.c0, Math.floor(c0 / BLOCK) * BLOCK); a < Math.min(this.c0 + KEPT, c1); a += BLOCK) { const [i, j] = [a / BLOCK, b / BLOCK]; if (!this.waits.some((one) => one.a === i && one.b === j)) this.waits.push({ a: i, b: j, d: Math.hypot((a + half) * CELL - x, (b + half) * CELL - z) }); } this.waits.sort((p, q) => p.d - q.d);
+  }
+  /** Those whose turn it is: what goes over the ground comes to them now. */
+  private turns() {
+    const far = (this.t - this.waited) * TURNS_AT + 60; let many = 0; while (this.waits.length && many < 80 && this.waits[0].d < far) { const { a, b } = this.waits.shift() as { a: number; b: number }; many += 1; const [c0, r0] = [a * BLOCK, b * BLOCK]; if (!this.holds(c0, r0)) continue; const spots = this.near(c0, r0); const half = (BLOCK * CELL) / 2; const bare = this.bare(c0 * CELL + half, r0 * CELL + half, half * 1.5); this.stale[(b & (BLOCKS - 1)) * BLOCKS + (a & (BLOCKS - 1))] = 1;
+      for (let r = r0; r < r0 + BLOCK; r++) for (let c = c0; c < c0 + BLOCK; c++) { const i = at(c, r); const high = bare?.((c + 0.5) * CELL, (r + 0.5) * CELL) ? 0 : this.laid(c, r, spots); if (this.goal[i] !== high) { this.goal[i] = high; this.pull[i] = PULL; this.alive.add(i); } } }
+  }
+  /** The middle of the world is so many cubes further on: nothing of it moved. */
+  shifts(c: number, r: number) { if (!this.begun) return; this.known.clear(); this.begun = false; this.waits = []; this.alive.clear(); this.hanging = []; this.free_.clear(); if (this.dawn) this.dawn = { x: this.dawn.x - c * CELL, z: this.dawn.z - r * CELL, t: this.dawn.t }; }
   /** A new picture: `t` is the time of this page, `w` that of everybody, and `people` are all who are there. */
   begin(t: number, w: number, x: number, z: number, people: readonly One[] = [], calm = false) {
-    const dt = this.t < 0 ? 0.016 : clamp(t - this.t, 0, 0.1); this.t = t; this.w = w; this.count += 1; this.stirs = !!this.stir?.moves(x, z, 1700); if (this.dawn && dawned(t - this.dawn.t - DAWNS) > RING) this.dawn = null; const fresh = this.follow(x, z); this.now = { t: w, dt, people, calm }; if (fresh) { for (let k = 0; k < 3; k++) this.goes({ ...this.now, dt: 1e-4 }, x, z); for (const i of this.alive) { this.fast[i] = 0; this.write(i, this.own[i * 2], this.own[i * 2 + 1], this.goal[i]); } this.alive.clear(); } else this.goes(this.now, x, z); this.shade(); this.cast(x, z);
+    const dt = this.t < 0 ? 0.016 : clamp(t - this.t, 0, 0.1); this.t = t; this.w = w; this.count += 1; this.stirs = !!this.stir?.moves(x, z, 1700); if (this.dawn && dawned(t - this.dawn.t - DAWNS) > RING) this.dawn = null; const fresh = this.follow(x, z); if (this.waits.length) this.turns(); this.now = { t: w, dt, people, calm }; if (fresh) { for (let k = 0; k < 3; k++) this.goes({ ...this.now, dt: 1e-4 }, x, z); for (const i of this.alive) { this.fast[i] = 0; this.write(i, this.own[i * 2], this.own[i * 2 + 1], this.goal[i]); } this.alive.clear(); } else this.goes(this.now, x, z); this.shade(); this.cast(x, z);
   }
   /** Everything goes on for a moment, round whoever walks. */
   private goes(now: Moment, x: number, z: number) {

@@ -188,6 +188,9 @@ export class Arena {
   /** Somebody else walks on for this user: nothing of what was begun stays. */
   another() { this.arm = null; this.flings = []; this.nears = null; this.looksAt = null; this.charge = null; this.stroke = null; this.ropes = null; this.binds = null; this.healed = null; }
 
+  /** Whoever goes somewhere else leaves all of it: what was built there, what flies, and what was still to come. */
+  leaves() { this.another(); this.tasks = []; this.raised.clear(); this.throws.clear(); this.ghost = null; this.caught = -1; this.steps = null; }
+
   /** What is told to the others. */
   told(t: number, walker: Walker): Duel { return this.duel.told(t, walker.carries, walker.held ? walker.tries : 0, this.raised.told(t)); }
   lines(company: Company | null): Line[] { if (!company || !this.guests) return []; const { guests } = this; return [{ id: guests.me, name: guests.nameOf(guests.me), life: this.duel.life, own: true }, ...company.list.slice(0, LINES).map((one) => ({ id: one.id, name: guests.nameOf(one.id), life: one.state.duel?.life ?? null, own: false })), /* The nearest of a crowd, and how many more there are. */ ...(company.many > LINES ? [{ id: '', name: `+${guests.count?.(company.many - LINES) ?? company.many - LINES}`, life: undefined, own: false }] : [])]; }

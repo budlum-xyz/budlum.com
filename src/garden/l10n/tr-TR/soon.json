@@ -1,1 +1,18 @@
-{ "book": "Sohbetler", "chat": "Arkadaşlarına sohbet et", "connect": "Garden'a bağlan" }
+{
+  "book": "Sohbetler",
+  "chat": "Arkadaşlarına sohbet et",
+  "connect": "Garden'a bağlan",
+  "layers": "Katmanlar",
+  "net": "Budlum ağı",
+  "garden": "Garden",
+  "ground": "Oyun alanı",
+  "seek": "Koordinat ya da adres",
+  "seekGroup": "Adres ya da isim",
+  "go": "Git",
+  "noPlace": "Böyle bir koordinat yok",
+  "noAddress": "Bu adresin testnet'te yeri yok",
+  "noName": "Grupta bu isimde biri yok",
+  "older": "Budlum ağını açmak için Garden uygulamasını güncelle",
+  "waits": "Ağ henüz gelmedi. Birazdan yeniden dene.",
+  "groups": "Grupların"
+}

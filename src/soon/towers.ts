@@ -10,7 +10,7 @@ import { FLOWER, NOTED } from './cubes.ts';
 import { form, numbers, program, show, type GL, type M44Like, type Program } from './gl.ts';
 import { LIGHT, shine, type Light } from './light.ts';
 import { clamp, noted, type V3 } from './math.ts';
-import { CELL, SPAN } from './plan.ts';
+import { CELL, HERE, SPAN } from './plan.ts';
 
 /** The letters as the wordmark has them, twenty-four cubes high; every row is a number, one bit for each cube, its left the highest. */
 const LETTERS: Record<string, readonly [wide: number, rows: string]> = {
@@ -40,14 +40,18 @@ export const heart = (x: number, z: number, yaw: number) => tower('heart', x, z,
 const WILD = SPAN * 12;
 /** Where everything stands. The name stands under the star, as far away as there is room for it in the picture. */
 export class Town {
-  readonly first: readonly Tower[]; private readonly far = new Map<string, Tower | null>(); private readonly reach: number;
-  constructor(narrow: boolean) { const away = SPAN * (narrow ? 13 : 7); this.reach = away; const at = (round: number, far: number): [number, number, number] => { const a = (round * Math.PI) / 180; return [Math.sin(a) * far, Math.cos(a) * far, a]; }; this.first = [word(0, away, 0), bud(...at(57, 1480)), heart(...at(-61, 1500))]; }
+  readonly first: readonly Tower[]; private readonly far = new Map<string, Tower | null>(); private readonly reach: number; private readonly hx: number; private readonly hz: number; private readonly more: number;
+  /** `out` is how many gardens further all of it stands, for the lots of a group have the room before it; and `home` how many gardens further the land is than the world that is painted. */
+  constructor(narrow: boolean, out = 0, home: { readonly i: number; readonly j: number } = HERE) { const away = SPAN * ((narrow ? 13 : 7) + out); this.more = out * SPAN; this.hx = home.i * SPAN; this.hz = home.j * SPAN; this.reach = away; const at = (round: number, far: number): [number, number, number] => { const a = (round * Math.PI) / 180; return [Math.sin(a) * (far + this.more) - this.hx, Math.cos(a) * (far + this.more) - this.hz, a]; }; this.first = [word(-this.hx, away - this.hz, 0), bud(...at(57, 1480)), heart(...at(-61, 1500))]; }
   private wild(a: number, b: number): Tower | null {
     const key = `${a} ${b}`; const had = this.far.get(key); if (had !== undefined) return had; const x = (a + (noted(a, b, 91) - 0.5) * 0.5) * WILD; const z = (b + (noted(a, b, 92) - 0.5) * 0.5) * WILD; let made: Tower | null = null;
-    /* Behind the name there is nothing but the sky. */ const behind = z > 0 && z < this.reach + 5200 && Math.abs(x) < 600 + z * 0.42; if (Math.hypot(x, z) > this.reach + 1500 && !behind && noted(a, b, 93) < 0.7) { const yaw = Math.atan2(x, z) + (noted(a, b, 94) - 0.5) * 1.2; const q = noted(a, b, 95); made = q < 0.45 ? heart(x, z, yaw) : q < 0.8 ? bud(x, z, yaw) : word(x, z, yaw); } this.far.set(key, made); if (this.far.size > 90) this.far.delete(this.far.keys().next().value as string); return made;
+    /* Behind the name there is nothing but the sky. */ const behind = z > 0 && z < this.reach + 5200 && Math.abs(x) < 600 + z * 0.42; if (Math.hypot(x, z) > this.reach + 1500 && !behind && noted(a, b, 93) < 0.7) { const yaw = Math.atan2(x, z) + (noted(a, b, 94) - 0.5) * 1.2; const q = noted(a, b, 95); made = (q < 0.45 ? heart : q < 0.8 ? bud : word)(x - this.hx, z - this.hz, yaw); } this.far.set(key, made); if (this.far.size > 90) this.far.delete(this.far.keys().next().value as string); return made;
   }
+  /** Nothing of it stands in anybody's way: the land belongs to the lots. */ away = false;
+  /** Whatever somebody may run into there. */
+  round(x: number, z: number, far: number): Tower[] { return this.away ? [] : this.seen(x, z, far); }
   /** Whatever can be seen from a place. */
-  round(x: number, z: number, far: number): Tower[] { const out = this.first.filter((one) => Math.hypot(one.x - x, one.z - z) < far + one.wide + 1400); const [a, b] = [Math.round(x / WILD), Math.round(z / WILD)]; for (let j = b - 1; j <= b + 1; j++) for (let i = a - 1; i <= a + 1; i++) { const one = this.wild(i, j); if (one && Math.hypot(one.x - x, one.z - z) < far + one.wide) out.push(one); } return out; }
+  seen(x: number, z: number, far: number): Tower[] { const out = this.first.filter((one) => Math.hypot(one.x - x, one.z - z) < far + one.wide + 1400); const [a, b] = [Math.round((x + this.hx) / WILD), Math.round((z + this.hz) / WILD)]; for (let j = b - 1; j <= b + 1; j++) for (let i = a - 1; i <= a + 1; i++) { const one = this.wild(i, j); if (one && Math.hypot(one.x - x, one.z - z) < far + one.wide) out.push(one); } return out; }
   /** Whether a flower has no room there. */
   taken(x: number, z: number): boolean { for (const one of this.round(x, z, 60)) { const [dx, dz] = [x - one.x, z - one.z]; const u = dx * one.along[0] + dz * one.along[1]; const v = dx * one.ahead[0] + dz * one.ahead[1]; if (Math.abs(v) < one.deep / 2 + 9 && Math.abs(u) < one.wide + 9) return true; } return false; }
   /** Somebody as wide as `room` stands at a place, their feet at `y`: how far they are pushed out of a wall, and which. */
@@ -104,13 +108,15 @@ void main() {
   vec3 way = at - eye; float far = length(way.xz); float air = 1. - exp(-pow(far / 3100., 1.4)); g = mix(g, horizon(way.xz), air * (lamp > .5 ? .35 : .74) * mix(1., .55, smoothstep(0., 260., at.y))); colour = vec4(g, 1.); }`;
 const FACES = new Uint16Array([0, 1, 2, 3, 4, 5].flatMap((k) => [0, 1, 2, 1, 3, 2].map((i) => k * 4 + i)));
 /** Light round what is lit, so far away that one sees nothing else of it. */
-type Built = { form: WebGLVertexArrayObject; count: number };
+type Built = { form: WebGLVertexArrayObject; list: WebGLBuffer; count: number };
 export type Seen = { x: number; y: number; z: number; /** How much of them is there. */ on: number };
 export class Towers {
   private readonly gl: GL; private readonly wall: Program; private readonly built = new Map<Tower, Built>(); private readonly lines: WebGLTexture; private readonly petals: WebGLTexture; /** The last knock on each. */ private readonly knocks = new Map<Tower, [number, number, number, number]>(); private readonly faces = new Map<Tower, { x: number; y: number; next: number; blink: number; glad: number }>();
   constructor(gl: GL, petals: WebGLTexture, lines: WebGLTexture) { this.gl = gl; this.petals = petals; this.lines = lines; this.wall = program(gl, TOWER_V, TOWER_F); }
-  private build(one: Tower): Built { const had = this.built.get(one); if (had) return had; const { gl } = this; const { cols, rows, grid } = one; const has = (c: number, r: number) => (c >= 0 && r >= 0 && c < cols && r < rows && grid[r * cols + c] ? 1 : 0); const list: number[] = []; for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const kind = grid[r * cols + c]; if (kind) list.push(c, r, kind - 1, noted(c, r, 75), has(c - 1, r), has(c + 1, r), has(c, r + 1), has(c, r - 1)); } const made = { form: form(gl, [[numbers(gl, new Float32Array(list)), [0, 1].map((at) => ({ at, size: 4, step: 32, from: at * 16, each: true }))]], FACES), count: list.length / 8 }; this.built.set(one, made); if (this.built.size > 12) { const [first] = this.built.keys(); this.built.delete(first); } return made; }
+  private build(one: Tower): Built { const had = this.built.get(one); if (had) return had; const { gl } = this; const { cols, rows, grid } = one; const has = (c: number, r: number) => (c >= 0 && r >= 0 && c < cols && r < rows && grid[r * cols + c] ? 1 : 0); const list: number[] = []; for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const kind = grid[r * cols + c]; if (kind) list.push(c, r, kind - 1, noted(c, r, 75), has(c - 1, r), has(c + 1, r), has(c, r + 1), has(c, r - 1)); } const cubes = numbers(gl, new Float32Array(list)); const made = { list: cubes, form: form(gl, [[cubes, [0, 1].map((at) => ({ at, size: 4, step: 32, from: at * 16, each: true }))]], FACES), count: list.length / 8 }; this.built.set(one, made); if (this.built.size > 12) { const [first] = this.built.keys(); this.built.delete(first); } return made; }
   /** Somebody ran into it, there: how far along it, and how high. */
+  /** Other walls stand there from now on. */
+  forget() { for (const { form, list } of this.built.values()) { this.gl.deleteVertexArray(form); this.gl.deleteBuffer(list); } this.built.clear(); this.knocks.clear(); this.faces.clear(); }
   knock(one: Tower, u: number, y: number, t: number, hard: number) { this.knocks.set(one, [u, y, t, clamp(0.45 + hard * 0.6)]); const face = this.faces.get(one); if (face) { face.blink = t + 0.3; face.glad = t + 3; } }
   /** Whether Bud is glad now. */
   glad(one: Tower, t: number) { return (this.faces.get(one)?.glad ?? 0) > t; }

@@ -29,6 +29,8 @@ export class Eyes {
   lower() { this.tip = this.way().up * RAD; this.slow = 2.5; }
   /** The floor was hit. */
   jolt(hard: number) { this.shake = Math.min(2.2, this.shake + hard); }
+  /** The middle of the world is elsewhere. */
+  carried(x: number, z: number) { this.at = [this.at[0] + x, this.at[1], this.at[2] + z]; }
   /** Puts it at once where it would come to. */
   settle(walker: Walker, aspect: number) { this.tall = aspect < 0.8; const way = this.way(); this.far = way.far; this.high = way.high; this.wide = way.wide; this.pitch = way.up * RAD; this.own = this.view === 'eyes' ? 1 : 0; this.stood = walker.base; this.low = this.stood; this.rises = 0; this.at = [walker.x, this.high + this.stood, walker.z]; }
   step(dt: number, t: number, walker: Walker, aspect: number, waits = false, still = false, comes = false, clear: (a: V3, b: V3) => number = () => 1): Watch & { fov: number } {

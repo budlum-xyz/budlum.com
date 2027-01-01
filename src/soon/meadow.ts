@@ -13,7 +13,7 @@ import { headOf, leavesOf, ROWS, SIZE, sizeOf, STAND, TINTS, type Flowerbed, typ
 import type { Stir } from './light.ts';
 import type { RGBA } from './look.ts';
 import { around, chance, clamp, ease, mix, noted, RAD, smooth, type V3 } from './math.ts';
-import { away, bedOf, CELL, middle, PLACES, placed, second, SPAN, TIP } from './plan.ts';
+import { HERE, away, bedOf, CELL, middle, PLACES, placed, second, SPAN, TIP } from './plan.ts';
 import { Spring, Track } from './time.ts';
 
 /** Whoever walks there: the place, the height of the eyes, how fast and which way, and how long they have stood still. */
@@ -41,6 +41,12 @@ export class Meadow {
   private cubes: Cubes; private readonly stir: Stir; /** How far one sees them, how many at most, and how many come along. */ reach: number; readonly most: number; readonly crowd: number; /** Nobody hops for the sake of it. */ calm = false; /** Before this nobody is there. */ born = Infinity; private from: readonly [number, number] = [0, 0]; private readonly taken: (x: number, z: number) => boolean;
   constructor(cubes: Cubes, stir: Stir, reach: number, taken: (x: number, z: number) => boolean, most = 420, crowd = 7) { this.cubes = cubes; this.stir = stir; this.reach = reach; this.most = most; this.crowd = crowd; this.taken = taken; }
   get size() { return this.minds.length; }
+  /** How many gardens further the land is than the world that is painted: what stands in a bed is up to the land, so that everybody finds it there. */ home: { readonly i: number; readonly j: number } = HERE;
+  /** The world lies elsewhere on the land now, and something else may stand in the way: what is in the beds goes home and comes up anew, from where somebody stands; and who comes along stays. */
+  /** How fast they come up after one another, further and further out. */ private pace = 210;
+  moves(t: number, home: { readonly i: number; readonly j: number }, x: number, z: number, at = false) { if (at || home.i !== this.home.i || home.j !== this.home.j) { this.born = t + 0.25; this.pace = 560; this.from = [x, z]; for (const mind of this.minds) if (!mind.roams && !mind.leaving && mind !== this.held) { mind.leaving = true; mind.rig.leave(t); } } this.home = home; this.beds.clear(); this.looked = -1; }
+  /** Nobody is there any more: whoever walks here has gone somewhere else. */
+  leave() { this.minds = []; this.held = null; this.perch = null; this.head = null; this.leaves = null; this.lifts = null; this.pair = null; this.flying = []; this.born = Infinity; }
   /** Those who have come along. */
   get along() { return this.minds.reduce((n, one) => n + (one.roams && !one.leaving ? 1 : 0), 0); }
   /** How many of them stand close to a place. */
@@ -49,7 +55,7 @@ export class Meadow {
   nearest(x: number, z: number): [number, number, number] | null { let best: [number, number, number] | null = null; for (const { rig, leaving } of this.minds) { if (leaving) continue; const d = Math.hypot(rig.x.end - x, rig.z.end - z); if (!best || d < best[2]) best = [rig.x.end, rig.z.end, d]; } return best; }
   /** Everybody comes up, one ring after another, round the place where somebody arrives; and the first friends right beside them. */
   begin(t: number, x: number, z: number, yaw: number) {
-    this.minds = []; for (const bed of this.beds.values()) bed.gone.set(bed.never); this.born = t; this.from = [x, z]; this.quiet = t + 5; this.yaw = yaw; const many = Math.min(FRIENDS.length, Math.round(this.crowd * 0.75));
+    this.minds = []; for (const bed of this.beds.values()) bed.gone.set(bed.never); this.born = t; this.pace = 210; this.from = [x, z]; this.quiet = t + 5; this.yaw = yaw; const many = Math.min(FRIENDS.length, Math.round(this.crowd * 0.75));
     for (let k = 0; k < many; k++) { const slot = [1, 4, 2, 6, 9, 5, 3, 8, 7, 10, 11, 12][k]; const [px, pz] = this.spot(slot, x, z, 6); if (this.taken(px, pz)) continue; const [n, tint, size] = FRIENDS[k]; this.rise(t, 0.42 + k * 0.21, k, n, tint, size, px, pz, x, z).slot = slot; }
   }
   /** One comes up out of the floor, on a cube that comes into flower for it, and looks at whoever is there. */
@@ -64,8 +70,8 @@ export class Meadow {
   /** The middle of the cube where the place round somebody is. */
   private spot(slot: number, x: number, z: number, more = 0): [number, number] { const [r, a] = SLOTS[slot]; const to = this.yaw + a; return [(Math.floor((x + Math.sin(to) * (r + more)) / CELL) + 0.5) * CELL, (Math.floor((z + Math.cos(to) * (r + more)) / CELL) + 0.5) * CELL]; }
   private bed(i: number, j: number): Bed {
-    const key = `${i} ${j}`; const had = this.beds.get(key); if (had) return had; const [x, z] = middle(i, j); const at = new Float32Array(PLACES.length * 2); const never = new Uint32Array(3); const near = this.taken(x, z) || [[1, 0], [-1, 0], [0, 1], [0, -1], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]].some(([a, b]) => this.taken(x + a * TIP * CELL, z + b * TIP * CELL)); PLACES.forEach((one, k) => { const [px, pz] = placed(i, j, one.x, one.z); at.set([px, pz], k * 2); if (near && this.taken(px, pz)) never[k >> 5] |= 1 << (k & 31); });
-    const made: Bed = { i, j, x, z, gone: never.slice(), never, tints: tintsOfBed(i, j), at }; this.beds.set(key, made); return made;
+    const key = `${i} ${j}`; const had = this.beds.get(key); if (had) return had; const [x, z] = middle(i, j); const at = new Float32Array(PLACES.length * 2); const never = new Uint32Array(3); const near = this.taken(x, z) || [[1, 0], [-1, 0], [0, 1], [0, -1], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]].some(([a, b]) => this.taken(x + a * TIP * CELL, z + b * TIP * CELL)); PLACES.forEach((one, k) => { const [px, pz] = placed(i, j, one.x, one.z, this.home); at.set([px, pz], k * 2); if (near && this.taken(px, pz)) never[k >> 5] |= 1 << (k & 31); });
+    const made: Bed = { i, j, x, z, gone: never.slice(), never, tints: tintsOfBed(i + this.home.i, j + this.home.j), at }; this.beds.set(key, made); return made;
   }
   /** The gardens round a place, the nearest first. */
   round(x: number, z: number): Bed[] {
@@ -74,14 +80,14 @@ export class Meadow {
     return out.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
   private make(bed: Bed | null, place: number, kind: Kind, tint: number, stand: Stand, t: number): Mind { const dice = this.next(); const mind: Mind = { bed, place, rig: new Rig(kind, stand), tint, born: t, curious: this.next(), phase: dice * 40, see: [new Spring(stand.rx), new Spring(0)], push: [new Spring(0, 120, 13), new Spring(0, 120, 13)], sees: new Track(0), minds: new Track(1), held: 0, blinks: t + 1 + this.next() * 6, plays: t + 2 + this.next() * 11, goes: t + 0.8 + this.next(), roams: false, slot: -1, leaving: false, on: null, lands: 0, hop: null, sleepy: new Spring(0, 14, 7) }; this.minds.push(mind); return mind; }
-  private wake(bed: Bed, place: number, t: number, guest: Guest) { const [x, z] = bed.at.subarray(place * 2, place * 2 + 2); const one = PLACES[place]; bed.gone[place >> 5] |= 1 << (place & 31); const side = one.dice * 977 % 1 < 0.5 ? 1 : -1; const mind = this.make(bed, place, { n: ROWS[one.row], tint: TINTS[bed.tints[one.row]] }, bed.tints[one.row], { x, z, yaw: Math.atan2(guest.eyeAt[0] - x, guest.eyeAt[1] - z), s: sizeOf(one), ...STAND, bend: STAND.bend * side }, t); if (!this.calm) { mind.rig.gone(); mind.rig.grow(t + this.next() * 0.25, STAND); } mind.curious = noted(bed.i * 131 + place, bed.j, 301); }
+  private wake(bed: Bed, place: number, t: number, guest: Guest) { const [x, z] = bed.at.subarray(place * 2, place * 2 + 2); const one = PLACES[place]; bed.gone[place >> 5] |= 1 << (place & 31); const side = one.dice * 977 % 1 < 0.5 ? 1 : -1; const mind = this.make(bed, place, { n: ROWS[one.row], tint: TINTS[bed.tints[one.row]] }, bed.tints[one.row], { x, z, yaw: Math.atan2(guest.eyeAt[0] - x, guest.eyeAt[1] - z), s: sizeOf(one), ...STAND, bend: STAND.bend * side }, t); if (!this.calm) { mind.rig.gone(); mind.rig.grow(t + this.next() * 0.25, STAND); } mind.curious = noted((bed.i + this.home.i) * 131 + place, bed.j + this.home.j, 301); }
   private sleep(mind: Mind) { if (mind.bed) mind.bed.gone[mind.place >> 5] &= ~(1 << (mind.place & 31)); }
   private lift(mind: Mind, t: number) { const { on } = mind; mind.on = null; if (on && !this.minds.some((one) => one.on !== null && one.on[0] === on[0] && one.on[1] === on[1])) this.cubes.leave(on[0], on[1], t); }
   /** The floor was made again: whoever stands on a cube has it in flower as before. */
   lie(cubes: Cubes, t: number) { this.cubes = cubes; for (const { on, tint, leaving } of this.minds) if (on && !leaving) cubes.keep(on[0], on[1], t, kindOf(tint)); }
   /** Who is in sight and comes up, and who is not any more. */
   private fill(t: number, guest: Guest) {
-    const { reach } = this; const back = reach + BACK; const come = (t - this.born) * 210 - 90;
+    const { reach } = this; const back = reach + BACK; const come = (t - this.born) * this.pace - 90;
     this.minds = this.minds.filter((mind) => {
       if (mind === this.held) return true; const { rig } = mind; const d = Math.hypot(rig.x.end - guest.x, rig.z.end - guest.z); if (mind.leaving) { if (rig.until > t) return true; this.sleep(mind); return false; }
       if (!mind.roams) { if (d >= back) { mind.leaving = true; rig.leave(t); } return true; }
