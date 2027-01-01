@@ -15,6 +15,7 @@ import { Light, Sign, Thinks } from '../own/Sign';
 import type { SignName } from '../own/signs';
 import { Becomes } from './Becomes';
 import { Code } from './bits';
+import { Film } from './Film';
 import { gardenName } from './link';
 import { isSystem, SYSTEMS, thisDevice, type Device, type System } from './device';
 import { pairingIntent, pairingLink, reachesApp } from './local';
@@ -86,5 +87,5 @@ export function Outside({ invite, plays }: { invite: string | null; /** They com
   return <div className={`page is-entry${brief ? ' is-brief' : ''}`}>{ground}<Header here="garden" />
     <main id="main-content" tabIndex={-1}><div className={`entry-name${aside ? ' is-aside' : ''}`} data-hole={aside ? undefined : ''}><h1 aria-label="Garden"><span aria-hidden="true">garden</span></h1><p>{invite ? <>{name && <strong>{name}</strong>}<span>{t('entry.invited')}</span></> : t(plays ? 'entry.plays' : 'entry.lead')}</p></div><Phones label={t('entry.sending')} />
       <div className={`entry-code${stopped ? ' is-told' : ''}`} data-hole={brief && !fetched ? undefined : ''}>{!brief && !stopped && <Code text={goes ? `${SITE}#${goes.length === 14 ? '' : 'invite='}${goes}` : SITE} size={210} label={t('get.scanLabel')} />}<p>{stopped ?? (brief && !fetched ? null : device === 'computer' || device === 'unknown' || isSystem(device) ? t('get.scan') : fetched ? t('get.after') : t('get.show'))}</p></div>
-      <div className={`entry-ways${desk ? ' is-desk' : ''}`} data-hole="">{desk ? <Desk {...desk} invite={goes} joins={invite !== null} installed={download === 'installed'} android={file} onFetch={() => setFetched(true)} /> : device === 'iphone' ? <p>{t('get.iphone')}</p> : <>{get ?? (release && download !== 'installed' && <p>{t('get.none')}</p>)}{app(get !== null)}</>}</div><Becomes /></main></div>;
+      <div className={`entry-ways${desk ? ' is-desk' : ''}`} data-hole="">{desk ? <Desk {...desk} invite={goes} joins={invite !== null} installed={download === 'installed'} android={file} onFetch={() => setFetched(true)} /> : device === 'iphone' ? <p>{t('get.iphone')}</p> : <>{get ?? (release && download !== 'installed' && <p>{t('get.none')}</p>)}{app(get !== null)}</>}</div><Becomes /><Film /></main></div>;
 }
