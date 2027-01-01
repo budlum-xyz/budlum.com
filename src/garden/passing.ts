@@ -38,7 +38,7 @@ export function covers(ways: Ways, now: number): string[] {
 }
 
 /** How many voices, and how many pictures, go from one session of a large call into the others; and how long somebody keeps their place who is silent. */
-export const VOICES = 5; export const PICTURES = 2; const KEEPS = 1600; const STAYS = 3000;
+export const VOICES = 5; export const PICTURES = 6; const KEEPS = 1600; const STAYS = 3000;
 /** Who is heard and seen beyond their own session: those who speak, and the first who show something, a screen before a face. */
 export class Shown {
   private readonly voices = new Map<string, number>(); private readonly pictures = new Map<string, { at: number; screen: boolean }>();
