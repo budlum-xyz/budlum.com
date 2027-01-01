@@ -5,7 +5,7 @@
  * All of it is in memory: nothing here is written to the browser.
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { call, come, dropKey, events, forget, handOver, hello, isOffline, joinTabs, letGo, newKey, pairingLink, setLively, setRenewed, LIVELY, RENEWED, LocalError, loopbackPermissionState, objectPath, paired, throughTab, type Event } from './local';
+import { call, come, dropKey, events, forget, handOver, hello, isOffline, joinTabs, letGo, newKey, pairingLink, setLanded, setLively, setRenewed, LANDED, LIVELY, RENEWED, LocalError, loopbackPermissionState, objectPath, paired, throughTab, type Event } from './local';
 import { wakeNow } from './now';
 import { NEEDS, newer } from './release';
 import type { Status } from './types';
@@ -159,7 +159,7 @@ export async function enter(): Promise<void> {
     return;
   }
   if (newer(NEEDS, app.version)) { set({ phase: 'old', live: false }); return; }
-  setRenewed(!newer(RENEWED, app.version)); setLively(!newer(LIVELY, app.version)); wakeNow(); listen(); await refresh();
+  setRenewed(!newer(RENEWED, app.version)); setLively(!newer(LIVELY, app.version)); setLanded(!newer(LANDED, app.version)); wakeNow(); listen(); await refresh();
   // Whoever looked away while it opened, and is back, hears it as well.
   if (state.phase === 'inside' && !hangUp) listen();
 }

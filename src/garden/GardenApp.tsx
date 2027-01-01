@@ -11,7 +11,7 @@ import { Inside } from './Inside';
 import { LANGUAGES, type Language } from './l10n';
 import { askedBy, call, landOf, takeFragment, type Opened } from './local';
 import { Outside } from './Outside';
-import { PLAYS } from './plays';
+import { readPlays, type Wish } from './plays';
 import { begin, enter, refreshStatus, useSession } from './session';
 import { WordsProvider } from './words';
 
@@ -21,7 +21,7 @@ const isLanguage = (word: unknown): word is Language => LANGUAGES.includes(word 
 
 export function GardenApp() {
   const { phase, status } = useSession(); const { language: spoken, speak } = useSite();
-  const [opened, setOpened] = useState<{ invite: string | null; chat: string | null }>({ invite: null, chat: null }); /** Whoever comes from the world at /soon/ wants into a game. */ const [played, setPlayed] = useState(false); const came = opened.invite === PLAYS; const plays = came && !played; const invite = came ? null : opened.invite;
+  const [opened, setOpened] = useState<{ invite: string | null; chat: string | null }>({ invite: null, chat: null }); /** Whoever comes from the world at /soon/ wants back into it, with a layer open there and perhaps to somewhere on it. */ const [played, setPlayed] = useState(false); const came = useMemo<Wish | null>(() => readPlays(opened.invite), [opened.invite]); const plays = played ? null : came; const invite = came ? null : opened.invite;
   const inside = phase === 'inside' && status !== null; const kept = status?.settings; const [theme, language_] = [kept?.theme, kept?.language];
   // budlum.xyz asked for the wallet: it goes there, and nothing of the garden is shown on the way.
   const [asks, setAsks] = useState<string | null>(null); const goesOn = inside && asks !== null; const cameFor = useRef(false);
@@ -56,6 +56,6 @@ export function GardenApp() {
   }), [language, speak]);
   return <WordsProvider language={language}><div className={`garden${inside && !goesOn ? ' is-inside' : ''}`}>
     {inside && !goesOn ? <Inside {...looks} invite={invite} plays={plays} chat={opened.chat} onInvite={() => { if (!plays) setOpened({ invite: null, chat: null }); }} onPlayed={() => setPlayed(true)} />
-      : <Outside invite={invite} plays={plays} />}
+      : <Outside invite={invite} plays={plays ? opened.invite : null} />}
   </div></WordsProvider>;
 }

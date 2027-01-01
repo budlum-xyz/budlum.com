@@ -24,6 +24,10 @@ export const SYMBOL = 5;
 export const WHOLE = 6;
 /** This page was too slow, and something of everybody is missing. */
 export const MISSED = 7;
+/** On which lot of the land this user is now: two whole numbers (4, 4), so that the app knows who is near; nothing for somebody who is not out there. */
+export const LOT = 8;
+/** What somebody looks like in the game: who (32), the eight bytes it is named by there, and what it says. One of the four has no name, and says which it is. */
+export const WEARS = 9;
 
 type Bytes = Uint8Array<ArrayBuffer>;
 type Ear = (body: Bytes, garden: string) => void;

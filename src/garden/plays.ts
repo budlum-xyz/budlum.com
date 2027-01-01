@@ -8,7 +8,7 @@ import { heardOf, onLand, saidOf, type Spot } from '../soon/lots.ts';
 
 export const PLAYS = 'budlum-com-plays';
 export type Layer = 'garden' | 'net';
-/** Which layer is to be open, and who or what place is looked for; and whether their chat is to be open as well. */
+/** Which layer is to be open, and who or what place is looked for; and whether their chat is to be open as well. What somebody came with is the same one until they have been there. */
 export type Wish = { layer: Layer; to?: Spot | string; talk?: boolean };
 
 const ASKED = /^budlum-com-plays(?:-(garden|net|talk))?(?:-(?:x(-?\d{1,7})y(-?\d{1,7})|a([0-9a-f]{64})))?$/;

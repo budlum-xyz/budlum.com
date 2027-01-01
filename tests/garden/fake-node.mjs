@@ -13,7 +13,10 @@
  * be. {"older"} lets so many posts have been shared before all others, the
  * oldest twenty of them and more in a list; {"cut"} loses every page and lets
  * Milo say so much that no page is told of; and {"gives": "up"} has whoever
- * rings not wait any longer. `GET /asked` names the methods the page called. garden/tests/shapes.mjs
+ * rings not wait any longer. {"walks"} has somebody near on the land come by,
+ * and {"wears"} says what one of the group looks like. `GET /asked` names the
+ * methods the page called, and `GET /stood` on which lots of the land its user
+ * said they were. garden/tests/shapes.mjs
  * holds the answers against those of the app itself, and runs without a
  * package of its own.
  */
@@ -45,7 +48,7 @@ const film = (of, from, total = FILM) => { const count = Buffer.alloc(8); count.
 /** Whoever is in the design file is the same flower here as there. */
 const FLOWER = { Rosa: 1, Milo: 47, Ines: 11, Theo: 10, Lena: 3 };
 const person = (name, about, you = false, more = {}) => ({ address: `0x${hex(name in FLOWER ? `${name} ${FLOWER[name]}` : name)}`, name, nick: null, about, avatar: null, you, here: true, way: you ? null : 'near', ...more });
-const FIRST = '0x474112a6af0fcbff'; const SECOND = '0x4741e281d7c25bfa';
+const FIRST = '0x474112a6af0fcbff'; const SECOND = '0x4741e281d7c25bfa'; /** The chain of the testnet, and the land its wallets share. */ export const LAND = '0x4741d2f0a1b2c3d4';
 export function garden() {
   const rosa = person('Rosa', 'Tomatoes, mostly', true); const milo = person('Milo', 'Night shifts and bread', false, { way: 'relay' }); const ines = person('Ines', 'I fix bicycles in the yard'); const theo = person('Theo', ''); const lena = person('Lena', 'Pictures of everything');
   const media = (name, bytes, type = 'image/webp', width = 1200, height = 498) => ({ object: hex(name), type, width, height, name, bytes: bytes.length });
@@ -71,8 +74,12 @@ export function garden() {
     talk: { session: both, messages: [message(lena, 0, 'The saw is sharp again.', 700), message(theo, 5, 'Plan of the path.pdf', 50, { kind: 'file', type: 'application/pdf', bytes: plan.length })] },
     chats: [{ session: other, with: [lena], unread: 0, muted_until: 0, marked: false, pinned: false, messages: [message(lena, 1, 'The pictures came out lovely', 1100)] }],
   };
+  /* Who stands where on the land: some of the group, and three nobody here knows. */
+  const deniz = person('Deniz', ''); const quiet = person('', '', false, { name: null, here: false, way: null }); quiet.address = `0x${hex('nobody has named me')}`; const pinar = person('P\u0131nar', '', false, { here: false, way: null }); const made = { v: 1, name: 'P\u0131nar' };
+  const land = { chain: LAND, name: 'Budlum', serve: true, open: true, state: 'open', people: [rosa, deniz, pinar, quiet], height: 40_216, muted_until: 0, unread: 0, posts: [], words: [], lists: [], talk: { session: `0x${hex('nobody talks to all of them')}`, messages: [] }, chats: [],
+    lots: [[rosa, 44, 20, 'v', null, 0, 1], [milo, 46, 20, 'v', null, 1, 0], [theo, 60, -8, 'v', null, null, 0], [deniz, 45, 20, 'v', 'Deniz', 2, 1], [pinar, 44, 22, 'd', 'P\u0131nar', hex('made by pinar').slice(0, 16), 1], [quiet, 42, 20, 'p', null, null, 0]].map(([who, x, y, role, name, look, own]) => [who.address.slice(2), x, y, role, name, look, own]), looks: { [hex('made by pinar').slice(0, 16)]: made } };
   return {
-    rosa, milo, ines, theo, lena, chain: FIRST, second: SECOND, chat, all, gardens: [street, workshop], current: FIRST, number: 20, asks: false, asked: null, blocked: new Set(), balance: 1_000_000_000,
+    land, made: [], worn: null, stood: [], deniz, rosa, milo, ines, theo, lena, chain: FIRST, second: SECOND, chat, all, gardens: [street, workshop], current: FIRST, number: 20, asks: false, asked: null, blocked: new Set(), balance: 1_000_000_000,
     settings: { start_on_boot: true, testnet: true, quota_bytes: 536_870_912, wifi_only: false, theme: null, language: null }, uploads: new Map(),
     objects: new Map([[hex('stones.webp'), ['image/webp', stones]], [hex('Plan of the path.pdf'), ['application/pdf', plan]], [`${both}/${theo.address.slice(2)}-5`, ['application/pdf', plan]]]),
   };
@@ -120,7 +127,8 @@ const runs = (g, one) => one.serve || one.chain === g.current;
 /** What the app answers to `method`. `tell` sends an event to the pages. */
 export function answer(g, method, params, tell = () => {}) {
   confirmed(g, method, params);
-  const phone = () => g.gardens.filter((one) => one.open); const garden_ = (id) => phone().find((one) => one.chain === id) ?? refuse('no_garden');
+  /* An app from before knows nothing of the land, and one that does not carry the testnet neither. */ const out = () => (g.settings.testnet && !/^1\.[0-4]\./.test(g.version ?? VERSION) ? g.land : null);
+  const phone = () => g.gardens.filter((one) => one.open); const garden_ = (id) => [...phone(), ...(out() ? [g.land] : [])].find((one) => one.chain === id) ?? refuse('no_garden');
   /** The garden a call is about: the one it names, or the one that is open. It has to run. */
   const at = () => { const one = garden_(params.garden ?? g.current); return runs(g, one) && one.state === 'open' ? one : refuse('no_garden'); };
   const here = (one) => one.people.filter((who) => who.here).length; const say = (what, one) => tell({ ...what, garden: one.chain }); const known = () => [...new Map(phone().flatMap((one) => one.people.map((who) => [who.address, who]))).values()];
@@ -138,7 +146,7 @@ export function answer(g, method, params, tell = () => {}) {
     case 'status': { const now = phone().find((one) => one.chain === g.current); return {
       version: g.version ?? VERSION, address: g.rosa.address, testnet: testnet(), settings: { ...g.settings }, wide: { around: 42, relays: 2, reachable: false }, current: now?.chain ?? null,
       gardens: phone().map((one) => { const on = runs(g, one); const spoken = one.talk.messages.at(-1); return { chain_id: one.chain, name: one.name, serve: one.serve, runs: on, state: on ? one.state : null, members: one.people.length, here: on ? here(one) : null, people: one.people.slice(0, 24).map((who) => ({ address: who.address, here: on && who.here })), news: one.chats.filter((chat) => chat.unread && !chat.muted_until).length, said: spoken ? { ...last(one.talk.messages), from: spoken.mine ? null : bare(one.people.find((who) => who.address === spoken.sender) ?? g.theo) } : null, unread: one.unread, muted_until: one.muted_until, posts: one.posts.length }; }),
-      garden: now ? { state: now.state, height: 34, here: here(now) - 1, members: now.people.length, join_refused: null, me: bare(g.rosa) } : null, paused: g.paused ?? null, trouble: null,
+      garden: now ? { state: now.state, height: 34, here: here(now) - 1, members: now.people.length, join_refused: null, me: bare(g.rosa) } : null, paused: g.paused ?? null, trouble: null, ...(out() && { land: { chain_id: LAND, month: '2026-12', read: g.land.height, news: g.land.chats.filter((chat) => chat.unread && !chat.muted_until).length } }),
     }; }
     case 'feed': return { ...page(at().posts.filter((post) => !g.blocked.has(post.author.address))), pending: [] };
     case 'search': {
@@ -203,6 +211,14 @@ export function answer(g, method, params, tell = () => {}) {
     case 'testnet': return testnet();
     case 'testnet.set': g.settings.testnet = params.serve; tell({ type: 'testnet' }); return { serve: params.serve };
     case 'testnet.exit': g.settings.testnet = false; tell({ type: 'testnet' }); return { serve: false };
+    case 'land.lots': { const one = out() ?? refuse('testnet_off'); const [[left, low], [right, high]] = [params.from, params.to]; return { lots: one.lots.filter(([, x, y]) => x >= left && x <= right && y >= low && y <= high).map((lot) => (g.blocked.has(`0x${lot[0]}`) ? [...lot.slice(0, 4), null, null, lot[6], true] : lot)), height: one.height }; }
+    case 'land.find': { const one = out() ?? refuse('testnet_off'); const named = params.short ? String(params.short) : String(params.address ?? '').replace(/^0x/, '').toLowerCase(); return { lot: one.lots.find(([address]) => address.startsWith(named)) ?? null }; }
+    case 'land.take': { const one = out() ?? refuse('testnet_off'); const [x, y] = params.at; if (x >= -32 && x <= 31 && y >= -18 && y <= 17) refuse('land_ours'); if (one.lots.some((lot) => lot[1] === x && lot[2] === y)) refuse('land_taken'); const lot = one.lots[0]; [lot[1], lot[2], lot[6]] = [x, y, 1]; say({ type: 'lots' }, one); return { lot }; }
+    case 'land.looks': { const one = out() ?? refuse('testnet_off'); return { looks: Object.fromEntries((params.names ?? []).filter((name) => one.looks[name]).map((name) => [name, one.looks[name]])) }; }
+    case 'made': if (/^1\.[0-4]\./.test(g.version ?? VERSION)) refuse('unknown_method', method); return { made: g.made, worn: g.worn, at: [44, 20], own: true };
+    case 'made.keep': { const name = hex(JSON.stringify(params.look)).slice(0, 16); const at_ = g.made.findIndex(([had]) => had === params.before); if (at_ < 0) g.made.push([name, params.look]); else g.made[at_] = [name, params.look]; if (g.worn === params.before && params.before) g.worn = name; g.land.looks[name] = params.look; return { name }; }
+    case 'made.wear': { const { worn } = params; if (typeof worn === 'number' ? worn < 0 || worn > 3 : !g.made.some(([name]) => name === worn)) refuse('bad_request', 'worn'); g.worn = worn; const lot = g.land.lots[0]; lot[5] = worn; lot[4] = g.made.find(([name]) => name === worn)?.[1].name ?? null; say({ type: 'lots' }, g.land); return {}; }
+    case 'made.of': return { looks: Object.fromEntries((params.addresses ?? []).flatMap((address) => { const lot = g.land.lots.find(([who]) => `0x${who}` === address); const look = g.seen?.[address] ?? lot?.[5]; return look === null || look === undefined ? [] : [[address, [look, typeof look === 'number' ? look : g.land.looks[look]]]]; })) };
     // A call with a mirror: what this phone sends is what it hears and sees.
     case 'land.who': return { people: [...(g.playing ?? [])] };
     case 'call.start': g.call = { session: `0x${hex(`call ${g.number += 1}`)}`, from: params.with[0], frames: params.with.map((from) => ({ from, word: 'here' })) }; return { session: g.call.session };
@@ -231,13 +247,14 @@ async function serve() {
     const origin = request.headers.origin ?? ''; const { pathname: path } = new URL(request.url, 'http://127.0.0.1');
     const send = (status, body, type = 'application/json') => { response.writeHead(status, { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Private-Network': 'true', Vary: 'Origin', 'Content-Type': type, 'Cache-Control': 'no-store' }); response.end(Buffer.isBuffer(body) ? body : body === undefined ? undefined : JSON.stringify(body)); };
     const body = await read(request);
-    if (path === '/asked') { send(200, asked); return; } if (path === '/listening') { send(200, pages.size); return; }
+    if (path === '/asked') { send(200, asked); return; } if (path === '/stood') { send(200, g.stood); return; } if (path === '/listening') { send(200, pages.size); return; }
     if (path === '/uploads') { send(200, [...g.uploads.values()].map(([, bytes]) => bytes.toString('base64'))); return; }
     if (path === '/session') { send(200, { chain: g.chain, second: g.second, chat: g.chat, all: g.all, milo: g.milo.address, rosa: g.rosa.address, theo: g.theo.address, ines: g.ines.address, lena: g.lena.address }); return; }
     if (path === '/control') {
       const next = JSON.parse(body.toString() || '{}');
-      if (next.reset) { g = next.turkish ? inTurkish(garden()) : garden(); mode = 'ready'; asked = []; walkers = []; writing = null; calling = null; looks = false; for (const page of pages) page.close(); }
-      if (next.mode) mode = next.mode;
+      if (next.reset) { g = next.turkish ? inTurkish(garden()) : garden(); mode = 'ready'; asked = []; walkers = []; strolls = null; writing = null; calling = null; looks = false; for (const page of pages) page.close(); }
+      if (next.mode) mode = next.mode; if (next.walks !== undefined) { strolls = next.walks && { x: next.walks[0], y: next.walks[1] }; if (!strolls) now(2, bytes(LAND), bytes(g.deniz.address)); }
+      if (next.wears) { const [who, look] = next.wears; g.seen = { ...g.seen, [g[who].address]: look }; now(9, bytes(g.chain), bytes(g[who].address), Buffer.alloc(8), Buffer.from(JSON.stringify(look))); }
       if (next.closed) { for (const one of g.gardens) one.open = false; g.current = null; }
       if (next.version) g.version = next.version; if (next.lets) g.lets = next.lets;
       if (next.crowd) { const more = Array.from({ length: next.crowd }, (_, i) => person(`Somebody ${i + 1}`, '', false, i % 3 ? {} : { here: false, way: null })); g.gardens[0].people.push(...more); tell({ type: 'members' }); tell({ type: 'status' }); }
@@ -291,7 +308,7 @@ async function serve() {
   });
   /** The way for what is worth something only now: whoever is called says back what they hear, and some of the group walk about in the game. */
   const lively = new Set(); let walkers = []; let writing = null; let calling = null; let looks = false; const bytes = (hex_) => Buffer.from(hex_.replace(/^0x/, ''), 'hex'); const now = (kind, chain, ...parts) => { for (const page of lively) page.send(Buffer.concat([Buffer.from([kind]), chain, ...parts])); };
-  const steps = setInterval(() => { const chain = bytes(g.chain); const t = performance.now() / 1000; for (const one of walkers) { const [x, z, yaw, speed] = one.at(t); now(1, chain, bytes(g[one.who].address), Buffer.from(stateOf({ who: one.as, air: false, held: false, x, y: 0, z, yaw, speed, leaps: 0, deeds: one.deeds ?? 0, act: null, gifts: one.gifts ?? [], ...(one.life !== undefined ? { duel: { life: one.life, round: 0, carries: 0, tries: 0, blows: [], stuck: [], raised: [] } } : {}) }))); } if (writing) now(1, chain, bytes(g[writing.who].address), Buffer.from([2]), writing.place); if (calling) now(1, chain, bytes(g[calling].address), Buffer.from([3, 1])); }, 100); steps.unref();
+  let strolls = null; const steps = setInterval(() => { const chain = bytes(g.chain); if (strolls) { const [i, j] = [-strolls.x, strolls.y + 1]; now(1, bytes(LAND), bytes(g.deniz.address), Buffer.from(stateOf({ who: 2, air: false, held: false, x: 30, y: 0, z: 30, yaw: 2, speed: 0, leaps: 0, deeds: 0, act: null, gifts: [], site: { of: null, i, j } }))); } const t = performance.now() / 1000; for (const one of walkers) { const [x, z, yaw, speed] = one.at(t); now(1, chain, bytes(g[one.who].address), Buffer.from(stateOf({ who: one.as, air: false, held: false, x, y: 0, z, yaw, speed, leaps: 0, deeds: one.deeds ?? 0, act: null, gifts: one.gifts ?? [], ...(one.life !== undefined ? { duel: { life: one.life, round: 0, carries: 0, tries: 0, blows: [], stuck: [], raised: [] } } : {}) }))); } if (writing) now(1, chain, bytes(g[writing.who].address), Buffer.from([2]), writing.place); if (calling) now(1, chain, bytes(g[calling].address), Buffer.from([3, 1])); }, 100); steps.unref();
   function plays(which) {
     const all = { theo: { who: 'theo', as: 1, at: () => [40, 12, -1.2, 0] }, ines: { who: 'ines', as: 2, at: (t) => { const a = t * 0.4; return [Math.sin(a) * 92, Math.cos(a) * 92, a + Math.PI / 2, 36.8]; } }, milo: { who: 'milo', as: 3, at: () => [-420, 380, 2, 0] } };
     const before = walkers; walkers = which.map((who) => all[who]); for (const one of before) if (!walkers.some(({ who }) => who === one.who)) now(2, bytes(g.chain), bytes(g[one.who].address)); g.playing = new Set([...walkers.map(({ who }) => g[who].address), ...([...(g.playing ?? [])].includes(g.rosa.address) ? [g.rosa.address] : [])]); tell({ type: 'land', garden: g.chain });
@@ -299,7 +316,7 @@ async function serve() {
   const live = (socket) => {
     socket.once('message', (data) => { if (JSON.parse(String(data)).secret !== SECRET) { socket.close(4001); return; } lively.add(socket); }); socket.on('close', () => { lively.delete(socket); g.playing?.delete(g.rosa.address); });
     socket.on('message', (data, binary) => {
-      if (!binary) return; const [kind, chain, body] = [data[0], data.subarray(1, 9), data.subarray(9)]; if (kind === 1) { g.playing ??= new Set(); if (!g.playing.has(g.rosa.address)) { g.playing.add(g.rosa.address); tell({ type: 'land', garden: g.chain }); } } if (kind === 2) g.playing?.delete(g.rosa.address); if (kind === 4) looks = body[32] === 1;
+      if (!binary) return; const [kind, chain, body] = [data[0], data.subarray(1, 9), data.subarray(9)]; if (kind === 1 && !chain.equals(bytes(LAND))) { g.playing ??= new Set(); if (!g.playing.has(g.rosa.address)) { g.playing.add(g.rosa.address); tell({ type: 'land', garden: g.chain }); } } if (kind === 2) g.playing?.delete(g.rosa.address); if (kind === 8) g.stood.push(body.length === 8 ? [body.readInt32BE(0), body.readInt32BE(4)] : null); if (kind === 4) looks = body[32] === 1;
       if (kind !== 3 || !g.call) return; const [session, media] = [body.subarray(0, 32), body.subarray(32)]; const scene = looks ? symbol(sealed(media.toString('base64url'), 2)) : Buffer.alloc(0); const long = Buffer.alloc(4); long.writeUInt32BE(media.length); now(3, chain, session, bytes(g.call.from), long, media, scene); if (looks) now(5, chain, session, scene);
     });
   };

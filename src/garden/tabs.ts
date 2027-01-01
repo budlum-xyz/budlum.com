@@ -16,7 +16,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { bookRow, cells, type Cells } from '../own/cells.ts';
 
-export const KINDS = ['wallet', 'search', 'mix', 'lists', 'list', 'pick', 'words', 'write', 'me', 'edit', 'settings', 'keys', 'restore', 'space', 'blocks', 'chats', 'group', 'about', 'invite', 'begin', 'found', 'join', 'chat', 'person', 'call', 'picture', 'land'] as const;
+export const KINDS = ['wallet', 'search', 'mix', 'lists', 'list', 'pick', 'words', 'write', 'me', 'edit', 'settings', 'keys', 'restore', 'space', 'blocks', 'chats', 'group', 'about', 'invite', 'begin', 'found', 'join', 'chat', 'person', 'call', 'picture', 'land', 'talks'] as const;
 export type Kind = (typeof KINDS)[number];
 /** The five buttons: the sparkle, the glass, and B, U and D. */
 export const OWNERS = ['s', 'q', 'b', 'u', 'd'] as const;
@@ -27,9 +27,9 @@ export type Named = Pick<Tab, 'kind' | 'rest'>;
 
 /** What each button opens, and which button a tab belongs to when nothing else is said. */
 export const FIRST: Record<Owner, Kind> = { s: 'wallet', q: 'search', b: 'mix', u: 'me', d: 'chats' };
-export const HOME: Record<Kind, Owner> = { wallet: 's', search: 'q', mix: 'b', lists: 'b', list: 'b', pick: 'b', words: 'b', write: 'b', me: 'u', edit: 'u', settings: 'u', keys: 'u', restore: 'u', space: 'u', blocks: 'u', chats: 'd', group: 'd', about: 'd', invite: 'd', begin: 'd', found: 'd', join: 'd', chat: 'd', person: 'd', call: 'd', picture: 'b', land: 'd' };
+export const HOME: Record<Kind, Owner> = { wallet: 's', search: 'q', mix: 'b', lists: 'b', list: 'b', pick: 'b', words: 'b', write: 'b', me: 'u', edit: 'u', settings: 'u', keys: 'u', restore: 'u', space: 'u', blocks: 'u', chats: 'd', group: 'd', about: 'd', invite: 'd', begin: 'd', found: 'd', join: 'd', chat: 'd', person: 'd', call: 'd', picture: 'b', land: 'd', talks: 'd' };
 /** Of these there is only one. */
-const ONLY: readonly Kind[] = ['wallet', 'search', 'mix', 'lists', 'me', 'edit', 'settings', 'keys', 'restore', 'space', 'chats', 'begin', 'found', 'join', 'call'];
+const ONLY: readonly Kind[] = ['wallet', 'search', 'mix', 'lists', 'me', 'edit', 'settings', 'keys', 'restore', 'space', 'chats', 'begin', 'found', 'join', 'call', 'talks'];
 /** Nobody goes further back than this: the oldest goes. */
 const MOST = 12;
 
@@ -115,8 +115,18 @@ const became = (gone: Named, kind: Kind, rest: string) => (tabs: readonly Tab[])
 export const press = (by: Owner) => go(inFront(now(), (tabs) => { const next = pressed(tabs, by); return two() && tabs.some((tab) => tab.by === by) ? stays(tabs, next) : next; }));
 export const putDown = (moved: Named, onto: Named, at: number) => go(inFront(now(), (tabs) => put(tabs, moved, onto, at)));
 export const takeOut = (moved: Named, side: 'l' | 'r') => go(inFront(now(), (tabs) => apart(tabs, moved, side)));
-/** Into the game of a group, and back to the page as it was left. */
-export const enterLand = (garden: string) => { const { page } = halves(now()); go([...page, { kind: 'land', rest: garden, by: 'd' }]); };
+/**
+ * What lies over the ground in the game: the lots of a group, and the land all
+ * wallets share. Which group it is stays known while its layer is shut. The
+ * address says all of it, so a page that is opened again is where it was.
+ */
+export type Layers = { group: string; garden: boolean; net: boolean };
+export const layersOf = (rest: string): Layers => { const [group, word] = parts(rest); return { group, garden: group !== '' && (word === '' || word === 'n'), net: word === 'n' || word === 'o' }; };
+export const restOf = ({ group, garden, net }: Layers): string => { const word = garden && group ? (net ? 'n' : '') : net ? 'o' : 'z'; return word ? pair(group, word) : group; };
+/** Into the game, and back to the page as it was left. */
+export const enterLand = (layers: Layers) => { const { page } = halves(now()); go([...page, { kind: 'land', rest: restOf(layers), by: 'd' }]); };
+/** A layer opens or shuts, or another group is chosen. That is no step on the way back: nobody went anywhere. */
+export const layLand = (layers: Layers) => { const { page, land, inside } = halves(now()); if (land) says([...page, { ...land, rest: restOf(layers) }, ...inside]); };
 export const leaveLand = () => go(halves(now()).page);
 /** The address names the game of a group this user is not in: what is seen is the page, and so is what the address says. */
 export const forgetLand = () => says(halves(now()).page);

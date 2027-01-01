@@ -18,9 +18,10 @@ export type Host = {
   /** Somebody wants a layer open, or shut. What comes back is said under it: where to connect first, or why it cannot be. */ asks: (layer: Layer, open: boolean) => Says;
   /** Somebody goes to another of their groups. */ picks: (group: string) => void;
   /** Somebody looks for a place, an address or a name. Nothing when they are there, and otherwise what to say. */ seeks: (text: string) => Promise<Says>;
+  /** It opens, or closes: whatever lies beside the button makes room. */ shows?: (open: boolean) => void;
 };
-/** A word, or a way to go. */
-export type Says = { text: string; href?: string } | null;
+/** A word, or a way to go: to another page, or to something that is done on this one. */
+export type Says = { text: string; href?: string; does?: () => void } | null;
 export type Shown = { net: boolean; garden: boolean; groups?: readonly { id: string; name: string }[]; group?: string | null };
 
 function tag<K extends keyof HTMLElementTagNameMap>(name: K, more: Record<string, string>, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] { const made = document.createElement(name); for (const [key, value] of Object.entries(more)) made.setAttribute(key, value); made.append(...kids); return made; }
@@ -43,14 +44,14 @@ export class Panel {
     const text = this.field.value.trim(); if (!text) { this.field.focus(); return; } const nth = ++this.seeking; this.inside.setAttribute('aria-busy', 'true'); const says = await this.host.seeks(text).catch((): Says => null); if (nth !== this.seeking) return; this.inside.removeAttribute('aria-busy'); this.say('seek', says); if (says) { this.field.focus(); this.field.select(); return; }
     /* They are there: what they typed is over, and the keys are for walking again. */ this.field.value = ''; this.field.blur(); this.show(false);
   }
-  private say(where: Layer | 'seek', says: Says) { for (const [key, one] of Object.entries(this.says)) if (key !== where) one.replaceChildren(); const place = this.says[where]; if (!says) { place.replaceChildren(); return; } place.replaceChildren(says.href ? tag('a', { href: says.href, class: 'layer-goes' }, says.text) : tag('p', {}, says.text)); }
+  private say(where: Layer | 'seek', says: Says) { for (const [key, one] of Object.entries(this.says)) if (key !== where) one.replaceChildren(); const place = this.says[where]; if (!says) { place.replaceChildren(); return; } const { text, href, does } = says; if (!href && !does) { place.replaceChildren(tag('p', {}, text)); return; } const way = href ? tag('a', { href, class: 'layer-goes' }, text) : tag('button', { type: 'button', class: 'layer-goes' }, text); if (does) way.addEventListener('click', does); place.replaceChildren(way); }
   /** Which eyes are open now, and which groups there are. */
   tell(shown: Shown) {
     this.shown = shown; for (const layer of ['net', 'garden'] as const) { const on = shown[layer]; this.rows[layer].setAttribute('aria-checked', `${on}`); this.rows[layer].dataset.open = `${on}`; if (on) this.says[layer].replaceChildren(); } const seek = shown.garden && !shown.net ? this.words.seekGroup : this.words.seek; if (this.field.placeholder !== seek) { this.field.placeholder = seek; this.field.setAttribute('aria-label', seek); }
     const all = shown.garden ? shown.groups ?? [] : []; const had = [...this.groups.children] as HTMLElement[]; if (all.length !== had.length || all.some((one, i) => had[i].dataset.group !== one.id || had[i].textContent !== one.name)) this.groups.replaceChildren(...all.map(({ id, name }) => { const one = tag('button', { type: 'button', class: 'layer-group', 'data-group': id }, name); one.addEventListener('click', (event) => { this.host.picks(id); if (event.detail > 0) one.blur(); }); return one; }));
     for (const one of this.groups.children) one.setAttribute('aria-pressed', `${(one as HTMLElement).dataset.group === shown.group}`);
   }
-  show(open: boolean) { if (open === this.open) return; this.open = open; this.root.classList.toggle('is-open', open); this.button.setAttribute('aria-expanded', `${open}`); this.inside.inert = !open; if (!open) { this.say('seek', null); if (this.inside.contains((this.root.getRootNode() as Document | ShadowRoot).activeElement)) this.field.blur(); } }
+  show(open: boolean) { if (open === this.open) return; this.open = open; this.root.classList.toggle('is-open', open); this.button.setAttribute('aria-expanded', `${open}`); this.inside.inert = !open; this.host.shows?.(open); if (!open) { this.say('seek', null); if (this.inside.contains((this.root.getRootNode() as Document | ShadowRoot).activeElement)) this.field.blur(); } }
   get layers(): Shown { return this.shown; }
   /** What the world falls back behind, while it is open. */ readonly dark = () => (this.open ? this.inside : null);
 }

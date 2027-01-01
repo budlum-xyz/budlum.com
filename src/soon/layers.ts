@@ -25,23 +25,28 @@ import type { Sites } from './company.ts';
 export type Net = {
   /** Who has a lot from one corner of the land to the other. */ lots: (from: Spot, to: Spot) => Promise<readonly Lot[]>;
   /** The lot of somebody, or nothing when they have none. */ find: (address: string) => Promise<Lot | null>;
+  /** Tell when something on the land is another than before, until the answer is called. */ hears?: (changed: () => void) => () => void;
 };
 /** How far round somebody the lots are asked for, in cubes of the land, and how far they may go until it is done again; and how far round them they are laid out. */
 const ASKS = 24; const AGAIN = 8; const LAID = 11;
-/** So long what was heard is good for, in seconds. */ const FRESH = 20;
+/** So long what was heard is good for, in seconds; and how soon it is asked again once something is said to be another. */ const FRESH = 20; const SOON = 1.2;
 
 /** Somebody who is shown on a lot, and where that is in the painted world. */
 export type Settled = Plotted & { readonly lot: Lot };
+
+/** Which place somebody has among those of a garden: the one they came to it with, or the one they have in the list. */
+const seat = (lot: Lot, n: number) => lot.seat ?? n;
 
 export class Layers {
   /** Which clearing of the land, or of the garden, the middle of the painted world is. */ home: Lies = { i: 0, j: 0 };
   /** Those of the garden, in the order in which they came to it; nothing while it is shut. */ garden: readonly Lot[] | null = null;
   net: Net | null = null; /** Those who were heard of on the land, by their place, and when and round where that was asked. */ private land = new Map<string, Lot>(); private asked: { x: number; y: number; t: number } | null = null; private asks = 0;
-  /** Something is another one than before. */ changed: () => void = () => undefined;
+  /** Something is another one than before. */ changed: () => void = () => undefined; private stale = false; private deaf: (() => void) | null = null;
+  /** Nobody is told of anything any more. */ end() { this.deaf?.(); this.deaf = null; }
 
   /** Whether the lots lie side by side: then the clearings are counted in the garden, and not on the land. */ get side(): boolean { return this.garden !== null && !this.net; }
   get alone(): boolean { return this.garden === null && !this.net; }
-  /** How many gardens the special places make room for the lots of the group. */ get out(): number { return this.side ? Math.max(0, spreads(this.garden?.length ?? 0) - 1) : 0; }
+  /** How many gardens the special places make room for the lots of the group. */ get out(): number { return this.side ? Math.max(0, spreads((this.garden ?? []).reduce((most, lot, n) => Math.max(most, seat(lot, n) + 1), 0)) - 1) : 0; }
 
   /** Everybody who is shown, each with where they live on the land. A place belongs to whoever is on the testnet; those of the garden whom nobody has heard of there stand where their address says; and an example makes room for both. */
   private settled(): Map<string, Lot> {
@@ -52,7 +57,7 @@ export class Layers {
   private by = new Map<string, Settled>(); private at_ = new Map<string, Settled>();
   /** All lots that are laid out now, and where each lies in the painted world: `x` and `z` are where somebody is. */
   lays(x: number, z: number): readonly Settled[] {
-    const { home } = this; const out: Settled[] = []; if (this.side) (this.garden ?? []).forEach((lot, n) => { const [i, j] = gathered(n); out.push({ i: i - home.i, j: j - home.j, address: lot.address, role: lot.role, lot }); });
+    const { home } = this; const out: Settled[] = []; if (this.side) (this.garden ?? []).forEach((lot, n) => { const [i, j] = gathered(seat(lot, n)); out.push({ i: i - home.i, j: j - home.j, address: lot.address, role: lot.role, lot }); });
     else if (this.net) { const [ci, cj] = [Math.round(x / SPAN), Math.round(z / SPAN)]; for (const lot of this.settled().values()) { const [i, j] = areaOf(lot); const [a, b] = [i - home.i, j - home.j]; if (Math.abs(a - ci) <= LAID && Math.abs(b - cj) <= LAID) out.push({ i: a, j: b, address: lot.address, role: lot.role, lot }); } }
     this.at_ = new Map(out.map((one) => [`${one.i} ${one.j}`, one])); return out;
   }
@@ -63,11 +68,11 @@ export class Layers {
 
   /** The layers that are open from now on. Somebody who stands on a lot of their garden goes along with it, and everybody else stays in the same clearing. Says whether the land under them is another one. */
   opens(garden: readonly Lot[] | null, net: Net | null, x: number, z: number): boolean {
-    const was = this.side; const on = this.here(x, z); const before = this.home; this.garden = garden; this.kept_ = null; if (this.net !== net) { this.net = net; this.asked = null; this.asks += 1; if (!net) this.land.clear(); }
+    const was = this.side; const on = this.here(x, z); const before = this.home; this.garden = garden; this.kept_ = null; if (this.net !== net) { this.net = net; this.asked = null; this.asks += 1; this.stale = false; this.deaf?.(); this.deaf = net?.hears?.(() => { this.stale = true; }) ?? null; if (!net) this.land.clear(); }
     if (on && was !== this.side && !this.alone) { const to = this.where(on.address); if (to) { const [i, j] = [Math.round(x / SPAN), Math.round(z / SPAN)]; this.home = { i: to.i - i, j: to.j - j }; } } return before.i !== this.home.i || before.j !== this.home.j;
   }
   /** In which clearing somebody lives, counted from the middle of the garden or of the land. */
-  private where(address: string): Lies | null { if (this.side) { const n = this.garden?.findIndex((one) => one.address === address) ?? -1; if (n < 0) return null; const [i, j] = gathered(n); return { i, j }; } this.settled(); return this.places.get(address) ?? null; }
+  private where(address: string): Lies | null { if (this.side) { const n = this.garden?.findIndex((one) => one.address === address) ?? -1; if (n < 0) return null; const [i, j] = gathered(seat((this.garden as readonly Lot[])[n], n)); return { i, j }; } this.settled(); return this.places.get(address) ?? null; }
   /** Where somebody lives in the painted world. */
   of(address: string): Lies | null { const at = this.where(address); return at && { i: at.i - this.home.i, j: at.j - this.home.j }; }
   /** The middle of the world is the clearing somebody goes to. */
@@ -75,10 +80,10 @@ export class Layers {
 
   /** Who lives round somebody is asked anew when they have gone far enough, and now and then. */
   asksFor(t: number, x: number, z: number) {
-    const { net } = this; if (!net) return; const at = spotOf(Math.round(x / SPAN) + this.home.i, Math.round(z / SPAN) + this.home.j); const { asked } = this; if (asked && Math.abs(asked.x - at.x) <= AGAIN && Math.abs(asked.y - at.y) <= AGAIN && t - asked.t < FRESH) return;
-    this.asked = { ...at, t }; const nth = ++this.asks; const [from, to] = [{ x: at.x - ASKS, y: at.y - ASKS }, { x: at.x + ASKS, y: at.y + ASKS }]; net.lots(from, to).then((lots) => { if (nth !== this.asks) return; this.hears(lots, from, to); }, () => { if (nth === this.asks) this.asked = { ...at, t: t - FRESH + 3 }; });
+    const { net } = this; if (!net) return; const at = spotOf(Math.round(x / SPAN) + this.home.i, Math.round(z / SPAN) + this.home.j); const { asked } = this; if (asked && Math.abs(asked.x - at.x) <= AGAIN && Math.abs(asked.y - at.y) <= AGAIN && t - asked.t < (this.stale ? SOON : FRESH)) return;
+    this.stale = false; this.asked = { ...at, t }; const nth = ++this.asks; const [from, to] = [{ x: at.x - ASKS, y: at.y - ASKS }, { x: at.x + ASKS, y: at.y + ASKS }]; net.lots(from, to).then((lots) => { if (nth !== this.asks) return; this.hears(lots, from, to); }, () => { if (nth === this.asks) this.asked = { ...at, t: t - FRESH + 3 }; });
   }
-  private hears(lots: readonly Lot[], from: Spot, to: Spot) { const next = new Map<string, Lot>(); for (const lot of lots) { const key = keyOf(lot); const had = next.get(key); if (!had || had.example) next.set(key, lot); } const same = (a: Lot | undefined, b: Lot) => a?.address === b.address && a.role === b.role && a.name === b.name && a.made === b.made; let other = next.size !== this.land.size; for (const [key, lot] of next) if (!same(this.land.get(key), lot)) { other = true; break; } this.from = from; this.to = to; if (!other) return; this.land = next; this.kept_ = null; this.changed(); }
+  private hears(lots: readonly Lot[], from: Spot, to: Spot) { const next = new Map<string, Lot>(); for (const lot of lots) { const key = keyOf(lot); const had = next.get(key); if (!had || had.example) next.set(key, lot); } const same = (a: Lot | undefined, b: Lot) => a?.address === b.address && a.role === b.role && a.name === b.name && a.look === b.look && a.hidden === b.hidden; let other = next.size !== this.land.size; for (const [key, lot] of next) if (!same(this.land.get(key), lot)) { other = true; break; } this.from = from; this.to = to; if (!other) return; this.land = next; this.kept_ = null; this.changed(); }
   /** What is known of the land reaches from here to there. */ from: Spot = { x: 0, y: 0 }; to: Spot = { x: 0, y: 0 };
 
   /** How this page finds where the others are. `address` tells whose the first eight bytes are. */

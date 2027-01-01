@@ -20,7 +20,7 @@ export type Spot = { x: number; y: number };
 /** What somebody is on the land: a plain cube, the flower of four petals, the wide flower. */
 export type Role = 'person' | 'validator' | 'developer';
 /** A lot somebody has. */
-export type Lot = Spot & { address: string; role: Role; /** What is written over whoever lives there. */ name: string | null; /** Which character that is: nothing for the first of the four. */ made?: string | null; /** Nobody is behind it: it is one of the example wallets. */ example?: boolean };
+export type Lot = Spot & { address: string; role: Role; /** What is written over whoever lives there. */ name: string | null; /** Which character that is: one of the four, or the name of one of their own; nothing for whoever has not said. */ look?: number | string | null; /** The how manieth they came to their garden, where that is known. */ seat?: number; /** This user wants nothing to do with whoever lives there: the lot is there, and nobody on it. */ hidden?: boolean; /** Nobody is behind it: it is one of the example wallets. */ example?: boolean };
 
 /** How far it goes from its middle, in each direction. */
 export const FAR = 999_999;

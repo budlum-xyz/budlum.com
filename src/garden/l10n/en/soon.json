@@ -14,5 +14,6 @@
   "noName": "Nobody in the group has this name",
   "older": "Update the Garden app to open the Budlum network",
   "waits": "The network is not here yet. Try again in a moment.",
-  "groups": "Your groups"
+  "groups": "Your groups",
+  "example": "example wallet"
 }

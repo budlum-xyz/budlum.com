@@ -176,6 +176,11 @@ export const LIVELY = '1.2.2';
 let lively = false;
 export function setLively(on: boolean) { lively = on; }
 export const isLively = () => lively;
+/** Since then it goes out on the land all wallets of the testnet share: who stands where on it, what one looks like there, and a word with somebody one does not know. */
+export const LANDED = '1.5.0';
+let landed = false;
+export function setLanded(on: boolean) { landed = on; }
+export const isLanded = () => landed;
 
 type Answer<T> = { result?: T; error?: { code?: string; message?: string } } | null;
 
