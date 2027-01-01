@@ -36,7 +36,7 @@ export const bulges = (wide: number) => Math.min(MOST, wide * OUT);
 export function bodies(face: Drawn): { at: Float32Array; order: Uint16Array } {
   const at: number[] = []; const order: number[] = [];
   face.eyes.forEach((eye, k) => {
-    const round = ROUND[face.tile][k]; if (!eye || !round) return; const [wide, high] = eye.inner; const out = bulges(wide);
+    if (!eye) return; /* Where somebody has only the other one it is that one in a mirror. */ const round = ROUND[face.tile][k] ?? ROUND[face.tile][1].map((_, i, all) => all[(SIDES * 1.5 - i) % SIDES]); const [wide, high] = eye.inner; const out = bulges(wide);
     const edge = round.map((far, i) => { const a = (i / SIDES) * Math.PI * 2; const [x, y] = [Math.cos(a) * wide * far * 0.01, Math.sin(a) * high * far * 0.01]; const k = 1 + UNDER / Math.hypot(x, y); return [x * k, y * k] as const; });
     for (const lid of [0, 1]) {
       const first = at.length / 8; const tall = out + lid * LID; const put = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => { const l = Math.hypot(nx, ny, nz) || 1; at.push(x, y, z, nx / l, ny / l, nz / l, k, lid); };
@@ -82,7 +82,7 @@ float wide(float z) { return mix(made.x, 1., smoothstep(0., 1., clamp((z + low) 
 /** How far inside of the hollow a place is. Less than nothing is in the silicone round it. */
 float inside(vec3 p) { float k = wide(p.z); vec2 q = (p.xy - middle(p.z)) / k; vec2 u = q / large; vec2 c = clamp(u, -.96, .96); vec2 both = (texture(kit, vec2(lidOf.z * .25 + .125 + (c.x * .5 + .5) * .125, .5 + (.5 - c.y * .5) * .5)).rg * 255. - 128.) / 127. * .4; /* Its opening is as it is drawn, and behind that the hand no longer trembles. */ return (mix(both.y, both.x, smoothstep(tall - .22, tall - .06, p.z)) - length((u - c) * large)) * k; }
 /** The hollow as it is drawn, at that place. */
-vec3 drawn(vec3 p, float from) { vec2 u = clamp((p.xy - middle(p.z)) / large * from, -.93, .93); return texture(kit, vec2(lidOf.z * .25 + (u.x * .5 + .5) * .125, .5 + (.5 - u.y * .5) * .5)).rgb; }
+vec3 drawn(vec3 p, float from) { /* What is behind it is a page. */ if (lidOf.w > .5) return vec3(1.); vec2 u = clamp((p.xy - middle(p.z)) / large * from, -.93, .93); return texture(kit, vec2(lidOf.z * .25 + (u.x * .5 + .5) * .125, .5 + (.5 - u.y * .5) * .5)).rgb; }
 /** Which way its wall looks: into it. */
 vec2 walls(vec3 p) { const float e = .03; vec2 g = vec2(inside(p + vec3(e, 0., 0.)) - inside(p - vec3(e, 0., 0.)), inside(p + vec3(0., e, 0.)) - inside(p - vec3(0., e, 0.))); return g / max(length(g), 1e-4); }
 /** How far over the edges of the two lids a place is: the upper first. That of a roof falls away to both sides, and two of them leave the brand's sparkle between them. */
@@ -141,15 +141,18 @@ export class Glass {
 export type Colours = readonly [glass: readonly number[], skin: readonly number[], dark: readonly number[], ink: readonly number[]];
 type Held = { bones: Float32Array; root: M34; opens: readonly [number, number]; face: Pick<Face, 'lids' | 'hollows'> }; type Around = { light: readonly number[]; fog: readonly number[]; far: number; rim?: readonly number[]; shade?: number };
 export class Eyeballs {
-  private readonly gl: GL; private readonly p: Program; private readonly form: WebGLVertexArrayObject; private readonly many: number; private readonly face: Drawn; private readonly mids: number[]; private readonly inner: number[]; /** What they are made of: the clear part, the lids, the lids where they are in the shade, and the line at their edge. */ skins: Float32Array;
+  private readonly gl: GL; private readonly p: Program; private readonly form: WebGLVertexArrayObject; private readonly list: WebGLBuffer; /** Whether they are those of somebody who was made: their hollow is white, whoever drew it. */ private own = false; /** Where the middle of each of them is. */ readonly at: readonly (readonly [number, number])[]; private readonly many: number; private readonly face: Drawn; private readonly mids: number[]; private readonly inner: number[]; /** What they are made of: the clear part, the lids, the lids where they are in the shade, and the line at their edge. */ skins: Float32Array;
   constructor(gl: GL, p: Program, face: Drawn) {
-    this.gl = gl; this.p = p; this.face = face; const { at, order } = bodies(face); this.many = order.length; const F = { type: gl.FLOAT, step: 32 }; this.form = form(gl, [[numbers(gl, at), [{ at: 0, size: 3, from: 0, ...F }, { at: 1, size: 3, from: 12, ...F }, { at: 2, size: 2, from: 24, ...F }]]], order);
+    this.gl = gl; this.p = p; this.face = face; const { at, order } = bodies(face); this.many = order.length; const F = { type: gl.FLOAT, step: 32 }; this.list = numbers(gl, at); this.at = face.eyes.map((one) => (one ? [one.box[0], one.box[1]] : [0, 900])); this.form = form(gl, [[this.list, [{ at: 0, size: 3, from: 0, ...F }, { at: 1, size: 3, from: 12, ...F }, { at: 2, size: 2, from: 24, ...F }]]], order);
     this.mids = face.eyes.flatMap((one) => (one ? [one.box[0], one.box[1], 0, 0] : [0, 0, 0, 0])); this.inner = face.eyes.flatMap((one) => (one ? [...one.inner, ...one.lean] : [1, 1, 0, 0])); this.skins = skinsOf([face.white, face.skin, face.dark, face.ink]);
   }
+  /** Other colours for the same eyes. */
+  dye([glass, skin, dark, ink]: readonly (readonly number[])[]) { this.own = true; this.skins = skinsOf([glass, skin, dark, ink]); }
+  end() { this.gl.deleteBuffer(this.list); this.gl.deleteVertexArray(this.form); }
   paint(view: M44Like, eye: readonly number[], kit: WebGLTexture, { book, sole }: { sole: number; book: { silx: readonly [number, number]; x: readonly [number, number]; sil: readonly [number, number]; inner: number; front: number } }, m: Held, air: Around, there = 1) {
-    const { gl, p, face } = this; const u = p.at; p.use(); gl.bindVertexArray(this.form); show(gl, 1, kit, u('kit')); const [from, wall] = MADE[face.tile];
+    const { gl, p, face } = this; const u = p.at; p.use(); gl.bindVertexArray(this.form); show(gl, 1, kit, u('kit')); const [from, wall] = this.own ? [MADE[face.tile][0], 0.95] : MADE[face.tile];
     gl.uniform4fv(u('bones'), m.bones.subarray(0, 12)); gl.uniform4fv(u('root'), m.root); gl.uniformMatrix4fv(u('view'), false, view); gl.uniform3f(u('eye'), eye[0], eye[1], eye[2]); gl.uniform4f(u('book'), book.silx[0] + 0.4, book.x[1] - book.silx[0] - 0.4, book.sil[1], book.inner); gl.uniform1f(u('open'), m.opens[0]); gl.uniform1f(u('sole'), sole); gl.uniform1f(u('front'), book.front); gl.uniform1f(u('low'), book.front - book.inner + PAGE);
-    gl.uniform4fv(u('mids'), this.mids); gl.uniform4fv(u('inner'), this.inner); gl.uniform4fv(u('lids'), m.face.lids); gl.uniform4f(u('lidOf'), face.lid.roof, face.lid.line, face.tile, 0); gl.uniform4fv(u('skins'), this.skins); gl.uniform4f(u('made'), from, wall, OUT, MOST); gl.uniform2f(u('large'), face.hollow[0], face.hollow[1]);
+    gl.uniform4fv(u('mids'), this.mids); gl.uniform4fv(u('inner'), this.inner); gl.uniform4fv(u('lids'), m.face.lids); gl.uniform4f(u('lidOf'), face.lid.roof, face.lid.line, face.tile, this.own ? 1 : 0); gl.uniform4fv(u('skins'), this.skins); gl.uniform4f(u('made'), from, wall, OUT, MOST); gl.uniform2f(u('large'), face.hollow[0], face.hollow[1]);
     gl.uniform4fv(u('hollows'), face.eyes.flatMap((one, i) => (one ? [m.face.hollows[i * 2] - one.box[0], m.face.hollows[i * 2 + 1] - one.box[1], one.hollow[0] - one.box[0], one.hollow[1] - one.box[1]] : [0, 0, 0, 0])));
     gl.uniform4fv(u('light'), air.light); gl.uniform4fv(u('fog'), air.fog); gl.uniform4fv(u('rim'), air.rim ?? NONE); gl.uniform2f(u('fogAt'), air.far, 0); gl.uniform1f(u('there'), there); gl.uniform1f(u('shade'), air.shade ?? 1); gl.drawElements(gl.TRIANGLES, this.many, gl.UNSIGNED_SHORT, 0);
   }
