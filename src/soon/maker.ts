@@ -53,7 +53,7 @@ const DWELLS: Record<Stance, Partial<Record<Stance, number>>> = { all: { head: 0
 /** Pushed back so far, a strip is a page again; and a new one is none before it is this long. In the measure of the book. */ const BACK = 2; const NEW = 1.1;
 /** How long a strip can be, and how much further a hand can go, which it follows less and less. */ const FULL = 26; const SPARE = 1.6;
 /** So long after the last change the app is asked to keep it. */ const KEEPS = 5;
-const PARTS: Record<Painted, string> = { hair: 'Hair', cover: 'Cover', lid: 'Eyelids', limb: 'Arms and legs' }; const THICKS = ['Thin', 'Medium', 'Thick'] as const; const LONGS = ['Short', 'Medium', 'Long'] as const;
+const PARTS: Record<Painted, string> = { hair: 'Hair', cover: 'Cover', lid: 'Eyelids', limb: 'Arms and legs' }; /** So close beside them nobody is seen. */ const BESIDE = 36; const THICKS = ['Thin', 'Medium', 'Thick'] as const; const LONGS = ['Short', 'Medium', 'Long'] as const;
 /** How far before a cover the end of a strip is that a hand holds on it. */ const HANGS = 1.25;
 /** How high the pages are, and how far to both sides and through them one can take hold of one. */ const WIDE = [-6.8, 7] as const; const DEEP = 2.1;
 
@@ -128,8 +128,8 @@ export class Maker {
     if (this.leaves_) return; this.leaves_ = true; this.settles(); const { bench, slot } = this; for (const one of this.all) if (one.tagName !== 'STYLE') { one.inert = true; one.classList.add('is-gone'); } delete bench.place.dataset.makes; const worn = slot.kept !== null || !isBlank(slot.recipe) ? slot.i : null; if (this.becomes !== null && worn !== null) { this.becomes = null; if (bench.cast.figures[worn]) bench.becomes(worn); } const one = worn === null ? null : bench.cast.one(worn); if (one && worn !== null) { if (one.becomes(slot.recipe)) { bench.cast.tells(worn); bench.becomes(worn); } } this.turn.set(0);
     bench.done(worn); void this.keeps().then(() => { if (worn !== null && bench.cast.id(worn)) bench.done(worn); }); setTimeout(() => this.ends(), 400);
   }
-  /** Whether something would stand between them and whoever makes them. */
-  hides(x: number, z: number, room: number): boolean { const seen = this.seen; if (!seen || this.leaves_) return false; const walker = this.bench.walker(); const [dx, dz] = [walker.x - seen.eye[0], walker.z - seen.eye[2]]; const far = Math.hypot(dx, dz) || 1; const [px, pz] = [x - seen.eye[0], z - seen.eye[2]]; const along = (px * dx + pz * dz) / far; return along < far - 6 && (along < far * 0.4 || Math.abs(px * dz - pz * dx) / far < 11 + room); }
+  /** Whether something would stand between them and whoever makes them, or somebody so close beside them that it could not be told who is being made. */
+  hides(x: number, z: number, room: number): boolean { const seen = this.seen; if (!seen || this.leaves_) return false; const walker = this.bench.walker(); const [dx, dz] = [walker.x - seen.eye[0], walker.z - seen.eye[2]]; const far = Math.hypot(dx, dz) || 1; const [px, pz] = [x - seen.eye[0], z - seen.eye[2]]; const along = (px * dx + pz * dz) / far; return (room > 6 && Math.hypot(px - dx, pz - dz) < BESIDE) || (along < far - 6 && (along < far * 0.4 || Math.abs(px * dz - pz * dx) / far < 11 + room)); }
   /** Those who came to nothing, by their number. */
   get blanks(): number[] { return this.slots.filter((one) => one.kept === null && isBlank(one.recipe)).map((one) => one.i); }
   /** Those who stand in the row from now on. */

@@ -42,6 +42,9 @@ const HEARD: i32 = 3;
 /// A part one has left is let go a little later, and a little further away:
 /// whoever walks along its edge does not go in and out.
 const LEAVES: i32 = 5;
+/// Nobody further away is told where this user is, only that they are out: that
+/// is for whoever comes by their lot, and finds it empty.
+const SEEN: i32 = 12;
 const STAYS: Duration = Duration::from_secs(20);
 /// How long a part has one name. People come and go there.
 const WATCH: u64 = 10 * 60;
@@ -398,6 +401,13 @@ impl Near {
             .collect()
     }
 
+    /// Whether somebody is near enough to be told where this user is.
+    #[must_use]
+    pub fn sees(&self, who: &Member) -> bool {
+        let kept = self.lock();
+        kept.near.get(who).is_some_and(|(far, _)| *far <= SEEN)
+    }
+
     /// Whether somebody is one of those who are around.
     #[must_use]
     pub fn is_near(&self, who: &Member) -> bool {
@@ -572,6 +582,7 @@ mod tests {
         assert_eq!(hears.get(&[14; 32]), Some(&CLOSE));
         assert_eq!(hears.get(&[18; 32]), Some(&AWAY));
         assert!(near.is_near(&[2; 32]) && !near.is_near(&[20; 32]));
+        assert!(near.sees(&[14; 32]) && near.sees(&[18; 32]) && !near.sees(&[20; 32]));
         near.walks(None, None, now);
         assert!(near.hears().is_empty());
     }

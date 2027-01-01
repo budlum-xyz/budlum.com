@@ -35,6 +35,7 @@ What the answer had to hold to:
 ## What follows from it
 
 - A cube changes hands within one block, and a page learns of it without asking anybody outside the device.
+- Where somebody is goes no further than twelve lots. A phone that waits at the part its own lot is in, so that whoever comes by there finds the lot empty, hears of those further away only that they are out.
 - A phone at a busy place holds ways to the twenty nearest. The others are said on by those who hear them (`carry.ts`), so a crowd is seen, and seen later the further away it is.
 - A word to somebody who is away waits with whoever wrote it. Their app looks for the other again, every three quarters of a minute while its page is open and every ten minutes otherwise; the other need not know that anybody waits.
 - What was said on the land is kept beside the month's chain on the two phones alone, so it is still there in the next month.

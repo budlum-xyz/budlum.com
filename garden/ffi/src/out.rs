@@ -309,30 +309,28 @@ pub fn answer(asked: &Asked) -> Result<Value, Refusal> {
             if (to.x - from.x).max(to.y - from.y) > MOST_WIDE {
                 return Err(refuse("bad_request", "to"));
             }
-            // Somebody this user wants nothing to do with has a lot, and is not
-            // to be seen on it.
             let mut lots = land.lots(from, to);
-            for lot in &mut lots {
-                let who = lot[0].as_str().and_then(parse32);
-                if who.is_some_and(|who| out.open.near.is_blocked(&who)) {
-                    (lot[4], lot[5]) = (Value::Null, Value::Null);
-                    if let Some(lot) = lot.as_array_mut() {
-                        lot.push(json!(true));
-                    }
-                }
-            }
+            hide(out, &mut lots);
             Ok(json!({ "lots": lots, "height": land.height() }))
         }
         "land.find" => {
-            if let Some(short) = params.get("short").and_then(Value::as_str) {
+            let all = if let Some(short) = params.get("short").and_then(Value::as_str) {
                 let short = hex::decode(short).ok().and_then(|raw| raw.try_into().ok());
                 let short = short.ok_or_else(|| refuse("bad_request", "short"))?;
-                return Ok(json!({ "lot": land.find_short(short) }));
-            }
-            let who = params.get("address").and_then(Value::as_str);
-            let who = who.and_then(parse32);
-            let who = who.ok_or_else(|| refuse("bad_request", "address"))?;
-            Ok(json!({ "lot": land.find(&who) }))
+                vec![land.find_short(short)]
+            } else if params.get("addresses").is_some() {
+                // All those of a garden at once: where they stand out there.
+                let all = names(params, "addresses", MOST_LOTS).into_iter();
+                all.map(|who| land.find(&parse32(&who)?)).collect()
+            } else {
+                let who = params.get("address").and_then(Value::as_str);
+                let who = who.and_then(parse32);
+                let who = who.ok_or_else(|| refuse("bad_request", "address"))?;
+                vec![land.find(&who)]
+            };
+            let mut lots: Vec<_> = all.into_iter().flatten().collect();
+            hide(out, &mut lots);
+            Ok(json!({ "lot": lots.first(), "lots": lots }))
         }
         "land.looks" | "net.looks" => {
             Ok(json!({ "looks": land.looks(&names(params, "names", 256)) }))
@@ -356,6 +354,20 @@ pub fn answer(asked: &Asked) -> Result<Value, Refusal> {
             Ok(json!({ "balances": has.collect::<serde_json::Map<_, _>>() }))
         }
         _ => Err(refuse("unknown_method", &asked.method)),
+    }
+}
+
+/// Somebody this user wants nothing to do with has a lot, and is not to be
+/// seen on it.
+fn hide(out: &Out, lots: &mut [Value]) {
+    for lot in lots {
+        let who = lot[0].as_str().and_then(parse32);
+        if who.is_some_and(|who| out.open.near.is_blocked(&who)) {
+            (lot[4], lot[5]) = (Value::Null, Value::Null);
+            if let Some(lot) = lot.as_array_mut() {
+                lot.push(json!(true));
+            }
+        }
     }
 }
 

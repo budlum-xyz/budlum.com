@@ -35,7 +35,7 @@ import tr from './l10n/tr-TR/soon.json';
 import { call, isLanded, isLively } from './local';
 import { freshNow, hearNow, hexOf, holdNow, LAND, LEFT, LOT, sayNow, WEARS } from './now.ts';
 import { Carry } from './carry.ts';
-import { landOf, type Look } from './out.ts';
+import { landOf, type Land as Out, type Look } from './out.ts';
 import { called, useGarden, useMe, useMembers } from './People';
 import type { Wish } from './plays.ts';
 import { hear, use, useSession } from './session';
@@ -68,6 +68,7 @@ type Mine = readonly (readonly [id: string, look: unknown])[];
 const CHOSEN = 1800;
 /** How often the app is told on which lot this user is while they stay there, and how often it is looked. */
 const STAYS = 9000; const MOVES = 350;
+/** So long the world waits at most until it is known where everybody stands, and so soon that is asked again once something there is another. */ const KNOWS = 1400; const STAND = 3000;
 type Props = { layers: Layers; /** They came to play, and wanted this to be open there, or to go there. */ wish: Wish | null; onWish: () => void; tabs: readonly Tab[]; plan: Plan; writes: boolean; show: (tab: Tab) => ReactNode };
 /** Which of the tabs that came out of one button are seen: the last, and under it the call. */
 function seen(tabs: readonly Tab[], beside: boolean): { main: Tab | null; call: Tab | null } { const own = tabs.filter((tab) => (tab.by === 'q') === beside); const last = own.filter((tab) => tab.kind !== 'call').at(-1) ?? null; return { main: last, call: own.find((tab) => tab.kind === 'call') ?? null }; }
@@ -81,6 +82,9 @@ export default function Land({ layers, wish, onWish, tabs, plan, writes, show }:
   /* Where there is no room for both, as on a phone, the pane that was opened last is seen, and a call before anything else. */ const wide = plan.columns * plan.cell; const behind = plan.phone || wide < plan.cell * 5 + GROUPS + BESIDE + 36 ? (tabs.some((tab) => tab.by !== 'q' && tab.kind === 'call') || tabs.at(-1)?.by !== 'q' ? 'beside' : 'left') : null;
   const said = (event: { type: string }) => event.type === 'chats'; const ours = use<{ chats: Chat[] }>(gathers ? 'chats' : null, { garden: group }, said); const theirs = use<{ chats: Chat[] }>(out ? 'chats' : null, { garden: out }, said); const [whose, setWhose] = useState<string | null>(null); const left = seen(tabs, false); const beside = seen(tabs, true);
   /** What the land says, for as long as it is open. */ const net = useMemo(() => (out ? landOf(words.example, (changed) => hear((event) => { if (event.type === 'lots' && (!event.garden || event.garden === out)) changed(); })) : null), [out, words]);
+  /* Everybody begins on their own lot, and goes along with it when the land opens over their garden: so it is asked where those are before the world has the land. It is not waited for for long. */
+  const [asked, setAsked] = useState<Out | null>(null); const named = useMemo(() => [...new Set([...(me ? [me] : []), ...(gathers ? members.keys() : [])])], [me, gathers, [...members.keys()].join(' ')]);
+  useEffect(() => { if (!net) { setAsked(null); return; } let here = true; const asks = () => net.knows(named).catch(() => undefined); void Promise.race([asks(), new Promise((done) => { window.setTimeout(done, KNOWS); })]).then(() => { if (here) setAsked(net); }); let waits = 0; const deaf = hear((event) => { if (event.type !== 'lots' || waits) return; waits = window.setTimeout(() => { waits = 0; void asks(); }, STAND); }); return () => { here = false; window.clearTimeout(waits); deaf(); }; }, [net, named]);
   // What the world asks of the page is asked now and not when it was made.
   /* How far to the left the pane beside somebody may go: not over the other one, and not over the book. */ const free = (left.main || left.call) && behind === null ? plan.cell * 5 + GROUPS + 12 : 4 * plan.cell + 8; const least = free + BESIDE + 12 > wide ? 12 : free; const news_ = { members, met, ours: ours.data?.chats ?? [], theirs: theirs.data?.chats ?? [], tabs, whose, least, layers, out, net, status, land, update }; const now = useRef(news_); now.current = news_; const talk = useRef<(id: string) => void>(nothing); /** The chat was asked for with a key: the hands go on there. */ const writesNext = useRef(false);
   /** In which garden one speaks with somebody: in the group they share, and otherwise out on the land. Nobody is behind an example. */
@@ -92,7 +96,7 @@ export default function Land({ layers, wish, onWish, tabs, plan, writes, show }:
   };
   /* The same key closes the pane again while it is about them. */ const talks = useRef<(id: string) => void>(nothing); talks.current = (id) => { const mine = tabs.filter((tab) => tab.by === 'q'); if (mine.length && follows === id && !mine.some((tab) => tab.kind === 'call')) { writesNext.current = false; close(...mine); } else talk.current(id); };
 
-  /* What this user looks like is kept by the app, and so the world waits for it: nobody is somebody else for a moment. */ const kept = use<{ worn: Look; made: Mine }>(isLanded() ? 'made' : null, {}); const ready = !isLanded() || kept.data !== null || kept.error !== null; if (chosen === null && kept.data) chosen = kept.data.worn; /** Those this user made, as the app has them; and what others are made of, by its name. */ const mine = useRef<Mine>([]); const known = useRef(new Map<string, unknown>()); useEffect(() => { if (!kept.data) return; mine.current = kept.data.made ?? []; made.current?.own(); }, [kept.data]); if (!mine.current.length && kept.data?.made?.length) mine.current = kept.data.made; const [making, setMaking] = useState(false);
+  /* What this user looks like is kept by the app, and so the world waits for it: nobody is somebody else for a moment. */ const kept = use<{ worn: Look; made: Mine }>(isLanded() ? 'made' : null, {}); /** It waits once: what opens later comes into the world that is there. */ const begun = useRef(false); if ((!isLanded() || kept.data !== null || kept.error !== null) && (!net || asked !== null)) begun.current = true; const ready = begun.current; if (chosen === null && kept.data) chosen = kept.data.worn; /** Those this user made, as the app has them; and what others are made of, by its name. */ const mine = useRef<Mine>([]); const known = useRef(new Map<string, unknown>()); useEffect(() => { if (!kept.data) return; mine.current = kept.data.made ?? []; made.current?.own(); }, [kept.data]); if (!mine.current.length && kept.data?.made?.length) mine.current = kept.data.made; const [making, setMaking] = useState(false);
   /** Those of the garden and those near on the land are heard of on two ways, and each has its own who say on whom others do not hear. */ const ways = useRef<Partial<Record<Lane, Carry>>>({}); /** Who was heard, and when: whoever only writes is heard as well. */ const heard = useRef(new Map<string, number>());
 
   useEffect(() => {
@@ -136,7 +140,7 @@ export default function Land({ layers, wish, onWish, tabs, plan, writes, show }:
   for (const look_ of Object.values(seen_?.looks ?? {})) if (typeof look_[0] === 'string' && look_[1]) known.current.set(look_[0], look_[1]); const gathered = gathers ? [...members.values()].map((one, n): Lot => ({ address: one.address, x: 0, y: 0, role: 'validator', name: called(one), look: worn.get(one.address) ?? seen_?.looks[one.address]?.[0] ?? null, seat: one.seat ?? n, ...(one.blocked && { hidden: true }) })) : null; const lotsKey = JSON.stringify(gathered); const lots = useMemo(() => gathered, [lotsKey]);
 
   // A layer opens or shuts: the world stays the same, and so does whoever walks in it.
-  useEffect(() => { own?.layers(lots && lots.length ? lots : gathers ? [] : null, net); }, [own, lots, gathers, net]);
+  useEffect(() => { own?.layers(lots && lots.length ? lots : gathers ? [] : null, asked === net ? net : null); }, [own, lots, gathers, net, asked]);
   const goal = useRef<Goal | null>(null); const goes = useRef<(to: Goal) => Promise<boolean>>(async () => false);
   goes.current = async ({ to, talk: talks_ }) => {
     const one = made.current; const { net: far, members: all, layers: lies } = now.current; if (!one) return false; if (typeof to !== 'string') return one.goes(to); if (!far) return lies.garden && all.has(to) && one.goes(to);
@@ -170,7 +174,7 @@ export default function Land({ layers, wish, onWish, tabs, plan, writes, show }:
   /* The book stands right under the layers, and only while there is somebody to speak with. */ const on = tabs.some((tab) => tab.by !== 'q'); const about = beside.main ? parts(beside.main.rest)[1] : ''; const news = (gathers ? line?.unread ?? 0 : 0) + (out ? land?.news ?? 0 : 0);
   const book = () => { const mine = tabs.filter((tab) => tab.by !== 'q'); const hidden = behind === 'left' && mine.length > 0; if (mine.length) close(...mine); if (!mine.length || hidden) { if (out) open('talks', '', null, 'd'); else open('group', group, null, 'd'); } };
   return <div className={`play${plan.phone ? ' is-phone' : ''}${aside ? ' is-layers' : ''}${making ? ' is-making' : ''}`} data-ground={wears.ground} style={{ '--hue': wears.hue } as CSSProperties} role="group" aria-label={t('land.name', { garden: gathers ? line?.name ?? '' : words.net })}>
-    <div ref={place} className="play-world" />
+    <div ref={place} className="play-world" data-pane={left.main || left.call || beside.main || beside.call ? '' : undefined} />
     <button type="button" className="press play-leave" aria-label={t('land.leave')} title={t('land.leave')} onClick={leaveLand}><Sign name="fold" size={23} /></button>
     {!isLively() && <p className="play-old" role="status">{t('land.old')}</p>}
     {(gathers || out) && <button type="button" className="key play-book" style={{ '--x': 2, '--y': layersRow(plan.rows) + 3 } as CSSProperties} aria-label={news ? `${words.book}, ${t('chat.unread', { count: news })}` : words.book} title={words.book} aria-expanded={on} onClick={book}><span className="key-sign"><Duo name="book" on={on} size={plan.phone ? 24 : 26} />{news > 0 && !on && <svg className="ribbon" viewBox="0 0 16 34" aria-hidden="true"><path d="M0 0H16V34L8 26.6L0 34Z" /></svg>}</span></button>}
@@ -186,6 +190,6 @@ const ids = (() => { const all = new WeakMap<ReadonlyMap<string, Member>, Map<st
 function speaks(lane: Lane, garden: string, own: World, me: string, ways: Partial<Record<Lane, Carry>>, heard: Map<string, number>, of: (id: string) => boolean, find: (short: string) => string | null): () => void {
   const here = new Set<string>(); const elsewhere = (id: string) => lane === 'garden' ? false : ways.garden !== undefined && heard.has(`garden ${id}`);
   const carry = new Carry(me, { hear: (id, state) => { if (!of(id)) return; here.add(id); heard.set(id, Date.now()); heard.set(`${lane} ${id}`, Date.now()); own.hear(id, state); }, left: (id) => { here.delete(id); heard.delete(`${lane} ${id}`); if (!elsewhere(id)) own.left(id); }, find, say: (body) => { sayNow(LAND, garden, body); } }); ways[lane] = carry;
-  const lets = [hearNow(LAND, (body, from) => { if (from === garden && body.length >= 33) carry.came(hexOf(body.subarray(0, 32)), body.subarray(32)); }), hearNow(LEFT, (body, from) => { if (from === garden && body.length >= 32) carry.gone(hexOf(body.subarray(0, 32))); })];
-  return () => { lets.forEach((let_) => let_()); carry.end(); delete ways[lane]; sayNow(LEFT, garden); for (const id of here) { heard.delete(`${lane} ${id}`); own.left(id); } };
+  const outs = new Set<string>(); const lets = [hearNow(LAND, (body, from) => { if (from !== garden || body.length < 32) return; const id = hexOf(body.subarray(0, 32)); if (body.length > 32) { outs.delete(id); carry.came(id, body.subarray(32)); return; } /* They are in the game, and too far away for this user to be told where. */ if (!of(id)) return; if (here.has(id)) carry.gone(id); outs.add(id); own.out(id); }), hearNow(LEFT, (body, from) => { if (from === garden && body.length >= 32) { const id = hexOf(body.subarray(0, 32)); if (outs.delete(id)) own.left(id); carry.gone(id); } })];
+  return () => { lets.forEach((let_) => let_()); carry.end(); delete ways[lane]; sayNow(LEFT, garden); for (const id of here) { heard.delete(`${lane} ${id}`); own.left(id); } for (const id of outs) own.left(id); };
 }

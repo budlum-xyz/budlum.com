@@ -15,7 +15,7 @@
  * middle of the painted world is wherever somebody came down, and `home` says
  * which clearing that is.
  */
-import { areaOf, canTake, gathered, inArea, isHome, keyOf, placeFor, spotOf, spreads, type Lot, type Spot } from './lots.ts';
+import { areaOf, canTake, FAR, gathered, inArea, isHome, keyOf, placeFor, spotOf, spreads, type Lot, type Spot } from './lots.ts';
 import { SPAN } from './plan.ts';
 import type { Lies, Plotted } from './plots.ts';
 import { shortOf, type Site } from './state.ts';
@@ -25,6 +25,7 @@ import type { Sites } from './company.ts';
 export type Net = {
   /** Who has a lot from one corner of the land to the other. */ lots: (from: Spot, to: Spot) => Promise<readonly Lot[]>;
   /** The lot of somebody, or nothing when they have none. */ find: (address: string) => Promise<Lot | null>;
+  /** Where somebody stands who was asked for by name: whoever lives here, and those of the garden. Nothing while that is not known. */ at?: (address: string) => Spot | null;
   /** Tell when something on the land is another than before, until the answer is called. */ hears?: (changed: () => void) => () => void;
 };
 /** How far round somebody the lots are asked for, in cubes of the land, and how far they may go until it is done again; and how far round them they are laid out. */
@@ -51,7 +52,7 @@ export class Layers {
   /** Everybody who is shown, each with where they live on the land. A place belongs to whoever is on the testnet; those of the garden whom nobody has heard of there stand where their address says; and an example makes room for both. */
   private settled(): Map<string, Lot> {
     if (this.kept_) return this.kept_; const all = new Map<string, Lot>(); const had = new Set<string>(); const put = (lot: Lot) => { all.set(keyOf(lot), lot); had.add(lot.address); }; for (const lot of this.land.values()) if (!lot.example) put(lot);
-    for (const one of this.garden ?? []) { if (had.has(one.address)) continue; const spot = placeFor(one.address, (at) => !all.has(keyOf(at))); put({ ...one, ...spot }); }
+    for (const one of this.garden ?? []) { if (had.has(one.address)) continue; const spot = this.net?.at?.(one.address) ?? placeFor(one.address, (at) => !all.has(keyOf(at))); put({ ...one, ...spot }); }
     for (const lot of this.land.values()) if (lot.example && !all.has(keyOf(lot))) put(lot); this.kept_ = all; this.places = new Map([...all.values()].map((lot) => { const [i, j] = areaOf(lot); return [lot.address, { i, j }]; })); return all;
   } private kept_: Map<string, Lot> | null = null; private places = new Map<string, Lies>();
   private by = new Map<string, Settled>(); private at_ = new Map<string, Settled>();
@@ -72,7 +73,7 @@ export class Layers {
     if (on && was !== this.side && !this.alone) { const to = this.where(on.address); if (to) { const [i, j] = [Math.round(x / SPAN), Math.round(z / SPAN)]; this.home = { i: to.i - i, j: to.j - j }; } } return before.i !== this.home.i || before.j !== this.home.j;
   }
   /** In which clearing somebody lives, counted from the middle of the garden or of the land. */
-  private where(address: string): Lies | null { if (this.side) { const n = this.garden?.findIndex((one) => one.address === address) ?? -1; if (n < 0) return null; const [i, j] = gathered(seat((this.garden as readonly Lot[])[n], n)); return { i, j }; } this.settled(); return this.places.get(address) ?? null; }
+  private where(address: string): Lies | null { if (this.side) { const n = this.garden?.findIndex((one) => one.address === address) ?? -1; if (n < 0) return null; const [i, j] = gathered(seat((this.garden as readonly Lot[])[n], n)); return { i, j }; } this.settled(); const at = this.places.get(address); if (at) return at; const spot = this.net?.at?.(address); if (!spot) return null; const [i, j] = areaOf(spot); return { i, j }; }
   /** Where somebody lives in the painted world. */
   of(address: string): Lies | null { const at = this.where(address); return at && { i: at.i - this.home.i, j: at.j - this.home.j }; }
   /** The middle of the world is the clearing somebody goes to. */
@@ -81,7 +82,7 @@ export class Layers {
   /** Who lives round somebody is asked anew when they have gone far enough, and now and then. */
   asksFor(t: number, x: number, z: number) {
     const { net } = this; if (!net) return; const at = spotOf(Math.round(x / SPAN) + this.home.i, Math.round(z / SPAN) + this.home.j); const { asked } = this; if (asked && Math.abs(asked.x - at.x) <= AGAIN && Math.abs(asked.y - at.y) <= AGAIN && t - asked.t < (this.stale ? SOON : FRESH)) return;
-    this.stale = false; this.asked = { ...at, t }; const nth = ++this.asks; const [from, to] = [{ x: at.x - ASKS, y: at.y - ASKS }, { x: at.x + ASKS, y: at.y + ASKS }]; net.lots(from, to).then((lots) => { if (nth !== this.asks) return; this.hears(lots, from, to); }, () => { if (nth === this.asks) this.asked = { ...at, t: t - FRESH + 3 }; });
+    this.stale = false; this.asked = { ...at, t }; const nth = ++this.asks; /* Nothing lies further out than the land goes. */ const ends = (v: number) => Math.max(-FAR, Math.min(FAR, v)); const [from, to] = [{ x: ends(at.x - ASKS), y: ends(at.y - ASKS) }, { x: ends(at.x + ASKS), y: ends(at.y + ASKS) }]; net.lots(from, to).then((lots) => { if (nth !== this.asks) return; this.hears(lots, from, to); }, () => { if (nth === this.asks) this.asked = { ...at, t: t - FRESH + 3 }; });
   }
   private hears(lots: readonly Lot[], from: Spot, to: Spot) { const next = new Map<string, Lot>(); for (const lot of lots) { const key = keyOf(lot); const had = next.get(key); if (!had || had.example) next.set(key, lot); } const same = (a: Lot | undefined, b: Lot) => a?.address === b.address && a.role === b.role && a.name === b.name && a.look === b.look && a.hidden === b.hidden; let other = next.size !== this.land.size; for (const [key, lot] of next) if (!same(this.land.get(key), lot)) { other = true; break; } this.from = from; this.to = to; if (!other) return; this.land = next; this.kept_ = null; this.changed(); }
   /** What is known of the land reaches from here to there. */ from: Spot = { x: 0, y: 0 }; to: Spot = { x: 0, y: 0 };

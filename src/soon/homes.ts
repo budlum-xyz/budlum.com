@@ -32,7 +32,7 @@ export class Homes {
   private lives = new Map<string, Life>(); private readonly hands = new Map<string, Hands>(); private met: { part: number; of: string; pairs: Map<string, Lives> } | null = null; private there = new Set<string>();
 
   step(now: Around) {
-    const { lots, company, walker, home, time, t } = now; const part = partOf(time); const away = lots.filter((one) => { const had = company.one(one.address); return !had || had.alone; }); const all: Lives[] = away.map((one) => ({ address: one.address, i: one.i + home.i, j: one.j + home.j }));
+    const { lots, company, walker, home, time, t } = now; const part = partOf(time); const away = lots.filter((one) => { const had = company.one(one.address); return had ? had.alone : !company.isOut(one.address); }); const all: Lives[] = away.map((one) => ({ address: one.address, i: one.i + home.i, j: one.j + home.j }));
     /* Who meets whom is looked up once for each part of the time, and again when somebody comes or goes. */ const of = `${part} ${all.map((one) => one.address.slice(2, 10) + one.i + one.j).join()}`; if (this.met?.of !== of) this.met = { part, of, pairs: pairs(all, part) };
     const seen = new Set<string>(); away.forEach((lot, k) => {
       const [x, z] = [lot.i * SPAN, lot.j * SPAN]; if (Math.hypot(x - walker.x, z - walker.z) > THERE) return; const { address } = lot; const mate = this.met?.pairs.get(address) ?? null; let life = this.lives.get(address); if (!life || life.part !== part || life.mate !== (mate?.address ?? null)) { life = { part, mate: mate?.address ?? null, seed: seedOf(address), steps: lived(all[k], mate, part).steps }; this.lives.set(address, life); }

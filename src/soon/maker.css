@@ -1,5 +1,5 @@
 /* Whoever makes somebody has them in the middle of the world, and what belongs to them beside them. It comes with the maker alone. */
-.maker-side { position: absolute; left: 0; top: 0; z-index: 3; display: grid; justify-items: start; gap: 10px; width: max-content; max-width: var(--room, 260px); color: var(--sign); font: 400 17px/24px 'Budlum', sans-serif; will-change: transform; transition: opacity .2s linear; --over: rgb(6 7 5 / .78); animation: maker-comes .3s linear .3s backwards; }
+.maker-side { position: absolute; left: 0; top: 0; z-index: 3; display: grid; justify-items: start; gap: 10px; width: max-content; max-width: var(--room, 260px); color: var(--sign); font: 400 17px/24px var(--text-face, 'Budlum', sans-serif); will-change: transform; transition: opacity .2s linear; --over: rgb(6 7 5 / .78); animation: maker-comes .3s linear .3s backwards; }
 .maker-side[data-on='light'], .maker-side[data-on='colored'] { --over: rgb(251 252 250 / .66); }
 .maker-side button, .maker-turn, .maker-part { appearance: none; margin: 0; padding: 0; border: 0; background: none; color: inherit; cursor: var(--hand, pointer); touch-action: manipulation; }
 .maker-side > * { transition: opacity .16s linear; }

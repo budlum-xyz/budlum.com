@@ -119,6 +119,11 @@ pub trait Hears: Send + Sync {
     fn near(&self) -> Option<Vec<Member>> {
         self.here()
     }
+    /// Whether one of those is told where that is, and not only that this user
+    /// is out.
+    fn sees(&self, _who: &Member) -> bool {
+        true
+    }
 }
 
 /// The way to one other phone.
@@ -383,9 +388,19 @@ impl Lanes {
             });
             if told.is_none_or(|at| at.elapsed() >= every) {
                 *told = Some(Instant::now());
-                *lock(&lane.state) = Some(state.to_vec());
+                *lock(&lane.state) = Some(self.told_to(member, state));
                 lane.more.notify_one();
             }
+        }
+    }
+
+    /// What somebody is told of where this user is: all of it, or nothing but
+    /// that they are out.
+    fn told_to(&self, member: &Member, state: &[u8]) -> Vec<u8> {
+        if self.hears.sees(member) {
+            state.to_vec()
+        } else {
+            Vec::new()
         }
     }
 
@@ -456,7 +471,7 @@ impl Lanes {
                                 continue;
                             }
                             *lock(&lane.used) = Some(Instant::now());
-                            lock(&lane.state).get_or_insert_with(|| state.clone());
+                            lock(&lane.state).get_or_insert_with(|| lanes.told_to(member, state));
                             lane.more.notify_one();
                         }
                     }

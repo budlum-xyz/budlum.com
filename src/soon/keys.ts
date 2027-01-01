@@ -12,6 +12,7 @@ const KEYS: readonly Lie[] = [['up', 'W', 12, 0, 2, 2], ['left', 'A', 14, -2, 2,
   /* The button of the hand, with the two things it is for beside it: a card, and to be rid of what holds somebody. And the one that looks round. */ ['card', 1, -8, 3, 3, 7], ['card', 'CARD', -11, 7, 5, 3], ['card', 'FREE', -11, 3, 5, 3], ['look', 0, 14, 3, 3, 7], ['look', 'LOOK', 11, 5, 5, 3]];
 /** Where somebody else may be there is a key to speak with whoever stands beside them. */
 const SPEAKS: readonly Lie[] = [['talk', 'C', 8, -2, 2, 2], ['talk', 'CHAT', 6, -2, 3, 2]];
+/** And where they have a lot its sign lies behind them: what is beside them makes room for it. */ const ROOM: Readonly<Record<string, number>> = { look: 2, card: -1 };
 const TOUCH: readonly Lie[] = [['leap', 'TAP', 2, -4, 3, 2], ['roll', 'ROLL', -1, -4, 4, 2], ['card', 'CARD', 0, -6, 4, 2]];
 /** What is a word, and not the name of a key. */
 const WORDS = ['TAP', 'CARD', 'FREE', 'CHAT', 'ROLL', 'LOOK'];
@@ -25,7 +26,7 @@ function mouse(pen: CanvasRenderingContext2D, left: number, meant: 0 | 1) {
 export class Keys {
   private there = 0; /** Whether they should be there. */ shown = false; private readonly lie: readonly Lie[]; readonly list: Word[]; private readonly was = new Set<string>();
   /** The cube somebody arrived on, and how high it is round there. */ private at: readonly [c: number, r: number] = [0, 0]; high: (x: number, z: number) => number = () => 0;
-  constructor(touch: boolean, words: (word: string) => string = (word) => word, shared = false) { this.lie = (touch ? TOUCH : shared ? [...KEYS, ...SPEAKS] : KEYS).map(([code, text, left, ahead, ...large]) => [code, typeof text === 'string' && WORDS.includes(text) ? words(text) : text, left, ahead, ...large] as const); this.list = this.lie.map(([, , left, ahead, wide, long], i) => ({ x: (left - wide) * CELL, y: 0, z: ahead * CELL, wide: wide * CELL, long: long * CELL, which: i, there: 0, pressed: 0 })); }
+  constructor(touch: boolean, words: (word: string) => string = (word) => word, shared = false) { this.lie = (touch ? TOUCH : shared ? [...KEYS.map(([code, text, left, ...rest]): Lie => [code, text, left + (ROOM[code] ?? 0), ...rest]), ...SPEAKS] : KEYS).map(([code, text, left, ahead, ...large]) => [code, typeof text === 'string' && WORDS.includes(text) ? words(text) : text, left, ahead, ...large] as const); this.list = this.lie.map(([, , left, ahead, wide, long], i) => ({ x: (left - wide) * CELL, y: 0, z: ahead * CELL, wide: wide * CELL, long: long * CELL, which: i, there: 0, pressed: 0 })); }
   /** They lie round the cube somebody arrived on. */
   lies(c: number, r: number) { this.at = [c, r]; this.lie.forEach(([, , left, ahead, wide], i) => { const one = this.list[i]; one.x = (c + left - wide) * CELL; one.z = (r + ahead) * CELL; }); }
   /** `open` is told which cubes are under a key that has just been pressed. */
