@@ -19,13 +19,13 @@ export class Rig {
   readonly petals: Petal[]; private readonly bends: Track[]; private readonly line: Track[];
   rx: Track; ry: Track; x: Track; y: Track; s: Track; stem: Track; bend: Track;
   heart = new Track(1); private tilt = new Track(0); private wide = new Track(1); private high = new Track(1); private leafA = new Track(0); private leafB = new Track(0); private grownA = new Track(1); private grownB = new Track(1); private up = new Track(1); private head = new Track(1); private there = new Track(1); private shade = new Track(1); /** How far it is over the ground right now. */ private lift = new Track(0);
-  /** How far it is open, and when what it was told last is done. */ amount = 1; until = 0; /** How far up the stem the leaves are. */ leafs: Track;
+  /** How far it is open, and when what it was told last is done. */ amount = 1; until = 0; /** How far up the stem the leaves are. */ leavesAt: Track;
   readonly kind: Kind; private readonly shadow: boolean;
   constructor(kind: Kind, stand: Stand, shadow = true) {
     this.kind = kind; this.shadow = shadow;
-    this.petals = petalsOf(kind.n); this.bends = this.petals.map((one) => new Track(one.lift)); this.leafs = new Track(stand.leafAt ?? 0.42);
+    this.petals = petalsOf(kind.n); this.bends = this.petals.map((one) => new Track(one.lift)); this.leavesAt = new Track(stand.leafAt ?? 0.42);
     this.rx = new Track(stand.rx); this.ry = new Track(stand.ry); this.x = new Track(stand.x); this.y = new Track(stand.y); this.s = new Track(stand.s); this.stem = new Track(stand.stem); this.bend = new Track(stand.bend); if (!shadow) this.shade.set(0);
-    this.line = [this.rx, this.ry, this.x, this.y, this.s, this.stem, this.bend, this.heart, this.tilt, this.wide, this.high, this.leafA, this.leafB, this.grownA, this.grownB, this.up, this.head, this.there, this.shade, this.lift, this.leafs, ...this.bends];
+    this.line = [this.rx, this.ry, this.x, this.y, this.s, this.stem, this.bend, this.heart, this.tilt, this.wide, this.high, this.leafA, this.leafB, this.grownA, this.grownB, this.up, this.head, this.there, this.shade, this.lift, this.leavesAt, ...this.bends];
   }
   private done(t: number) { this.until = Math.max(this.until, t); return this; }
   look(t: number, d: number, rx: number, ry: number, e: Curve = 'io') { this.rx.to(t, d, rx, e); this.ry.to(t, d, ry, e); return this.done(t + d); }
@@ -98,7 +98,7 @@ export class Rig {
     const { rx = 0, ry = 0, lean = 0, leaf = 0, voice = 0 } = more; const up = this.rx.now(t) + rx; const side = this.ry.now(t) + ry;
     return {
       kind: this.kind, petals: this.petals, bends: this.bends.map((one, i) => { const p = this.petals[i]; return one.now(t) + voice * 0.3 * (82 - p.lift) * (p.ring ? 0.8 : 1); }), rx: up, ry: side, hx: 30 * Math.sin(side * RAD), hy: -16 * Math.sin((up - 12) * RAD), head: this.head.now(t), there: this.there.now(t), heart: this.heart.now(t) * (1 + voice * 0.14),
-      up: this.up.now(t), stem: this.stem.now(t), bend: this.bend.now(t), leafAt: this.leafs.now(t), leaves: [{ grown: this.grownA.now(t), turn: this.leafA.now(t) + leaf }, { grown: this.grownB.now(t), turn: this.leafB.now(t) + leaf }], lean: this.tilt.now(t) + lean, wide: this.wide.now(t), high: this.high.now(t), shade: this.shade.now(t), lift: this.lift.now(t) / Math.max(0.01, this.s.at(t)),
+      up: this.up.now(t), stem: this.stem.now(t), bend: this.bend.now(t), leafAt: this.leavesAt.now(t), leaves: [{ grown: this.grownA.now(t), turn: this.leafA.now(t) + leaf }, { grown: this.grownB.now(t), turn: this.leafB.now(t) + leaf }], lean: this.tilt.now(t) + lean, wide: this.wide.now(t), high: this.high.now(t), shade: this.shade.now(t), lift: this.lift.now(t) / Math.max(0.01, this.s.at(t)),
     };
   }
 }
@@ -129,7 +129,7 @@ export class Flowers {
       const stand = stands[i]; const mind = this.minds.find((one) => one.who.id === who.id && !one.leaving); if (!stand) return;
       if (mind) {
         const { rig } = mind; const far = Math.hypot(stand.x - rig.x.end, stand.y - rig.y.end);
-        if (grown) { rig.x.set(stand.x); rig.y.set(stand.y); } else if (glide) { rig.x.to(from, GLIDES, stand.x, 'd'); rig.y.to(from, GLIDES, stand.y, 'd'); if (mind.stand.rx !== stand.rx || mind.stand.ry !== stand.ry) rig.look(Math.max(from, rig.until), 0.4, stand.rx, stand.ry, 'b'); rig.leafs.to(from, GLIDES, stand.leafAt ?? 0.42, 'd'); } else if (far > 1) { const land = rig.hop(Math.max(t, Math.min(t + 0.6, rig.until)) + late++ * 0.09, stand.x - rig.x.end, stand.y - rig.y.end, { high: high ?? Math.min(120 * stand.s, 30 * stand.s + far * 0.3), ...(fly ? { fly } : {}) }); rig.look(land + 0.2, 0.4, stand.rx, stand.ry); }
+        if (grown) { rig.x.set(stand.x); rig.y.set(stand.y); } else if (glide) { rig.x.to(from, GLIDES, stand.x, 'd'); rig.y.to(from, GLIDES, stand.y, 'd'); if (mind.stand.rx !== stand.rx || mind.stand.ry !== stand.ry) rig.look(Math.max(from, rig.until), 0.4, stand.rx, stand.ry, 'b'); rig.leavesAt.to(from, GLIDES, stand.leafAt ?? 0.42, 'd'); } else if (far > 1) { const land = rig.hop(Math.max(t, Math.min(t + 0.6, rig.until)) + late++ * 0.09, stand.x - rig.x.end, stand.y - rig.y.end, { high: high ?? Math.min(120 * stand.s, 30 * stand.s + far * 0.3), ...(fly ? { fly } : {}) }); rig.look(land + 0.2, 0.4, stand.rx, stand.ry); }
         for (const key of ['s', 'stem', 'bend'] as const) if (rig[key].end !== stand[key]) { if (grown) rig[key].set(stand[key]); else rig[key].to(from, glide ? GLIDES : 0.6, stand[key], 'd'); }
         if (who.here !== mind.who.here) { if (who.here) rig.wake(Math.max(t, rig.until), stand); else rig.doze(Math.max(t, Math.min(rig.until, t + 0.5))); }
         mind.who = who; mind.stand = stand; return;
