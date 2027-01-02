@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { NEEDS } from '../../src/garden/release';
 import { plan } from '../../src/garden/tabs';
+import { readRecipe } from '../../src/soon/recipe';
 import { CODE, INVITE, NOBODYS, NOW, SECRET } from './fake-node.mjs';
 import { APP, asked, control, key, more, open, pair, phone, post, root, said, seen, stand, tab, uploads, withApp, type Phone } from './page';
 import { PHOTOGRAPH, WRITTEN } from './photographs';
@@ -793,6 +794,25 @@ test('garden_the_land_of_all_wallets_opens_over_the_same_ground_and_strangers_sp
   const seek = world(page).getByLabel('Coordinate or address'); await seek.fill(`0x${'ab'.repeat(32)}`); await seek.press('Enter'); await expect(world(page).getByText('This address has no place on the testnet')).toBeVisible(); await seek.fill('61, -8'); await seek.press('Enter'); await expect(world(page).getByRole('button', { name: 'Layers' })).toHaveAttribute('aria-expanded', 'false'); await expect.poll(async () => (await (await fetch(`http://127.0.0.1:47613/stood`)).json()).at(-1), { timeout: 90_000 }).toEqual([60, -8]); await lands(page);
   // The book keeps what the group says apart from what strangers do.
   await page.getByRole('button', { name: /^Chats/ }).click(); const talks = page.locator('.play-pane.is-left .tab.is-talks'); await expect(talks.locator('.row')).toHaveCount(1); await expect(talks.getByText('You have not written with anybody here yet.')).toBeVisible();
+});
+
+/** Something is taken hold of and moved, by a hand on a mouse or by a finger. */
+const pulls = async (page: Page, finger: boolean, [x, y]: readonly [number, number], [dx, dy]: readonly [number, number]) => {
+  const at = (k: number) => ({ x: x + dx * k, y: y + dy * k }); if (!finger) { await page.mouse.move(x, y); await page.mouse.down(); for (let i = 1; i <= 10; i++) { const to = at(i / 10); await page.mouse.move(to.x, to.y); await page.waitForTimeout(60); } await page.mouse.up(); return; }
+  const hand = await page.context().newCDPSession(page); const says = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: { x: number; y: number }[]) => hand.send('Input.dispatchTouchEvent', { type, touchPoints }); await says('touchStart', [at(0)]); for (let i = 1; i <= 10; i++) { await says('touchMove', [at(i / 10)]); await page.waitForTimeout(60); } await says('touchEnd', []);
+};
+test('garden_a_character_of_ones_own_is_made_from_its_name_to_its_hair_and_is_found_again', async ({ page, isMobile }) => {
+  test.setTimeout(900_000); const wide = isMobile ? 360 : 700; await page.setViewportSize({ width: wide, height: isMobile ? 640 : 480 }); await pair(page); const { chain } = await phone(); await open(page, `land=${chain}`); await lands(page);
+  const kept = async () => { const { made, worn } = await (await fetch('http://127.0.0.1:47613/made')).json() as { made: [string, unknown][]; worn: unknown }; return { many: made.length, worn, last: made.length ? readRecipe(made.at(-1)?.[1]) : null }; };
+  const menu = world(page).locator('.open'); const plus = world(page).getByRole('button', { name: 'Make your own character' }); const name = world(page).getByRole('textbox', { name: 'Name of your character' }); const part = (one: string) => world(page).locator(`.maker-part[data-part="${one}"]`);
+  await menu.click(); await plus.click(); await expect(name).toBeVisible({ timeout: 120_000 }); await name.fill('Ayaz'); const box = await name.boundingBox(); expect(box?.x ?? -1).toBeGreaterThanOrEqual(0); expect((box?.x ?? wide) + (box?.width ?? 0)).toBeLessThanOrEqual(wide);
+  // A page is pulled out of the top of the book, and hangs there as hair.
+  await part('hair').focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(4000); await expect(async () => { const at = await part('hair').boundingBox(); if (!at) throw new Error('there is no head'); await pulls(page, isMobile, [at.x + at.width / 2 + 8, at.y + at.height / 2 + 10], [isMobile ? 50 : 70, isMobile ? -60 : -70]); await expect.poll(async () => (await kept()).last?.hair.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0); }).toPass({ timeout: 180_000 });
+  // Other eyes, other limbs, and a colour for what was touched last.
+  await part('lid').focus(); await page.keyboard.press('Enter'); await part('limb').focus(); await page.keyboard.press('Enter'); await world(page).getByRole('radio', { name: 'Thick' }).press('Enter'); await world(page).getByRole('radio', { name: 'Long' }).press('Enter'); const pencil = world(page).getByRole('button', { name: /^Pencil/ }); await pencil.focus(); await page.keyboard.press('Enter'); await expect(pencil).toHaveAttribute('aria-expanded', 'true'); const ring = world(page).getByRole('slider', { name: 'Our colours' }); await ring.press('ArrowRight'); await ring.press('ArrowRight');
+  await expect.poll(async () => { const { last } = await kept(); return last && [last.name, last.eye, last.thick, last.long, last.inks.limb === last.inks.cover]; }, { timeout: 60_000 }).toEqual(['Ayaz', 1, 2, 2, false]);
+  // They walk on as who they made, and the next plus is somebody new: an arrow leads back.
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await expect(name).toHaveCount(0, { timeout: 60_000 }); await expect.poll(async () => typeof (await kept()).worn, { timeout: 60_000 }).toBe('string'); await menu.click(); await expect(world(page).getByRole('button', { name: 'Ayaz' })).toBeVisible(); await plus.click(); await expect(name).toHaveValue('', { timeout: 120_000 }); const before = world(page).getByRole('button', { name: 'The one before' }); await expect(before).toBeVisible(); await before.focus(); await page.keyboard.press('Enter'); await expect(name).toHaveValue('Ayaz'); await page.keyboard.press('Escape'); await expect(name).toHaveCount(0, { timeout: 60_000 }); expect((await kept()).many, 'a blank one was never there').toBe(1);
 });
 
 test('garden_whoever_does_not_carry_the_testnet_is_asked_before_its_land_opens', async ({ page }) => {
