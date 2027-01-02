@@ -1304,8 +1304,9 @@ mod tests {
             deny: vec![who.clone()],
             open: false,
         };
+        let doors = crate::nodes::Doors::free(spec.first_port);
         assert!(spec
-            .config()
+            .config(&doors)
             .contains(&format!("[party]\ndeny = [\"{who}\"]")));
         assert!(ask(&mut ctx, "block", json!({ "address": "someone" })).is_err());
         assert_eq!(

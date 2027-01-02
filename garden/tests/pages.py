@@ -179,6 +179,76 @@ def meet(rosa, milo, hers, his):
     until("she leaves, and her character lives on her lot", lambda: his("texts", ".play-world .name") == ["Ayaz"], 60)
 
 
+def friends(rosa, milo, hers, his):
+    """Two who have two gardens together, each in the game from their own page:
+    their group, the other one, and the land of all over both."""
+    rosa.ask("garden.found", name="Home")
+    until("Rosa founds a garden", rosa.open, 120)
+    home = rosa.ask("status")["current"]
+    milo.ask("garden.join", invite=rosa.ask("garden.invite", garden=home)["invite"])
+    until("Milo joins it from his own home", lambda: milo.line(home) and milo.line(home)["state"] == "open", 300)
+    rosa.ask("garden.found", name="Orchard")
+    until("she founds a second one", lambda: rosa.ask("status")["current"] != home and rosa.open(), 120)
+    orchard = rosa.ask("status")["current"]
+    milo.ask("garden.join", invite=rosa.ask("garden.invite", garden=orchard)["invite"])
+    until("and he joins that too", lambda: milo.line(orchard) and milo.line(orchard)["state"] == "open", 300)
+    for p in (rosa, milo):
+        for garden in (home, orchard):
+            p.ask("profile.set", garden=garden, name=p.name)
+        p.ask("garden.open", chain_id=home)
+    until("each knows the other by name in both", lambda: all({m["name"] for m in p.ask("members", garden=g)["members"]} == {"Milo", "Rosa"} for p in (rosa, milo) for g in (home, orchard)), 240)
+
+    # They come as the page at /soon/ sends them: with Garden open.
+    his("leaves")
+    both(lambda: hers("pair", "budlum-com-plays"), lambda: his("pair", "budlum-com-plays"))
+    both(lambda: hers("there"), lambda: his("there"))
+    assert hers("hash") == his("hash") == f"#/d.land={home}", (hers("hash"), his("hash"))
+    seen = lambda: [one["name"] for page in (hers, his) for one in page("names")]
+    until("in their group each has a lot, one beside the other", lambda: seen() == ["Milo", "Rosa"], 90)
+    spot, other = hers("at"), his("at")
+    assert sorted(abs(a - b) for a, b in zip(spot, other)) == [0, 256], (spot, other)
+
+    # A name leads to whoever has it. What is written here is their group's, and nobody's out there.
+    before = [p.chats() for p in (rosa, milo)]
+    hers("seek", "Milo")
+    until("she stands before him", lambda: hers.near() == ["Milo"] and his.near() == ["Rosa"], 90)
+    hers("key", "c")
+    hers("sees", ".play-pane.is-beside .tab.is-chat textarea")
+    hers("waits", 600)
+    hers("type", "Shall we walk")
+    hers("key", "Enter")
+    his("tap", ".play-world .talk-key")
+    until("he reads her", lambda: his("texts", ".play-pane .said .bubble") == ["Shall we walk"], 60)
+    assert [p.chats() for p in (rosa, milo)] == before, "nothing of it is on the land of all"
+
+    # From one group to the other, without leaving the world.
+    hers("press", "Close Milo")
+    his("press", "Close Rosa")
+    for page in (hers, his):
+        page("click", ".play-world .layers-key")
+        page("sees", ".play-world .layer-groups button")
+        page("press", "Orchard")
+        until("there is the other group", lambda page=page: page("hash") == f"#/d.land={orchard}", 30)
+    until("and there they are together as well", lambda: seen() == ["Milo", "Rosa"], 90)
+
+    # The land of all comes over it, and who was together is together.
+    for page in (hers, his):
+        page("switch", "Budlum network")
+        until("the land of all is there too", lambda page=page: page("hash") == f"#/d.land={orchard}.n", 30)
+    until("they see each other with both open", lambda: seen() == ["Milo", "Rosa"], 90)
+    for page in (hers, his):
+        page("switch", "Garden")
+        until("and with the land of all alone", lambda page=page: page("hash") == f"#/d.land={orchard}.o", 30)
+    # A cube nobody has is a place as well, and two who go there meet.
+    both(lambda: hers("seek", "3000, -3000"), lambda: his("seek", "3000, -3000"))
+    called = lambda p: p.lot()[4] or short(p.address())
+    until("there they meet as who they are out there", lambda: hers.near() == [called(milo)] and his.near() == [called(rosa)], 90)
+    for page in (hers, his):
+        page("click", ".play-world .layers-key")
+        page("switch", "Budlum network")
+    until("and with nothing open each of them is alone", lambda: hers("names") == his("names") == [], 60)
+
+
 def main():
     program, public = (os.path.abspath(p) for p in sys.argv[1:3])
     if not os.path.isfile(os.path.join(DIST, "garden", "index.html")):
@@ -194,7 +264,9 @@ def main():
         hers, his = Page(rosa, 760, 470), Page(milo, 390, 720, "touch")
         pages += [hers, his]
 
-        meet(rosa, milo, hers, his)
+        for walk in (meet, friends):
+            if walk.__name__ in (sys.argv[3:] or ("meet", "friends")):
+                walk(rosa, milo, hers, his)
         assert all(p.app.poll() is None for p in PHONES)
         print("the land, two pages: done")
     except BaseException:
