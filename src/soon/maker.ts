@@ -199,7 +199,7 @@ export class Maker {
     const [dx, dy] = [x - hand.x, y - hand.y]; hand.x = x; hand.y = y; hand.moved += Math.hypot(dx, dy); if (hand.held || hand.waits) return; /* What is no pull goes round them. */ if (!hand.turns && hand.moved > STILL) hand.turns = true; if (hand.turns) { const k = 3.4 / Math.max(420, Math.min(innerWidth, innerHeight * 1.2)); this.round[0].aim -= dx * k; this.round[1].aim = clamp(this.round[1].aim - dy * k * 0.7, -0.9, 0.4); this.alive = this.t; }
   }
   private up(event: PointerEvent, done: boolean) {
-    const { hand } = this; if (!hand || hand.id !== event.pointerId) return; this.hand = null; this.alive = this.t; if (hand.held) { this.lets(hand.held); return; } if (!done || hand.turns || hand.moved > STILL * 1.6) return; const { hit } = hand;
+    const { hand } = this; if (!hand || hand.id !== event.pointerId) return; this.hand = null; this.alive = this.t; /* A machine may be slower than a hand: what it did since the last picture counts as well. */ if (hand.held) { this.holds(clamp((performance.now() - this.stepped) / 1000, 1e-3, 1), hand, hand.held); this.lets(hand.held); return; } if (!done || hand.turns || hand.moved > STILL * 1.6) return; const { hit } = hand;
     if (!hit) { if (this.open) this.opens(false); this.chosen = null; this.tells(); return; } if (hit.what === 'eye') this.eyes(); else if (hit.what === 'cover') this.picks('cover'); else if (hit.what === 'limb') { this.looks('all'); this.picks('limb'); }
   }
   /** A mouse goes over them and presses nothing. */
@@ -230,12 +230,12 @@ export class Maker {
   }
   /** The hair is made anew out of whatever lies, falls and is held. */
   private grows() { const started = performance.now(); const { head } = this.bench.wardrobe; const held = [...(this.hand?.held ? [this.hand.held.lock] : []), ...this.falls.map((one) => one.way.lock), ...this.sinks.map((one) => sunk(one.lock, one.k))]; if (this.nub.up.x > 0.03) { const { x, z, up } = this.nub; held.push(pulled(x, z, [x, head.top + 1.25 * up.x, z + 0.25 * up.x], [0, 0, 0], head).lock); } this.skin = this.hair.skin(held); this.grown = true; this.bench.cast.figures[this.front]?.grow(this.skin); this.fresh = false; this.cost = mix(this.cost, performance.now() - started, 0.4); }
-  private names = true;
+  private names = true; /** When the last picture was made. */ private stepped = 0;
   /** What grows on whoever stands in front, once it was made here. */ private skin: Skin | null = null; private grown = false;
 
-  /** Everything of it goes on. */
-  step(dt: number, t: number) {
-    this.t = t; const { bench, hand } = this; const walker = bench.walker(); this.tall.step(dt, 1); this.turn.soft(dt, 0, 8.6); if (this.leaves_) return;
+  /** Everything of it goes on. What waits for a hand waits as long as a clock says, however slowly the pictures come. */
+  step(dt: number) {
+    this.stepped = performance.now(); const t = this.stepped / 1000; this.t = t; const { bench, hand } = this; const walker = bench.walker(); this.tall.step(dt, 1); this.turn.soft(dt, 0, 8.6); if (this.leaves_) return;
     /* Seen from behind they are somebody else already. */ if (this.becomes !== null && Math.abs(this.turn.x) < TAU * 0.55 && bench.cast.figures[this.becomes]) { bench.becomes(this.becomes); this.becomes = null; this.painted = false; } this.stands_ = after(moved(walker.x, walker.base, walker.z), turnY(this.from.yaw + Math.PI)); this.root = this.rooted(walker); this.out = after(after(this.root, walker.bones.slice(0, 12)), moved(0, -this.sole, 0)); this.into = inverse(this.out); if (!this.seen) return;
     if (this.here) {
       if (hand?.waits && this.stand.calm && t - hand.at > 0.12) { hand.waits = false; const { head } = bench.wardrobe; const hit = this.hit(hand.x, hand.y, true); const at = this.reaches(hand.x, hand.y, [0, head.top, 0]); const page = hit?.page ?? ([clamp(at[0], ...WIDE), clamp(PAGES[3] / 10, -DEEP, DEEP)] as const); hand.hit = { what: 'page', page, at: [page[0], head.top, page[1]] }; this.takes(hand, hand.hit); }
@@ -245,6 +245,7 @@ export class Maker {
     /* The first thing is a name. A finger would have the keys of the phone over everything. */ if (this.names && this.here && !walker.air) { this.names = false; if (!hand && !this.slot.recipe.name && matchMedia('(any-pointer: fine)').matches) this.name.focus({ preventScroll: true }); }
     if (this.mouse && !hand) { const hit = this.hit(...this.mouse, false); this.hover = hit; const on = hit && hit.what !== 'limb'; if (on && (this.stance === 'head' ? hit.what !== 'cover' && hit.what !== 'eye' : this.stance === 'cover')) this.alive = t; if (this.asked && t - this.asked.at > (DWELLS[this.stance][this.asked.stance] ?? 0.2)) { if (hit) this.looks(this.asked.stance, hit); this.asked = null; } }
     if (hand?.held || (hand && this.stance !== 'all')) this.alive = t; /* When nobody does anything any more all of them is seen again, from where it was at first. */ if (!hand && t - this.alive > RESTS) { for (const one of this.round) one.aim = 0; if (this.stance !== 'all') this.looks('all'); } if (this.changed && t - this.changed > KEEPS && !hand) void this.keeps(); this.lays(dt);
+    /* What is looked at, once it is. */ const at = this.stand.calm ? this.stance : ''; const { dataset } = bench.place; if (dataset.makes !== at) dataset.makes = at;
   }
   private get sole(): number { const { head } = this.bench.wardrobe; return head.low - this.bench.walker().build.book.y[0]; }
   /** A colour goes over into the next one, as wet paint does. */

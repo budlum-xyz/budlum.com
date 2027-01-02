@@ -51,9 +51,7 @@ jobs:
   build:
     needs: gates
     runs-on: ubuntu-latest
-    # The world of the game is painted without a graphics card here, and that
-    # alone takes half an hour.
-    timeout-minutes: 120
+    timeout-minutes: 20
     permissions:
       contents: read
       pages: read
@@ -79,10 +77,6 @@ jobs:
       - name: Put the signed Garden APK into the site
         run: node scripts/garden-release.mjs dist
       - run: npm run test:built
-      - run: npx --no-install playwright install --with-deps chromium
-      - run: npm run test:e2e
-        env:
-          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
       - name: Upload website
         if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
@@ -91,17 +85,59 @@ jobs:
           name: github-pages
           retention-days: 1
           include-hidden-files: true
+
+  # The world of the game is painted without a graphics card here, and a picture
+  # of it takes a second: what is walked through goes side by side.
+  walks:
+    name: walks (${{ matrix.project }}, ${{ matrix.of }})
+    needs: gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      pages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [desktop, mobile]
+        of: [the game of a garden, everything else]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Configure Pages
+        id: pages
+        if: github.ref == 'refs/heads/main'
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+        env:
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
+      - name: Put the signed Garden APK into the site
+        run: node scripts/garden-release.mjs dist
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Walk through it
+        run: npm run test:e2e -- --project="$PROJECT" "$WHICH" "$GAME"
+        env:
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
+          PROJECT: ${{ matrix.project }}
+          WHICH: ${{ matrix.of == 'everything else' && '--grep-invert' || '--grep' }}
+          GAME: garden_\w*(land|game|play|character|coins|testnet_is_asked|app_from_before_has)
       - name: Upload test diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: website-test-results
+          name: website-test-results-${{ strategy.job-index }}
           path: test-results/
           retention-days: 3
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event_name != 'schedule'
-    needs: build
+    needs: [build, walks]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

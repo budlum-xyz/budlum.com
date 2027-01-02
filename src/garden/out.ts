@@ -29,12 +29,13 @@ export type Land = Net & {
   /** Whether this user wants nothing to do with somebody, and whether nobody is behind them. */ hidden: (address: string) => boolean; example: (address: string) => boolean;
 };
 export function landOf(word: string, hears: (changed: () => void) => () => void): Land {
-  const known = new Map<string, string | null>(); const met = new Map<string, Lot>(); const keep = (lot: Lot) => { known.set(lot.address.slice(2, 18), lot.address); met.set(lot.address, lot); return lot; };
+  const known = new Map<string, string | null>(); const met = new Map<string, Lot>(); let turn = 0; const keep = (lot: Lot) => { const had = met.get(lot.address); if (had?.x !== lot.x || had.y !== lot.y) turn += 1; known.set(lot.address.slice(2, 18), lot.address); met.set(lot.address, lot); return lot; };
   const find = async (ask: Record<string, string>) => { const { lot } = await call<{ lot: Row | null }>('land.find', ask); return lot && keep(lotOf(lot)); };
   return {
     lots: async (from, to) => { const [{ lots }, shown_] = await Promise.all([call<{ lots: Row[] }>('land.lots', { from: [from.x, from.y], to: [to.x, to.y] }), examples(word).catch(() => [])]); return [...lots.map((row) => keep(lotOf(row))), ...shown_.filter(({ x, y }) => x >= from.x && x <= to.x && y >= from.y && y <= to.y).map(keep)]; },
     find: async (address) => await find({ address }) ?? (await examples(word).catch(() => [])).find((one) => one.address === address) ?? null, hears, nameOf: (address) => met.get(address)?.name ?? null, hidden: (address) => met.get(address)?.hidden === true, example: (address) => met.get(address)?.example === true,
     at: (address) => { const lot = met.get(address); return lot && !lot.example ? { x: lot.x, y: lot.y } : null; }, knows: async (addresses) => { const { lots } = await call<{ lots: Row[] }>('land.find', { addresses }); for (const row of lots) keep(lotOf(row)); },
+    turn: () => turn,
     /* Somebody who came from far away is heard of through others before their own lot is. */
     short: (short) => { const had = known.get(short); if (had !== undefined) return had; known.set(short, null); find({ short }).catch(() => undefined).finally(() => { if (!known.get(short)) window.setTimeout(() => { if (!known.get(short)) known.delete(short); }, 4000); }); return null; },
   };
