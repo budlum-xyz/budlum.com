@@ -467,6 +467,22 @@
       ],
       "tabs": "chats"
     },
+    "talks/desktop/light": {
+      "id": "4314:142588",
+      "image": "docs/garden/figma/talks-desktop-light.webp",
+      "shows": [
+        "talks"
+      ],
+      "tabs": "talks"
+    },
+    "talks/phone/light": {
+      "id": "4314:142675",
+      "image": "docs/garden/figma/talks-phone-light.webp",
+      "shows": [
+        "talks"
+      ],
+      "tabs": "talks"
+    },
     "group/desktop/light": {
       "id": "2778:46699",
       "image": "docs/garden/figma/group-desktop-light.webp",
