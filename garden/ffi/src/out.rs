@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::claim::{self, Claim};
 use crate::land::{self, Land, Look, Member, Spot, Wish, Word, MOST_LOTS};
 use crate::life::{now_ms, Life, Open};
 use crate::methods::{refuse, Refusal};
@@ -22,13 +23,31 @@ use crate::soil::{number, parse32};
 /// What a page of budlum.xyz may ask, which is let in by nobody: what stands
 /// on the chain for everybody to read. Nothing of a garden, a chat or a call is
 /// among it, and nothing that signs or changes anything.
-pub const PUBLIC: [&str; 5] = [
+pub const PUBLIC: [&str; 6] = [
     "net.status",
     "net.blocks",
     "net.wallets",
     "net.looks",
     "net.balances",
+    "net.ask",
 ];
+/// What the node itself is asked there ([`ask`]): each of these only reads what
+/// every node of the testnet tells everybody.
+pub const READS: [&str; 11] = [
+    "bud_getStatus",
+    "bud_getBlockByNumber",
+    "bud_getTransactionReceipt",
+    "bud_getBalance",
+    "bud_validatorList",
+    "bud_hubGetApps",
+    "bud_socialGetFeed",
+    "bud_socialGetPost",
+    "bud_bnsReverseResolve",
+    "bud_bnsListNamesByOwner",
+    "bud_bnsResolveFull",
+];
+/// So many questions to the node come at once.
+const MOST_ASKS: usize = 64;
 /// How many lots a page may ask for along one side.
 const MOST_WIDE: i32 = 400;
 /// How many accounts are asked about at once.
@@ -336,6 +355,8 @@ pub fn answer(asked: &Asked) -> Result<Value, Refusal> {
             Ok(json!({ "looks": land.looks(&names(params, "names", 256)) }))
         }
         "land.take" => take(out, wishes, me, spot(params.get("at"), "at")?),
+        "land.pass" => pass(out, params),
+        "net.ask" => ask(&out.rpc, params),
         "net.status" => Ok(status(out)),
         "net.blocks" => {
             let blocks = land::blocks(&out.rpc, count(params, "from"), count(params, "count"));
@@ -390,6 +411,80 @@ fn status(out: &Out) -> Value {
         "here": now.get("here"),
         "read": out.open.land.height(),
     })
+}
+
+/// Ask the node what it tells everybody: several questions at once, each with
+/// its own answer, for whoever follows the chain from beside this app.
+fn ask(rpc: &Rpc, params: &Value) -> Result<Value, Refusal> {
+    let asks = params.get("asks").and_then(Value::as_array);
+    let asks = asks.filter(|asks| asks.len() <= MOST_ASKS);
+    let asks = asks.ok_or_else(|| refuse("bad_request", "asks"))?;
+    let answers = asks.iter().map(|one| {
+        let method = one.get(0).and_then(Value::as_str).unwrap_or_default();
+        if !READS.contains(&method) {
+            return json!({ "error": "not a question for here" });
+        }
+        let with = one.get(1).filter(|with| with.is_array()).cloned();
+        match rpc.call_sync(method, with.unwrap_or_else(|| json!([]))) {
+            Ok(said) => json!({ "result": said }),
+            Err(why) => json!({ "error": why }),
+        }
+    });
+    Ok(json!({ "answers": answers.collect::<Vec<_>>() }))
+}
+
+/// Take cubes that were taken on budlum.xyz, to bring them to the chain. Whoever
+/// hands them on does not matter: each holds by what its own wallet signed.
+///
+/// # Errors
+///
+/// `bad_request` where one of them does not hold, and why the chain would not
+/// have it.
+pub fn hand_on(out: &Out, places: &[Value]) -> Result<Vec<Claim>, Refusal> {
+    let all: Vec<Claim> = places.iter().filter_map(Claim::read).collect();
+    let now = now_ms();
+    let most = claim::TOGETHER;
+    if all.is_empty() || all.len() != places.len() || all.len() > most {
+        return Err(refuse("bad_request", "places"));
+    }
+    if !all.iter().all(|one| one.is_past(now)) {
+        return Err(refuse("bad_request", "when"));
+    }
+    may_stand(&out.open.land, &all)?;
+    all.iter().for_each(|one| out.open.land.give(one));
+    out.life.stand();
+    Ok(all)
+}
+
+/// Whether the chain would have these where they say, or shows them there.
+fn may_stand(land: &Land, all: &[Claim]) -> Result<(), Refusal> {
+    for one in all {
+        if !land.shows(&one.whose, one.at, one.when) {
+            let may = land.may_take(&one.whose, one.at, one.when);
+            may.map_err(|why| refuse(why, "somebody else stands there, or stays"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The same for a page that is let in, which waits until the chain shows them.
+fn pass(out: &Out, params: &Value) -> Result<Value, Refusal> {
+    let land = &out.open.land;
+    let places = params.get("places").and_then(Value::as_array);
+    let all = hand_on(out, places.map_or(&[], Vec::as_slice))?;
+    let began = Instant::now();
+    loop {
+        let there = |one: &Claim| land.spot_of(&one.whose) == Some(one.at);
+        if all.iter().all(there) {
+            let lots = all.iter().filter_map(|one| land.find(&one.whose));
+            return Ok(json!({ "lots": lots.collect::<Vec<_>>() }));
+        }
+        may_stand(land, &all)?;
+        if began.elapsed() > STANDS {
+            return Err(refuse("slow", "no block took it yet"));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }
 
 /// Stand on that cube from now on: the wallet says so, and the chain shows it
@@ -512,6 +607,19 @@ mod tests {
                 "{method}"
             );
         }
+        // Whatever the node is asked there only reads.
+        for method in READS {
+            let word = method.trim_start_matches("bud_");
+            let reads = ["get", "validatorList", "hubGet", "socialGet", "bns"];
+            assert!(reads.iter().any(|one| word.starts_with(one)), "{method}");
+        }
+        let nowhere = Rpc::new(9, "-".into());
+        let asks = json!({ "asks": [["bud_sendRawTransaction", []], ["bud_stop"]] });
+        let answers = ask(&nowhere, &asks).unwrap()["answers"].clone();
+        let no = json!({ "error": "not a question for here" });
+        assert_eq!(answers, json!([no, no]));
+        let many = json!({ "asks": vec![json!(["bud_getStatus"]); MOST_ASKS + 1] });
+        assert!(ask(&nowhere, &many).is_err() && ask(&nowhere, &json!({})).is_err());
         for method in [
             "land.who",
             "chats",

@@ -8,6 +8,7 @@
 #![deny(unsafe_code)]
 
 pub mod blocks;
+pub mod claim;
 pub mod code;
 pub mod commons;
 pub mod device;
@@ -134,6 +135,7 @@ struct Inner {
     /// node runs, and what this user wants to be there.
     out: Option<Out>,
     wishes: Option<Arc<Wishes>>,
+    claims: Option<Arc<claim::Claims>>,
     /// What the others were last seen to look like in the game.
     seen: Option<Arc<Seen>>,
     /// It is being begun: another node of it runs until that is done.
@@ -1021,6 +1023,16 @@ impl Inner {
         wishes.clone()
     }
 
+    /// The cubes that were taken on budlum.xyz, as far as this phone has read of
+    /// them in any month.
+    fn claims(&mut self) -> Arc<claim::Claims> {
+        let dir = self.data_dir.join("out").join("claims");
+        let claims = self
+            .claims
+            .get_or_insert_with(|| Arc::new(claim::Claims::load(dir)));
+        claims.clone()
+    }
+
     /// Live out on the land of this month, whose chain `node` keeps. What was
     /// said there and what was sent stays beside the month, and is there in the
     /// next one as well.
@@ -1059,7 +1071,7 @@ impl Inner {
             .filter_map(|who| soil::parse32(who));
         near.set_blocked(blocked.collect());
         let open = Open {
-            land: Arc::new(Land::new(chain, door, file)),
+            land: Arc::new(Land::new(chain, door, file).keeping(self.claims())),
             near: Arc::new(near),
             wishes: self.wishes(),
         };
@@ -1853,6 +1865,7 @@ fn empty_inner() -> Inner {
         blocks: Arc::default(),
         out: None,
         wishes: None,
+        claims: None,
         seen: None,
         beginning: false,
         meeting: Meeting::default(),
@@ -1890,6 +1903,20 @@ impl GardenApp {
         } else {
             Err(start("not the digest of a page"))
         }
+    }
+
+    /// Cubes that were taken on budlum.xyz, for the testnet's chain. The server
+    /// of that site hands them to the app beside it (`garden-node`).
+    ///
+    /// # Errors
+    ///
+    /// The refusal's code: `testnet_off` while there is no testnet to bring
+    /// them to, and then they are worth keeping.
+    pub fn pass(&self, places: &[Value]) -> Result<(), String> {
+        let out = self.shared.inner.blocking_lock().out.clone();
+        let out = out.ok_or_else(|| "testnet_off".to_string())?;
+        let handed = out::hand_on(&out, places);
+        handed.map(|_| ()).map_err(|(code, _)| code)
     }
 
     /// The wallet, the listener and the nodes, as far as they are not there.

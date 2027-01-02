@@ -12,6 +12,9 @@
 //!   wallet like every other: the cube one stands on, and what one looks like
 //!   there ([`Word`]). Of two who say the same cube the first has it, and
 //!   whoever stands there without a word gives way to one.
+//! * **A cube taken on budlum.xyz.** Its wallet has no app that could say a
+//!   word. It signs there where it stands, and somebody else's transfer brings
+//!   that ([`crate::claim`]).
 //! * **What is ours.** The first screen is Budlum's own, and the chain's open
 //!   door is no wallet of anybody.
 //!
@@ -26,6 +29,7 @@ use budlum_core::core::hash::hash_fields_bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::claim::{Claim, Claims};
 use crate::rpc::Rpc;
 use crate::soil::{number, parse32};
 
@@ -249,7 +253,8 @@ impl Word {
             return None;
         }
         let said: Value = serde_json::from_slice(raw).ok()?;
-        if said.get("budlum").and_then(Value::as_u64) != Some(1) {
+        let ours = said.get("budlum").and_then(Value::as_u64) == Some(1);
+        if !ours || said.get("places").is_some() {
             return None;
         }
         let at = said.get("at").and_then(Value::as_array);
@@ -294,6 +299,8 @@ struct Went {
     amount: u64,
     transfer: bool,
     word: Option<Word>,
+    /// What others have signed and this one only brings.
+    brings: Option<Vec<u8>>,
 }
 
 /// One block of the chain, as it is read here.
@@ -314,16 +321,16 @@ impl Block {
             let (from, to) = (who(one, "from")?, who(one, "to")?);
             let transfer = one.get("type")?.as_str()? == "Transfer";
             let data = one.get("data").and_then(Value::as_str);
-            let word = data
+            let data = data
                 .filter(|_| transfer && from == to)
-                .and_then(|data| hex::decode(data.trim_start_matches("0x")).ok())
-                .and_then(|raw| Word::read(&raw));
+                .and_then(|data| hex::decode(data.trim_start_matches("0x")).ok());
             Some(Went {
                 from,
                 to,
                 amount: one.get("amount").and_then(number).unwrap_or(0),
                 transfer,
-                word,
+                word: data.as_deref().and_then(Word::read),
+                brings: data.filter(|raw| Claim::may_be(raw)),
             })
         });
         Some(Self {
@@ -404,8 +411,9 @@ impl Held {
         true
     }
 
-    /// What one block does.
-    fn take(&mut self, block: &Block, nobody: &BTreeSet<Member>) {
+    /// What one block does. Those of budlum.xyz whose place it brought.
+    fn take(&mut self, block: &Block, nobody: &BTreeSet<Member>) -> Vec<Claim> {
+        let mut brought = Vec::new();
         if let Some(producer) = &block.producer {
             self.meet(producer, nobody);
         }
@@ -420,6 +428,15 @@ impl Held {
                     one.got = one.got.saturating_add(went.amount);
                 }
             }
+            for claim in went.brings.as_deref().map(Claim::brought).iter().flatten() {
+                // When it was signed counts, whenever it is brought: an older
+                // one changes nothing any more.
+                if claim.is_past(block.at) && !nobody.contains(&claim.whose) {
+                    self.meet(&claim.whose, nobody);
+                    self.stand(&claim.whose, claim.at, true, claim.when);
+                    brought.push(claim.clone());
+                }
+            }
             let Some(word) = &went.word else { continue };
             if let Some(at) = word.at {
                 self.stand(&went.from, at, word.own, block.at);
@@ -428,6 +445,7 @@ impl Held {
                 one.look = Some(look.clone());
             }
         }
+        brought
     }
 }
 
@@ -469,6 +487,8 @@ pub struct Land {
     /// door of the chain.
     nobody: BTreeSet<Member>,
     file: PathBuf,
+    /// The places that were taken on budlum.xyz, for the months to come.
+    claims: Option<Arc<Claims>>,
 }
 
 /// One wallet, as it is written beside the chain.
@@ -510,7 +530,48 @@ impl Land {
                 ..Kept::default()
             }),
             file,
+            claims: None,
         }
+    }
+
+    /// Keep what it reads of budlum.xyz in `claims`.
+    #[must_use]
+    pub fn keeping(mut self, claims: Arc<Claims>) -> Self {
+        self.claims = Some(claims);
+        self
+    }
+
+    /// A page gave this phone a place to bring to the chain.
+    pub fn give(&self, claim: &Claim) {
+        if let Some(claims) = &self.claims {
+            claims.give(claim);
+        }
+    }
+
+    /// The places taken on budlum.xyz that the chain does not show yet and that
+    /// this phone is to bring to it now, all of which it has read.
+    #[must_use]
+    pub fn to_bring(&self, me: &Member) -> Vec<Claim> {
+        let Some(claims) = &self.claims else {
+            return Vec::new();
+        };
+        let (chain, members) = {
+            let kept = self.lock();
+            (kept.chain, kept.members.clone())
+        };
+        claims.turn(chain, me, &members, &|whose, at, when| {
+            !self.shows(whose, at, when) && self.may_take(whose, at, when).is_ok()
+        })
+    }
+
+    /// Whether somebody is known to stand there by their own choice, or to have
+    /// chosen another cube at that time or later.
+    #[must_use]
+    pub fn shows(&self, who: &Member, at: Spot, when: u64) -> bool {
+        let kept = self.lock();
+        let held = kept.now.as_ref().map(|mark| &mark.held);
+        let one = held.and_then(|held| held.wallets.get(who));
+        one.is_some_and(|one| one.own && (one.spot == at || one.since >= when))
     }
 
     fn lock(&self) -> MutexGuard<'_, Kept> {
@@ -559,7 +620,10 @@ impl Land {
                 hash: String::new(),
                 held: Held::default(),
             });
-            mark.held.take(&one, &self.nobody);
+            let brought = mark.held.take(&one, &self.nobody);
+            if let Some(claims) = &self.claims {
+                brought.iter().for_each(|claim| claims.keep(claim));
+            }
             (mark.height, mark.hash) = (next, one.hash);
             if next.is_multiple_of(LAID_BY) {
                 before.push(mark.clone());
@@ -890,7 +954,7 @@ fn block_row(n: u64, raw: &Value) -> Value {
         let (from, to) = (bare(one, "from"), bare(one, "to"));
         if kind == "Transfer" && from == to {
             let data = bare(one, "data").and_then(|data| hex::decode(data).ok());
-            if data.and_then(|raw| Word::read(&raw)).is_some() {
+            if data.is_some_and(|raw| Claim::may_be(&raw) || Word::read(&raw).is_some()) {
                 kind = "Place";
             }
         }
@@ -1088,6 +1152,14 @@ mod tests {
             self.0.push(block);
         }
 
+        /// Somebody brings what others have signed on budlum.xyz.
+        fn bring(&mut self, at: u64, who: u32, all: &[Claim]) {
+            self.add(0, at, who, &[(who, who, 0, None)]);
+            let last = self.0.last_mut().unwrap();
+            last["transactions"][0]["data"] =
+                json!(format!("0x{}", hex::encode(Claim::bring(all))));
+        }
+
         fn read(&self, land: &Land) -> Read {
             let height = self.0.len() as u64 - 1;
             land.follow_by(height, &|n| self.0.get(n as usize).cloned())
@@ -1186,6 +1258,52 @@ mod tests {
         chain.read(&land);
         assert_eq!(land.on(Spot { x: 41, y: 3 }), Some(of(1)));
         assert_eq!(land.on(Spot { x: 40, y: 3 }), None);
+    }
+
+    #[test]
+    fn garden_land_has_a_lot_for_a_cube_that_was_taken_on_budlum_xyz() {
+        let said = crate::claim::tests::taken();
+        let all: Vec<Claim> = said.iter().filter_map(Claim::read).collect();
+        let [one, later] = <[Claim; 2]>::try_from(all).unwrap();
+        let who = one.whose;
+        let dir = tempfile::tempdir().unwrap();
+        let claims = Arc::new(Claims::load(dir.path().join("claims")));
+        let (empty, _) = land("taken");
+        let land = empty.keeping(claims.clone());
+        let mut chain = Chain(Vec::new());
+        chain.add(0, one.when - 9_000, 1, &[(999, 2, 1_000, None)]);
+        // Signed for a time that has not come: nobody has to believe that.
+        chain.bring(one.when - 3_600_000, 2, std::slice::from_ref(&one));
+        chain.read(&land);
+        assert!(land.find(&who).is_none());
+        chain.bring(one.when + 5_000, 2, std::slice::from_ref(&one));
+        assert!(chain.read(&land).changed);
+        assert_eq!(land.on(one.at), Some(who));
+        assert_eq!(land.find(&who).unwrap()[6], 1);
+        // Whoever brought it stands where they stood.
+        assert_eq!(land.spot_of(&of(2)), Some(place_for(&of(2), |_| true)));
+        // The newer one counts, and the older changes nothing behind it.
+        chain.bring(later.when + 5_000, 3, std::slice::from_ref(&later));
+        chain.bring(later.when + 6_000, 4, std::slice::from_ref(&one));
+        chain.read(&land);
+        assert_eq!(land.spot_of(&who), Some(later.at));
+        assert_eq!(land.on(one.at), None);
+        assert!(land.shows(&who, one.at, one.when) && land.shows(&who, later.at, later.when));
+
+        // The next month's chain knows nothing of it, and one of those who
+        // carry it brings it over.
+        let members: BTreeSet<Member> = (1..=4).map(of).collect();
+        let next = Land::new(8, None, dir.path().join("next.json")).keeping(claims);
+        let mut chain = Chain(Vec::new());
+        chain.add(0, later.when + 90_000_000, 1, &[(1, 1, 0, None)]);
+        chain.read(&next);
+        next.set_roles(members.clone(), None);
+        let bring: Vec<_> = members.iter().map(|one| next.to_bring(one)).collect();
+        assert_eq!(bring.iter().flatten().collect::<Vec<_>>(), [&later]);
+        chain.bring(later.when + 90_001_000, 1, std::slice::from_ref(&later));
+        chain.read(&next);
+        assert_eq!(next.on(later.at), Some(who));
+        assert!(members.iter().all(|one| next.to_bring(one).is_empty()));
     }
 
     #[test]

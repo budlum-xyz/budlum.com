@@ -1859,12 +1859,38 @@ impl Life {
                 self.pause(Duration::from_secs(if sent.is_ok() { 3 } else { 20 }));
                 continue;
             }
+            if ready && self.bring_places(open, &me) {
+                continue;
+            }
             if ready {
                 open.wishes.settle(&open.land, &me);
                 self.say_again();
             }
             self.rest(&mut seen, until_the_minute());
         }
+    }
+
+    /// Bring cubes to the chain that were taken on budlum.xyz, where that is
+    /// this phone's to do. Whether there were any.
+    fn bring_places(&self, open: &Open, me: &Member) -> bool {
+        let all = open.land.to_bring(me);
+        if all.is_empty() {
+            return false;
+        }
+        let there = || {
+            let mut all = all.iter();
+            all.all(|one| open.land.shows(&one.whose, one.at, one.when))
+        };
+        let (raw, transfer) = (crate::claim::Claim::bring(&all), TransactionType::Transfer);
+        let sent = self
+            .soil
+            .send_patiently(&transfer, &raw, &there, &|| self.ended());
+        if let Err((code, why)) = &sent {
+            tracing::debug!("Not brought to the land: {code} {why}");
+        }
+        pulse::tell();
+        self.pause(Duration::from_secs(if sent.is_ok() { 2 } else { 20 }));
+        true
     }
 
     /// What nobody had taken yet when the last month's chain ended is said once
