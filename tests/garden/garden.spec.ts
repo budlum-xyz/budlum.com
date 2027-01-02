@@ -11,7 +11,7 @@ import { readFile } from 'node:fs/promises';
 import { NEEDS } from '../../src/garden/release';
 import { plan } from '../../src/garden/tabs';
 import { readRecipe } from '../../src/soon/recipe';
-import { CODE, INVITE, NOBODYS, NOW, SECRET } from './fake-node.mjs';
+import { CODE, INVITE, LAND, NOBODYS, NOW, SECRET } from './fake-node.mjs';
 import { APP, asked, control, key, more, open, pair, phone, post, root, said, seen, stand, tab, uploads, withApp, type Phone } from './page';
 import { PHOTOGRAPH, WRITTEN } from './photographs';
 
@@ -794,6 +794,14 @@ test('garden_the_land_of_all_wallets_opens_over_the_same_ground_and_strangers_sp
   const seek = world(page).getByLabel('Coordinate or address'); await seek.fill(`0x${'ab'.repeat(32)}`); await seek.press('Enter'); await expect(world(page).getByText('This address has no place on the testnet')).toBeVisible(); await seek.fill('61, -8'); await seek.press('Enter'); await expect(world(page).getByRole('button', { name: 'Layers' })).toHaveAttribute('aria-expanded', 'false'); await expect.poll(async () => (await (await fetch(`http://127.0.0.1:47613/stood`)).json()).at(-1), { timeout: 90_000 }).toEqual([60, -8]); await lands(page);
   // The book keeps what the group says apart from what strangers do.
   await page.getByRole('button', { name: /^Chats/ }).click(); const talks = page.locator('.play-pane.is-left .tab.is-talks'); await expect(talks.locator('.row')).toHaveCount(1); await expect(talks.getByText('You have not written with anybody here yet.')).toBeVisible();
+});
+
+test('garden_what_a_stranger_sends_comes_only_when_it_is_asked_for', async ({ page }) => {
+  await control({ sends: 'deniz' }); await pair(page); const { deniz } = await phone(); const taken = async () => (await (await fetch('http://127.0.0.1:47613/taken')).json() as string[]).map((one) => one.split('-').at(-1)); const at = `0x${createHash('sha256').update(deniz).digest('hex')}`;
+  await open(page, `chat=${LAND}.${at}`); const chat = page.locator('.tab.is-talk'); await expect(chat.locator('.said')).toHaveCount(3); const picture = chat.getByRole('button', { name: /^Open the picture, / }); const voice = chat.getByRole('button', { name: /^Play, / }).first();
+  await expect(picture).toBeVisible(); await expect(voice).toBeVisible(); await page.waitForTimeout(1500); expect(await taken()).toEqual([]); await expect(chat.locator('img[alt="bed.webp"], audio, video')).toHaveCount(0);
+  // One touch, and that one comes; the others stay where they are.
+  await picture.click(); await expect(chat.locator('img[alt="bed.webp"]')).toBeVisible(); expect(await taken()).toEqual(['0']); await voice.click(); await expect(chat.locator('audio')).toHaveCount(1); await expect.poll(taken).toEqual(['0', '1']); await expect(chat.locator('video')).toHaveCount(0);
 });
 
 /** Something is taken hold of and moved, by a hand on a mouse or by a finger. */

@@ -24,7 +24,7 @@ export const control = (change: object) => fetch(`${APP}/control`, { method: 'PO
 export const asked = async () => await (await fetch(`${APP}/asked`)).json() as string[];
 /** What was handed over to the app, as it came there. */
 export const uploads = async () => (await (await fetch(`${APP}/uploads`)).json() as string[]).map((one) => Buffer.from(one, 'base64'));
-export type Phone = { chain: string; second: string; chat: string; milo: string; rosa: string; theo: string; ines: string; lena: string };
+export type Phone = { chain: string; second: string; chat: string; milo: string; rosa: string; theo: string; ines: string; lena: string; deniz: string };
 export const phone = async () => await (await fetch(`${APP}/session`)).json() as Phone;
 
 /** Open the page the way the app opens it. The browser may want a word from the user first. */

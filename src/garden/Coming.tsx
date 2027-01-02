@@ -10,7 +10,7 @@ import { ANEW, useEvents } from './session';
 /** What is smaller comes without being asked for. */
 const ITSELF = 48 * 1024 * 1024;
 /** What a file that is only a line of its name brings with it: nothing. */
-export const waitsFor = (bytes: number, away: boolean | undefined) => isRenewed() && away === true && bytes > ITSELF;
+export const waitsFor = (bytes: number, away: boolean | undefined, /** From somebody out on the land: nothing of theirs comes by itself, however small it is. */ out = false) => isRenewed() && away === true && (out || bytes > ITSELF);
 
 /** Hand something to this device's own files. */
 export function save(url: string, name: string) { const one = document.createElement('a'); one.href = url; one.download = name || 'file'; one.click(); }

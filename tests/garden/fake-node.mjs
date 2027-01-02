@@ -15,8 +15,9 @@
  * Milo say so much that no page is told of; and {"gives": "up"} has whoever
  * rings not wait any longer. {"walks"} has somebody near on the land come by,
  * {"wears"} says what one of the group looks like, and {"testnet"} whether the
- * phone carries the testnet. `GET /asked` names the
- * methods the page called, `GET /stood` on which lots of the land its user said
+ * phone carries the testnet. {"sends"} has somebody out on the land send a
+ * picture, a voice and a film. `GET /asked` names the
+ * methods the page called, `GET /taken` what it took out of chats, `GET /stood` on which lots of the land its user said
  * they were, and `GET /made` which characters they made. garden/tests/shapes.mjs
  * holds the answers against those of the app itself, and runs without a
  * package of its own.
@@ -49,6 +50,8 @@ const film = (of, from, total = FILM) => { const count = Buffer.alloc(8); count.
 /** Whoever is in the design file is the same flower here as there. */
 const FLOWER = { Rosa: 1, Milo: 47, Ines: 11, Theo: 10, Lena: 3 };
 const person = (name, about, you = false, more = {}) => ({ address: `0x${hex(name in FLOWER ? `${name} ${FLOWER[name]}` : name)}`, name, nick: null, about, avatar: null, you, here: true, way: you ? null : 'near', ...more });
+/** A second of somebody's voice, as good as silent. */
+const SPOKEN = (() => { const long = 8000; const head = Buffer.alloc(44); head.write('RIFF', 0); head.writeUInt32LE(36 + long, 4); head.write('WAVEfmt ', 8); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22); head.writeUInt32LE(8000, 24); head.writeUInt32LE(8000, 28); head.writeUInt16LE(1, 32); head.writeUInt16LE(8, 34); head.write('data', 36); head.writeUInt32LE(long, 40); return Buffer.concat([head, Buffer.from(Array.from({ length: long }, (_, i) => 128 + Math.round(Math.sin(i / 6) * 9)))]); })();
 const FIRST = '0x474112a6af0fcbff'; const SECOND = '0x4741e281d7c25bfa'; /** The chain of the testnet, and the land its wallets share. */ export const LAND = '0x4741d2f0a1b2c3d4';
 export function garden() {
   const rosa = person('Rosa', 'Tomatoes, mostly', true); const milo = person('Milo', 'Night shifts and bread', false, { way: 'relay' }); const ines = person('Ines', 'I fix bicycles in the yard'); const theo = person('Theo', ''); const lena = person('Lena', 'Pictures of everything');
@@ -249,9 +252,9 @@ async function serve() {
     const origin = request.headers.origin ?? ''; const { pathname: path } = new URL(request.url, 'http://127.0.0.1');
     const send = (status, body, type = 'application/json') => { response.writeHead(status, { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Private-Network': 'true', Vary: 'Origin', 'Content-Type': type, 'Cache-Control': 'no-store' }); response.end(Buffer.isBuffer(body) ? body : body === undefined ? undefined : JSON.stringify(body)); };
     const body = await read(request);
-    if (path === '/asked') { send(200, asked); return; } if (path === '/stood') { send(200, g.stood); return; } if (path === '/made') { send(200, { made: g.made, worn: g.worn }); return; } if (path === '/listening') { send(200, pages.size); return; }
+    if (path === '/asked') { send(200, asked); return; } if (path === '/taken') { send(200, g.taken ?? []); return; } if (path === '/stood') { send(200, g.stood); return; } if (path === '/made') { send(200, { made: g.made, worn: g.worn }); return; } if (path === '/listening') { send(200, pages.size); return; }
     if (path === '/uploads') { send(200, [...g.uploads.values()].map(([, bytes]) => bytes.toString('base64'))); return; }
-    if (path === '/session') { send(200, { chain: g.chain, second: g.second, chat: g.chat, all: g.all, milo: g.milo.address, rosa: g.rosa.address, theo: g.theo.address, ines: g.ines.address, lena: g.lena.address }); return; }
+    if (path === '/session') { send(200, { chain: g.chain, second: g.second, chat: g.chat, all: g.all, milo: g.milo.address, rosa: g.rosa.address, theo: g.theo.address, ines: g.ines.address, lena: g.lena.address, deniz: g.deniz.address }); return; }
     if (path === '/control') {
       const next = JSON.parse(body.toString() || '{}');
       if (next.reset) { g = next.turkish ? inTurkish(garden()) : garden(); mode = 'ready'; asked = []; walkers = []; strolls = null; writing = null; calling = null; looks = false; for (const page of pages) page.close(); }
@@ -277,6 +280,7 @@ async function serve() {
       if (next.paused !== undefined) { g.paused = next.paused; tell({ type: 'status' }); }
       if (next.ring) { g.ringing = { type: 'ring', session: `0x${hex('a call of milo')}`, from: g.milo.address, with: [g.milo.address, g.rosa.address], video: next.ring === 'video', at: NOW }; if (next.ring !== 'before') tell({ ...g.ringing, garden: g.chain }); }
       if (next.picture) { const one = g.gardens[0]; const [, { talk }] = [0, one]; talk.messages.push({ id: `${g.ines.address.slice(2)}-90`, sender: g.ines.address, mine: false, at: NOW, kind: 'image', text: 'bed.webp', type: 'image/webp', bytes: bed.length, empty: false, object: null, away: false, to: null, waiting: false }); g.objects.set(`${talk.session}/${g.ines.address.slice(2)}-90`, ['image/webp', bed]); tell({ type: 'talk', session: talk.session, garden: one.chain }); }
+      /* Deniz, whom nobody in the gardens knows, sends a picture, something they said and a film: all of it stays with them until it is asked for. */ if (next.sends) { const { deniz } = g; const session = `0x${hex(deniz.address)}`; const all = [['image', 'bed.webp', 'image/webp', bed], ['voice', '', 'audio/wav', SPOKEN], ['image', 'walk.webm', 'video/webm', bed]].map(([kind, text, type, body], i) => { const id = `${deniz.address.slice(2)}-${i}`; g.objects.set(`${session}/${id}`, [type, body]); return { id, sender: deniz.address, mine: false, at: NOW + i, kind, text, type, bytes: body.length, empty: false, object: hex(`far ${i}`), away: true, to: null, waiting: false }; }); g.land.chats = [{ session, with: [deniz], unread: 3, muted_until: 0, marked: false, pinned: false, messages: all }]; tell({ type: 'chat', session, garden: LAND }); tell({ type: 'chats', garden: LAND }); }
       if (next.play !== undefined) plays(next.play);
       /* Somebody writes: to everybody, or to this user, as their page says it to all of the group. */ if (next.writes !== undefined) { const session = next.writes?.session; writing = next.writes ? { who: next.writes.who, place: session ? createHash('sha256').update(`writes ${g.chain} ${session.replace(/^0x/, '')}`).digest().subarray(0, 8) : Buffer.alloc(8, 1) } : null; }
       /* Somebody is in the call of the group; and something stands in the talk that this app cannot open. */ if (next.calls !== undefined) calling = next.calls;
@@ -298,7 +302,7 @@ async function serve() {
     if (request.headers.authorization !== `Bearer ${SECRET}`) { send(401, {}); return; }
     if (path.startsWith('/v1/object/')) { const found = g.objects.get(path.slice(11)); if (found) send(200, found[1], found[0]); else send(404, { error: { code: 'away', message: 'its holders are away' } }); return; }
     if (path.startsWith('/v1/chat/') && g.keeps === 'pictures') return;
-    if (path.startsWith('/v1/chat/')) { const found = g.objects.get(decodeURIComponent(path.slice(9))); if (found) send(200, found[1], found[0]); else send(404, { error: { code: 'gone', message: 'no such message' } }); return; }
+    if (path.startsWith('/v1/chat/')) { (g.taken ??= []).push(decodeURIComponent(path.slice(9))); const found = g.objects.get(decodeURIComponent(path.slice(9))); if (found) send(200, found[1], found[0]); else send(404, { error: { code: 'gone', message: 'no such message' } }); return; }
     if (path.startsWith('/v1/film/')) { const [of, which] = path.slice(9).split('/'); const [message, from] = which.includes(':') ? which.split(':') : [null, which]; const text = message && g.gardens.flatMap((one) => [one.talk, ...one.chats]).flatMap((place) => place.messages).find((one) => one.id === decodeURIComponent(message))?.kind === 'text'; send(200, film(message ?? of, Number(from), text ? 1 : FILM), 'application/octet-stream'); return; }
     if (path === '/v1/pass') { send(200, { result: { pass: hex(`pass ${JSON.parse(body.toString()).path}`) } }); return; }
     if (path === '/v1/upload') { const upload = hex(`upload ${g.uploads.size}`).slice(0, 32); g.uploads.set(upload, ['application/octet-stream', body]); send(200, { result: { upload, bytes: body.length } }); return; }
