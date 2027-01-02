@@ -6,6 +6,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { NEEDS } from '../../src/garden/release';
 import { plan } from '../../src/garden/tabs';
@@ -1165,4 +1166,16 @@ test('garden_hands_its_wallet_to_the_land_that_asked', async ({ page }) => {
   await expect.poll(async () => { if (await ask.isVisible().catch(() => false)) await ask.click().catch(() => undefined); return page.url(); }).toMatch(new RegExp(`^https://budlum\\.xyz/#garden/${asked}/[0-9a-f]{64}/\\d+$`));
   // Neither the secret nor anything else of the garden goes along.
   expect(page.url()).not.toContain(SECRET);
+});
+
+test('garden_brings_to_the_chain_what_was_chosen_on_the_land', async ({ page }) => {
+  const asked = 'Lk3_-'.repeat(4) + 'xy'; await page.route('https://budlum.xyz/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>land</title>' })); const ask = page.getByRole('button', { name: 'Continue', exact: true }); const calls: { method: string; params: { at?: number[]; places?: { whose: string }[] } }[] = []; page.on('request', (one) => { if (one.url().endsWith('/v1/call')) calls.push(one.postDataJSON()); });
+  const leaves = (form: RegExp) => expect.poll(async () => { if (await ask.isVisible().catch(() => false)) await ask.click().catch(() => undefined); return page.url(); }).toMatch(form);
+  // The wallet that lives here stands on that cube from now on, and then it goes there.
+  await page.goto(`garden/#paired=${SECRET}&invite=budlum-xyz-${asked}-x512y-77`); await leaves(new RegExp(`^https://budlum\\.xyz/#garden/${asked}/[0-9a-f]{64}/\\d+$`)); expect(calls.filter(({ method }) => method === 'land.take').map(({ params }) => params.at)).toEqual([[511, -77]]);
+  // Somebody stands there already: it goes all the same, and that page shows where it stands.
+  await page.goto(`garden/#paired=${SECRET}&invite=budlum-xyz-${asked}-x3y3`); await leaves(new RegExp(`#garden/${asked}/`));
+  // A wallet made on that page signed for a cube of its own: only that is brought, and the page of that wallet opens.
+  const [said] = JSON.parse(readFileSync(new URL('../../garden/ffi/tests/claims.json', import.meta.url), 'utf8')) as { whose: string; at: [number, number]; when: number; proof: string }[]; const raw = Buffer.alloc(7428); raw.write(said.whose, 0, 'hex'); raw.writeInt32BE(said.at[0], 32); raw.writeInt32BE(said.at[1], 36); raw.writeBigUInt64BE(BigInt(said.when), 40); raw.write(said.proof, 48, 'base64');
+  await page.goto(`garden/#paired=${SECRET}&invite=budlum-xyz-${asked}-c${raw.toString('base64url')}`); await leaves(new RegExp(`^https://budlum\\.xyz/#wallet/${said.whose}$`)); expect(calls.filter(({ method }) => method === 'land.pass').map(({ params }) => params.places?.map(({ whose }) => whose))).toEqual([[said.whose]]);
 });

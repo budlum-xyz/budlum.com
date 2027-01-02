@@ -410,6 +410,8 @@ fn status(out: &Out) -> Value {
         "members": now.get("members"),
         "here": now.get("here"),
         "read": out.open.land.height(),
+        // Whoever joins has their first coins from here. It is nobody's wallet.
+        "door": crate::commons::door().map(|door| hex::encode(door.sig_key.public_key_bytes())),
     })
 }
 

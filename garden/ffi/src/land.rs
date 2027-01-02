@@ -283,8 +283,8 @@ struct Wallet {
     /// What came to it and what went from it, in the smallest unit.
     got: u64,
     gave: u64,
-    /// In how many transactions it stood that said nothing of the land: a page
-    /// that reads them from the newest on knows when it has all of them.
+    /// In how many transactions it stood that moved something: a page that
+    /// reads them from the newest on knows when it has all of them.
     many: u32,
 }
 
@@ -424,7 +424,7 @@ impl Held {
         for went in &block.went {
             self.meet(&went.from, nobody);
             self.meet(&went.to, nobody);
-            if went.word.is_none() && went.brings.is_none() {
+            if went.amount > 0 || went.from != went.to && went.to != [0; 32] {
                 for who in BTreeSet::from([went.from, went.to]) {
                     if let Some(one) = self.wallets.get_mut(&who) {
                         one.many = one.many.saturating_add(1);
@@ -1406,7 +1406,7 @@ mod tests {
         assert_eq!(all["total"], 2);
         assert_eq!(all["wallets"][0][6], "970");
         assert_eq!(all["wallets"][1][6], "30");
-        // What only says something of the land is not counted.
+        // What moves nothing is not counted.
         assert_eq!(
             (&all["wallets"][0][7], &all["wallets"][1][7]),
             (&json!(2), &json!(1))

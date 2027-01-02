@@ -9,7 +9,7 @@ import { putOn, readLook, writeLook, type Look } from '../look/look';
 import { useSite } from '../lib/site';
 import { Inside } from './Inside';
 import { LANGUAGES, type Language } from './l10n';
-import { askedBy, call, landOf, takeFragment, type Opened } from './local';
+import { askedBy, call, landOf, takeFragment, takesOf, walletOf, type Opened } from './local';
 import { Outside } from './Outside';
 import { readPlays, type Wish } from './plays';
 import { begin, enter, refreshStatus, useSession } from './session';
@@ -24,14 +24,17 @@ export function GardenApp() {
   const [opened, setOpened] = useState<{ invite: string | null; chat: string | null }>({ invite: null, chat: null }); /** Whoever comes from the world at /soon/ wants back into it, with a layer open there and perhaps to somewhere on it. */ const [played, setPlayed] = useState(false); const came = useMemo<Wish | null>(() => readPlays(opened.invite), [opened.invite]); const plays = played ? null : came; const invite = came ? null : opened.invite;
   const inside = phase === 'inside' && status !== null; const kept = status?.settings; const [theme, language_] = [kept?.theme, kept?.language];
   // budlum.xyz asked for the wallet: it goes there, and nothing of the garden is shown on the way.
-  const [asks, setAsks] = useState<string | null>(null); const goesOn = inside && asks !== null; const cameFor = useRef(false);
+  const [asks, setAsks] = useState<string | null>(null); /** What was chosen there goes to the chain first. */ const takes = useRef<ReturnType<typeof takesOf>>(null); const goesOn = inside && asks !== null; const cameFor = useRef(false);
   useEffect(() => {
     if (!goesOn || !asks) return; let here = true; let timer = 0;
     const ask = (left: number) => {
       const fails = () => { if (!here) return; if (left > 1) timer = window.setTimeout(() => ask(left - 1), 700); else setAsks(null); };
       call<{ address: string; balance: number | null }>('wallet').then((wallet) => { if (!here) return; const to = landOf(asks, wallet); if (to) window.location.replace(to); else fails(); }, fails);
     };
-    ask(TRIES); return () => { here = false; window.clearTimeout(timer); };
+    const wish = takes.current; takes.current = null; /** Where somebody stands there already, or the phone is not on the testnet, the wallet goes as it is: that page shows where it stands. */
+    if (!wish) ask(TRIES); else if ('at' in wish) void call('land.take', wish).then(() => undefined, () => undefined).then(() => { if (here) ask(TRIES); });
+    /** A wallet of that page is not this phone's: only what it signed is brought to the chain. */ else void call('land.pass', { places: [wish.claim] }).then(() => undefined, () => undefined).then(() => { if (here) window.location.replace(walletOf(wish.claim.whose)); });
+    return () => { here = false; window.clearTimeout(timer); };
   }, [goesOn, asks]);
   // What was chosen just now counts before the app has said it back.
   const [chosen, setChosen] = useState<Language | null>(null); const language = chosen ?? (inside && isLanguage(language_) ? language_ : spoken);
@@ -42,7 +45,7 @@ export function GardenApp() {
   };
   useEffect(() => { const look = readLook(theme); if (inside && look && !tells.current.goes) putOn(look); }, [inside, theme]);
   useEffect(() => {
-    const take = (found: Opened) => { const asked = askedBy(found.invite); if (found.paired) { setAsks(asked); cameFor.current = asked !== null; } return asked ? { ...found, invite: null } : found; };
+    const take = (found: Opened) => { const asked = askedBy(found.invite); if (found.paired) { setAsks(asked); takes.current = takesOf(found.invite); cameFor.current = asked !== null; } return asked ? { ...found, invite: null } : found; };
     const found = take(takeFragment(window.location, window.history)); if (found.invite || found.chat) setOpened(found);
     void begin(!found.chat && !cameFor.current);
     // The app or an invite may open the page again in the tab it is in.
