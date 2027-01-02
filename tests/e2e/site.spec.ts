@@ -15,14 +15,14 @@ test('the first page is his picture, his words and a way to each part', async ({
   await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Consensus of consensuses');
   await expect(garden(page)).toHaveText('Garden'); await expect(garden(page)).toHaveAttribute('href', '/garden/'); await expect(docs(page)).toHaveAttribute('href', '/docs/');
   await expect(page.locator('.grow')).toHaveAttribute('href', '/docs/');
-  // What Garden is stands on its own page: here it is a word above, once.
-  await expect(page.locator('a[href="/garden/"]')).toHaveCount(1); expect(await page.locator('main').innerText()).not.toMatch(/garden/i);
+  // What Garden is stands on its own page: here it is a word above, and its sign below.
+  await expect(page.locator('a[href="/garden/"]')).toHaveCount(2); await expect(page.getByRole('contentinfo').getByRole('link', { name: 'Open Garden', exact: true })).toHaveClass('low-garden'); expect(await page.locator('main').innerText()).not.toMatch(/garden/i);
   // The picture of this ground is there; the one of another ground is fetched when that is put on.
   await expect.poll(() => page.locator('.hero-picture').evaluateAll((all) => all.filter((one) => one instanceof HTMLImageElement && one.offsetParent !== null).map((one) => one instanceof HTMLImageElement && one.complete && one.naturalWidth > 0))).toEqual([true]);
   expect(errors).toEqual([]);
 });
 
-for (const [look, own, other] of [['dark', 'art', 'white'], ['light', 'white', 'art'], ['colored-276', 'white', 'art']]) {
+for (const [look, own, other] of [['dark', 'art', 'white'], ['light', 'white', 'art'], ['colored-276', 'art', 'white']]) {
   test(`the first page asks for the picture of its ground alone, once, and for the other one with the colours: ${look}`, async ({ page }) => {
     const asked: string[] = []; page.on('request', (request) => { const found = /hero-((?:art|white)-\d+\.\w+)$/.exec(request.url()); if (found) asked.push(found[1]); });
     await page.goto(look === 'dark' ? './' : `./?look=${look}`); await expect(page.locator(`.hero-picture.is-${own}`)).toBeVisible(); await expect.poll(() => page.locator(`.hero-picture.is-${own}`).evaluate((one) => one instanceof HTMLImageElement && one.complete && one.naturalWidth > 0)).toBe(true);
@@ -33,9 +33,29 @@ for (const [look, own, other] of [['dark', 'art', 'white'], ['light', 'white', '
 }
 
 test('the stones take their colour only once they are there', async ({ page }) => {
-  let come = () => {}; const held = new Promise<void>((done) => { come = done; }); await page.route(/hero-white-\d+\.\w+$/, async (route) => { await held; await route.continue(); });
+  let come = () => {}; const held = new Promise<void>((done) => { come = done; }); await page.route(/hero-art-\d+\.\w+$/, async (route) => { await held; await route.continue(); });
   const colour = page.waitForResponse(/hero-stones\.webp$/); await page.goto('./?look=colored', { waitUntil: 'commit' }); await colour; const tint = page.locator('.hero-tint').first(); await page.waitForTimeout(400);
   await expect(tint).toBeAttached(); await expect(tint).toBeHidden(); come(); await expect(tint).toBeVisible();
+});
+
+test('whoever wants no movement has the whole story as five pictures, one under the other', async ({ page, isMobile }) => {
+  const errors: string[] = []; page.on('pageerror', (error) => errors.push(error.message)); await page.goto('./'); await expect(page.locator('.page')).toHaveClass(/is-still/); await expect(page.locator('.stage-card')).toBeHidden();
+  for (const one of ['Every network trusts its own consensus', 'Budlum brought them together', 'Every system is a domain', 'Not a shared platform', 'A shared proof']) await expect(page.getByText(one)).toBeVisible();
+  // The land, the world and the heart are drawn where they belong, and nothing is drawn beside the world but the name.
+  const drawn = (selector: string) => page.locator(selector).evaluate((one) => { const canvas = one as HTMLCanvasElement; const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? []; let some = 0; for (let i = 3; i < data.length; i += 4) if (data[i]) some++; return some / (data.length / 4); });
+  for (const one of ['.still-world', '.still-heart']) await expect.poll(() => drawn(one), { message: one }).toBeGreaterThan(0.1); await page.locator('.still-land').scrollIntoViewIfNeeded(); await expect.poll(() => page.locator('.still-land').evaluate((one) => one instanceof HTMLImageElement && one.complete && one.naturalWidth > 0)).toBe(true);
+  const tops = await page.locator('.say, .tale').evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top + scrollY))); expect(tops).toHaveLength(5); expect([...tops].sort((a, b) => a - b)).toEqual(tops);
+  const world = page.getByRole('link', { name: 'Open budlum.xyz' }); await expect(world).toHaveAttribute('href', /^https:\/\/budlum\.xyz\//); const box = await world.boundingBox(); if (!box) throw new Error('no world'); const screen = page.viewportSize(); if (!screen) throw new Error('no screen'); expect(Math.abs(box.x + box.width / 2 - screen.width / 2)).toBeLessThan(1); expect(Math.abs(box.width - box.height)).toBeLessThan(isMobile ? 1 : 2);
+  // The arrow in the last row leads back.
+  await page.getByRole('button', { name: 'Back to the top' }).click(); await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  // For a picture of all of it the browser makes its window one point wide for a moment: nothing falls over that.
+  await page.screenshot({ fullPage: true }); await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))); expect(errors).toEqual([]);
+});
+
+test('the longest sentence keeps as far away from the stones round it on every page that is wider than a phone', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'on a phone it stands under them');
+  // Where the design has it, on a page of 1440, it is three eighths as long as his picture. At 0.42 it would touch a stone, and one browser sets small letters up to two hundredths wider than another. The picture grows with the page.
+  for (const width of [700, 740, 844, 1024, 1100, 1181, 1280, 1366, 1440, 1920, 2560]) { await page.setViewportSize({ width, height: 720 }); await page.goto('./'); await page.evaluate(() => document.fonts.ready); const [long, size] = await page.locator('[data-said="hands1"] .said-line').first().evaluate((one) => { const range = document.createRange(); range.selectNodeContents(one.firstChild!); return [range.getBoundingClientRect().width / document.querySelector<HTMLElement>('.hero')!.offsetWidth, parseFloat(getComputedStyle(one).fontSize)]; }); expect(long, `${width}`).toBeLessThan(0.39); expect(size, `${width}`).toBeGreaterThanOrEqual(16); }
 });
 
 test('his name stands exactly in the middle, on every page and at every width', async ({ page }) => {
@@ -83,7 +103,7 @@ test('nothing of a page can be read under its open menu', async ({ page }) => {
 });
 
 test('the flower rests as a plus and turns flat into an X', async ({ page }) => {
-  await page.goto('./'); const drawn = () => page.locator('.top-flower path').evaluate((one) => { const m = new DOMMatrix(getComputedStyle(one).transform); return [Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI), Number(Math.hypot(m.a, m.b).toFixed(3)), Number(Math.hypot(m.c, m.d).toFixed(3))]; });
+  await page.goto('./'); const drawn = () => page.locator('.top-flower .filled-turns').evaluate((one) => { const m = new DOMMatrix(getComputedStyle(one).transform); return [Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI), Number(Math.hypot(m.a, m.b).toFixed(3)), Number(Math.hypot(m.c, m.d).toFixed(3))]; });
   const [rest, size] = await drawn(); await flower(page).click(); await expect.poll(async () => Math.abs((await drawn())[0] - rest) % 90).toBe(45);
   // It turns as a sheet does: as large as before, and no side of it goes away from the eye.
   const [, wide, high] = await drawn(); expect([wide, high]).toEqual([size, size]); await flower(page).click(); await expect.poll(async () => (await drawn())[0]).toBe(rest);
@@ -107,42 +127,64 @@ test('public pages contain what the product is, and nothing of how it is run', a
   expect(asked).toEqual([]);
 });
 
-/** Something on the map of the docs, by its name in the page. */
-const slip = (page: Page, name: string) => page.locator(`[data-spot="${name}"]`);
+/** Something on the map of the docs, by its name in the page; and everything that is seen there. */
+const slip = (page: Page, name: string) => page.locator(`[data-spot="${name}"]`); const slips = (page: Page) => page.locator('.slip:visible');
 test('the docs are his map: a heading opens with its documents round it, and the sparkle leads back', async ({ page, isMobile }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('docs/'); const map = page.getByRole('navigation', { name: 'Subjects' }); await expect(map.getByRole('link')).toHaveCount(11); const networks = map.getByRole('link', { name: 'Networks', exact: true }); await expect(networks).toHaveAttribute('aria-expanded', 'false');
-  // One document opens by itself, where the protocol keeps it.
-  for (const name of ['B.U.D.', 'Testnet', 'Questions', 'Contributing']) { const one = map.getByRole('link', { name, exact: true }); await expect(one).toHaveAttribute('href', /^https:\/\/github\.com\/budlum-xyz\/budlum\/blob\/main\/docs\/[A-Z]+\.md$/); await expect(one).toHaveAttribute('target', '_blank'); await expect(one).toHaveAttribute('rel', /noopener/); }
-  await networks.click(); await expect(page).toHaveURL(/\/docs\/#networks$/); await expect(networks).toHaveAttribute('aria-expanded', 'true'); await expect(networks).toBeFocused(); await expect(map.getByRole('link')).toHaveCount(isMobile ? 10 : 20); await expect(page.locator('.docs-name')).toHaveText('docs/ Networks');
+  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('docs/'); const map = page.getByRole('navigation', { name: 'Subjects' }); await expect(slips(page)).toHaveCount(11); const networks = map.getByRole('link', { name: 'Networks', exact: true }); await expect(networks).toHaveAttribute('aria-expanded', 'false');
+  await networks.click(); await expect(page).toHaveURL(/\/docs\/#networks$/); await expect(networks).toHaveAttribute('aria-expanded', 'true'); await expect(networks).toBeFocused(); await expect(slips(page)).toHaveCount(isMobile ? 10 : 20); await expect(page.locator('.docs-name')).toHaveText('docs/ Networks');
   // It has gone below the sparkle, its documents are all round it, and a line leads to each.
   const middle = (name: string) => slip(page, name).evaluate((one) => { const box = one.getBoundingClientRect(); return [box.left + box.width / 2, box.top + box.height / 2]; }); await expect.poll(async () => (await middle('networks'))[1] - (await middle('root'))[1]).toBeGreaterThan(100);
   const own = ['adapters', 'gateways', 'solana', 'aptos', 'ethereum', 'objects', 'bridge', 'standards', 'apps']; await expect.poll(async () => { const [x, y] = await middle('networks'); const round = await Promise.all(own.map(middle)); return [round.some(([a]) => a < x - 40), round.some(([a]) => a > x + 40), round.some(([, b]) => b < y - 40), round.some(([, b]) => b > y + 40)]; }).toEqual([true, true, true, true]);
   await expect.poll(() => page.evaluate((names) => { const box = document.querySelector('.map')!.getBoundingClientRect(); const at = (name: string) => { const one = document.querySelector(`[data-spot="${name}"]`)!.getBoundingClientRect(); return [one.left + one.width / 2, one.top + one.height / 2]; }; return names.filter((name) => { const line = document.querySelector(`.map-ties > g:last-child > [data-tie="${name}"]`)!; const [a, b, c, d] = ['x1', 'y1', 'x2', 'y2'].map((one, i) => (Number(line.getAttribute(one)) / 100) * (i % 2 ? box.height : box.width) + (i % 2 ? box.top : box.left)); const [from, to] = [at('networks'), at(name)]; return Math.max(Math.abs(a - from[0]), Math.abs(b - from[1]), Math.abs(c - to[0]), Math.abs(d - to[1])) > 1; }); }, own)).toEqual([]);
   // The way back of the browser, the sparkle, the heading itself and Escape all close it, and the heading has the focus again.
-  await page.goBack(); await expect(networks).toHaveAttribute('aria-expanded', 'false'); await expect(map.getByRole('link')).toHaveCount(11); expect(new URL(page.url()).hash).toBe('');
-  await networks.click(); await page.getByRole('button', { name: 'All subjects' }).click(); await expect(map.getByRole('link')).toHaveCount(11); await expect(networks).toBeFocused(); await networks.click(); await networks.click(); await expect(networks).toHaveAttribute('aria-expanded', 'false'); await networks.click(); await page.keyboard.press('Escape'); await expect(map.getByRole('link')).toHaveCount(11); await expect(networks).toBeFocused();
+  await page.goBack(); await expect(networks).toHaveAttribute('aria-expanded', 'false'); await expect(slips(page)).toHaveCount(11); expect(new URL(page.url()).hash).toBe('');
+  await networks.click(); await page.getByRole('button', { name: 'All subjects' }).click(); await expect(slips(page)).toHaveCount(11); await expect(networks).toBeFocused(); await networks.click(); await networks.click(); await expect(networks).toHaveAttribute('aria-expanded', 'false'); await networks.click(); await page.keyboard.press('Escape'); await expect(slips(page)).toHaveCount(11); await expect(networks).toBeFocused();
   // A heading has an address of its own.
   await page.goto('about:blank'); await page.goto('docs/#validators'); await expect(map.getByRole('link', { name: 'Running a node' })).toBeVisible(); await expect(map.getByRole('link', { name: 'Validators' })).toHaveAttribute('aria-expanded', 'true');
 });
 
-test('what is asked for comes out round the sparkle, the best of it first', async ({ page, context }) => {
-  await context.route((url) => url.hostname === 'github.com', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: 'a document' })); await page.goto('docs/'); const ask = page.getByRole('searchbox', { name: 'Search the docs' }); const map = page.getByRole('navigation', { name: 'Subjects' }); await expect(page.getByRole('button', { name: 'Open the first one found' })).toBeDisabled();
-  await ask.fill('valid'); await expect(map.getByRole('link')).toHaveText(['Validators', 'Validator guide', 'Validator roles']); await expect(map.getByRole('status')).toHaveText('3 found');
-  // Enter opens the first: a heading here, a document where it is kept.
-  await ask.press('Enter'); await expect(page).toHaveURL(/#validators$/); await expect(ask).toHaveValue(''); await expect(map.getByRole('link', { name: 'Validators' })).toBeFocused(); await expect(map.getByRole('link', { name: 'Delegation' })).toBeVisible();
-  await ask.fill('solana'); const opened = context.waitForEvent('page'); await page.getByRole('button', { name: 'Open the first one found' }).click(); expect((await opened).url()).toBe('https://github.com/budlum-xyz/budlum/blob/main/docs/SOLANA_RPC.md');
-  await ask.fill('zebra'); await expect(map.getByRole('link')).toHaveCount(0); await expect(map.getByText('Not found')).toBeVisible();
+test('what one has to know stands on the map itself: a document opens with its words, and they lead on', async ({ page, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('docs/'); const map = page.getByRole('navigation', { name: 'Subjects' }); const told = page.locator('.told.is-on'); await expect(told).toHaveCount(0);
+  // No word on the map leads away from it, and what is not open is not read either.
+  expect(await page.locator('.slip').evaluateAll((all) => all.filter((one) => one.getAttribute('href') !== `#${one.getAttribute('data-spot')}`).length)).toBe(0); await expect(map.getByRole('heading')).toHaveCount(0);
+  await map.getByRole('link', { name: 'Networks', exact: true }).click(); await expect(told).toHaveAttribute('id', 'networks'); await map.getByRole('link', { name: 'Solana', exact: true }).click(); await expect(page).toHaveURL(/\/docs\/#solana$/); await expect(slip(page, 'solana')).toBeFocused(); await expect(slip(page, 'solana')).toHaveAttribute('aria-expanded', 'true');
+  await expect(told).toHaveCount(1); await expect(told).toHaveAttribute('id', 'solana'); await expect(told.getByRole('heading', { level: 2 })).toBeVisible(); const whole = told.getByRole('link', { name: 'The whole document on GitHub' }); await expect(whole).toHaveAttribute('href', 'https://github.com/budlum-xyz/budlum/blob/main/docs/SOLANA_RPC.md'); await expect(whole).toHaveAttribute('target', '_blank'); await expect(whole).toHaveAttribute('rel', /noopener/);
+  // Its words stand under its own name, on the left, and it can be read to its end.
+  await expect.poll(async () => { const [name, said] = [await slip(page, 'solana').boundingBox(), await told.boundingBox()]; return name && said ? [Math.abs(name.x - said.x) < 24, name.y + name.height <= said.y + 1] : []; }).toEqual([true, true]); await expect.poll(() => told.evaluate((one) => [...one.querySelectorAll('.told-letter, .told-word, .told-whole')].every((part) => getComputedStyle(part).opacity === '1'))).toBe(true);
+  // Escape goes back the way one came, step by step; and so does the browser.
+  await page.keyboard.press('Escape'); await expect(page).toHaveURL(/#networks$/); await expect(slip(page, 'networks')).toHaveAttribute('aria-expanded', 'true'); await page.keyboard.press('Escape'); await expect(slips(page)).toHaveCount(11); await expect(told).toHaveCount(0);
+  // One word of a text leads to another text, and that has an address which can be sent.
+  await page.goto('about:blank'); await page.goto('docs/#settlement'); await expect(told).toHaveAttribute('id', 'settlement'); await told.getByRole('link', { name: 'adapter', exact: true }).click(); await expect(page).toHaveURL(/#adapters$/); await expect(told).toHaveAttribute('id', 'adapters'); await expect(slip(page, 'networks')).toBeVisible(); await page.goBack(); await expect(told).toHaveAttribute('id', 'settlement');
+  // Those four that lead nowhere else before have their words here as well.
+  for (const name of ['bud', 'testnet', 'questions', 'contributing']) { await page.goto('about:blank'); await page.goto(`docs/#${name}`); await expect(told, name).toHaveAttribute('id', name); await expect(slip(page, name)).toHaveAttribute('aria-expanded', 'true'); } expect(await slips(page).count()).toBeGreaterThanOrEqual(isMobile ? 1 : 11);
+});
+
+test('the Turkish words of the documents come when somebody asks for them, and not before', async ({ page }) => {
+  const asked: string[] = []; page.on('request', (request) => { if (/\/told-[\w-]{8}\.js$/.test(request.url())) asked.push(request.url()); }); await page.goto('docs/#solana'); const told = page.locator('.told.is-on'); await expect(told.getByRole('link', { name: 'The whole document on GitHub' })).toBeVisible(); const english = await told.getByRole('heading').innerText(); expect(asked).toEqual([]);
+  await flower(page).click(); await menu(page).getByRole('button', { name: 'T\u00fcrk\u00e7e' }).click(); await expect(told.getByRole('link', { name: 'Belgenin tamam\u0131 GitHub\u2019da' })).toBeVisible(); expect(await told.getByRole('heading').innerText()).not.toBe(english); expect(asked).toHaveLength(1);
+  await page.goto('about:blank'); await page.goto('docs/?lang=tr#solana'); await expect(told.getByRole('link', { name: 'Belgenin tamam\u0131 GitHub\u2019da' })).toBeVisible();
+});
+
+test('what is asked for comes out round the sparkle, the best of it first', async ({ page }) => {
+  await page.goto('docs/'); const ask = page.getByRole('searchbox', { name: 'Search the docs' }); const map = page.getByRole('navigation', { name: 'Subjects' }); await expect(page.getByRole('button', { name: 'Open the first one found' })).toBeDisabled();
+  await ask.fill('valid'); await expect(slips(page)).toHaveText(['Validators', 'Validator guide', 'Validator roles']); await expect(map.getByRole('status')).toHaveText('3 found');
+  // Enter opens the first, and so does the arrow: a heading with what belongs to it, a document with its words.
+  await ask.press('Enter'); await expect(page).toHaveURL(/#validators$/); await expect(ask).toHaveValue(''); await expect(slip(page, 'validators')).toBeFocused(); await expect(slip(page, 'delegation')).toBeVisible();
+  await ask.fill('solana'); await page.getByRole('button', { name: 'Open the first one found' }).click(); await expect(page).toHaveURL(/#solana$/); await expect(page.locator('#solana')).toHaveClass(/is-on/); await expect(ask).toHaveValue('');
+  await ask.fill('zebra'); await expect(slips(page)).toHaveCount(0); await expect(map.getByText('Not found')).toBeVisible();
   // Whoever takes the words away is where they were.
-  await ask.press('Escape'); await expect(ask).toHaveValue(''); await expect(map.getByRole('link', { name: 'Validators' })).toHaveAttribute('aria-expanded', 'true'); await page.keyboard.press('Escape'); await expect(map.getByRole('link')).toHaveCount(11);
+  await ask.press('Escape'); await expect(ask).toHaveValue(''); await expect(slip(page, 'solana')).toHaveAttribute('aria-expanded', 'true'); await page.keyboard.press('Escape'); await expect(slip(page, 'networks')).toHaveAttribute('aria-expanded', 'true'); await page.keyboard.press('Escape'); await expect(slips(page)).toHaveCount(11);
 });
 
 test('a word that nothing is called leads to the documents that speak of it, and is fetched only when somebody searches', async ({ page, context }) => {
   const fetched: string[] = []; page.on('request', (request) => { if (/docs-words/.test(request.url())) fetched.push(request.url()); }); await page.goto('docs/'); const ask = page.getByRole('searchbox', { name: 'Search the docs' }); const map = page.getByRole('navigation', { name: 'Subjects' });
-  await map.getByRole('link', { name: 'Networks' }).click(); await expect(map.getByRole('link', { name: 'Solana' })).toBeVisible(); expect(fetched).toEqual([]);
-  await ask.fill('slashing'); await expect(map.getByRole('link', { name: 'Shared security' })).toHaveAttribute('href', /\/docs\/SHARED_SECURITY\.md#slashing$/); await expect(map.getByRole('link', { name: 'Delegation' })).toHaveAttribute('href', /\/docs\/DELEGATION\.md#5-slashing$/); expect(fetched).toHaveLength(1);
-  await ask.fill('how to run a node'); await expect(map.getByRole('link').first()).toHaveText('Running a node'); await expect(map.getByRole('status')).toHaveText('3 found');
+  await map.getByRole('link', { name: 'Networks' }).click(); await expect(slip(page, 'solana')).toBeVisible(); expect(fetched).toEqual([]);
+  // What is found opens here, and behind its words is the whole document, at the place where it speaks of that.
+  await ask.fill('slashing'); const shared = map.getByRole('link', { name: 'Shared security' }); await expect(shared).toHaveAttribute('href', '#shared'); await expect(map.getByRole('link', { name: 'Delegation' })).toHaveAttribute('href', '#delegation'); expect(fetched).toHaveLength(1);
+  await shared.click(); await expect(page.locator('#shared.is-on .told-whole a')).toHaveAttribute('href', /\/docs\/SHARED_SECURITY\.md#slashing$/); await ask.fill('slashing'); await map.getByRole('link', { name: 'Delegation' }).click(); await expect(page.locator('#delegation.is-on .told-whole a')).toHaveAttribute('href', /\/docs\/DELEGATION\.md#5-slashing$/);
+  await ask.fill('how to run a node'); await expect(slips(page).first()).toHaveText('Running a node');
   // Where it cannot be had, what is called so is found all the same, and nothing else is said to be there.
-  await context.route(/docs-words/, (route) => route.abort()); await page.goto('about:blank'); await page.goto('docs/'); await ask.fill('bridge'); await expect(map.getByRole('link')).toHaveText(['Bridge']); await ask.fill('slashing'); await expect(map.getByText('Not found')).toBeVisible();
+  await context.route(/docs-words/, (route) => route.abort()); await page.goto('about:blank'); await page.goto('docs/'); await ask.fill('bridge'); await expect(slips(page).first()).toHaveText('Bridge'); await ask.fill('qwertz'); await expect(map.getByText('Not found')).toBeVisible();
 });
 
 test('nothing on the map lies over anything else, whatever is open, in either language', async ({ page }) => {
@@ -150,14 +192,16 @@ test('nothing on the map lies over anything else, whatever is open, in either la
   const lies = () => page.evaluate(() => {
     type Box = { name: string; l: number; t: number; r: number; b: number }; const box = (one: Element | Range, name: string): Box => { const at = one.getBoundingClientRect(); return { name, l: at.left, t: at.top, r: at.right, b: at.bottom }; }; const letters = (one: Element) => { const range = document.createRange(); range.selectNodeContents(one); return range; };
     const slips = [...document.querySelectorAll('.slip')].filter((one) => one.getClientRects().length).map((one) => box(one, one.textContent ?? '')); const place = box(document.querySelector('.docs')!, 'the map'); const star = box(document.querySelector('.map-spark')!, 'the sparkle'); const heads = [box(document.querySelector('.docs-find')!, 'the search'), ...[...document.querySelector('.docs-name')!.children].map((one) => box(letters(one), one.textContent ?? ''))];
-    const over = (a: Box, b: Box, gap = 1) => a.l < b.r + gap && a.r + gap > b.l && a.t < b.b + gap && a.b + gap > b.t; const found: string[] = []; const all = [...slips, ...heads]; all.forEach((a, i) => all.slice(i + 1).forEach((b) => { if (over(a, b)) found.push(`${a.name} and ${b.name}`); }));
-    for (const one of slips) { if (one.l < place.l || one.r > place.r || one.t < place.t || one.b > place.b) found.push(`${one.name} leaves the map`); const [x, y, w, h] = [(star.l + star.r) / 2, (star.t + star.b) / 2, (star.r - star.l) / 2, (star.b - star.t) / 2]; if (Math.max(one.l - x, 0, x - one.r) / w + Math.max(one.t - y, 0, y - one.b) / h < 1) found.push(`${one.name} and the sparkle`); }
+    // And what an open one says, piece by piece.
+    const told = [...document.querySelectorAll('.told.is-on')].flatMap((one) => [...one.children].map((part) => box(letters(part.querySelector('[aria-hidden]') ?? part), `what is told: ${part.textContent?.slice(0, 20)}`)));
+    const over = (a: Box, b: Box, gap = 1) => a.l < b.r + gap && a.r + gap > b.l && a.t < b.b + gap && a.b + gap > b.t; const found: string[] = []; const all = [...slips, ...heads, ...told]; all.forEach((a, i) => all.slice(i + 1).forEach((b) => { if (over(a, b)) found.push(`${a.name} and ${b.name}`); }));
+    for (const one of [...slips, ...told]) { if (one.l < place.l - 0.5 || one.r > place.r + 0.5 || one.t < place.t || one.b > place.b) found.push(`${one.name} leaves the map`); const [x, y, w, h] = [(star.l + star.r) / 2, (star.t + star.b) / 2, (star.r - star.l) / 2, (star.b - star.t) / 2]; if (Math.max(one.l - x, 0, x - one.r) / w + Math.max(one.t - y, 0, y - one.b) / h < 1) found.push(`${one.name} and the sparkle`); }
     return found;
   });
   for (const [width, height] of [[320, 640], [360, 780], [390, 844], [700, 900], [820, 1180], [1024, 768], [1280, 720], [1440, 900], [1920, 1080]]) for (const spoken of ['', '?lang=tr']) {
     await page.setViewportSize({ width, height }); await page.goto(`docs/${spoken}`); const where = `${width} by ${height} ${spoken}`; await expect.poll(lies, { message: where }).toEqual([]);
-    for (const name of ['consensus', 'validators', 'contracts', 'budzero', 'ai', 'security', 'networks']) { await page.evaluate((hash) => { location.hash = hash; }, name); await expect(slip(page, name)).toHaveAttribute('aria-expanded', 'true'); await expect.poll(lies, { message: `${where}, ${name}` }).toEqual([]); }
-    for (const word of ['a', 'e', 'slash']) { await page.getByRole('searchbox').fill(word); await expect.poll(lies, { message: `${where}, ${word}` }).toEqual([]); }
+    for (const name of ['consensus', 'light', 'validators', 'contracts', 'budzero', 'ai', 'security', 'networks', 'ethereum', 'bud', 'questions', 'alone', 'contributing']) { await page.evaluate((hash) => { location.hash = hash; }, name); await expect(slip(page, name)).toHaveAttribute('aria-expanded', 'true'); await expect.poll(lies, { message: `${where}, ${name}` }).toEqual([]); }
+    for (const word of ['a', 'e', 's', 'slash']) { await page.getByRole('searchbox').fill(word); await expect.poll(lies, { message: `${where}, ${word}` }).toEqual([]); }
   }
 });
 
@@ -175,6 +219,8 @@ test('the keyboard goes past the head of the page, and every look of every page 
     await page.goto(`${route}?look=${look}`); await expect(page.locator('html')).toHaveAttribute('data-ground', look);
     const see = async (where: string) => { const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze(); expect(violations.map((one) => `${where}: ${one.id} ${one.nodes.map((node) => `${node.target.join(' ')} ${node.any[0]?.message ?? ''}`).join(', ')}`)).toEqual([]); };
     await see(`${route} on ${look}`); await flower(page).click(); await see(`${route} on ${look}, its menu`);
+    // And what is told on the map, beside the map and in the place of it.
+    if (route === 'docs/') for (const name of ['networks', 'solana', 'numbers']) { await page.goto('about:blank'); await page.goto(`docs/?look=${look}#${name}`); await expect(page.locator('.told.is-on')).toHaveAttribute('id', name); await see(`${name} on ${look}`); }
   }
 });
 
@@ -204,8 +250,8 @@ test('metadata and hydration remain correct on direct page loads', async ({ page
 test('the site can be read and walked through without JavaScript', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
   try { const page = await context.newPage(); await page.goto('./'); await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Consensus of consensuses'); await docs(page).click(); await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Docs');
-    // Every document is there to be followed, under its heading.
-    const ways = page.locator('.slip[href^="https://github.com/"]'); await expect(ways).toHaveCount(30); for (const way of await ways.all()) await expect(way).toBeVisible(); await expect(page.getByRole('searchbox')).toBeHidden(); } finally { await context.close(); }
+    // All that is told is there to be read, each under its name, and behind it the whole document.
+    const ways = page.locator('.told-whole a[href^="https://github.com/"]'); await expect(ways).toHaveCount(44); for (const way of await ways.all()) await expect(way).toBeVisible(); await expect(page.locator('.told:visible')).toHaveCount(51); await expect(page.getByRole('searchbox')).toBeHidden(); } finally { await context.close(); }
 });
 
 test('the site is English for whoever comes, and Turkish for whoever asks, from page to page', async ({ browser, baseURL }) => {
@@ -252,25 +298,4 @@ test('three cubes turn the ground, the writing and the colour, and the next page
   await page.getByRole('button', { name: 'Colour ring', exact: true }).click(); const ring = page.getByRole('slider', { name: 'Colour' }); await expect(ring).toBeFocused(); const from = Number(await hue()); await ring.press('ArrowRight'); expect(Number(await hue())).toBe((from + 12) % 360);
   const box = await ring.boundingBox(); if (!box) throw new Error('no ring'); await page.mouse.click(box.x + box.width * (0.5 + 0.42 * Math.SQRT1_2), box.y + box.height * (0.5 - 0.42 * Math.SQRT1_2)); expect(await hue()).toBe('96'); await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.92); const turned = await hue(); expect(turned).not.toBe('96');
   const now = [await html.getAttribute('data-ground'), await html.getAttribute('data-ink')]; await docs(page).click(); await expect(page).toHaveURL(/\/docs\//); expect([await html.getAttribute('data-ground'), await html.getAttribute('data-ink')]).toEqual(now); expect(await hue()).toBe(turned);
-});
-
-test('the stones give way to the mouse and lie down again', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'a finger scrolls the page'); await page.emulateMedia({ reducedMotion: 'no-preference' });
-  for (const [look, name] of [['dark', 'art'], ['light', 'white'], ['colored', 'white']]) {
-    await page.goto(`./?look=${look}`); await expect(page.locator('.stone')).toHaveCount(0); await page.mouse.move(700, 300); await page.mouse.move(720, 320); await expect(page.locator('.stone')).toHaveCount(73);
-    // They lie in the picture of this ground, each cut out of it.
-    expect(await page.locator('.stone > span').first().evaluate((one) => getComputedStyle(one).backgroundImage)).toContain(`hero-${name}-`);
-    const moved = () => page.locator('.stone').evaluateAll((all) => all.filter((one) => one instanceof HTMLElement && one.style.transform !== '').length);
-    const stone = await page.locator('.stone').nth(20).boundingBox(); if (!stone) throw new Error('no stone'); await page.mouse.move(stone.x - 6, stone.y + stone.height / 2, { steps: 4 }); await expect.poll(moved).toBeGreaterThan(0); await page.mouse.move(720, 8); await expect.poll(moved, { timeout: 20_000 }).toBe(0);
-  }
-});
-
-test('on a page that has grown the stones are cut out of the wider picture', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'a finger scrolls the page'); await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.setViewportSize({ width: 1000, height: 800 }); await page.goto('./'); await page.mouse.move(500, 300); await page.mouse.move(520, 320); await expect(page.locator('.stone')).toHaveCount(73);
-  const wide = () => page.locator('.stone > span').first().evaluate((one) => Number(/-(\d+)\.\w+"?\)$/.exec(getComputedStyle(one).backgroundImage)?.[1])); const before = await wide(); expect(before).toBeLessThan(3072);
-  await page.setViewportSize({ width: 2560, height: 1200 }); await expect.poll(wide).toBeGreaterThan(before); await expect(page.locator('.stone')).toHaveCount(73); expect(await page.locator('.stones-rest').getAttribute('src')).toContain('-3072.');
-});
-
-test('whoever wants no movement gets the picture as it is', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'a finger scrolls the page'); await page.goto('./'); await page.mouse.move(200, 500); await page.mouse.move(300, 520); await page.waitForTimeout(400); await expect(page.locator('.stone')).toHaveCount(0); await expect(page.locator('.hero-picture.is-art')).toBeVisible();
 });

@@ -51,7 +51,7 @@ A garden is a blockchain network that belongs to the people in it. One device is
 | Linux | x64, glibc 2.35 or newer, WebKitGTK 4.1, a keyring | `.deb`, `.rpm`, `.AppImage` | Released as `.deb` and `.rpm`. The site serves them |
 | iPhone, iPad | | | Not available. See below |
 
-The desktop packages are built by the [Garden desktop](.github/workflows/garden-desktop.yml) workflow, which keeps them for 14 days as artifacts of each run. The download page offers a computer its own file as soon as a release holds one; until then it leads to the phone.
+The desktop packages are built by the [Garden desktop](.github/workflows/garden-desktop.yml) workflow, which keeps them for 14 days as artifacts of each run: those for Windows and Linux with every change to the app, and the one for the Mac at the end of a release. The download page offers a computer its own file as soon as a release holds one; until then it leads to the phone.
 
 **Browsers.** The page has to reach the app at `127.0.0.1`. Chrome, Edge, Firefox and browsers built on them allow it. Safari blocks it for every site ([WebKit bug 171934](https://bugs.webkit.org/show_bug.cgi?id=171934)), so on a Mac the app opens the page in another installed browser and says so when there is none.
 
@@ -152,6 +152,7 @@ flowchart LR
 | `src/` | The website: React, TypeScript and Vite |
 | `src/garden/` | Garden's page, which is interface alone. Its Turkish is in `src/garden/l10n/tr-TR/` |
 | `src/scan/` | The scan of the testnet at `/scan/`. It has no server: it asks the garden that is open in the same browser |
+| `src/story/` | The first page: five scenes told by scrolling. The stones, the two lands and everything that grows on them are models made from the brand's drawings, in `art/`. It uses WebGL and no library, and is fetched after the page is there. Where it cannot run, or less movement is asked for, the same scenes stand still |
 | `src/soon/` | The world of cubes and flowers at `/soon/`, and with others in it the game of a group. It uses WebGL and no library |
 | `src/own/`, `src/look/` | The brand's drawings, colours and parts, shared by the page and the desktop app |
 | `garden/ffi/` | The native half in Rust: the node in process, the wallet, the way to devices elsewhere (`src/wide/`), the testnet (`src/commons.rs`) and the door the page talks to. It holds no chain rule, encoding or cryptography of its own |
@@ -255,7 +256,7 @@ Without the secrets the APK waits unsigned on the branch `garden-unsigned`. Add 
 
 ### Windows, macOS and Linux
 
-Start the **Garden desktop** workflow with `release` on, after the Android release of the same version. It builds and tests the app on all three systems and commits the files to `garden/release/`:
+Start the **Garden desktop** workflow with `release` on, after the Android release of the same version. It builds and tests the app on Windows and Linux, commits the files to `garden/release/`, and then begins with the Mac in a run of its own. A Mac takes hours and nothing waits for it: its file follows when it is there, and until then the page leads a Mac to the phone's app. `mac` tries the Mac alone, and with `release` it makes only that file again.
 
 - **Linux** needs no certificate. The `.deb` and `.rpm` always go.
 - **macOS** is signed when Apple's own check accepts the app on the runner. That takes a Developer ID Application certificate and notarization: the secrets `APPLE_CERTIFICATE` (the `.p12` in base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` (an app-specific one) and `APPLE_TEAM_ID`.
@@ -263,7 +264,7 @@ Start the **Garden desktop** workflow with `release` on, after the Android relea
 
 What has no valid signature goes with a `.unsigned` file beside it, and the run says so. The page then tells whoever fetched it how it is opened: on Windows **More info**, then **Run anyway**; on a Mac **Open Anyway** in System Settings under Privacy & Security. The project has neither certificate yet, so neither way of signing has been tried with a real one.
 
-To publish files that are built already, start the workflow with `from_run` set to the number of a run on this branch that passed. Its files for Windows and macOS are checked against their digests, marked as not signed and committed; nothing is built.
+To publish a file that is built already, start the workflow with `from_run` set to the number of a run on this branch that passed. Its file for Windows or for the Mac is checked against its digest, marked as not signed and committed; nothing is built. A file never takes the place of a newer version.
 
 GitHub takes no file over 100 MiB into a repository. The AppImage carries its own WebKit and is 108 MB, so it stays among the artifacts.
 
@@ -273,7 +274,7 @@ Whoever has no Garden reads the testnet on [budlum.xyz](https://budlum.xyz) from
 
 ### Website
 
-The **Website** workflow runs the gates and tests on every pull request and every night, and publishes `dist/` to GitHub Pages when changes reach `main`. It can also be started by hand. The domain is `budlum.com`; `PAGES_BASE_PATH` supports deployments under a path.
+The **Website** workflow runs the gates and tests on every pull request and every night, and publishes `dist/` to GitHub Pages when changes reach `main`. The browser tests run on four machines side by side, against the very files that are published. It can also be started by hand. The domain is `budlum.com`; `PAGES_BASE_PATH` supports deployments under a path.
 
 ## Design
 
@@ -286,7 +287,7 @@ The code draws from the same outlines. The desktop window uses `src/own/` and `s
 - Two columns are seen, one on a phone. What is opened out of a tab stands beside it, and the button it came from closes all of them. A tab is held by its arrow and put under another one; nothing is pressed together for it, the page goes on below, cube by cube. The line between a tab and the cubes round it can be drawn.
 - What somebody shared has their picture on its upper left corner and its sparkle on the upper right one. The name and what others said lie along the edge between them, and what can be done with it comes out of three dots.
 - A sign shows its own state: lines at rest, a soft body when it is on. In a garden everybody is a flower of the land, open while their device is here.
-- The site's docs are a map. `src/lib/docs.ts` says what is on it and where it stands. The documents are those of `protocol/docs/`; what they speak of is read out of them when the site is built (`src/lib/docs-words.ts`), so a search also finds words that no title has.
+- The site's docs are a map. `src/lib/docs.ts` says what is on it and where it stands. The little a visitor has to know of each document is told on the map, in the `told.ts` beside each language's strings, and the whole of it is one step away in `protocol/docs/`: `tests/unit/docs.test.mjs` holds every number that is told against it. What the documents speak of is read out of them when the site is built (`src/lib/docs-words.ts`), so a search also finds words that no title has.
 - What moves was made to move in the design file first. `docs/garden/figma-map.json` names the timeline of each movement and ties every frame to the address that shows it, and `garden_screens_match_figma` compares the page with the frames.
 
 ## Contributing

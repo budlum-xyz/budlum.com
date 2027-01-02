@@ -1,8 +1,25 @@
 name: Garden desktop
 
+# Windows and Linux are built for every change to the app. A Mac takes three
+# hours and is the last stage of a release: it begins once the files of the
+# others are out, and no change and no release waits for it.
+
 on:
   push:
     branches: [main]
+    paths:
+      - 'garden/desktop/**'
+      - 'garden/ffi/**'
+      - 'garden/codec/**'
+      - 'garden/mix/**'
+      - 'garden/qrv/**'
+      - 'garden/qrv1/**'
+      - 'garden/qrv2/**'
+      - 'garden/patches/**'
+      - 'protocol/**'
+      - 'src/own/**'
+      - 'src/look/**'
+      - '.github/workflows/garden-desktop.yml'
   pull_request:
     paths:
       - 'garden/desktop/**'
@@ -13,17 +30,22 @@ on:
       - 'garden/qrv1/**'
       - 'garden/qrv2/**'
       - 'garden/patches/**'
+      - 'protocol/**'
       - 'src/own/**'
       - 'src/look/**'
       - '.github/workflows/garden-desktop.yml'
   workflow_dispatch:
     inputs:
       release:
-        description: Put the files into garden/release. Those for Windows and macOS are signed when their certificate is among the secrets, and marked as not signed when it is not
+        description: Put the files for Windows and Linux into garden/release, and then begin with the one for the Mac. They are signed when their certificate is among the secrets, and marked as not signed when it is not
+        type: boolean
+        default: false
+      mac:
+        description: The Mac alone, as a trial or, with release on, for garden/release. A release begins this by itself
         type: boolean
         default: false
       from_run:
-        description: The number of a run of this workflow whose files for Windows and macOS go into garden/release as they are, not signed. Nothing is built
+        description: The number of a run of this workflow whose file for Windows or for the Mac goes into garden/release as it is, not signed. Nothing is built
         type: string
         default: ''
 
@@ -31,8 +53,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: garden-desktop-${{ github.ref }}${{ (inputs.release || inputs.from_run) && '-release' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # The Mac has a group of its own, so that the next release does not wait for
+  # it. Of two Macs only the newer one is needed.
+  group: garden-desktop-${{ github.ref }}${{ inputs.mac && '-mac' || '' }}${{ (inputs.release || inputs.from_run) && '-release' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || inputs.mac == true }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -42,28 +66,25 @@ jobs:
     name: ${{ matrix.name }}
     if: ${{ !inputs.from_run }}
     runs-on: ${{ matrix.runner }}
-    # An Intel Mac there needs more than three hours for both kinds.
-    timeout-minutes: 345
+    timeout-minutes: ${{ matrix.minutes }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows
-            runner: windows-latest
-            targets: x86_64-pc-windows-msvc
-            target: ''
-          # One app for both kinds of Mac, built on Intel: of the machines with
-          # Apple silicon there was none for hours, more than once.
-          - name: macOS (Apple silicon and Intel)
-            runner: macos-15-intel
-            targets: aarch64-apple-darwin, x86_64-apple-darwin
-            target: universal-apple-darwin
-          # The oldest system that has what the window is drawn with: what is
-          # built here runs on every newer one.
-          - name: Linux
-            runner: ubuntu-22.04
-            targets: x86_64-unknown-linux-gnu
-            target: ''
+        # One app for both kinds of Mac, built on Intel: of the machines with
+        # Apple silicon there was none for hours, more than once. It needs
+        # hours for the two.
+        # Linux is the oldest system that has what the window is drawn with:
+        # what is built there runs on every newer one.
+        include: >-
+          ${{ fromJSON(inputs.mac && '[
+            { "name": "macOS (Apple silicon and Intel)", "runner": "macos-15-intel", "minutes": 345,
+              "targets": "aarch64-apple-darwin, x86_64-apple-darwin", "target": "universal-apple-darwin" }
+          ]' || '[
+            { "name": "Windows", "runner": "windows-latest", "minutes": 150,
+              "targets": "x86_64-pc-windows-msvc", "target": "" },
+            { "name": "Linux", "runner": "ubuntu-22.04", "minutes": 120,
+              "targets": "x86_64-unknown-linux-gnu", "target": "" }
+          ]') }}
     defaults:
       run:
         shell: bash
@@ -93,7 +114,17 @@ jobs:
         run: |
           case "$RUNNER_OS" in
             Windows) choco install protoc --no-progress -y ;;
-            macOS) brew install protobuf ;;
+            # Homebrew has nothing ready for an Intel Mac any more and would
+            # compile it, cmake included, for forty minutes.
+            macOS)
+              curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o "$RUNNER_TEMP/protoc.zip" \
+                https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-osx-universal_binary.zip
+              echo "57e0423af36b491ba4d043c4a5b5346ce73464c397911b9ecb7ddf9b573896da  $RUNNER_TEMP/protoc.zip" | shasum -a 256 -c -
+              unzip -q "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
+              echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
+              echo "PROTOC=$RUNNER_TEMP/protoc/bin/protoc" >> "$GITHUB_ENV"
+              "$RUNNER_TEMP/protoc/bin/protoc" --version
+              ;;
             Linux)
               sudo apt-get update
               sudo apt-get install -y --no-install-recommends protobuf-compiler libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
@@ -308,7 +339,9 @@ jobs:
         if: inputs.from_run
         run: |
           cd "$RUNNER_TEMP/publish"
-          for file in *.exe *.dmg; do test -f "$file"; echo 'not signed' > "$file.unsigned"; done
+          # A run has the one or the other.
+          find . -maxdepth 1 -type f \( -name '*.exe' -o -name '*.dmg' \) -exec sh -c 'echo "not signed" > "$1.unsigned"' _ {} \;
+          ls ./*.unsigned
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ !inputs.from_run }}
         with:
@@ -341,6 +374,12 @@ jobs:
           git fetch --no-tags --depth=1 "$remote" "refs/heads/$GITHUB_REF_NAME"
           git checkout --quiet --force --detach FETCH_HEAD
           mkdir -p garden/release
+          # A Mac takes hours, and a newer release may be out by then. It stays.
+          there="$(find garden/release -type f -name 'budlum-garden-*-*' -printf '%f\n' | sed -nE 's/^budlum-garden-([0-9]+\.[0-9]+\.[0-9]+)-.*/\1/p' | sort -uV | tail -n 1)"
+          if [ "$(printf '%s\n' "$there" "$version" | sort -V | tail -n 1)" != "$version" ]; then
+            echo "::notice::$there is out already: $version is not put in its place"
+            exit 0
+          fi
           find garden/release -type f -name 'budlum-garden-*-*' ! -name "budlum-garden-$version-*" -delete
           # A file that is signed now was not always.
           for file in "$RUNNER_TEMP"/publish/*.sha256; do rm -f "garden/release/$(basename "$file" .sha256).unsigned"; done
@@ -353,3 +392,9 @@ jobs:
           git push "$remote" "HEAD:refs/heads/$GITHUB_REF_NAME"
           # A push made with this token starts no workflow by itself.
           if [ "$GITHUB_REF_NAME" = main ]; then gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main; fi
+      # The last stage, in a run of its own. Its file follows when it is there.
+      - name: Begin with the Mac
+        if: inputs.release && !inputs.mac && !inputs.from_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run garden-desktop.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f release=true -f mac=true

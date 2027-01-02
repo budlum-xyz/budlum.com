@@ -4,7 +4,7 @@
  * body with light on it and no line. Nothing is put around it. The colours are
  * those of look.css, so that a sign follows the ground and the ring.
  */
-import { memo, type CSSProperties } from 'react';
+import { memo, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { BLOOM, SIGNS, type SignName } from './signs.ts';
 
 const box = (size: number): CSSProperties => ({ width: size, height: size });
@@ -43,6 +43,15 @@ export const Pressed = memo(function Pressed({ name, size = 22, className = '' }
 /** A sign that goes from one to the other: `turns` for the sparkle, which is a cross once it is pressed. */
 export const Duo = memo(function Duo({ name, on, size = 22, as = name, className = '' }: { name: SignName; on: boolean; size?: number; /** What it is when it is pressed. */ as?: SignName; className?: string }) {
   return <span className={`duo${on ? ' is-on' : ''}${as !== name ? ' is-turning' : ''} ${className}`} style={box(size)} data-duo={name}><Sign name={name} size={size} className="duo-rest" /><Pressed name={as} size={size} className="duo-on" /></span>;
+});
+/** The arrow with which one sends something, turned upwards: every point of it goes a quarter round the middle. */
+const UP = (SIGNS.send.body ?? []).map((d) => d.replace(/(-?[\d.]+) (-?[\d.]+)/g, (_, x: string, y: string) => `${y} ${Math.round((100 - Number(x)) * 100) / 100}`));
+/** A sign that is full at rest as well: his flower over every page, and the arrow under it. Pressed, it is only its edge for a moment, and from there it fills again while it turns. The light stays where it is. `times` counts the presses. */
+export const Filled = memo(function Filled({ name, times = 0 }: { name: 'flower' | 'up'; times?: number }) {
+  const id = useId(); const all = name === 'up' ? UP : SIGNS.flower.body ?? [];
+  // Whoever presses again meanwhile turns it round from where it is.
+  const [edge, setEdge] = useState(false); const had = useRef(times); useEffect(() => { if (had.current === times) return; had.current = times; setEdge(true); const back = window.setTimeout(() => setEdge(false), 130); return () => window.clearTimeout(back); }, [times]);
+  return <svg className={`filled is-${name}${edge ? ' is-edge' : ''}`} viewBox="0 0 100 100" aria-hidden="true"><defs><mask id={id} maskUnits="userSpaceOnUse" x="-20" y="-20" width="140" height="140">{all.map((d) => <path key={d} className="filled-edge" d={d} />)}</mask></defs><g filter="url(#light-soft)"><g className="filled-turns"><g mask={`url(#${id})`}>{all.map((d) => <path key={d} d={d} fill="url(#light-body)" />)}</g></g></g></svg>;
 });
 /** Three dots, for what can be done with something: they turn upright while it is there to be chosen. */
 export const Dots = memo(function Dots({ on, size = 30 }: { on: boolean; size?: number }) {

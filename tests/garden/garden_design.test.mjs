@@ -60,13 +60,13 @@ test('garden_every_word_is_used', async () => {
 });
 
 test('garden_fonts_follow_the_rule', async () => {
-  const site = await read('src/styles.css'); const garden = await read('src/garden/garden.css'); const outside = await read('src/garden/outside.css'); const look = await read('src/look/look.css'); const parts = await read('src/look/parts.css');
+  const site = await read('src/styles.css'); const home = await read('src/pages/home.css'); const story = await read('src/story/story.css'); const told = await read('src/components/docs.css'); const garden = await read('src/garden/garden.css'); const outside = await read('src/garden/outside.css'); const look = await read('src/look/look.css'); const parts = await read('src/look/parts.css');
   assert.match(site, /@font-face\s*\{[^}]*font-family:\s*'Budlum'[^}]*url\('\/fonts\/Budlum-Regular\.woff2'\)/);
   // What is read is set in one face. The letters of the brand are for what is looked at: a name, a number, somebody's first letter.
   assert.match(site, /:root\s*\{[^}]*--text-face:\s*'Bricolage Grotesque'[^}]*font-family:\s*var\(--text-face\)/);
-  for (const [css, what] of [[site, /\.say \{[^}]*'Budlum'/], [site, /\.docs-name h1 \{[^}]*'Budlum'/], [outside, /\.entry-name h1 \{[^}]*'Budlum'/], [garden, /\.figure strong \{[^}]*'Budlum'/], [garden, /\.face \{[^}]*font-family: 'Budlum'/]]) assert.match(css, what);
+  for (const [css, what] of [[home, /\.say \{[^}]*'Budlum'/], [site, /\.docs-name h1 \{[^}]*'Budlum'/], [outside, /\.entry-name h1 \{[^}]*'Budlum'/], [garden, /\.figure strong \{[^}]*'Budlum'/], [garden, /\.face \{[^}]*font-family: 'Budlum'/]]) assert.match(css, what);
   // Wherever it stands it is drawn as the brand writes it, and no other face is named.
-  for (const css of [site, garden, outside, look, parts]) {
+  for (const css of [site, home, story, told, garden, outside, look, parts]) {
     assert.doesNotMatch(css, /@import|fonts\.googleapis|https?:\/\//);
     for (const [, face] of css.matchAll(/font(?:-family)?:[^;}]*?'([^']+)'/g)) assert.ok(['Budlum', 'Bricolage Grotesque'].includes(face), face);
   }

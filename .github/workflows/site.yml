@@ -55,6 +55,8 @@ jobs:
     permissions:
       contents: read
       pages: read
+    outputs:
+      base_path: ${{ steps.pages.outputs.base_path || '/' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,6 +79,14 @@ jobs:
       - name: Put the signed Garden APK into the site
         run: node scripts/garden-release.mjs dist
       - run: npm run test:built
+      - name: The site as it was built, for the browsers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: website
+          path: dist/
+          retention-days: 1
+          include-hidden-files: true
+          if-no-files-found: error
       - name: Upload website
         if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
@@ -86,21 +96,20 @@ jobs:
           retention-days: 1
           include-hidden-files: true
 
-  # The world of the game is painted without a graphics card here, and a picture
-  # of it takes a second: what is walked through goes side by side.
-  walks:
-    name: walks (${{ matrix.project }}, ${{ matrix.of }})
-    needs: gates
+  # The very site that is published, in a browser. The world of the game is
+  # painted without a graphics card here, which takes most of the time: a
+  # computer and a phone, Garden and the other pages, each on a machine of its
+  # own, and none waits for the others.
+  browser:
+    name: ${{ matrix.tests == 'garden' && 'Garden' || 'The other pages' }}, ${{ matrix.project }}
+    needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    permissions:
-      contents: read
-      pages: read
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         project: [desktop, mobile]
-        of: [the game of a garden, everything else]
+        tests: [garden, e2e]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,35 +118,30 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - name: Configure Pages
-        id: pages
-        if: github.ref == 'refs/heads/main'
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run build
-        env:
-          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
-      - name: Put the signed Garden APK into the site
-        run: node scripts/garden-release.mjs dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: website
+          path: dist
       - run: npx --no-install playwright install --with-deps chromium
-      - name: Walk through it
-        run: npm run test:e2e -- --project="$PROJECT" "$WHICH" "$GAME"
+      - name: The tests
         env:
-          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
+          PAGES_BASE_PATH: ${{ needs.build.outputs.base_path }}
           PROJECT: ${{ matrix.project }}
-          WHICH: ${{ matrix.of == 'everything else' && '--grep-invert' || '--grep' }}
-          GAME: garden_\w*(land|game|play|character|coins|testnet_is_asked|app_from_before_has)
+          TESTS: ${{ matrix.tests }}
+        run: npm run test:e2e -- --project="$PROJECT" "tests/$TESTS/"
+      # When the time is up as well: what was slow is in there.
       - name: Upload test diagnostics
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: website-test-results-${{ strategy.job-index }}
+          name: website-test-results-${{ matrix.project }}-${{ matrix.tests }}
           path: test-results/
           retention-days: 3
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event_name != 'schedule'
-    needs: [build, walks]
+    needs: [build, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
