@@ -28,10 +28,14 @@ use tokio::sync::broadcast;
 use crate::blocks::Blocks;
 use crate::device::{ChatMarks, Seen};
 use crate::film::Hand;
+use crate::land::Land;
 use crate::lane::{Hears, Lanes, Member};
 use crate::methods::{refuse, Refusal};
+use crate::near::{Near, SOUGHT};
+use crate::out::Wishes;
 use crate::rest::{until_the_minute, Looks};
 use crate::rpc::Rpc;
+use crate::seats::Seats;
 use crate::soil::{number, Soil, Unread};
 
 /// The commitment of a sealed post's metadata: the chain keeps this and no
@@ -87,8 +91,26 @@ const MOST_BEFORE: u64 = 64 << 20;
 const ROOM: u64 = 128 << 20;
 /// So long the last word of a call is still brought to whoever is connected.
 const LAST_WORD: Duration = Duration::from_secs(12);
+/// Where the order is kept in which the members of a garden came.
+const SEATS: &str = "seats.json";
 /// How long after its last frame a call is over, however it ended.
 const CALL_OVER: Duration = Duration::from_secs(100);
+/// Where what was said out on the land is kept: its chain is another one every
+/// month, and the sessions go with it.
+const TALKS: &str = "talks";
+/// So much of one talk is kept that way.
+const MOST_TALK: usize = 600;
+/// How often somebody out there is looked for again to whom something is still
+/// to be said, while a page is open and while none is, and for how long each
+/// time. They may have come back by then.
+const SEEKS_OPEN: Duration = Duration::from_secs(45);
+const SEEKS: Duration = Duration::from_secs(10 * 60);
+const SEEKS_FOR: Duration = Duration::from_secs(25);
+/// So often what the chain says of who has made something is read.
+const MAKERS: Duration = Duration::from_secs(5 * 60);
+/// So many words somebody may be told who has never answered: the node of
+/// whoever hears them takes no more.
+const UNANSWERED: usize = 8;
 
 /// Seconds since 1970.
 #[must_use]
@@ -722,6 +744,9 @@ struct Chat {
     messages: Vec<Message>,
     /// When this phone last had something to do with it, for a call.
     touched: Option<Instant>,
+    /// It is from a month whose chain is over. It is kept, and nothing is said
+    /// in it any more: what comes now is in another session of the same chat.
+    past: bool,
 }
 
 impl Chat {
@@ -931,6 +956,12 @@ struct State {
     lists: BTreeMap<u64, Vec<u64>>,
     /// Why the invite did not admit this phone, when it did not.
     join_refused: Option<String>,
+    /// Out on the land, whoever is there is called what they are called there;
+    /// and each member by the name of their node.
+    land: Option<Arc<Land>>,
+    peers: BTreeMap<String, String>,
+    /// Every session the node has was looked at since the start.
+    listened: bool,
 }
 
 impl State {
@@ -984,6 +1015,20 @@ pub struct Place {
     pub uploads: PathBuf,
     /// Where what is worth something only now goes to the pages.
     pub pages: Pages,
+    /// It is no garden but the land all wallets of the testnet share.
+    pub open: Option<Open>,
+    /// Where it is kept what the others of a garden were seen to look like.
+    pub seen: Option<Arc<crate::out::Seen>>,
+}
+
+/// What belongs to a life out on the land, where nobody is a member with the
+/// others and everybody may talk with everybody: the land, who is near on it,
+/// and what this user wants to be there.
+#[derive(Clone)]
+pub struct Open {
+    pub land: Arc<Land>,
+    pub near: Arc<Near>,
+    pub wishes: Arc<Wishes>,
 }
 
 /// What goes to the pages as bytes, each saying first what it is.
@@ -1005,6 +1050,12 @@ pub const NOW_LOOKS: u8 = 4;
 pub const NOW_SYMBOL: u8 = 5;
 /// See [`NOW_LAND`].
 pub const NOW_WHOLE: u8 = 6;
+/// On which lot of the land this user is now, as two numbers of four bytes, so
+/// that the app knows who is near. Nothing behind it: they are not out there.
+pub const NOW_LOT: u8 = 8;
+/// What somebody looks like in the game: who (32), eight bytes that name it
+/// there, and what it says. For one of the four it says which, and has no name.
+pub const NOW_WEARS: u8 = 9;
 /// So often a phone that was knocked at looks again soon after: what lies in
 /// the chat may be a moment behind the knock.
 const KNOCKED: u8 = 5;
@@ -1015,7 +1066,15 @@ struct Ear(Weak<Life>);
 impl Hears for Ear {
     fn land(&self, from: &Member, state: &[u8]) {
         if let Some(life) = self.0.upgrade() {
-            life.to_pages(NOW_LAND, &[from, state]);
+            // Whoever says where they are to somebody far away, or to somebody
+            // who wants nothing to do with them, says it to nobody.
+            let heard = life
+                .open
+                .as_ref()
+                .is_none_or(|open| open.near.is_near(from));
+            if heard {
+                life.to_pages(NOW_LAND, &[from, state]);
+            }
         }
     }
 
@@ -1040,8 +1099,41 @@ impl Hears for Ear {
         }
     }
 
+    fn wears(&self, from: &Member, said: &[u8]) {
+        let Some(life) = self.0.upgrade() else { return };
+        let look = serde_json::from_slice(said).ok();
+        let Some(look) = look.as_ref().and_then(crate::land::Look::read) else {
+            return;
+        };
+        if let Some(seen) = &life.seen {
+            seen.keep(from, &look);
+        }
+        let (name, text) = look.told();
+        life.to_pages(NOW_WEARS, &[from, &name, text.as_bytes()]);
+    }
+
     fn here(&self) -> Option<Vec<Member>> {
         self.0.upgrade().map(|life| life.near())
+    }
+
+    fn near(&self) -> Option<Vec<Member>> {
+        let life = self.0.upgrade()?;
+        let Some(open) = &life.open else {
+            return Some(life.near());
+        };
+        Some(open.near.hears().into_iter().map(|(who, _)| who).collect())
+    }
+
+    fn sees(&self, who: &Member) -> bool {
+        let life = self.0.upgrade();
+        let open = life.as_ref().and_then(|life| life.open.as_ref());
+        open.is_none_or(|open| open.near.sees(who))
+    }
+
+    fn lets_in(&self, who: &Member) -> bool {
+        let life = self.0.upgrade();
+        let open = life.as_ref().and_then(|life| life.open.as_ref());
+        !open.is_some_and(|open| open.near.is_blocked(who))
     }
 
     fn knock(&self) {
@@ -1142,7 +1234,19 @@ pub struct Life {
     leaving: Mutex<BTreeSet<String>>,
     /// The last blocks, each as it was read once.
     blocks: Blocks,
+    /// What there is only out on the land, when it is that.
+    open: Option<Open>,
+    seen: Option<Arc<crate::out::Seen>>,
+    /// In which order the members came, for the lots they have in the game.
+    seats: Mutex<Seats>,
+    /// When somebody was last looked for there because something is still to
+    /// be said to them, and when it was last read who has made something.
+    sought: Mutex<BTreeMap<String, Instant>>,
+    makers: Mutex<Option<Instant>>,
 }
+
+/// What one of a life's threads does all the while.
+type Work = fn(&Arc<Life>);
 
 impl Life {
     /// Begin living in the garden whose node answers at `rpc` and `operator`
@@ -1162,10 +1266,19 @@ impl Life {
             dir,
             uploads,
             pages,
+            open,
+            seen,
         } = place;
-        for name in ["pending", "uploads", OWED] {
+        let seats = Seats::load(&dir.join(SEATS));
+        for name in ["pending", "uploads", OWED, TALKS] {
             let _ = std::fs::create_dir_all(dir.join(name));
         }
+        let (out, land) = (open.is_some(), open.as_ref().map(|o| o.land.clone()));
+        let chats = if out {
+            read_talks(&dir.join(TALKS))
+        } else {
+            BTreeMap::new()
+        };
         soil.keep.serve();
         let keep = soil.keep.clone();
         let owed = read_owed(&dir.join(OWED), &me);
@@ -1194,8 +1307,15 @@ impl Life {
             state: Mutex::new(State {
                 pending: read_pending(&dir.join("pending")),
                 owed,
+                chats,
+                land,
                 ..State::default()
             }),
+            open,
+            seen,
+            seats: Mutex::new(seats),
+            sought: Mutex::default(),
+            makers: Mutex::default(),
             dir,
             events,
             shown: AtomicBool::new(false),
@@ -1207,12 +1327,22 @@ impl Life {
             lives: Mutex::default(),
             blocks: Blocks::default(),
         });
-        for (name, run) in [
-            ("garden-look", Self::look_on as fn(&Arc<Self>)),
-            ("garden-plant", |life| life.plant_on()),
-            ("garden-keep", |life| life.keep_on()),
-            ("garden-post", |life| life.post_on()),
-        ] {
+        // Nobody posts out there, and there is no talk of all of them.
+        let threads: &[(&str, Work)] = if out {
+            &[
+                ("garden-look", Self::look_on),
+                ("garden-keep", |life| life.keep_on()),
+                ("garden-stand", |life| life.stand_on()),
+            ]
+        } else {
+            &[
+                ("garden-look", Self::look_on),
+                ("garden-plant", |life| life.plant_on()),
+                ("garden-keep", |life| life.keep_on()),
+                ("garden-post", |life| life.post_on()),
+            ]
+        };
+        for (name, run) in threads.iter().copied() {
             let life = life.clone();
             let _ = std::thread::Builder::new()
                 .name(name.into())
@@ -1418,6 +1548,10 @@ impl Life {
 
     /// The chain: its height, its members and the records minted since.
     fn look(&self) {
+        if let Some(open) = &self.open {
+            self.look_out(open);
+            return;
+        }
         let Some(height) = self
             .rpc
             .call_sync("bud_getStatus", json!([]))
@@ -1453,6 +1587,11 @@ impl Life {
             }
             (read, tip.unwrap_or_default())
         };
+        // Who came first does not wait for what was shared.
+        let known = self.lock().members.clone();
+        if !known.is_empty() && self.seats().follow(&self.rpc, height) {
+            self.tell(&json!({ "type": "members" }));
+        }
         if read.as_ref() == Some(&(height, tip.clone())) {
             return;
         }
@@ -1564,6 +1703,291 @@ impl Life {
         // A share that is in the garden now, or one that stands in the way of
         // nothing any more.
         self.wake();
+    }
+
+    /// One look out on the land: how far the chain is, who is there by it and
+    /// where, and whom this phone is connected to.
+    fn look_out(&self, open: &Open) {
+        let status = self.rpc.call_sync("bud_getStatus", json!([])).ok();
+        let Some(height) = status.and_then(|s| s.get("blockNumber").and_then(number)) else {
+            return;
+        };
+        let info = self.operator.call_sync("bud_nodeInfo", json!([])).ok();
+        let connected: Option<Vec<String>> = info
+            .as_ref()
+            .and_then(|v| serde_json::from_value(v.get("peers")?.clone()).ok());
+        let tip = info.as_ref().map(|v| text_of(v, "blockHash"));
+        let tip = tip.unwrap_or_default();
+        let moved = self.lock().read.as_ref() != Some(&(height, tip.clone()));
+        let mut told = Vec::new();
+        let (mut done, mut changed) = (!moved, false);
+        if moved {
+            let asked = self.rpc.call_sync("bud_gardenMembers", json!([])).ok();
+            let members = asked.and_then(|v| serde_json::from_value::<Vec<String>>(v).ok());
+            loop {
+                let read = open.land.follow(&self.rpc, height);
+                changed |= read.changed;
+                done = open.land.height() == Some(height);
+                if !read.more || self.ended() {
+                    break;
+                }
+                // Whoever waits for it sees the first of them already.
+                self.tell(&json!({ "type": "lots" }));
+            }
+            if let Some(members) = members {
+                let keys = members.iter().filter_map(|m| crate::soil::parse32(m));
+                changed |= open.land.set_roles(keys.collect(), self.read_makers());
+                let mut st = self.lock();
+                if st.members != members {
+                    let named = members.iter().filter_map(|m| {
+                        let peer = crate::peers::peer_id(&crate::soil::parse32(m)?)?;
+                        Some((peer, m.clone()))
+                    });
+                    st.peers = named.collect();
+                    st.members = members;
+                }
+            }
+        }
+        {
+            let mut st = self.lock();
+            let here = connected.map(|all| {
+                let known = all.iter().filter_map(|peer| st.peers.get(peer).cloned());
+                known.collect::<BTreeSet<String>>()
+            });
+            if let Some(here) = here.filter(|here| *here != st.here) {
+                st.now_here(here);
+                told.push(json!({ "type": "members" }));
+            }
+            if st.height.is_none() {
+                told.push(json!({ "type": "status" }));
+            }
+            st.height = Some(height);
+            if moved {
+                st.moved = Some(Instant::now());
+            }
+            st.whole = true;
+            if done {
+                st.read = Some((height, tip));
+            }
+        }
+        if changed {
+            told.push(json!({ "type": "lots" }));
+        }
+        for event in &told {
+            self.tell(event);
+        }
+        if moved || !told.is_empty() {
+            self.wake();
+        }
+        self.seek_waiting(open);
+    }
+
+    /// Who has made something that stands on the chain: their lot has the wide
+    /// flower. Nothing when it was asked a moment ago.
+    fn read_makers(&self) -> Option<BTreeSet<Member>> {
+        let mut read = self.makers.lock().unwrap_or_else(PoisonError::into_inner);
+        if read.is_some_and(|at| at.elapsed() < MAKERS) {
+            return None;
+        }
+        let apps = self.rpc.call_sync("bud_hubGetApps", json!([0, 100])).ok()?;
+        *read = Some(Instant::now());
+        let who = |app: &Value| crate::soil::parse32(app.get("developer")?.as_str()?);
+        Some(apps.as_array()?.iter().filter_map(who).collect())
+    }
+
+    /// Look for these people out there: something is to be said to them, or
+    /// somebody looks at what was.
+    fn reach(&self, with: &[String], long: Duration) {
+        let Some(open) = &self.open else { return };
+        let now = Instant::now();
+        let others = with.iter().filter(|who| **who != self.me);
+        for who in others.filter_map(|who| crate::soil::parse32(who)) {
+            open.near.seek(who, long, now);
+        }
+    }
+
+    /// Whoever has not got yet what was said to them is looked for again from
+    /// time to time: they may be there by now, and do not know that anybody
+    /// waits for them.
+    fn seek_waiting(&self, open: &Open) {
+        let every = if self.close_by() { SEEKS_OPEN } else { SEEKS };
+        let waits: BTreeSet<String> = {
+            let st = self.lock();
+            let chats = st.chats.values().filter(|c| !c.past && !c.call);
+            let chats = chats.filter(|c| c.waits_from.is_some() && !c.messages.is_empty());
+            let others = chats.flat_map(|c| &c.parties).filter(|p| **p != self.me);
+            others.filter(|p| !st.here.contains(*p)).cloned().collect()
+        };
+        let mut sought = self.sought.lock().unwrap_or_else(PoisonError::into_inner);
+        sought.retain(|who, _| waits.contains(who));
+        let now = Instant::now();
+        for who in waits {
+            if sought.get(&who).is_some_and(|at| now < *at + every) {
+                continue;
+            }
+            if let Some(member) = crate::soil::parse32(&who) {
+                open.near.seek(member, SEEKS_FOR, now);
+                sought.insert(who, now);
+            }
+        }
+    }
+
+    /// Have the chain say what this user wants to be on the land: where they
+    /// stand, and what they look like. Every month's chain is told anew.
+    fn stand_on(&self) {
+        let Some(open) = &self.open else { return };
+        let Some(me) = crate::soil::parse32(&self.me) else {
+            return;
+        };
+        let mut seen = 0;
+        while !self.ended() {
+            let ready = {
+                let st = self.lock();
+                let knows = st.height == open.land.height() && st.listened;
+                st.members.contains(&self.me) && knows
+            };
+            let word = ready.then(|| open.wishes.to_say(&open.land, &me)).flatten();
+            if let Some(word) = word {
+                let said = || {
+                    let next = open.wishes.to_say(&open.land, &me);
+                    next.as_ref() != Some(&word)
+                };
+                let raw = word.write();
+                let transfer = TransactionType::Transfer;
+                let sent = self
+                    .soil
+                    .send_patiently(&transfer, &raw, &said, &|| self.ended());
+                if let Err((code, why)) = &sent {
+                    tracing::debug!("Not said on the land: {code} {why}");
+                }
+                // The look that reads the block tells everybody.
+                pulse::tell();
+                self.pause(Duration::from_secs(if sent.is_ok() { 3 } else { 20 }));
+                continue;
+            }
+            if ready && self.bring_places(open, &me) {
+                continue;
+            }
+            if ready {
+                open.wishes.settle(&open.land, &me);
+                self.say_again();
+            }
+            self.rest(&mut seen, until_the_minute());
+        }
+    }
+
+    /// Bring cubes to the chain that were taken on budlum.xyz, where that is
+    /// this phone's to do. Whether there were any.
+    fn bring_places(&self, open: &Open, me: &Member) -> bool {
+        let all = open.land.to_bring(me);
+        if all.is_empty() {
+            return false;
+        }
+        let there = || {
+            let mut all = all.iter();
+            all.all(|one| open.land.shows(&one.whose, one.at, one.when))
+        };
+        let (raw, transfer) = (crate::claim::Claim::bring(&all), TransactionType::Transfer);
+        let sent = self
+            .soil
+            .send_patiently(&transfer, &raw, &there, &|| self.ended());
+        if let Err((code, why)) = &sent {
+            tracing::debug!("Not brought to the land: {code} {why}");
+        }
+        pulse::tell();
+        self.pause(Duration::from_secs(if sent.is_ok() { 2 } else { 20 }));
+        true
+    }
+
+    /// What nobody had taken yet when the last month's chain ended is said once
+    /// more, in this one's.
+    fn say_again(&self) {
+        let waits: Vec<(String, Vec<String>, Vec<Message>)> = {
+            let st = self.lock();
+            let past = st.chats.iter().filter(|(_, c)| c.past);
+            past.filter_map(|(id, c)| {
+                let from = c.waits_from?;
+                let own = c
+                    .messages
+                    .iter()
+                    .filter(|m| m.sender == self.me && m.seq >= from && m.kind != LATER);
+                let with = c.parties.iter().filter(|p| **p != self.me);
+                Some((id.clone(), with.cloned().collect(), own.cloned().collect()))
+            })
+            .collect()
+        };
+        for (session, with, messages) in waits {
+            for m in &messages {
+                let body = if m.kind == "text" {
+                    m.text.as_bytes()
+                } else {
+                    &m.body
+                };
+                let name = if m.kind == "text" { "" } else { &m.text };
+                let write = |_: &str| {
+                    let (media, kept) = (&m.media_type, m.kept.clone());
+                    write_message(&m.kind, name, media, None, None, body, kept)
+                };
+                if self.open_chat(&with).is_err() || self.say_anew_into(&with, &write).is_err() {
+                    return;
+                }
+            }
+            if let Some(chat) = self.lock().chats.get_mut(&session) {
+                chat.messages.retain(|m| !messages.contains(m));
+                chat.waits_from = None;
+            }
+            self.keep_talk(&session);
+        }
+    }
+
+    /// Say something in the session there is with these people, and in a new
+    /// one where there is none this phone can speak in.
+    fn say_anew_into(
+        &self,
+        with: &[String],
+        write: &dyn Fn(&str) -> Vec<u8>,
+    ) -> Result<(), Refusal> {
+        let live = {
+            let st = self.lock();
+            let parties: BTreeSet<&String> = with.iter().collect();
+            let mut all = st
+                .chats
+                .iter()
+                .filter(|(_, c)| !c.past && !c.call && !c.lost);
+            let same = |c: &Chat| {
+                let others = c.parties.iter().filter(|p| **p != self.me);
+                others.collect::<BTreeSet<&String>>() == parties
+            };
+            all.find(|(_, c)| same(c)).map(|(id, _)| id.clone())
+        };
+        match live {
+            Some(into) => self.say_into(&into, &write(&into)),
+            None => self.say_anew(with, write),
+        }
+    }
+
+    /// Keep what was said in a session beside the chain it goes with.
+    fn keep_talk(&self, session: &str) {
+        if self.open.is_none() {
+            return;
+        }
+        let Some(name) = crate::soil::parse32(session) else {
+            return;
+        };
+        let file = self.dir.join(TALKS).join(hex::encode(name));
+        let kept = {
+            let st = self.lock();
+            let chat = st.chats.get(session).filter(|c| !c.call);
+            chat.and_then(|chat| talk_of(chat, &self.me))
+        };
+        let Some(raw) = kept else {
+            let _ = std::fs::remove_file(file);
+            return;
+        };
+        let begun = file.with_extension("new");
+        if std::fs::write(&begun, raw).is_ok() {
+            let _ = std::fs::rename(begun, file);
+        }
     }
 
     /// Who took a record back since the height `read`: `None` when that cannot
@@ -1882,7 +2306,7 @@ impl Life {
             let mut st = self.lock();
             let before = st.chats.len();
             st.chats
-                .retain(|id, _| sessions.contains(id) || !known.contains(id));
+                .retain(|id, c| c.past || sessions.contains(id) || !known.contains(id));
             if st.chats.len() != before {
                 drop(st);
                 self.tell(&json!({ "type": "chats" }));
@@ -1894,6 +2318,7 @@ impl Life {
             }
             self.hear(&session, news);
         }
+        self.lock().listened = true;
         true
     }
 
@@ -1980,7 +2405,8 @@ impl Life {
         let is_call = status.get("kind").and_then(Value::as_str) == Some("call");
         let reading = (!is_call).then_some(reading);
         let lost = status.get("lost").and_then(Value::as_bool) == Some(true);
-        let known = self.lock().chats.get(session).cloned();
+        // What was kept of it is not needed where the node has all of it.
+        let known = self.lock().chats.get(session).filter(|c| !c.past).cloned();
         let new = known.is_none();
         if let Some(known) = &known {
             if known.call && known.touched.is_some_and(|at| at.elapsed() > CALL_OVER) {
@@ -2033,6 +2459,10 @@ impl Life {
         if said && !is_call {
             came = self.read_chat(session, &mut chat);
         }
+        if came.iter().any(|m| m.sender != self.me) {
+            // They wait for an answer now, and it is to find its way.
+            self.reach(&chat.parties, SOUGHT);
+        }
         // What was taken back goes from the page once the node says so.
         let caught_up = was_behind && chat.behind.is_none();
         let call = chat.call;
@@ -2072,6 +2502,7 @@ impl Life {
 
     /// Tell the page that a chat changed, or what the whole garden says.
     fn said_in(&self, session: &str) {
+        self.keep_talk(session);
         let (talk, names) = {
             let st = self.lock();
             let talk = st.chats.get(session).is_some_and(Chat::is_talk);
@@ -2787,14 +3218,47 @@ impl Life {
         }
     }
 
-    /// The members, each with what they are called.
+    fn seats(&self) -> MutexGuard<'_, Seats> {
+        self.seats.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The members, each with what they are called, and the how manieth they
+    /// came to the garden: that stays, whoever comes or leaves after them. Out
+    /// on the land there are far too many for a page, and it is told of those
+    /// who are near and those this user talks with.
     #[must_use]
     pub fn members(&self) -> Vec<Value> {
         let st = self.lock();
+        if let Some(open) = &self.open {
+            let near = open.near.hears().into_iter();
+            let near = near.map(|(who, _)| format!("0x{}", hex::encode(who)));
+            let talks = st.chats.values().flat_map(|c| c.parties.iter().cloned());
+            let all: BTreeSet<String> = near.chain(talks).chain([self.me.clone()]).collect();
+            return all
+                .iter()
+                .map(|who| person_of(&st, who, &self.me))
+                .collect();
+        }
+        let seats = self.seats();
         st.members
             .iter()
-            .map(|address| person_of(&st, address, &self.me))
+            .map(|address| {
+                let mut one = person_of(&st, address, &self.me);
+                one["seat"] = json!(seats.of(address));
+                one
+            })
             .collect()
+    }
+
+    /// Somebody, whoever they are, as the page meets them.
+    #[must_use]
+    pub fn person(&self, address: &str) -> Value {
+        person_of(&self.lock(), address, &self.me)
+    }
+
+    /// This user looks like this in the game from now on.
+    pub fn wear(&self, look: &crate::land::Look) {
+        self.lanes.wear(look.told().1.into_bytes());
     }
 
     /// Everybody in the garden, the user first, and whether they are here now.
@@ -3592,6 +4056,8 @@ impl Life {
     ///
     /// `no_chat` for a session this phone is no party of.
     pub fn chat(&self, session: &str) -> Result<(Value, Seen), Refusal> {
+        // Somebody looks at it, and wants to know whether the other is there.
+        self.reach(&self.parties_of(session), SOUGHT);
         let st = self.lock();
         let all = together(&st, session);
         let (first, chat) = (all.first())
@@ -3800,6 +4266,7 @@ impl Life {
         if wanted.len() < 2 {
             return Err(refuse("bad_request", "with"));
         }
+        self.reach(with, SOUGHT);
         // Two first words at once are said in one chat.
         let _alone = self.opening.lock().unwrap_or_else(PoisonError::into_inner);
         let others: BTreeSet<String> = wanted.iter().filter(|p| **p != self.me).cloned().collect();
@@ -3988,6 +4455,13 @@ impl Life {
     }
 
     fn say_into(&self, session: &str, message: &[u8]) -> Result<(), Refusal> {
+        if self.open.is_some() {
+            let parties = self.parties_of(session);
+            self.reach(&parties, SOUGHT);
+            if self.is_unanswered(&parties) {
+                return Err(refuse("unanswered", "they have not answered yet"));
+            }
+        }
         let hand = self.hand(session);
         let video = crate::film::film(message, hand).map_err(|e| refuse("coding", e))?;
         let sent = self
@@ -3997,6 +4471,30 @@ impl Life {
         self.sent(session, &sent);
         self.knock(session);
         Ok(())
+    }
+
+    fn parties_of(&self, session: &str) -> Vec<String> {
+        let st = self.lock();
+        let chat = st.chats.get(session);
+        chat.map(|c| c.parties.clone()).unwrap_or_default()
+    }
+
+    /// Whether these people have been told so many words out there, and never
+    /// answered one, that the next has to wait for that. It would lie at their
+    /// door, which takes no more of somebody nobody has answered.
+    fn is_unanswered(&self, parties: &[String]) -> bool {
+        let st = self.lock();
+        let parties: BTreeSet<&String> = parties.iter().collect();
+        let same = |c: &&Chat| !c.call && c.parties.iter().collect::<BTreeSet<_>>() == parties;
+        let (mut said, mut answered) = (0, false);
+        for m in st.chats.values().filter(same).flat_map(|c| &c.messages) {
+            if m.sender == self.me {
+                said += 1;
+            } else {
+                answered = true;
+            }
+        }
+        !answered && said >= UNANSWERED
     }
 
     /// Say something to the whole garden but `without`. `message` writes it
@@ -4209,7 +4707,10 @@ impl Life {
         let long = std::fs::metadata(file)
             .map_err(|e| refuse("storage", e))?
             .len();
-        if long <= LARGE {
+        // What somebody out there sends stays with them, however small it is:
+        // nobody has asked for it, and it comes to whoever does.
+        let out = self.open.is_some();
+        if long <= LARGE && !out {
             return Ok(None);
         }
         let parties: Vec<String> = {
@@ -4225,7 +4726,8 @@ impl Life {
                 }
             }
         };
-        if long <= MOST_BEFORE && (parties.is_empty() || !self.all_know(&parties)) {
+        let small = long <= MOST_BEFORE && !out;
+        if small && (parties.is_empty() || !self.all_know(&parties)) {
             return Ok(None);
         }
         let name = self.soil.keep.take(file);
@@ -4268,6 +4770,9 @@ impl Life {
     /// `not_yours`, or the node's refusal.
     pub fn unsay(&self, session: &str, id: &str) -> Result<(), Refusal> {
         let id = &from_session(id, session, session);
+        if self.forget_past(session, Some(id)) {
+            return Ok(());
+        }
         // What nobody has yet goes to nobody any more.
         let posting = self.posting.lock().unwrap_or_else(PoisonError::into_inner);
         let mut owed = {
@@ -4345,6 +4850,24 @@ impl Life {
         all
     }
 
+    /// What is from a month whose chain is over is on this phone alone, and
+    /// goes here: the message `id` in `session`, or all of them. Whether it was
+    /// such a one.
+    fn forget_past(&self, session: &str, id: Option<&str>) -> bool {
+        {
+            let mut st = self.lock();
+            let Some(chat) = st.chats.get_mut(session).filter(|c| c.past) else {
+                return false;
+            };
+            chat.messages.retain(|m| id.is_some_and(|id| m.id() != id));
+            if chat.messages.is_empty() {
+                st.chats.remove(session);
+            }
+        }
+        self.said_in(session);
+        true
+    }
+
     /// Empty a chat: what this phone said in it goes on every phone, and what
     /// the others said goes here. The chat stands again when somebody says
     /// something new in it.
@@ -4365,6 +4888,9 @@ impl Life {
         };
         let mut all = Ok(());
         for session in sessions {
+            if self.forget_past(&session, None) {
+                continue;
+            }
             let gone = self
                 .operator
                 .call_sync("bud_partyClear", json!([session]))
@@ -4386,6 +4912,7 @@ impl Life {
     ///
     /// The node's refusal.
     pub fn call(&self, with: &[String], video: bool, group: bool) -> Result<String, Refusal> {
+        self.reach(with, SOUGHT);
         let session = self.open_session(with, "call")?;
         self.push_frame(
             &session,
@@ -4614,8 +5141,16 @@ impl Life {
     /// node when a call has to go the way it went before.
     pub fn now_said(&self, kind: u8, body: &[u8]) {
         match kind {
-            NOW_LAND => self.lanes.say(&self.near(), body),
-            NOW_LEFT => self.lanes.leave(),
+            NOW_LAND => match &self.open {
+                None => self.lanes.say(&self.near(), body),
+                Some(open) => {
+                    let hears = open.near.hears().into_iter();
+                    let hears: Vec<_> = hears.map(|(who, every)| (who, Some(every))).collect();
+                    self.lanes.say_to(&hears, body);
+                }
+            },
+            NOW_LEFT => self.now_over(),
+            NOW_LOT => self.stands_on(body),
             NOW_CALL | NOW_LOOKS => {
                 let Some((raw, said)) = body.split_first_chunk::<32>() else {
                     return;
@@ -4643,6 +5178,35 @@ impl Life {
     /// A page is gone: its user is no longer in the game.
     pub fn now_over(&self) {
         self.lanes.leave();
+        self.stands_on(&[]);
+    }
+
+    /// This user is on that lot of the land now, or not out there any more.
+    fn stands_on(&self, said: &[u8]) {
+        let Some(open) = &self.open else { return };
+        let number = |at: usize| {
+            said.get(at..at + 4)?
+                .try_into()
+                .ok()
+                .map(i32::from_be_bytes)
+        };
+        let at = number(0).zip(number(4));
+        let at = at.and_then(|(x, y)| crate::land::Spot::new(x.into(), y.into()));
+        let me = crate::soil::parse32(&self.me);
+        let home = me.and_then(|me| open.land.spot_of(&me));
+        open.near
+            .walks(at, home.filter(|_| at.is_some()), Instant::now());
+    }
+
+    /// What belongs to a life out on the land.
+    #[must_use]
+    pub const fn open(&self) -> Option<&Open> {
+        self.open.as_ref()
+    }
+
+    /// Something this user wants to be on the land is another than before.
+    pub fn stand(&self) {
+        self.wake();
     }
 
     /// Say a piece of a call: to each phone on its own way. Whoever has none
@@ -5078,7 +5642,76 @@ fn called(st: &State, address: &str) -> String {
     }
 }
 
-/// The newest profile `address` shared, or the address alone.
+/// A session as it is kept beside its chain: who it is between, from which of
+/// this phone's messages on they wait, and what was said, the last of it. What
+/// was carried in it stays with whoever sent it. Nothing when nothing was said.
+fn talk_of(chat: &Chat, me: &str) -> Option<Vec<u8>> {
+    let from = chat.messages.len().saturating_sub(MOST_TALK);
+    let all = chat.messages.get(from..)?;
+    if all.is_empty() {
+        return None;
+    }
+    let waits = chat.waits(me).into_iter().map(|(_, seq)| seq).min();
+    let messages: Vec<Value> = all
+        .iter()
+        .map(|m| {
+            json!({
+                "s": m.sender, "q": m.seq, "l": m.last, "a": m.at, "k": m.kind, "t": m.text,
+                "m": m.media_type, "r": m.to, "o": m.kept,
+            })
+        })
+        .collect();
+    let talk = json!({ "parties": chat.parties, "waits": waits, "messages": messages });
+    serde_json::to_vec(&talk).ok()
+}
+
+/// The sessions that are kept in `dir`, each under its name.
+fn read_talks(dir: &Path) -> BTreeMap<String, Chat> {
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let read = files.filter_map(|file| {
+        let name = file.file_name().into_string().ok()?;
+        crate::soil::parse32(&name)?;
+        let raw = std::fs::read(file.path()).ok()?;
+        let said: Value = serde_json::from_slice(&raw).ok()?;
+        let parties: Vec<String> = serde_json::from_value(said.get("parties")?.clone()).ok()?;
+        let messages = said.get("messages")?.as_array()?;
+        let messages: Vec<Message> = messages
+            .iter()
+            .filter_map(|m| {
+                Some(Message {
+                    sender: text_of(m, "s"),
+                    seq: m.get("q")?.as_u64()?,
+                    last: m.get("l")?.as_u64()?,
+                    at: m.get("a")?.as_u64()?,
+                    kind: text_of(m, "k"),
+                    text: text_of(m, "t"),
+                    media_type: text_of(m, "m"),
+                    to: m.get("r").and_then(Value::as_str).map(str::to_string),
+                    group: None,
+                    body: Vec::new(),
+                    kept: m
+                        .get("o")
+                        .and_then(|o| serde_json::from_value(o.clone()).ok())
+                        .flatten(),
+                })
+            })
+            .collect();
+        let chat = Chat {
+            opener: parties.first().cloned().unwrap_or_default(),
+            parties,
+            waits_from: said.get("waits").and_then(Value::as_u64),
+            lost: true,
+            past: true,
+            messages,
+            ..Chat::default()
+        };
+        Some((with_prefix(&name), chat))
+    });
+    read.collect()
+}
+
+/// The newest profile `address` shared, or the address alone. Out on the land
+/// nobody shares one, and somebody is called what they are called there.
 fn profile_of(st: &State, address: &str) -> Value {
     let newest = st
         .shared
@@ -5100,7 +5733,9 @@ fn profile_of(st: &State, address: &str) -> Value {
             json!({ "address": address, "name": name, "nick": nick, "about": about, "avatar": avatar })
         }
         None => {
-            json!({ "address": address, "name": null, "nick": nick, "about": "", "avatar": null })
+            let land = st.land.as_ref();
+            let name = land.and_then(|land| land.name_of(&crate::soil::parse32(address)?));
+            json!({ "address": address, "name": name, "nick": nick, "about": "", "avatar": null })
         }
     }
 }

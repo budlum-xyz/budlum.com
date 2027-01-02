@@ -203,6 +203,13 @@ impl Season {
         hash_fields_bytes(&[b"BDLM_PHONES_TESTNET_V1", &self.genesis.digest()])
     }
 
+    /// What the places on its land are called after: where the phones of one
+    /// part of it meet, and where somebody is found.
+    #[must_use]
+    pub fn land(&self) -> [u8; 32] {
+        hash_fields_bytes(&[b"BDLM_PHONES_LAND_V1", &self.genesis.digest()])
+    }
+
     /// Its directory under the app's own.
     #[must_use]
     pub fn dir(&self, data_dir: &Path) -> PathBuf {
@@ -216,13 +223,19 @@ impl Season {
         serde_json::to_vec(&config).ok()
     }
 
-    /// How this phone's node of it starts, with the key file `key_file`.
-    /// Writes the genesis, and removes the months before.
+    /// How this phone's node of it starts, with the key file `key_file`, and
+    /// takes no word of those in `deny`. Writes the genesis, and removes the
+    /// months before.
     ///
     /// # Errors
     ///
     /// When the phone's storage refuses.
-    pub fn spec(&self, data_dir: &Path, key_file: PathBuf, me: &[u8; 32]) -> Result<Spec, String> {
+    pub fn spec(
+        &self,
+        data_dir: &Path,
+        key_file: PathBuf,
+        deny: Vec<String>,
+    ) -> Result<Spec, String> {
         let dir = self.dir(data_dir);
         if let Ok(months) = std::fs::read_dir(data_dir.join("testnet")) {
             for old in months.flatten().map(|e| e.path()).filter(|p| *p != dir) {
@@ -243,8 +256,8 @@ impl Season {
             peers: Vec::new(),
             key_file,
             key_env: "BUDLUM_GARDEN_TESTNET_RPC_KEY".into(),
-            deny: Vec::new(),
-            open: Some(format!("0x{}", hex::encode(me))),
+            deny,
+            open: true,
         })
     }
 
@@ -563,7 +576,7 @@ pub fn begin(
     door.save_sealed(&door_file, secret, 1)
         .map_err(|e| format!("door: {e:?}"))?;
     let gate = door.sig_key.public_key_bytes();
-    let mut node = nodes::start(season.spec(data_dir, door_file.clone(), &gate)?)?;
+    let mut node = nodes::start(season.spec(data_dir, door_file.clone(), Vec::new())?)?;
     let has = |who: &[u8; 32]| chain(&node.rpc).is_some_and(|(_, all)| all.contains(who));
     let done = (|| {
         wait_for("a node", || has(&gate))?;

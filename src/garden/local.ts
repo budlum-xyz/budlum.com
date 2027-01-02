@@ -13,6 +13,8 @@
  * tab, whichever browser that is in. The tabs of one browser tell each other
  * who is in, and one that is opened beside another comes in through it.
  */
+import { heardOf, onLand } from '../soon/lots.ts';
+
 export const LOCAL_PORT = 47613;
 export const LOCAL_ORIGIN = `http://127.0.0.1:${LOCAL_PORT}`;
 export const LOCAL_EVENTS = `ws://127.0.0.1:${LOCAL_PORT}/v1/events`;
@@ -43,12 +45,22 @@ const SESSION = /^(?:0x)?[0-9a-f]{1,64}$/;
 /**
  * What budlum.xyz asks for the wallet with. It opens the app the way an invite
  * does, and the app carries these letters here beside the pairing secret. They
- * are budlum.xyz's own, made for this one time.
+ * are budlum.xyz's own, made for this one time. Behind them it may say which
+ * cube the wallet is to stand on, as one reads it there, or bring what a wallet
+ * made on that page has signed for a cube of its own.
  */
-const ASKS = /^budlum-xyz-([A-Za-z0-9_-]{22})$/;
+const ASKS = /^budlum-xyz-([A-Za-z0-9_-]{22})(?:-x(-?\d{1,7})y(-?\d{1,7})|-c([A-Za-z0-9_-]{9904}))?$/;
 export const LAND = 'https://budlum.xyz/';
 /** The letters budlum.xyz asked with, when that is why the page was opened. */
 export const askedBy = (invite: string | null): string | null => (invite ? ASKS.exec(invite)?.[1] ?? null : null);
+/** That a wallet stands on a cube, signed by its owner on budlum.xyz: whoever has an app brings it to the chain, and every phone checks it (garden/ffi/src/claim.rs). */
+export type Claim = { whose: string; at: [number, number]; when: number; proof: string };
+/** What is to be done on the land before the wallet goes there. */
+export function takesOf(invite: string | null): { at: [number, number] } | { claim: Claim } | null {
+  const [, , x, y, claim] = (invite && ASKS.exec(invite)) || []; if (x !== undefined) { const at = [heardOf(Number(x)) ?? NaN, heardOf(Number(y)) ?? NaN] as [number, number]; return onLand({ x: at[0], y: at[1] }) ? { at } : null; } if (!claim) return null;
+  const raw = Uint8Array.from(atob(claim.replace(/-/g, '+').replace(/_/g, '/')), (one) => one.charCodeAt(0)); const view = new DataView(raw.buffer); let proof = ''; for (const one of raw.subarray(48)) proof += String.fromCharCode(one);
+  return { claim: { whose: [...raw.subarray(0, 32)].map((one) => one.toString(16).padStart(2, '0')).join(''), at: [view.getInt32(32), view.getInt32(36)], when: Number(view.getBigUint64(40)), proof: btoa(proof) } };
+}
 /**
  * The address that brings the wallet to budlum.xyz: whose it is and how much
  * is in it, in units, or `-` while the phone is not on the testnet. It stands
@@ -60,6 +72,9 @@ export function landOf(asked: string, wallet: { address: string; balance: number
   const units = Number.isSafeInteger(wallet.balance) && Number(wallet.balance) >= 0 ? String(wallet.balance) : '-';
   return `${LAND}#garden/${asked}/${address}/${units}`;
 }
+
+/** The page of a wallet there, for one that was made on it. */
+export const walletOf = (address: string) => `${LAND}#wallet/${address}`;
 
 let secret: string | null = null;
 
@@ -176,6 +191,11 @@ export const LIVELY = '1.2.2';
 let lively = false;
 export function setLively(on: boolean) { lively = on; }
 export const isLively = () => lively;
+/** Since then it goes out on the land all wallets of the testnet share: who stands where on it, what one looks like there, and a word with somebody one does not know. */
+export const LANDED = '1.5.0';
+let landed = false;
+export function setLanded(on: boolean) { landed = on; }
+export const isLanded = () => landed;
 
 type Answer<T> = { result?: T; error?: { code?: string; message?: string } } | null;
 

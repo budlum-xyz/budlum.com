@@ -64,6 +64,9 @@ const TRIES: u32 = 6;
 /// Streams of all the others this phone answers at a time, and pieces it
 /// films at a time.
 const GUESTS: usize = 112;
+/// So many of them one phone may have at a time: on a chain everybody can enter
+/// nobody takes the room of all the others.
+const OF_ONE: usize = 24;
 /// How soon a node that does not take streams yet is asked again, and at most
 /// how late.
 const STARTS: Duration = Duration::from_millis(400);
@@ -235,6 +238,8 @@ pub struct Keep {
     now: Mutex<Weak<Lanes>>,
     films: Semaphore,
     guests: Arc<Semaphore>,
+    /// How many of those each phone has now.
+    guest: Mutex<HashMap<libp2p::PeerId, usize>>,
     ended: AtomicBool,
     /// The same, for whoever waits.
     over: tokio::sync::watch::Sender<bool>,
@@ -283,6 +288,7 @@ impl Keep {
             now: Mutex::default(),
             films: Semaphore::new(FILMS),
             guests: Arc::new(Semaphore::new(GUESTS)),
+            guest: Mutex::default(),
             ended: AtomicBool::new(false),
             over: tokio::sync::watch::Sender::new(false),
         }))
@@ -509,9 +515,11 @@ impl Keep {
                     match next {
                         None => break,
                         Some((peer, stream)) => {
-                            if let Ok(room) = here.guests.clone().try_acquire_owned() {
+                            let room = here.guests.clone().try_acquire_owned();
+                            if let (Ok(room), true) = (room, here.lets(peer)) {
                                 tokio::spawn(async move {
                                     let _ = here.answer(stream, member_of(&peer)).await;
+                                    here.left(&peer);
                                     drop(room);
                                 });
                             }
@@ -520,6 +528,26 @@ impl Keep {
                 }
             }
         });
+    }
+
+    /// Whether `peer` may have one more stream here, which it then has.
+    fn lets(&self, peer: libp2p::PeerId) -> bool {
+        let mut guest = lock(&self.guest);
+        let has = guest.entry(peer).or_default();
+        let room = *has < OF_ONE;
+        *has += usize::from(room);
+        room
+    }
+
+    /// One of its streams is over.
+    fn left(&self, peer: &libp2p::PeerId) {
+        let mut guest = lock(&self.guest);
+        if let Some(has) = guest.get_mut(peer) {
+            *has -= 1;
+            if *has == 0 {
+                guest.remove(peer);
+            }
+        }
     }
 
     /// Hand nothing on any more.
@@ -1480,6 +1508,20 @@ pub(crate) mod tests {
 
     /// Of what was sent to somebody alone the garden hears nothing, not even
     /// that something is like it.
+    #[test]
+    fn garden_no_phone_takes_the_room_of_all_the_others() {
+        let garden = Garden::new();
+        let keep = garden.phone(1);
+        let (one, two) = (libp2p::PeerId::random(), libp2p::PeerId::random());
+        assert!((0..OF_ONE).all(|_| keep.lets(one)));
+        assert!(!keep.lets(one) && keep.lets(two));
+        keep.left(&one);
+        assert!(keep.lets(one) && !keep.lets(one));
+        (0..OF_ONE).for_each(|_| keep.left(&one));
+        keep.left(&two);
+        assert!(lock(&keep.guest).is_empty());
+    }
+
     #[test]
     fn garden_what_was_sent_to_one_is_named_to_nobody() {
         let garden = Garden::new();

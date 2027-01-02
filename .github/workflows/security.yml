@@ -184,7 +184,7 @@ jobs:
       # cannot be reached over D-Bus: here it is proved each time that they are
       # in none, and that every zbus and zvariant which is in one has been
       # corrected.
-      - name: No build for any system has the zbus or zvariant of RUSTSEC-2026-0724, -0740 and -0741
+      - name: No build for any system has the zbus or zvariant of RUSTSEC-2026-0724, -0740, -0741 and -0752
         run: |
           set -euo pipefail
           cargo tree --manifest-path garden/desktop/Cargo.toml --locked --target all \
@@ -200,8 +200,8 @@ jobs:
             version="$major.$minor.$patch"
             echo "built with $name $version"
             case "$name $major" in
-              'zbus 5') corrected=5.19.2 ;;
-              zbus*) corrected=6.10.0 ;;
+              'zbus 5') corrected=5.19.3 ;;
+              zbus*) corrected=6.12.0 ;;
               *) corrected=5.15.2 ;;
             esac
             at_least "$version" "$corrected" ||
@@ -211,6 +211,7 @@ jobs:
         run: >-
           cargo audit --file garden/desktop/Cargo.lock
           --ignore RUSTSEC-2026-0724 --ignore RUSTSEC-2026-0740 --ignore RUSTSEC-2026-0741
+          --ignore RUSTSEC-2026-0752
 
   garden-gradle:
     name: Garden app (Gradle wrapper and dependency checksums)

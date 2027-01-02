@@ -303,7 +303,10 @@ class Now:
 
     def _read(self):
         while True:
-            head = self.came.read(2)
+            try:
+                head = self.came.read(2)
+            except OSError:
+                return
             if len(head) < 2:
                 return
             long = head[1] & 127

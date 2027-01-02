@@ -162,7 +162,7 @@ test('garden_ui_has_only_functions_with_a_node_source', async () => {
   const known = Object.keys(METHODS);
   assert.deepEqual([...called].filter((name) => !known.includes(name) && !/^(open|joining|starting|function|pinned)$/.test(name)), [], 'the page calls a method without a source');
   // And the app answers every one of them.
-  const native = (await read('garden/ffi/src/methods.rs')) + (await read('garden/ffi/src/lib.rs'));
+  const native = (await Promise.all(['methods', 'lib', 'out'].map((name) => read(`garden/ffi/src/${name}.rs`)))).join('\n');
   for (const name of known) { assert.ok(METHODS[name].trim(), name); assert.ok(native.includes(`"${name}"`), `the app does not answer ${name}`); }
   const said = JSON.stringify(await strings('en'));
   const forbidden = { polls: /\bpolls?\b/i, 'live streaming': /\blive ?stream/i, 'view counts': /\bviews\b/i, buy: /\bbuy\b/i, swap: /\bswap\b/i, stickers: /\bstickers?\b/i, 'a price': /\$|\bprice\b/i };

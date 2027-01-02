@@ -21,6 +21,12 @@
 //! Once the app has let that digest in, the page that shows the key gets its
 //! secret here, once: whichever browser it is in, and in the tab it is in.
 //!
+//! One more site has a door, and it is another one. `https://budlum.xyz` shows
+//! what stands on the testnet's chain, which is there for everybody to read,
+//! and may ask this phone for that ([`LAND_ORIGIN`]): a handful of questions
+//! that are let in by nobody and change nothing. It gets no secret, no socket,
+//! no file and no other answer, and is held to [`MAX_READS`] of them a minute.
+//!
 //! Nothing a request carries past its head is read before the door has let it
 //! through, and at most [`MAX_CONNECTIONS`] connections are served at once.
 //!
@@ -46,6 +52,11 @@ use tokio_tungstenite::tungstenite::Message;
 pub const PORT: u16 = 47613;
 /// The one origin a release build accepts.
 pub const SITE_ORIGIN: &str = "https://budlum.com";
+/// The site that may read what stands on the testnet's chain, and nothing else.
+pub const LAND_ORIGIN: &str = "https://budlum.xyz";
+/// What it asks at the most in a minute, and how long one question may be.
+pub const MAX_READS: u32 = 900;
+const MAX_QUESTION: usize = 16 * 1024;
 /// Wrong secrets tolerated in a minute.
 pub const MAX_BAD_SECRETS: u32 = 5;
 /// Pages that are let in at the same time.
@@ -82,6 +93,17 @@ pub fn origin_allowed(origin: &str) -> bool {
         )
 }
 
+/// Whether `origin` may read what stands on the testnet's chain.
+#[must_use]
+pub fn reads_allowed(origin: &str) -> bool {
+    origin == LAND_ORIGIN
+        || cfg!(feature = "dev-origins")
+            && matches!(
+                origin,
+                "http://127.0.0.1:4173" | "http://127.0.0.1:5174" | "http://127.0.0.1:8790"
+            )
+}
+
 /// Whether `host` names this listener on the loopback address.
 #[must_use]
 pub fn host_allowed(host: &str, port: u16) -> bool {
@@ -114,6 +136,9 @@ pub struct Session {
     coming: VecDeque<(String, Instant)>,
     bad: u32,
     window: Option<Instant>,
+    /// What was asked by the site that only reads, in the minute since then.
+    reads: u32,
+    reading: Option<Instant>,
     /// What a film's own element may read without the secret: it can show
     /// none. Each names one path and nothing else, and goes with its page.
     passes: VecDeque<(String, String, u64)>,
@@ -129,6 +154,8 @@ impl Default for Session {
             coming: VecDeque::new(),
             bad: 0,
             window: None,
+            reads: 0,
+            reading: None,
             passes: VecDeque::new(),
         }
     }
@@ -209,6 +236,16 @@ impl Session {
     }
 
     /// Whether the page with this number is still let in.
+    /// Whether one more question about the chain is answered now.
+    fn reads(&mut self, now: Instant) -> bool {
+        let over = |since: Instant| now.duration_since(since) >= Duration::from_secs(60);
+        if self.reading.is_none_or(over) {
+            (self.reading, self.reads) = (Some(now), 0);
+        }
+        self.reads = self.reads.saturating_add(1);
+        self.reads <= MAX_READS
+    }
+
     fn knows(&self, number: u64) -> bool {
         self.pages.iter().any(|page| page.number == number)
     }
@@ -303,6 +340,12 @@ pub trait Handler: Send + Sync + 'static {
     fn version(&self) -> String;
     /// Answer `method` with `params`.
     fn call(&self, method: &str, params: serde_json::Value) -> CallFuture<'_>;
+    /// Answer what a site that was let in by nobody asks about the testnet's
+    /// chain. Whatever is not that is refused.
+    fn public(&self, method: &str, _params: serde_json::Value) -> CallFuture<'_> {
+        let why = (String::from("unknown_method"), method.to_string());
+        Box::pin(async move { Err(why) })
+    }
     /// The bytes at `path`, a path under `/v1/` that [`call`](Self::call)
     /// named: `object/<commitment>`, `chat/<session>/<message>`, or the QR
     /// symbols of one of them under `film/`.
@@ -478,6 +521,9 @@ async fn serve(
     };
     let host_ok = head.header("host").is_some_and(|h| host_allowed(h, port));
     let origin = head.header("origin").unwrap_or("").to_string();
+    if host_ok && reads_allowed(&origin) {
+        return read_only(stream, &head, body_at, &origin, session, handler, deadline).await;
+    }
     if !host_ok || !origin_allowed(&origin) {
         return respond(stream, 403, "", "", "").await;
     }
@@ -638,6 +684,63 @@ async fn serve(
         status,
         "application/json",
         &origin,
+        &body.to_string(),
+    )
+    .await
+}
+
+/// The door of the site that reads the chain: one route, for a question and its
+/// answer, and the one that says that this app is here.
+async fn read_only(
+    mut stream: TcpStream,
+    head: &Head,
+    body_at: usize,
+    origin: &str,
+    session: Arc<Mutex<Session>>,
+    handler: Arc<dyn Handler>,
+    deadline: tokio::time::Instant,
+) -> std::io::Result<()> {
+    let mut taken = vec![0u8; body_at];
+    match tokio::time::timeout_at(deadline, stream.read_exact(&mut taken)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => return Err(error),
+        Err(_) => return Ok(()),
+    }
+    match (head.method.as_str(), head.path.as_str()) {
+        ("OPTIONS", _) => return respond(stream, 204, "", origin, "").await,
+        ("GET", "/v1/hello") => {
+            let body = serde_json::json!({ "app": "budlum-garden", "version": handler.version() });
+            return respond(stream, 200, "application/json", origin, &body.to_string()).await;
+        }
+        ("POST", "/v1/net") => {}
+        _ => return respond(stream, 403, "", origin, "").await,
+    }
+    if head.length > MAX_QUESTION {
+        return respond(stream, 413, "", origin, "").await;
+    }
+    if !session.lock().await.reads(Instant::now()) {
+        return respond(stream, 429, "", origin, "").await;
+    }
+    let Some(body) = read_body(&mut stream, head.length, MAX_QUESTION, deadline).await? else {
+        return Ok(());
+    };
+    let Ok(request) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return respond(stream, 400, "", origin, "").await;
+    };
+    let method = request.get("method").and_then(|m| m.as_str());
+    let params = request.get("params").cloned().unwrap_or_default();
+    let (status, body) = match handler.public(method.unwrap_or_default(), params).await {
+        Ok(result) => (200, serde_json::json!({ "result": result })),
+        Err((code, message)) => {
+            let error = serde_json::json!({ "code": code, "message": message });
+            (422, serde_json::json!({ "error": error }))
+        }
+    };
+    respond(
+        stream,
+        status,
+        "application/json",
+        origin,
         &body.to_string(),
     )
     .await
@@ -873,7 +976,7 @@ fn answer_head(status: u16, kind: &str, origin: &str, length: usize) -> String {
         head.push_str(&format!("Content-Type: {kind}\r\n"));
     }
     // CORS and private network access are granted to the allowed origin only.
-    if origin_allowed(origin) {
+    if origin_allowed(origin) || reads_allowed(origin) {
         head.push_str(&format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, POST\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Range\r\nAccess-Control-Expose-Headers: Content-Length, Content-Range\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 600\r\n"));
     }
     head.push_str("\r\n");
@@ -1104,6 +1207,10 @@ mod tests {
         fn version(&self) -> String {
             "1.0.0".into()
         }
+        fn public(&self, method: &str, _: serde_json::Value) -> CallFuture<'_> {
+            let known = (method == "net.status").then(|| serde_json::json!(method));
+            Box::pin(async move { known.ok_or_else(|| ("unknown_method".into(), String::new())) })
+        }
         fn call(&self, method: &str, _: serde_json::Value) -> CallFuture<'_> {
             let method = method.to_string();
             Box::pin(async move { Ok(serde_json::json!({ "method": method })) })
@@ -1119,6 +1226,64 @@ mod tests {
         fn upload(&self) -> Option<(String, PathBuf)> {
             Some(("ab12".into(), self.0.join("ab12")))
         }
+    }
+
+    #[tokio::test]
+    async fn garden_a_site_that_only_reads_gets_nothing_else() {
+        let port = 47_713;
+        let session = Arc::new(Mutex::new(Session::default()));
+        let secret = session.lock().await.pair().unwrap();
+        let handler: Arc<dyn Handler> = echo();
+        let _running = start(port, session, handler, quiet()).await.unwrap();
+        let host = format!("127.0.0.1:{port}");
+        let ask = |path: &str, origin: &str, auth: &str, body: &str| {
+            format!("POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+        };
+        let question = r#"{"method":"net.status"}"#;
+        let answer = raw(port, ask("/v1/net", LAND_ORIGIN, "", question)).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains("Access-Control-Allow-Origin: https://budlum.xyz\r\n"));
+        assert!(answer.ends_with(r#"{"result":"net.status"}"#), "{answer}");
+        // No other question, and not with the page's own secret either.
+        let other = raw(
+            port,
+            ask("/v1/net", LAND_ORIGIN, "", r#"{"method":"chats"}"#),
+        )
+        .await;
+        assert!(other.starts_with("HTTP/1.1 422"), "{other}");
+        let auth = format!("Authorization: Bearer {secret}\r\n");
+        for path in ["/v1/call", "/v1/upload", "/v1/pass", "/v1/events"] {
+            let answer = raw(port, ask(path, LAND_ORIGIN, &auth, question)).await;
+            assert!(answer.starts_with("HTTP/1.1 403"), "{path}: {answer}");
+        }
+        for path in ["/v1/object/00", "/v1/come"] {
+            let get = format!(
+                "GET {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {LAND_ORIGIN}\r\n{auth}\r\n"
+            );
+            let answer = raw(port, get).await;
+            assert!(answer.starts_with("HTTP/1.1 403"), "{path}: {answer}");
+        }
+        // The page's own site has no use for that door, and others have none.
+        let own = raw(port, ask("/v1/net", SITE_ORIGIN, "", question)).await;
+        assert!(own.starts_with("HTTP/1.1 404"), "{own}");
+        for origin in [
+            "http://budlum.xyz",
+            "https://budlum.xyz.evil.example",
+            &format!("https://www.{}", "budlum.xyz"),
+        ] {
+            let answer = raw(port, ask("/v1/net", origin, "", question)).await;
+            assert!(answer.starts_with("HTTP/1.1 403"), "{origin}: {answer}");
+            assert!(!answer.contains("Access-Control"));
+        }
+        let long = "x".repeat(MAX_QUESTION + 1);
+        let answer = raw(port, ask("/v1/net", LAND_ORIGIN, "", &long)).await;
+        assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+        // Every minute so many questions, and no more.
+        let mut session = Session::default();
+        let now = Instant::now();
+        assert!((0..MAX_READS).all(|_| session.reads(now)));
+        assert!(!session.reads(now));
+        assert!(session.reads(now + Duration::from_secs(61)));
     }
 
     fn echo() -> Arc<Echo> {

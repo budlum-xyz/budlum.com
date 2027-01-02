@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use libp2p::core::transport::PortUse;
 use libp2p::core::upgrade::ReadyUpgrade;
@@ -21,6 +22,11 @@ use libp2p::{Multiaddr, PeerId, StreamProtocol};
 
 /// What a stream between two phones speaks.
 pub const PROTOCOL: StreamProtocol = StreamProtocol::new("/budlum/garden/link/1");
+/// What the table of the open network speaks. A word is left on a stream of
+/// its own ([`leave`]).
+pub const TABLE: StreamProtocol = StreamProtocol::new("/ipfs/kad/1.0.0");
+/// How long it is waited for whoever was told a word.
+const TELLS: Duration = Duration::from_secs(10);
 
 /// What the behaviour tells of.
 #[derive(Debug)]
@@ -40,8 +46,9 @@ pub enum Event {
 /// What a connection is told.
 #[derive(Debug)]
 pub enum Order {
-    /// Open a stream and hand it out under this ticket.
-    Open(u64),
+    /// Open a stream and hand it out under this ticket: to another phone, or
+    /// to one of those that keep the table.
+    Open(u64, StreamProtocol),
     /// Whether to hold the connection while nothing is on it.
     Hold(bool),
 }
@@ -61,7 +68,17 @@ impl Behaviour {
         self.queue.push_back(ToSwarm::NotifyHandler {
             peer_id: peer,
             handler: NotifyHandler::One(connection),
-            event: Order::Open(ticket),
+            event: Order::Open(ticket, PROTOCOL),
+        });
+    }
+
+    /// Open a stream to one of those that keep the table, on whatever
+    /// connection there is. Where there is none any more nobody answers.
+    pub fn open_table(&mut self, peer: PeerId, ticket: u64) {
+        self.queue.push_back(ToSwarm::NotifyHandler {
+            peer_id: peer,
+            handler: NotifyHandler::Any,
+            event: Order::Open(ticket, TABLE),
         });
     }
 
@@ -151,6 +168,58 @@ impl NetworkBehaviour for Behaviour {
     }
 }
 
+/// Leave word with one of those that keep the table: that whoever looks under
+/// `key` finds `me` at `places`. Whether it has got it.
+///
+/// The table's own code says so as well, and lets go of the stream the moment
+/// it has written. Where the two have not agreed on what they speak by then,
+/// and here they agree while the first of it is on its way, the other side
+/// drops the word with the stream. So this one is held until that side has
+/// done with it.
+pub async fn leave(mut stream: Stream, key: &[u8], me: PeerId, places: &[Multiaddr]) -> bool {
+    let word = word(key, me, places);
+    let tells = async {
+        stream.write_all(&word).await?;
+        stream.close().await?;
+        let mut nothing = [0u8; 64];
+        while stream.read(&mut nothing).await.is_ok_and(|n| n > 0) {}
+        Ok::<(), std::io::Error>(())
+    };
+    matches!(tokio::time::timeout(TELLS, tells).await, Ok(Ok(())))
+}
+
+/// The word itself: a message of the table, with its length before it.
+fn word(key: &[u8], me: PeerId, places: &[Multiaddr]) -> Vec<u8> {
+    // A field that says how long it is, by its number.
+    let field = |out: &mut Vec<u8>, number: u8, bytes: &[u8]| {
+        out.push(number << 3 | 2);
+        length(out, bytes.len());
+        out.extend_from_slice(bytes);
+    };
+    let mut who = Vec::new();
+    field(&mut who, 1, &me.to_bytes());
+    for place in places {
+        field(&mut who, 2, &place.to_vec());
+    }
+    // ADD_PROVIDER is the third kind of them.
+    let mut said = vec![1 << 3, 2];
+    field(&mut said, 2, key);
+    field(&mut said, 9, &who);
+    let mut out = Vec::new();
+    length(&mut out, said.len());
+    out.extend(said);
+    out
+}
+
+/// A number in pieces of seven bits, the lowest first.
+fn length(out: &mut Vec<u8>, mut number: usize) {
+    while number > 0x7F {
+        out.push((number & 0x7F) as u8 | 0x80);
+        number >>= 7;
+    }
+    out.push(number as u8);
+}
+
 /// Carry what comes on one stream out on the other, both ways, until one of
 /// them ends.
 pub async fn join(one: Stream, two: Stream) {
@@ -183,7 +252,7 @@ pub enum Told {
 /// One connection's part.
 #[derive(Default)]
 pub struct Handler {
-    asked: VecDeque<u64>,
+    asked: VecDeque<(u64, StreamProtocol)>,
     told: VecDeque<Told>,
     hold: bool,
 }
@@ -207,7 +276,7 @@ impl ConnectionHandler for Handler {
 
     fn on_behaviour_event(&mut self, order: Self::FromBehaviour) {
         match order {
-            Order::Open(ticket) => self.asked.push_back(ticket),
+            Order::Open(ticket, speaks) => self.asked.push_back((ticket, speaks)),
             Order::Hold(hold) => self.hold = hold,
         }
     }
@@ -221,9 +290,9 @@ impl ConnectionHandler for Handler {
         if let Some(told) = self.told.pop_front() {
             return Poll::Ready(ConnectionHandlerEvent::NotifyBehaviour(told));
         }
-        if let Some(ticket) = self.asked.pop_front() {
+        if let Some((ticket, speaks)) = self.asked.pop_front() {
             return Poll::Ready(ConnectionHandlerEvent::OutboundSubstreamRequest {
-                protocol: SubstreamProtocol::new(ReadyUpgrade::new(PROTOCOL), ticket),
+                protocol: SubstreamProtocol::new(ReadyUpgrade::new(speaks), ticket),
             });
         }
         Poll::Pending
@@ -252,5 +321,41 @@ impl ConnectionHandler for Handler {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn garden_a_word_is_one_the_table_knows() {
+        let Ok(me) = "12D3KooWRwcJjzcbrb6qHqhDYPWjhXsz5yQbaL4sCS6LAgjaQdVp".parse::<PeerId>()
+        else {
+            panic!("a name")
+        };
+        let Ok(place) = "/ip4/203.0.113.9/tcp/4001".parse::<Multiaddr>() else {
+            panic!("a place")
+        };
+        let key = [7u8; 34];
+        let said = word(&key, me, std::slice::from_ref(&place));
+        // So long, of this kind, under this key, and then who it is and where.
+        let who = me.to_bytes();
+        let whole = 2 + 2 + key.len() + 2 + 2 + who.len() + 2 + place.to_vec().len();
+        assert_eq!(said.len(), whole + 1);
+        assert_eq!(usize::from(said[0]), whole);
+        assert_eq!(said[1..4], [8, 2, 18]);
+        assert_eq!(usize::from(said[4]), key.len());
+        assert_eq!(said[5..39], key);
+        assert_eq!(said[39], 9 << 3 | 2);
+        assert_eq!(said[41], 1 << 3 | 2);
+        assert_eq!(said[43..43 + who.len()], who[..]);
+        assert!(said.ends_with(&place.to_vec()));
+        // And one that is longer than a byte can say.
+        let long = word(&key, me, &vec![place; 20]);
+        assert_eq!(
+            usize::from(long[0] & 0x7F) + (usize::from(long[1]) << 7),
+            long.len() - 2
+        );
     }
 }

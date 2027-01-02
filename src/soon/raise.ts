@@ -35,6 +35,7 @@ export class Raisings {
   /** Whether somebody or something stands on a cube, and is carried. */ carries: (c: number, r: number) => boolean = () => false; /** Whether a cube of the floor is there that can be taken. */ lends: (c: number, r: number, to: readonly [number, number]) => boolean = () => true;
   get size() { return this.posts.size; }
   get list(): readonly Post[] { return [...this.posts.values()]; }
+  clear() { this.posts.clear(); this.lent.clear(); this.fresh = []; }
   /** How many blocks stand at a place, or are on their way there. */
   many(c: number, r: number): number { return this.posts.get(key(c, r))?.many ?? 0; }
   private call(post: Post, at: number) {

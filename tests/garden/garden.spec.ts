@@ -6,10 +6,12 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { NEEDS } from '../../src/garden/release';
 import { plan } from '../../src/garden/tabs';
-import { CODE, INVITE, NOBODYS, NOW, SECRET } from './fake-node.mjs';
+import { readRecipe } from '../../src/soon/recipe';
+import { CODE, INVITE, LAND, NOBODYS, NOW, SECRET } from './fake-node.mjs';
 import { APP, asked, control, key, more, open, pair, phone, post, root, said, seen, stand, tab, uploads, withApp, type Phone } from './page';
 import { PHOTOGRAPH, WRITTEN } from './photographs';
 
@@ -79,7 +81,7 @@ async function computer(page: Page) { await page.route('**/garden/release.json',
 test('garden_a_computer_connects_the_tab_that_asked', async ({ page, context, isMobile }) => {
   test.skip(isMobile, 'a phone opens the page'); await computer(page); await page.goto('garden/#invite=budlum-com-plays'); const join = page.locator('.entry-ways a[href^="budlum-garden://pair"]'); await expect(join).toHaveAttribute('href', 'budlum-garden://pair?invite=budlum-com-plays');
   // It says that it waits, and goes in from there: the same tab, and no other one.
-  await join.click(); await expect(page.locator('.one h1')).toHaveText('Waiting for the app'); await page.waitForTimeout(1600); await expect(page.locator('.one h1')).toHaveText('Waiting for the app'); await control({ lets: true }); await expect(page.locator('.garden.is-inside')).toBeVisible(); await expect(tab(page, 'chats').getByText('Whose game do you want into', { exact: true })).toBeVisible(); expect(context.pages()).toHaveLength(1); expect(page.url()).not.toContain(SECRET);
+  await join.click(); await expect(page.locator('.one h1')).toHaveText('Waiting for the app'); await page.waitForTimeout(1600); await expect(page.locator('.one h1')).toHaveText('Waiting for the app'); await control({ lets: true }); await expect(page.locator('.garden.is-inside')).toBeVisible(); const { chain } = await phone(); await expect.poll(() => hash(page)).toBe(`#/d.land=${chain}`); await expect(page.locator('.play')).toBeVisible(); expect(context.pages()).toHaveLength(1); expect(page.url()).not.toContain(SECRET);
   // Whoever does not want to wait is where they were. The browser asks whether the app may be opened, and takes no mouse meanwhile.
   await page.goto('about:blank'); await page.goto('garden/'); await join.click(); await page.getByRole('button', { name: 'Cancel' }).dispatchEvent('click'); await expect(page.locator('.page.is-entry')).toBeVisible();
 });
@@ -770,23 +772,89 @@ test('garden_a_message_says_when_it_was_written_and_whoever_writes_is_seen_writi
   await control({ writes: { who: 'milo', session } }); await page.waitForTimeout(700); await expect(writes).toHaveCount(0); await open(page, `chat=${chain}.${session}`); await expect(tab(page, 'chat').locator('.said.is-writing')).toHaveCount(1); await control({ writes: null });
 });
 
-test('garden_whoever_comes_to_play_is_asked_in_which_group', async ({ page }) => {
-  test.setTimeout(360_000); await page.goto('garden/#invite=budlum-com-plays'); await expect(page.getByText('the game of your friends opens')).toBeVisible(); await expect(page.locator('a[href*="invite=budlum-com-plays"]').first()).toBeAttached();
-  await pair(page, '&invite=budlum-com-plays'); const chats = tab(page, 'chats'); await expect(chats.getByText('Whose game do you want into', { exact: true })).toBeVisible(); const { chain } = await phone(); await expect(chats.locator('.row')).toHaveCount(2); await chats.locator('.row').filter({ hasText: 'Kiraz Street' }).click(); await expect.poll(() => page.evaluate(() => location.hash)).toContain(`d.land=${chain}`); await expect(page.locator('.play')).toBeVisible({ timeout: 120_000 });
-});
-
 const world = (page: Page) => page.locator('.play-world .soon'); /** Until somebody stands there: a page without a graphics card needs a while for that. */
 const lands = async (page: Page) => { await expect(world(page)).toHaveAttribute('data-state', 'there', { timeout: 120_000 }); };
+const hash = (page: Page) => page.evaluate(() => location.hash);
+const layer = (page: Page, name: string) => world(page).getByRole('switch', { name, exact: true });
+test('garden_whoever_comes_to_play_is_led_into_their_group_and_finds_the_others_there', async ({ page, isMobile }) => {
+  test.setTimeout(480_000); await page.setViewportSize(isMobile ? { width: 360, height: 640 } : { width: 700, height: 480 }); await page.goto('garden/#invite=budlum-com-plays'); await expect(page.getByText('the game of your friends opens')).toBeVisible(); await expect(page.locator('a[href*="invite=budlum-com-plays"]').first()).toBeAttached();
+  await pair(page, '&invite=budlum-com-plays'); const { chain, second } = await phone(); await expect.poll(() => hash(page)).toBe(`#/d.land=${chain}`); await lands(page);
+  // The groups stand under their layer, and one goes from one to the other without leaving the world.
+  await world(page).getByRole('button', { name: 'Layers' }).click(); await expect(layer(page, 'Garden')).toHaveAttribute('aria-checked', 'true'); await expect(layer(page, 'Budlum network')).toHaveAttribute('aria-checked', 'false'); const groups = world(page).getByRole('group', { name: 'Your groups' }).getByRole('button'); await expect(groups).toHaveCount(2); await expect(groups.first()).toHaveAttribute('aria-pressed', 'true'); await groups.nth(1).click(); await expect.poll(() => hash(page)).toBe(`#/d.land=${second}`); await expect(groups.nth(1)).toHaveAttribute('aria-pressed', 'true'); await expect(world(page)).toHaveAttribute('data-state', 'there');
+  // Whoever shuts it is alone on the ground, with nobody to speak with.
+  const book = page.locator('.play-book'); await expect(book).toHaveCount(1); await layer(page, 'Garden').click(); await expect(groups).toHaveCount(0); await expect(book).toHaveCount(0); await expect(world(page).locator('.name')).toHaveCount(0); await layer(page, 'Garden').click(); await expect.poll(() => hash(page)).toBe(`#/d.land=${second}`);
+});
+
+test('garden_the_land_of_all_wallets_opens_over_the_same_ground_and_strangers_speak_there', async ({ page, isMobile }) => {
+  test.setTimeout(600_000); await page.setViewportSize(isMobile ? { width: 360, height: 640 } : { width: 700, height: 480 }); await control({ walks: [44, 20] }); await pair(page); const { chain } = await phone(); await open(page, `land=${chain}`); await lands(page); await expect(world(page).locator('.name', { hasText: 'Deniz' })).toHaveCount(0); const before = await world(page).getAttribute('data-at');
+  await world(page).getByRole('button', { name: 'Layers' }).click(); await layer(page, 'Budlum network').click(); await expect.poll(() => hash(page)).toBe(`#/d.land=${chain}.n`); await expect(layer(page, 'Budlum network')).toHaveAttribute('aria-checked', 'true'); expect(Math.hypot(...(await world(page).getAttribute('data-at') ?? '').split(' ').map((v, i) => Number(v) - Number((before ?? '').split(' ')[i])))).toBeLessThan(40);
+  // The app is told where this user is, and somebody who walks there is seen, whom nobody of the group knows.
+  await expect.poll(async () => (await (await fetch(`http://127.0.0.1:47613/stood`)).json()).at(-1)).toEqual([44, 20]); await expect(world(page).locator('.name', { hasText: 'Deniz' })).toBeAttached();
+  // An address leads to somebody, and a cube to where it is; one that nobody has is said to be none.
+  const seek = world(page).getByLabel('Coordinate or address'); await seek.fill(`0x${'ab'.repeat(32)}`); await seek.press('Enter'); await expect(world(page).getByText('This address has no place on the testnet')).toBeVisible(); await seek.fill('61, -8'); await seek.press('Enter'); await expect(world(page).getByRole('button', { name: 'Layers' })).toHaveAttribute('aria-expanded', 'false'); await expect.poll(async () => (await (await fetch(`http://127.0.0.1:47613/stood`)).json()).at(-1), { timeout: 90_000 }).toEqual([60, -8]); await lands(page);
+  // The book keeps what the group says apart from what strangers do.
+  await page.getByRole('button', { name: /^Chats/ }).click(); const talks = page.locator('.play-pane.is-left .tab.is-talks'); await expect(talks.locator('.row')).toHaveCount(1); await expect(talks.getByText('You have not written with anybody here yet.')).toBeVisible();
+});
+
+test('garden_what_a_stranger_sends_comes_only_when_it_is_asked_for', async ({ page }) => {
+  await control({ sends: 'deniz' }); await pair(page); const { deniz } = await phone(); const taken = async () => (await (await fetch('http://127.0.0.1:47613/taken')).json() as string[]).map((one) => one.split('-').at(-1)); const at = `0x${createHash('sha256').update(deniz).digest('hex')}`;
+  await open(page, `chat=${LAND}.${at}`); const chat = page.locator('.tab.is-talk'); await expect(chat.locator('.said')).toHaveCount(3); const picture = chat.getByRole('button', { name: /^Open the picture, / }); const voice = chat.getByRole('button', { name: /^Play, / }).first();
+  await expect(picture).toBeVisible(); await expect(voice).toBeVisible(); await page.waitForTimeout(1500); expect(await taken()).toEqual([]); await expect(chat.locator('img[alt="bed.webp"], audio, video')).toHaveCount(0);
+  // One touch, and that one comes; the others stay where they are.
+  await picture.click(); await expect(chat.locator('img[alt="bed.webp"]')).toBeVisible(); expect(await taken()).toEqual(['0']); await voice.click(); await expect(chat.locator('audio')).toHaveCount(1); await expect.poll(taken).toEqual(['0', '1']); await expect(chat.locator('video')).toHaveCount(0);
+});
+
+/** Something is taken hold of and moved, by a hand on a mouse or by a finger. */
+const pulls = async (page: Page, finger: boolean, [x, y]: readonly [number, number], [dx, dy]: readonly [number, number]) => {
+  const at = (k: number) => ({ x: x + dx * k, y: y + dy * k }); if (!finger) { await page.mouse.move(x, y); await page.mouse.down(); for (let i = 1; i <= 10; i++) { const to = at(i / 10); await page.mouse.move(to.x, to.y); await page.waitForTimeout(60); } await page.mouse.up(); return; }
+  const hand = await page.context().newCDPSession(page); const says = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: { x: number; y: number }[]) => hand.send('Input.dispatchTouchEvent', { type, touchPoints }); await says('touchStart', [at(0)]); for (let i = 1; i <= 10; i++) { await says('touchMove', [at(i / 10)]); await page.waitForTimeout(60); } await says('touchEnd', []);
+};
+test('garden_a_character_of_ones_own_is_made_from_its_name_to_its_hair_and_is_found_again', async ({ page, isMobile }) => {
+  test.setTimeout(900_000); const wide = isMobile ? 360 : 700; await page.setViewportSize({ width: wide, height: isMobile ? 640 : 480 }); await pair(page); const { chain } = await phone(); await open(page, `land=${chain}`); await lands(page);
+  const kept = async () => { const { made, worn } = await (await fetch('http://127.0.0.1:47613/made')).json() as { made: [string, unknown][]; worn: unknown }; return { many: made.length, worn, last: made.length ? readRecipe(made.at(-1)?.[1]) : null }; };
+  const menu = world(page).locator('.open'); const plus = world(page).getByRole('button', { name: 'Make your own character' }); const name = world(page).getByRole('textbox', { name: 'Name of your character' }); const part = (one: string) => world(page).locator(`.maker-part[data-part="${one}"]`);
+  await menu.click(); await plus.click(); await expect(name).toBeVisible({ timeout: 120_000 }); await name.fill('Ayaz'); const box = await name.boundingBox(); expect(box?.x ?? -1).toBeGreaterThanOrEqual(0); expect((box?.x ?? wide) + (box?.width ?? 0)).toBeLessThanOrEqual(wide);
+  // A page is pulled out of the top of the book, and hangs there as hair.
+  await part('hair').focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(4000); await expect(async () => { const at = await part('hair').boundingBox(); if (!at) throw new Error('there is no head'); await pulls(page, isMobile, [at.x + at.width / 2 + 8, at.y + at.height / 2 + 10], [isMobile ? 50 : 70, isMobile ? -60 : -70]); await expect.poll(async () => (await kept()).last?.hair.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0); }).toPass({ timeout: 180_000 });
+  // Other eyes, other limbs, and a colour for what was touched last.
+  await part('lid').focus(); await page.keyboard.press('Enter'); await part('limb').focus(); await page.keyboard.press('Enter'); await world(page).getByRole('radio', { name: 'Thick' }).press('Enter'); await world(page).getByRole('radio', { name: 'Long' }).press('Enter'); const pencil = world(page).getByRole('button', { name: /^Pencil/ }); await pencil.focus(); await page.keyboard.press('Enter'); await expect(pencil).toHaveAttribute('aria-expanded', 'true'); const ring = world(page).getByRole('slider', { name: 'Our colours' }); await ring.press('ArrowRight'); await ring.press('ArrowRight');
+  await expect.poll(async () => { const { last } = await kept(); return last && [last.name, last.eye, last.thick, last.long, last.inks.limb === last.inks.cover]; }, { timeout: 60_000 }).toEqual(['Ayaz', 1, 2, 2, false]);
+  // They walk on as who they made, and the next plus is somebody new: an arrow leads back.
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await expect(name).toHaveCount(0, { timeout: 60_000 }); await expect.poll(async () => typeof (await kept()).worn, { timeout: 60_000 }).toBe('string'); await menu.click(); await expect(world(page).getByRole('button', { name: 'Ayaz' })).toBeVisible(); await plus.click(); await expect(name).toHaveValue('', { timeout: 120_000 }); const before = world(page).getByRole('button', { name: 'The one before' }); await expect(before).toBeVisible(); await before.focus(); await page.keyboard.press('Enter'); await expect(name).toHaveValue('Ayaz'); await page.keyboard.press('Escape'); await expect(name).toHaveCount(0, { timeout: 60_000 }); expect((await kept()).many, 'a blank one was never there').toBe(1);
+});
+
+test('garden_whoever_does_not_carry_the_testnet_is_asked_before_its_land_opens', async ({ page }) => {
+  test.setTimeout(480_000); await page.setViewportSize({ width: 700, height: 480 }); await control({ testnet: false }); await pair(page); const { chain } = await phone(); await open(page, `land=${chain}`); await lands(page); await world(page).getByRole('button', { name: 'Layers' }).click(); await layer(page, 'Budlum network').click();
+  // What the garden asks there stands where the layers were, and the land opens as soon as it is answered.
+  const asks = page.locator('.play-pane .tab.is-blocks'); await expect(asks).toBeVisible(); expect(await hash(page)).toBe(`#/d.land=${chain}/d.blocks=budlum`); await control({ testnet: true }); await expect.poll(() => hash(page)).toBe(`#/d.land=${chain}.n`); await expect(asks).toHaveCount(0); await world(page).getByRole('button', { name: 'Layers' }).click(); await expect(layer(page, 'Budlum network')).toHaveAttribute('aria-checked', 'true');
+});
+
+test('garden_an_app_from_before_has_the_garden_and_is_asked_to_be_renewed_for_the_rest', async ({ page }) => {
+  test.setTimeout(480_000); await page.setViewportSize({ width: 700, height: 480 }); await control({ version: '1.4.2' }); await pair(page); const { chain } = await phone(); await open(page, `land=${chain}`); await lands(page); await world(page).getByRole('button', { name: 'Layers' }).click(); await layer(page, 'Budlum network').click(); await expect(world(page).getByText('Update the Garden app to open the Budlum network')).toBeVisible(); await expect(layer(page, 'Garden')).toHaveAttribute('aria-checked', 'true'); await page.keyboard.press('Escape');
+  await world(page).getByRole('button', { name: 'Choose' }).click(); await world(page).getByRole('button', { name: 'Make your own character' }).click(); await expect(world(page).getByText('Update the Garden app to make your own character')).toBeVisible(); expect(await asked()).not.toContain('made.keep');
+});
+
+test('garden_somebody_makes_a_character_of_their_own_and_the_app_keeps_it', async ({ page, isMobile }) => {
+  test.setTimeout(600_000); await page.setViewportSize(isMobile ? { width: 360, height: 640 } : { width: 800, height: 560 }); await pair(page); const { chain } = await phone(); await open(page, `land=${chain}`); await lands(page); await world(page).getByRole('button', { name: 'Choose' }).click(); const people = world(page).getByRole('group', { name: 'Who walks' }).getByRole('button'); await expect(people).toHaveCount(5); await world(page).getByRole('button', { name: 'Make your own character' }).click();
+  // The name is the first thing there is to do, and the world is theirs alone meanwhile.
+  const name = world(page).getByLabel('Name of your character'); await expect(name).toBeVisible({ timeout: 120_000 }); await expect(page.getByRole('button', { name: 'Leave the game' })).toBeHidden(); await name.fill('Ay\u015fe'); await name.press('Enter');
+  // All that a hand does on the book can be done with the keys as well.
+  await world(page).getByRole('button', { name: 'Other eyes' }).press('Enter'); await world(page).getByRole('button', { name: 'Arms and legs', exact: true }).press('Enter'); await world(page).getByRole('radio', { name: 'Thick', exact: true }).press('Enter'); await world(page).getByRole('button', { name: /^Pencil/ }).click(); await expect(world(page).getByRole('slider', { name: 'Our colours' })).toBeVisible(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await expect(name).toHaveCount(0, { timeout: 60_000 });
+  const made = async () => (await (await fetch('http://127.0.0.1:47613/made')).json()) as { made: [string, { name: string; eye: number; limbs: number[] }][]; worn: string | null }; await expect.poll(async () => (await made()).made.map(([, one]) => [one.name, one.eye, one.limbs[0]])).toEqual([['Ay\u015fe', 1, 2]]); await expect.poll(async () => (await made()).worn === (await made()).made[0][0]).toBe(true);
+  // It stands beside the four from now on, and whoever pressed the plus by mistake leaves nothing behind.
+  await world(page).getByRole('button', { name: 'Choose' }).click(); await expect(people).toHaveCount(6); await world(page).getByRole('button', { name: 'Make your own character' }).click(); await expect(name).toBeVisible({ timeout: 120_000 }); await page.keyboard.press('Escape'); await expect(name).toHaveCount(0, { timeout: 60_000 }); expect((await made()).made).toHaveLength(1);
+});
+
 test('garden_a_group_has_its_game_and_whoever_goes_in_is_seen', async ({ page, isMobile }) => {
   test.setTimeout(840_000); await page.setViewportSize(isMobile ? { width: 360, height: 640 } : { width: 620, height: 460 }); await pair(page); const { chain, theo } = await phone(); await open(page, `group=${chain}`); const group = tab(page, 'group'); await group.getByRole('button', { name: 'Add something' }).click(); await group.getByRole('button', { name: 'Game', exact: true }).click(); await control({ play: ['theo', 'milo'] });
   await lands(page); expect(await page.evaluate(() => location.hash)).toBe(`#/d.group=${chain}/d.land=${chain}`); await expect(page.locator('.rail')).toHaveCount(0); expect(await asked()).toContain('chat.send');
   // The others have their names over them, or beside a pin when they are far away.
-  await expect(world(page).locator('.name', { hasText: 'Theo' })).toBeAttached(); await expect(world(page).locator('.name.is-far', { hasText: 'Milo' })).toBeAttached(); await expect(world(page).locator('.name')).toHaveCount(2);
+  await expect(world(page).locator('.name', { hasText: 'Theo' })).toBeAttached(); await expect(world(page).locator('.name.is-far', { hasText: 'Milo' })).toBeAttached(); /* Of the others their character is there, and no pin leads to them. */ await expect.poll(() => world(page).locator('.name.is-far').evaluateAll((all) => all.filter((one) => (one as HTMLElement).style.opacity !== '0').map((one) => one.textContent).filter((name) => name !== 'Theo' && name !== 'Milo'))).toEqual([]);
   // Everybody's life stands beside their names, above on the left, and this user's below in the middle.
   await control({ life: { who: 'theo', petals: 10 } }); const lives = world(page).locator('.lives > li'); await expect(lives).toHaveCount(3); await expect(lives.filter({ hasText: 'Theo' })).toContainText('2.5'); await expect(lives.first()).toContainText('10'); await expect(world(page).locator('.life > .life-cube')).toHaveCount(10);
   // What everybody says stands at the book, on the left, one's own words as well; and it is the chat of the garden.
-  const book = page.getByRole('button', { name: /^What everybody says/ }); await book.click(); const talk = page.locator('.play-pane.is-left .tab.is-group'); await expect(talk).toBeVisible(); await expect(talk.locator('.said.is-own').filter({ hasText: 'is in the game' })).toBeVisible(); const [own, other] = [await middle(talk.locator('.said.is-own .bubble').first()), await middle(talk.locator('.said:not(.is-own) .bubble').first())]; expect(own.left).toBeCloseTo(other.left, 0);
-  await talk.getByLabel('Write', { exact: true }).fill('wasd'); await talk.getByRole('button', { name: 'Send', exact: true }).click(); await expect(talk.locator('.said').last()).toContainText('wasd'); await book.click(); await expect(talk).toHaveCount(0);
+  const book = page.getByRole('button', { name: /^Chats/ }); await book.click(); const talk = page.locator('.play-pane.is-left .tab.is-group'); await expect(talk).toBeVisible(); await expect(talk.locator('.said.is-own').filter({ hasText: 'is in the game' })).toBeVisible(); const [own, other] = [await middle(talk.locator('.said.is-own .bubble').first()), await middle(talk.locator('.said:not(.is-own) .bubble').first())]; expect(own.left).toBeCloseTo(other.left, 0);
+  await talk.getByLabel('Write', { exact: true }).fill('wasd'); await talk.getByRole('button', { name: 'Send', exact: true }).click(); await expect(talk.locator('.said').last()).toContainText('wasd'); /* Whoever writes on a small screen has all of it for that, and the arrow leads back. */ await talk.getByRole('button', { name: /^Close/ }).click(); await expect(talk).toHaveCount(0);
   // Whoever is blocked is not seen here either.
   await book.click(); await talk.getByRole('button', { name: 'The picture of Theo' }).or(talk.locator('.whose[aria-label="Theo"]')).first().click(); const person = page.locator('.play-pane.is-left .tab.is-person'); /* Pressed twice with the key: where nothing but the processor draws the world, a mouse waits longer for its place to be still than the button waits for the second press. */ await person.getByRole('button', { name: 'Block', exact: true }).focus(); await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await expect(person.getByRole('button', { name: 'Unblock' })).toBeVisible({ timeout: 90_000 }); await expect(world(page).locator('.name', { hasText: 'Theo' })).toHaveCount(0); await person.getByRole('button', { name: 'Unblock' }).click(); await expect(world(page).locator('.name', { hasText: 'Theo' })).toBeAttached();
   // Whoever leaves is gone, and the page is as it was.
@@ -799,7 +867,7 @@ test('garden_who_rings_in_the_game_is_seen_before_any_other_pane', async ({ page
   if (!isMobile) await expect(beside).not.toHaveClass(/is-docked/, { timeout: 90_000 });
   await control({ ring: 'video' }); const call = page.locator('.play-pane.is-left .tab.is-call'); await expect(call.getByRole('button', { name: 'Answer' })).toBeVisible(); await expect(beside).toBeHidden(); await call.getByRole('button', { name: 'Decline' }).click(); await expect(call).toHaveCount(0); await expect(beside.locator('.tab.is-person')).toBeVisible();
   // The book brings the group's words before it, and a second touch takes them away.
-  const book = page.getByRole('button', { name: /^What everybody says/ }); await book.click(); const talk = page.locator('.play-pane.is-left'); await expect(talk.locator('.tab.is-group')).toBeVisible(); await expect(beside).toBeHidden(); await book.click(); await expect(talk).toHaveCount(0); await expect(beside).toBeVisible();
+  const book = page.getByRole('button', { name: /^Chats/ }); await book.click(); const talk = page.locator('.play-pane.is-left'); await expect(talk.locator('.tab.is-group')).toBeVisible(); await expect(beside).toBeHidden(); await book.click(); await expect(talk).toHaveCount(0); await expect(beside).toBeVisible();
   // With room for both, neither lies over the other.
   if (isMobile) return; await page.setViewportSize({ width: 1000, height: 480 }); await book.click(); await expect(talk.locator('.tab.is-group')).toBeVisible(); await expect.poll(async () => (await middle(beside)).left - (await middle(talk)).right, { timeout: 90_000 }).toBeGreaterThan(0);
 });
@@ -1148,4 +1216,16 @@ test('garden_hands_its_wallet_to_the_land_that_asked', async ({ page }) => {
   await expect.poll(async () => { if (await ask.isVisible().catch(() => false)) await ask.click().catch(() => undefined); return page.url(); }).toMatch(new RegExp(`^https://budlum\\.xyz/#garden/${asked}/[0-9a-f]{64}/\\d+$`));
   // Neither the secret nor anything else of the garden goes along.
   expect(page.url()).not.toContain(SECRET);
+});
+
+test('garden_brings_to_the_chain_what_was_chosen_on_the_land', async ({ page }) => {
+  const asked = 'Lk3_-'.repeat(4) + 'xy'; await page.route('https://budlum.xyz/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>land</title>' })); const ask = page.getByRole('button', { name: 'Continue', exact: true }); const calls: { method: string; params: { at?: number[]; places?: { whose: string }[] } }[] = []; page.on('request', (one) => { if (one.url().endsWith('/v1/call')) calls.push(one.postDataJSON()); });
+  const leaves = (form: RegExp) => expect.poll(async () => { if (await ask.isVisible().catch(() => false)) await ask.click().catch(() => undefined); return page.url(); }).toMatch(form);
+  // The wallet that lives here stands on that cube from now on, and then it goes there.
+  await page.goto(`garden/#paired=${SECRET}&invite=budlum-xyz-${asked}-x512y-77`); await leaves(new RegExp(`^https://budlum\\.xyz/#garden/${asked}/[0-9a-f]{64}/\\d+$`)); expect(calls.filter(({ method }) => method === 'land.take').map(({ params }) => params.at)).toEqual([[511, -77]]);
+  // Somebody stands there already: it goes all the same, and that page shows where it stands.
+  await page.goto(`garden/#paired=${SECRET}&invite=budlum-xyz-${asked}-x3y3`); await leaves(new RegExp(`#garden/${asked}/`));
+  // A wallet made on that page signed for a cube of its own: only that is brought, and the page of that wallet opens.
+  const [said] = JSON.parse(readFileSync(new URL('../../garden/ffi/tests/claims.json', import.meta.url), 'utf8')) as { whose: string; at: [number, number]; when: number; proof: string }[]; const raw = Buffer.alloc(7428); raw.write(said.whose, 0, 'hex'); raw.writeInt32BE(said.at[0], 32); raw.writeInt32BE(said.at[1], 36); raw.writeBigUInt64BE(BigInt(said.when), 40); raw.write(said.proof, 48, 'base64');
+  await page.goto(`garden/#paired=${SECRET}&invite=budlum-xyz-${asked}-c${raw.toString('base64url')}`); await leaves(new RegExp(`^https://budlum\\.xyz/#wallet/${said.whose}$`)); expect(calls.filter(({ method }) => method === 'land.pass').map(({ params }) => params.places?.map(({ whose }) => whose))).toEqual([[said.whose]]);
 });

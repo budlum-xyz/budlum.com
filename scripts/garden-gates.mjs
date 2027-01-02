@@ -112,7 +112,7 @@ const APP_BUILD = 'garden/android/app/build.gradle.kts';
 const FIGMA_MAP = 'docs/garden/figma-map.json';
 const FIGMA_PICTURES = 'docs/garden/figma/';
 /** The columns of the garden, and what stands before and over them: each is drawn for a wide screen and for a phone. */
-const SCREENS = ['entry', 'empty', 'wallet', 'search', 'mix', 'lists', 'list', 'pick', 'words', 'write', 'me', 'edit', 'settings', 'keys', 'restore', 'space', 'blocks', 'chats', 'group', 'about', 'invite', 'begin', 'found', 'join', 'chat', 'person', 'call', 'picture', 'land'];
+const SCREENS = ['entry', 'empty', 'wallet', 'search', 'mix', 'lists', 'list', 'pick', 'words', 'write', 'me', 'edit', 'settings', 'keys', 'restore', 'space', 'blocks', 'chats', 'group', 'about', 'invite', 'begin', 'found', 'join', 'chat', 'person', 'call', 'picture', 'land', 'talks'];
 const APP = ['closed', 'opening', 'open', 'confirm', 'notification'];
 /** The same on a computer, how it stands on each system, and where it is fetched. */
 const DESKTOP = ['closed', 'opening', 'open', 'open-mac', 'confirm', 'windows', 'macos', 'linux', 'download'];

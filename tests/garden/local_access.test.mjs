@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { approvalIntent, askedBy, call, come, content, forget, hello, landOf, loopbackPermissionState, newKey, pairingIntent, pairingLink, reachesApp, symbolsOf, takeFragment } from '../../src/garden/local.ts';
+import { approvalIntent, askedBy, call, come, content, forget, hello, landOf, loopbackPermissionState, newKey, pairingIntent, pairingLink, reachesApp, symbolsOf, takeFragment, takesOf, walletOf } from '../../src/garden/local.ts';
 import { linkOf } from '../../src/garden/link.ts';
 
 const releaseSource = await readFile(new URL('../../src/garden/release.ts', import.meta.url), 'utf8');
@@ -126,6 +127,12 @@ test('garden_wallet_goes_to_the_land_and_carries_nothing_else', () => {
   const asked = 'A'.repeat(22); const address = 'ab'.repeat(32);
   assert.equal(askedBy(`budlum-xyz-${asked}`), asked);
   for (const none of [null, '', '7KQF-3MZX-9TPA', 'I'.repeat(300), `budlum-xyz-${asked}A`, `budlum-xyz-${asked.slice(1)}`, `x-budlum-xyz-${asked}`]) assert.equal(askedBy(none), null, String(none));
+  // Which cube the wallet is to stand on may stand behind it, as one reads it there: no cube is called 0.
+  assert.deepEqual(takesOf(`budlum-xyz-${asked}-x12y-3`), { at: [11, -3] }); assert.equal(askedBy(`budlum-xyz-${asked}-x12y-3`), asked); assert.equal(takesOf(`budlum-xyz-${asked}`), null);
+  for (const none of ['-x0y3', '-x3y0', '-x9999999y1']) assert.equal(takesOf(`budlum-xyz-${asked}${none}`), null, none); for (const none of ['-x12', '-y3', '-x12y', '-cAAAA', '-x1y2-x3y4']) assert.equal(askedBy(`budlum-xyz-${asked}${none}`), null, none);
+  // Or what a wallet of that page has signed for its own cube, whole.
+  const [said] = JSON.parse(readFileSync(new URL('../../garden/ffi/tests/claims.json', import.meta.url), 'utf8')); const raw = Buffer.alloc(7428); raw.write(said.whose, 0, 'hex'); raw.writeInt32BE(said.at[0], 32); raw.writeInt32BE(said.at[1], 36); raw.writeBigUInt64BE(BigInt(said.when), 40); raw.write(said.proof, 48, 'base64');
+  const brings = `budlum-xyz-${asked}-c${raw.toString('base64url')}`; assert.deepEqual(takesOf(brings), { claim: said }); assert.equal(askedBy(brings), asked); assert.match(brings, /^[A-Za-z0-9_-]{16,16384}$/); assert.equal(walletOf(said.whose), `https://budlum.xyz/#wallet/${said.whose}`);
   // The app lets it through as it lets an invite through.
   assert.match(`budlum-xyz-${asked}`, /^[A-Za-z0-9_-]{16,16384}$/);
   assert.equal(landOf(asked, { address: `0x${address}`, balance: 1_250_000 }), `https://budlum.xyz/#garden/${asked}/${address}/1250000`);

@@ -15,30 +15,32 @@ import { short } from './words';
 /** What somebody is called here: this user's own name for them before the one they gave. */
 export const called = (who: Party) => who.nick || who.name || short(who.address);
 
-type Known = { gardens: Map<string, Map<string, Member>>; anywhere: Map<string, Member>; me: string | null };
-const Members = createContext<Known>({ gardens: new Map(), anywhere: new Map(), me: null });
+type Known = { gardens: Map<string, Map<string, Member>>; anywhere: Map<string, Member>; /** Those of this user's own groups, and nobody who is only near on the land. */ friends: Map<string, Member>; me: string | null };
+const Members = createContext<Known>({ gardens: new Map(), anywhere: new Map(), friends: new Map(), me: null });
 const RUNS = (line: GardenLine) => line.runs !== false && line.state === 'open';
 /** The gardens that can be asked for something now. */
 export function useRunning(): string[] { const { status } = useSession(); const names = (status?.gardens ?? []).filter(RUNS).map((line) => line.chain_id).join(' '); return useMemo(() => (names ? names.split(' ') : []), [names]); }
 
+const none = new Map<string, Member>();
 export function Everybody({ children }: { children: ReactNode }) {
-  const { status } = useSession(); const running = useRunning(); const { data } = useEach<{ members: Member[] }>('members', running, {}, (event) => event.type === 'members' || event.type === 'status'); const me = status?.address ?? null;
+  const { status } = useSession(); const gardens_ = useRunning(); /* Those who are near on the land, and those one speaks with there. */ const land = status?.land?.chain_id; const running = useMemo(() => (land ? [...gardens_, land] : gardens_), [gardens_, land]); const { data } = useEach<{ members: Member[] }>('members', running, {}, (event) => event.type === 'members' || event.type === 'status' || /* Out on the land somebody is called as their character is, and that is another one from the next block on. */ event.type === 'lots'); const me = status?.address ?? null;
   // The answers themselves say whether something changed, not the map around them.
-  const kept = useRef<{ said: unknown[]; known: Known } | null>(null); const said: unknown[] = [me, ...data.keys(), ...data.values()];
+  const kept = useRef<{ said: unknown[]; known: Known } | null>(null); const said: unknown[] = [me, land, ...data.keys(), ...data.values()];
   if (!kept.current || kept.current.said.length !== said.length || said.some((one, i) => one !== kept.current?.said[i])) {
-    const gardens = new Map([...data].map(([garden, { members }]) => [garden, new Map(members.map((one) => [one.address, one]))])); const anywhere = new Map<string, Member>();
-    for (const members of gardens.values()) for (const [address, one] of members) { const had = anywhere.get(address); if (!had || (!had.here && one.here) || (!had.name && one.name)) anywhere.set(address, one); }
-    kept.current = { said, known: { gardens, anywhere, me } };
+    const gardens = new Map([...data].map(([garden, { members }]) => [garden, new Map(members.map((one) => [one.address, one]))])); const friends = new Map<string, Member>();
+    for (const [garden, members] of gardens) if (garden !== land) for (const [address, one] of members) { const had = friends.get(address); if (!had || (!had.here && one.here) || (!had.name && one.name)) friends.set(address, one); }
+    /* A friend is called what they are called among friends, whatever their character out there is. */ const anywhere = new Map(friends); for (const [address, one] of (land && gardens.get(land)) || none) if (!anywhere.has(address)) anywhere.set(address, one);
+    kept.current = { said, known: { gardens, anywhere, friends, me } };
   }
   return <Members.Provider value={kept.current.known}>{children}</Members.Provider>;
 }
-const none = new Map<string, Member>();
 /** Everybody of one garden. */
 export const useMembers = (garden: string) => useContext(Members).gardens.get(garden) ?? none;
 /** Somebody, wherever they are known from. */
 export const usePerson = (address: string | undefined): Member | undefined => { const { anywhere } = useContext(Members); return address ? anywhere.get(address) : undefined; };
 export const useMe = () => useContext(Members).me;
 export const useKnown = () => useContext(Members).anywhere;
+export const useFriends = () => useContext(Members).friends;
 /** The garden of this phone with this number. */
 export function useGarden(id: string): GardenLine | undefined { const { status } = useSession(); return status?.gardens.find((line) => line.chain_id === id); }
 

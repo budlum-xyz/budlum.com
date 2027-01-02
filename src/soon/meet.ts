@@ -38,7 +38,7 @@ export function spots(does: Deed, a: Spot, b: Spot, A: Body, B: Body): [Spot, Sp
   const [l, r] = [at(left, 1), at(right, -1)]; return front ? [l, r] : [r, l];
 }
 /** Where the eyes of one find the face of the other: to their side and up. */
-const finds = (one: Walker, two: Walker): readonly [number, number] => { const [a, b] = [one.heart, two.heart]; const off = around(Math.atan2(b[0] - a[0], b[2] - a[2]) - one.yaw); return [clamp(off * 1.3, -0.8, 0.8), clamp((b[1] - a[1]) / 16, -0.6, 0.7)]; };
+export const finds = (one: Walker, two: Walker): readonly [number, number] => { const [a, b] = [one.heart, two.heart]; const off = around(Math.atan2(b[0] - a[0], b[2] - a[2]) - one.yaw); return [clamp(off * 1.3, -0.8, 0.8), clamp((b[1] - a[1]) / 16, -0.6, 0.7)]; };
 /** Where their hands go now, for each of them: two hands that shake lie in one another between them, and whoever hugs has their arms round the other's covers. `t` is how far they are. */
 export function hands(does: Deed, one: Walker, two: Walker, t: number): [Mate, Mate] {
   if (does === 'shake') {

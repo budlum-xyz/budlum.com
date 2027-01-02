@@ -104,6 +104,48 @@ fn peers(operator: &Rpc) -> Option<BTreeSet<String>> {
     serde_json::from_value(info.get("peers").cloned().unwrap_or(Value::Null)).ok()
 }
 
+/// The most phones a node is led to by this app, whoever wants to have them: it
+/// takes no more than fifty, and some come by themselves.
+const MOST: usize = 42;
+
+/// Lead a node to phones met at one of the places out on the land, the first of
+/// them first, until `enough` of them are there. Who of them is now.
+pub fn lead(
+    wide: &Wide,
+    operator: &Rpc,
+    number: u64,
+    whom: &[Far],
+    enough: usize,
+    connected: &BTreeSet<[u8; 32]>,
+) -> BTreeSet<[u8; 32]> {
+    // Whoever was started again is not where the node still has them.
+    for (member, since) in wide.anew(number) {
+        let before = u64::try_from((since.elapsed() + LATE).as_millis()).unwrap_or(u64::MAX);
+        if let Some(peer) = crate::peers::peer_id(&member) {
+            let _ = operator.call_sync("bud_adminDropPeer", json!([peer, before]));
+        }
+    }
+    let here = whom.iter().map(|f| f.member);
+    let here: BTreeSet<[u8; 32]> = here.filter(|m| connected.contains(m)).collect();
+    let mut room = enough
+        .saturating_sub(here.len())
+        .min(MOST.saturating_sub(connected.len()));
+    for far in whom.iter().take(enough) {
+        let (Some(port), Some(peer)) = (far.door, crate::peers::peer_id(&far.member)) else {
+            continue;
+        };
+        if room == 0 {
+            break;
+        }
+        if !here.contains(&far.member) {
+            room -= 1;
+            let door = format!("/ip4/127.0.0.1/tcp/{port}/p2p/{peer}");
+            let _ = operator.call_sync("bud_adminDialPeer", json!([door]));
+        }
+    }
+    here
+}
+
 /// Close what stands to phones that are no longer where it leads: what is
 /// from before a phone came where it is now, be it this one or the other. A
 /// phone that walks out of the Wi-Fi says no goodbye. For the node it is here

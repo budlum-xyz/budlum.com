@@ -35,10 +35,10 @@ export class Duelist {
   /** Lubo did something that takes strength. Says whether the floor holds him for it. */
   moved(many = 1): boolean { this.moves += many; if (this.moves < MOVES) return false; this.moves = 0; return true; }
   /** Whether they can do now what only they can do; and that they have just done it. */
-  ready(kin: Kin, t: number) { return t - (this.did[kin] ?? -1e9) >= COOLS[kin]; }
+  ready(kin: Kin | null, t: number): kin is Kin { return kin !== null && t - (this.did[kin] ?? -1e9) >= COOLS[kin]; }
   spent(kin: Kin, t: number) { this.did[kin] = t; }
   /** Somebody was hit: what comes of it. */
-  hurt(petals: number, kin: Kin): 'lost' | 'kneels' | 'hit' | null { if (this.lost) return null; this.life = Math.max(0, this.life - petals); if (this.lost) return 'lost'; if (kin === 'white') { this.struck += 1; if (this.struck % KNEELS === 0) return 'kneels'; } return 'hit'; }
+  hurt(petals: number, kin: Kin | null): 'lost' | 'kneels' | 'hit' | null { if (this.lost) return null; this.life = Math.max(0, this.life - petals); if (this.lost) return 'lost'; if (kin === 'white') { this.struck += 1; if (this.struck % KNEELS === 0) return 'kneels'; } return 'hit'; }
   /** Says whether it did them any good. */
   heal(petals: number): boolean { if (this.lost || this.life >= WHOLE) return false; this.life = Math.min(WHOLE, this.life + petals); return true; }
   sticks(t: number, card: Omit<Stuck, 'ago'>) { this.stuck.push({ ...card, ago: 0, t }); if (this.stuck.length > 8) this.stuck.shift(); }
@@ -55,7 +55,7 @@ const AFTER = [12, 18, 6, 40, 36, 24, 9, 30] as const; export const ASTRAY = 4; 
 /** Stella does not see what is far from her: up to the first of these everything is as it is, and from the last on it is nothing but large points. How large those become, of the height of the picture. */
 export const FAR_SIGHT = [165, 218, 293] as const; export const POINT = 1 / 60;
 /** How large a point is for somebody's eyes, so far away from them: nothing where they see everything. Every step is twice as large as the one before, so that the small ones lie in the large ones. */
-export const pointOf = (kin: Kin, far: number) => (kin !== 'green' || far < FAR_SIGHT[0] ? 0 : far < FAR_SIGHT[1] ? POINT / 4 : far < FAR_SIGHT[2] ? POINT / 2 : POINT);
+export const pointOf = (kin: Kin | null, far: number) => (kin !== 'green' || far < FAR_SIGHT[0] ? 0 : far < FAR_SIGHT[1] ? POINT / 4 : far < FAR_SIGHT[2] ? POINT / 2 : POINT);
 /** So long somebody has to look at one of the others until a card flies straight at them; so long they may slip off; and so long it takes until it is forgotten. */
 export const FOCUS = 1.8; export const SLIPS = 0.6; export const FORGETS = 2.4;
 /** How far to the side a card flies, for somebody who has looked at whom they mean for so long. */

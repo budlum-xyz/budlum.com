@@ -221,10 +221,57 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The app without a window, for a machine that answers budlum.xyz for those
+  # who have no Garden: deploy/install.sh of that repository takes it from the
+  # site. It has one name for every version, so that the line stays the same.
+  node:
+    name: Node for a server (${{ matrix.arch }})
+    if: ${{ !inputs.from_run }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-22.04 }
+          - { arch: arm64, runner: ubuntu-22.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: '1.97.1'
+      - name: protoc for the node's build script
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
+      - name: protocol/ with garden/patches/ on top
+        run: garden/protocol.sh
+      - name: Build
+        working-directory: garden/ffi
+        run: cargo build --locked --release --features node --bin garden-node
+      - name: It answers budlum.xyz, and nobody else
+        run: garden/tests/node.sh garden/ffi/target/release/garden-node
+      - name: The file the line takes, and its digest
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir out
+          strip -o "out/garden-node-linux-$ARCH" garden/ffi/target/release/garden-node
+          gzip -9n "out/garden-node-linux-$ARCH"
+          cd out
+          sha256sum "garden-node-linux-$ARCH.gz" > "garden-node-linux-$ARCH.gz.sha256"
+          ls -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: garden-${{ inputs.release && 'publish' || 'node' }}-${{ matrix.arch }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+
   release:
     name: Release
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.from_run || (inputs.release && needs.app.result == 'success')) }}
-    needs: app
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.from_run || (inputs.release && needs.app.result == 'success' && needs.node.result == 'success')) }}
+    needs: [app, node]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

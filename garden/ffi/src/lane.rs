@@ -45,9 +45,13 @@ const LEFT: u8 = 2;
 const CALL: u8 = 3;
 const KNOCK: u8 = 4;
 const MARK: u8 = 5;
+const WEARS: u8 = 6;
 
 /// The longest state of somebody in the game, and the longest piece of a call.
 pub const MOST_STATE: usize = 1024;
+/// The longest word of what somebody looks like. It is said once, and again
+/// when it is another one: where they are only names it.
+const MOST_WEARS: usize = 8 * 1024;
 const MOST_FRAME: usize = 64 * 1024;
 /// So much of a call waits for its way at most, and for so long. What is more
 /// than that is the past already.
@@ -82,6 +86,12 @@ const VAIN: u32 = 4;
 /// So often in a row a phone closes a lane that is being opened before it is
 /// taken for one from before: one that stops at that moment closes it as well.
 const CLOSED: u32 = 3;
+/// What somebody may say in a second over one lane, and what in one go: where
+/// they are is one of these ([`weight`]), and an app says that ten times a
+/// second. Whoever says more is heard later. On the land that may be anybody,
+/// and a page shows all of it.
+const PACE: f64 = 40.0;
+const BURST: f64 = 80.0;
 
 /// A member's key.
 pub type Member = [u8; 32];
@@ -96,6 +106,9 @@ pub trait Hears: Send + Sync {
     fn land(&self, from: &Member, state: &[u8]);
     /// Somebody came into the game, or is no longer there.
     fn lands(&self, gone: Option<&Member>);
+    /// What a member looks like in the game from now on, in words only the
+    /// pages know.
+    fn wears(&self, _from: &Member, _look: &[u8]) {}
     /// A piece of the call `session`.
     fn call(&self, from: &Member, session: &Member, piece: &[u8]);
     /// Something of the call `session` could not be sent to somebody.
@@ -106,6 +119,56 @@ pub trait Hears: Send + Sync {
     /// even where their lane still stands. `None` is everybody.
     fn here(&self) -> Option<Vec<Member>> {
         None
+    }
+    /// Those of them who hear where this user is. In a garden that is everybody
+    /// who is here, and on the land all wallets share whoever is near.
+    fn near(&self) -> Option<Vec<Member>> {
+        self.here()
+    }
+    /// Whether one of those is told where that is, and not only that this user
+    /// is out.
+    fn sees(&self, _who: &Member) -> bool {
+        true
+    }
+    /// Whether somebody is heard at all.
+    fn lets_in(&self, _who: &Member) -> bool {
+        true
+    }
+}
+
+/// What a word weighs of what somebody may say. Some of them make this app look
+/// at more than the word itself. The pieces of a call and their marks have a
+/// measure of their own.
+const fn weight(kind: u8) -> f64 {
+    match kind {
+        CALL | MARK => 0.0,
+        LEFT | KNOCK => 4.0,
+        WEARS => 10.0,
+        _ => 1.0,
+    }
+}
+
+/// How much somebody has left to say now.
+struct Pace {
+    left: f64,
+    at: Instant,
+}
+
+impl Pace {
+    fn new() -> Self {
+        Self {
+            left: BURST,
+            at: Instant::now(),
+        }
+    }
+
+    /// Somebody says something that weighs so much. How long it waits before it
+    /// is heard, when that is too much.
+    fn takes(&mut self, weight: f64, now: Instant) -> Option<Duration> {
+        let since = now.saturating_duration_since(self.at).as_secs_f64();
+        self.left = (self.left + since * PACE).min(BURST) - weight;
+        self.at = now;
+        (self.left < 0.0).then(|| Duration::from_secs_f64(-self.left / PACE))
     }
 }
 
@@ -124,6 +187,8 @@ struct Lane {
     left: AtomicBool,
     /// Something lies in a chat.
     knock: AtomicBool,
+    /// What this user looks like, when it was not said there yet.
+    wears: Mutex<Option<Arc<Vec<u8>>>>,
     /// The pieces of calls, in their order, and since when each waits.
     waits: Mutex<VecDeque<(Instant, Vec<u8>)>>,
     more: Notify,
@@ -162,6 +227,10 @@ impl Lane {
         let out = &mut load.bytes;
         if self.left.swap(false, Ordering::SeqCst) {
             frame(out, LEFT, &[]);
+        }
+        // Before where they are, which names it.
+        if let Some(look) = lock(&self.wears).take() {
+            frame(out, WEARS, &look);
         }
         if let Some(state) = lock(&self.state).take() {
             frame(out, LAND, &state);
@@ -226,6 +295,8 @@ pub struct Lanes {
     hears: Box<dyn Hears>,
     lanes: Mutex<BTreeMap<Member, Arc<Lane>>>,
     land: Mutex<Land>,
+    /// What this user looks like in the game.
+    look: Mutex<Option<Arc<Vec<u8>>>>,
     /// Somebody looks after the time.
     ticks: AtomicBool,
     ended: AtomicBool,
@@ -240,6 +311,7 @@ impl Lanes {
             hears,
             lanes: Mutex::default(),
             land: Mutex::default(),
+            look: Mutex::default(),
             ticks: AtomicBool::new(false),
             ended: AtomicBool::new(false),
         });
@@ -328,24 +400,67 @@ impl Lanes {
     /// This user is in the game, and this is where. `here` are the members
     /// whose phones can hear it.
     pub fn say(self: &Arc<Self>, here: &[Member], state: &[u8]) {
+        let here: Vec<_> = here.iter().map(|member| (*member, None)).collect();
+        self.say_to(&here, state);
+    }
+
+    /// The same, where each of them hears it no more often than every so long:
+    /// whoever is far away need not know of every step. Without a time of their
+    /// own those hear all of it who are in the game themselves, and the others
+    /// now and then.
+    pub fn say_to(self: &Arc<Self>, here: &[(Member, Option<Duration>)], state: &[u8]) {
         if state.len() > MOST_STATE {
             return;
         }
-        self.want(here);
+        let members: Vec<Member> = here.iter().map(|(member, _)| *member).collect();
+        self.want(&members);
         // Held until all of it is said: whoever leaves meanwhile leaves after.
         let mut land = lock(&self.land);
         land.own = Some(state.to_vec());
         self.tick();
         let all = lock(&self.lanes);
-        for member in here {
+        for (member, every) in here {
             let Some(lane) = all.get(member) else {
                 continue;
             };
             let mut told = lock(&lane.told);
-            let due = told.is_none_or(|at| at.elapsed() >= NOW_AND_THEN);
-            if land.others.contains_key(member) || due {
+            let every = every.unwrap_or_else(|| {
+                let plays = land.others.contains_key(member);
+                if plays {
+                    Duration::ZERO
+                } else {
+                    NOW_AND_THEN
+                }
+            });
+            if told.is_none_or(|at| at.elapsed() >= every) {
                 *told = Some(Instant::now());
-                *lock(&lane.state) = Some(state.to_vec());
+                *lock(&lane.state) = Some(self.told_to(member, state));
+                lane.more.notify_one();
+            }
+        }
+    }
+
+    /// What somebody is told of where this user is: all of it, or nothing but
+    /// that they are out.
+    fn told_to(&self, member: &Member, state: &[u8]) -> Vec<u8> {
+        if self.hears.sees(member) {
+            state.to_vec()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// This user looks like this from now on. Whoever there is a way to hears
+    /// it now, and everybody else when there is one.
+    pub fn wear(&self, look: Vec<u8>) {
+        if look.len() > MOST_WEARS {
+            return;
+        }
+        let look = Arc::new(look);
+        *lock(&self.look) = Some(look.clone());
+        for lane in lock(&self.lanes).values() {
+            if lane.open.load(Ordering::SeqCst) {
+                *lock(&lane.wears) = Some(look.clone());
                 lane.more.notify_one();
             }
         }
@@ -386,7 +501,7 @@ impl Lanes {
                 let Some(lanes) = lanes.upgrade().filter(|l| !l.over()) else {
                     return;
                 };
-                let here = lanes.hears.here();
+                let here = lanes.hears.near();
                 let (gone, own, left) = {
                     let mut land = lock(&lanes.land);
                     let late = |at: &Instant| at.elapsed() > GONE;
@@ -402,7 +517,7 @@ impl Lanes {
                                 continue;
                             }
                             *lock(&lane.used) = Some(Instant::now());
-                            lock(&lane.state).get_or_insert_with(|| state.clone());
+                            lock(&lane.state).get_or_insert_with(|| lanes.told_to(member, state));
                             lane.more.notify_one();
                         }
                     }
@@ -465,6 +580,10 @@ impl Lanes {
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
+        if !self.hears.lets_in(&from) {
+            return Err(io::ErrorKind::ConnectionRefused.into());
+        }
+        let mut pace = Pace::new();
         // The other one speaks to this phone, so this one can speak to it.
         self.want(&[from]);
         let lane = lock(&self.lanes).get(&from).cloned();
@@ -483,6 +602,9 @@ impl Lanes {
             }
             let mut body = vec![0u8; long];
             timeout(QUIET * 4, stream.read_exact(&mut body)).await??;
+            if let Some(wait) = pace.takes(weight(head[0]), Instant::now()) {
+                tokio::time::sleep(wait).await;
+            }
             match head[0] {
                 LAND if long <= MOST_STATE => {
                     let new = lock(&self.land)
@@ -507,6 +629,7 @@ impl Lanes {
                     self.hears.call(&from, session, piece);
                 }
                 KNOCK => self.hears.knock(),
+                WEARS if long <= MOST_WEARS => self.hears.wears(&from, &body),
                 // Said back as it is, once all that came before it is heard.
                 MARK if long == 8 => {
                     let mut back = Vec::new();
@@ -556,6 +679,8 @@ async fn run(lanes: Weak<Lanes>, lane: Arc<Lane>, member: Member) {
                 *lock(&lane.told) = None;
                 lane.before.store(false, Ordering::SeqCst);
                 lane.vain.store(0, Ordering::SeqCst);
+                let look = lanes.upgrade().and_then(|l| lock(&l.look).clone());
+                *lock(&lane.wears) = look;
                 lane.open.store(true, Ordering::SeqCst);
                 let mut lost = BTreeSet::new();
                 let _ = speak(&lanes, &lane, &mut stream, &mut lost).await;
@@ -751,6 +876,8 @@ mod tests {
         call: Vec<(u8, Vec<u8>)>,
         behind: usize,
         knocks: usize,
+        /// Those who are not told where this one is.
+        far: Vec<u8>,
     }
     struct Ear(Arc<Mutex<Heard>>);
     impl Hears for Ear {
@@ -770,6 +897,12 @@ mod tests {
         }
         fn knock(&self) {
             lock(&self.0).knocks += 1;
+        }
+        fn sees(&self, who: &Member) -> bool {
+            !lock(&self.0).far.contains(&who[0])
+        }
+        fn lets_in(&self, who: &Member) -> bool {
+            who[0] != 66
         }
     }
 
@@ -828,6 +961,32 @@ mod tests {
             });
             assert_eq!(two.who(), (true, vec![]));
             drop(three);
+        });
+    }
+
+    #[test]
+    fn garden_who_is_far_away_hears_that_somebody_is_out_and_not_where() {
+        on(|| {
+            let garden = Garden::new();
+            let (one, a) = phone(&garden, 1);
+            let (two, b) = phone(&garden, 2);
+            let (three, c) = phone(&garden, 3);
+            lock(&a).far = vec![3];
+            let to = [[2; 32], [3; 32]];
+            let heard = |of: &Arc<Mutex<Heard>>| lock(of).land.iter().any(|l| l.0 == 1);
+            until("both hear of the first", || {
+                one.say(&to, b"at the gate");
+                heard(&b) && heard(&c)
+            });
+            // What is said again by itself says no more than that either.
+            std::thread::sleep(NOW_AND_THEN * 2);
+            assert!(lock(&b).land.iter().all(|l| l.1 == b"at the gate"));
+            assert!(lock(&c).land.iter().all(|l| l.1.is_empty()));
+            one.leave();
+            until("and both hear that they are gone", || {
+                lock(&b).gone == [1] && lock(&c).gone == [1]
+            });
+            drop((two, three));
         });
     }
 
@@ -954,6 +1113,40 @@ mod tests {
             assert_eq!(why, Err(io::ErrorKind::InvalidData));
             let heard = lock(&a);
             assert!(heard.land.is_empty() && heard.call.is_empty());
+        });
+    }
+
+    #[test]
+    fn garden_nobody_floods_a_page_and_some_are_not_heard_at_all() {
+        on(|| {
+            let garden = Garden::new();
+            let (one, a) = phone(&garden, 1);
+            let mut said = Vec::new();
+            for n in 0..2_000u32 {
+                frame(&mut said, LAND, &n.to_be_bytes());
+            }
+            let hear = |from: u8| {
+                let mut stream = libp2p::futures::io::Cursor::new(said.clone());
+                let heard = async {
+                    timeout(Duration::from_secs(1), one.hear(&mut stream, [from; 32])).await
+                };
+                tokio::runtime::Handle::current().block_on(heard)
+            };
+            // All of it comes in its order, as fast as an app needs it and no
+            // faster.
+            assert!(hear(7).is_err(), "it goes on");
+            let heard = lock(&a).land.len();
+            assert!((80..=140).contains(&heard), "{heard} of them were heard");
+            let why = hear(66).map(|done| done.map_err(|e| e.kind()));
+            assert!(matches!(why, Ok(Err(io::ErrorKind::ConnectionRefused))));
+            assert_eq!(lock(&a).land.len(), heard);
+            // What an app says all the while is never held up.
+            let (mut pace, began) = (Pace::new(), Instant::now());
+            let walks = (0..600).all(|n| {
+                let now = began + Duration::from_millis(50) * n;
+                pace.takes(weight(LAND), now).is_none()
+            });
+            assert!(walks);
         });
     }
 

@@ -21,7 +21,6 @@ import { isSystem, SYSTEMS, thisDevice, type Device, type System } from './devic
 import { pairingIntent, pairingLink, reachesApp } from './local';
 import { size } from './media';
 import { Phones } from './Phones';
-import { PLAYS } from './plays';
 import { detect, fileFor, NEEDS, newer, loadRelease, type Desktop, type DesktopFile, type DownloadState, type Release } from './release';
 import { enter, knock, leaveApp, useSession } from './session';
 import { usePlan } from './tabs';
@@ -64,8 +63,8 @@ function One({ sign, title, sub, children }: { sign: SignName | null; title: str
   return <main id="main-content" tabIndex={-1} className="one" data-hole="" style={{ left: `calc(var(--c) * ${Math.floor((plan.columns - wide) / 2)})`, top: `calc(var(--r) * ${Math.max(2, Math.round(plan.rows * 0.3))})`, width: `calc(var(--c) * ${wide})` }} aria-live="polite">{sign ? <Sign name={sign} size={65} /> : <Thinks size={65} />}<h1>{title}</h1>{sub && <p>{sub}</p>}{children && <div className="one-ways">{children}</div>}</main>;
 }
 
-export function Outside({ invite, plays }: { invite: string | null; /** They come to play: the app is told so, and says it again when it opens this page. */ plays: boolean }) {
-  const goes = plays ? PLAYS : invite;
+export function Outside({ invite, plays }: { invite: string | null; /** They come to play, and where: the app is told so, and says it again when it opens this page. */ plays: string | null }) {
+  const goes = plays ?? invite;
   const { t, language } = useWords(); const { phase } = useSession(); const device = useDevice(); const open = useMenu(); const plan = usePlan(); const brief = plan.phone && plan.rows < BRIEF; const bare = useCallback((cells: Cells) => laid(cells.phone && open ? moved(cells).filter(([, r]) => r > 14) : moved(cells), cells), [open]);
   // On a phone the open menu lies where the name is: the name makes room, and its cubes are back.
   const aside = open && window.matchMedia('(max-width: 699px)').matches;

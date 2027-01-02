@@ -2,7 +2,7 @@
 export type Media = { object: string; type: string; width: number; height: number; name?: string; bytes: number; /** It is still with whoever shared it, and comes when it is opened. */ away?: boolean };
 export type Person = { address: string; name: string | null; nick?: string | null; about: string; avatar: Media | null };
 export type Way = 'near' | 'direct' | 'relay';
-export type Member = Person & { you: boolean; here: boolean; way?: Way | null; blocked?: boolean; pinned?: boolean; /** What they are called is on its way into the garden. */ growing?: boolean };
+export type Member = Person & { you: boolean; here: boolean; /** The how manieth they came to the garden. It stays theirs. */ seat?: number | null; way?: Way | null; blocked?: boolean; pinned?: boolean; /** What they are called is on its way into the garden. */ growing?: boolean };
 
 export type Marks = { sum: number; count: number; mine: number; /** Whether this user gave anything: a nought can be given as well. */ given?: boolean };
 export type Post = {
@@ -38,6 +38,7 @@ export type GardenLine = { chain_id: string; name: string; /** Whether this phon
 export type Status = {
   version: string; address: string; testnet: Testnet; gardens: GardenLine[]; current: string | null; garden: Garden | null;
   settings: Settings; wide: Wide | null; paused: string | null; trouble: string | null;
+  /** The land all wallets of the testnet share, while this device carries it. An app from before says nothing of one. */ land?: { chain_id: string; month: string; /** How far its chain was read. */ read: number | null; /** In how many chats something new was said there. */ news: number } | null;
 };
 export type Invite = { invite: string; /** The short code by which another phone finds it: an app that knows none says none. */ code?: string | null; expires_at: number; uses: number };
 export type Block = { number: number; hash: string | null; producer: Person | null; at: number | null; transactions: number };

@@ -68,15 +68,21 @@ export function Wave({ count = 22, part = 1, levels, of = '', height = 20 }: { c
   return <svg className="wave" viewBox={`0 0 ${count * 7} ${height}`} height={height} preserveAspectRatio="none" aria-hidden="true">{all.slice(0, count).map((level, i) => <path key={i} className={i / count < part ? undefined : 'is-left'} d={PETAL} transform={`translate(${i * 7 + 3.5} ${height / 2}) scale(5.2 ${(height / 2) * (0.24 + 0.76 * Math.min(1, level))})`} />)}</svg>;
 }
 /** Something that was spoken: one touch, and its petals fill while it is heard. */
-export function Voice({ url, of }: { url: string; of: string }) {
+export function Voice({ url, of, plays = false }: { url: string; of: string; /** It was asked for, and is heard as soon as it is there. */ plays?: boolean }) {
   const { t } = useWords(); const sound = useRef<HTMLAudioElement>(null); const [on, setOn] = useState(false); const [at, setAt] = useState(0); const [long, setLong] = useState(0); const [levels, setLevels] = useState<number[] | null>(null);
   const look = () => { const now = sound.current; if (!now) return; setAt(now.currentTime); if (Number.isFinite(now.duration)) setLong(now.duration); };
   useEffect(() => { let here = true; peaks(url, 22).then((all) => { if (here) setLevels(all); }, () => undefined); return () => { here = false; }; }, [url]);
   // A recording says how long it is only once its end was seen.
   const loaded = () => { const now = sound.current; if (!now) return; if (Number.isFinite(now.duration)) { look(); return; } const back = () => { now.removeEventListener('durationchange', back); now.currentTime = 0; look(); }; now.addEventListener('durationchange', back); now.currentTime = 1e6; };
-  return <span className="voice"><audio ref={sound} src={url} preload="metadata" onLoadedMetadata={loaded} onTimeUpdate={look} onPlay={() => setOn(true)} onPause={() => setOn(false)} onEnded={() => { setOn(false); setAt(0); }} />
+  return <span className="voice"><audio ref={sound} src={url} preload="metadata" autoPlay={plays} onLoadedMetadata={loaded} onTimeUpdate={look} onPlay={() => setOn(true)} onPause={() => setOn(false)} onEnded={() => { setOn(false); setAt(0); }} />
     <button type="button" className={`voice-play${on ? ' is-on' : ''}`} aria-label={on ? t('sound.pause') : t('sound.play')} onClick={() => { const now = sound.current; if (now) void (now.paused ? now.play().catch(() => undefined) : now.pause()); }}>{on ? <svg viewBox="0 0 100 100" width="17" height="17" aria-hidden="true"><path className="sign-line" d="M34 18V82M66 18V82" strokeWidth="9" /></svg> : <Sign name="tip" size={17} />}</button>
     <span className="voice-line"><Wave part={long && (on || at) ? at / long : on ? 0 : 1} levels={levels} of={of} /><input type="range" min="0" max={long || 1} step="0.1" value={at} aria-label={t('sound.place')} onChange={(event) => { const now = sound.current; if (now) { now.currentTime = Number(event.target.value); look(); } }} /></span><time>{clock(on || at ? at : long)}</time></span>;
+}
+
+/** What is still with somebody out on the land, and comes with one touch: a voice, or a picture. */
+export function Rests({ of, voice, bytes, onWant }: { of: string; voice: boolean; bytes: number; onWant: () => void }) {
+  const { t, language } = useWords(); const long = size(bytes, language); if (voice) return <button type="button" className="voice" aria-label={`${t('sound.play')}, ${long}`} onClick={onWant}><span className="voice-play"><Sign name="tip" size={17} /></span><span className="voice-line"><Wave of={of} /></span><small>{long}</small></button>;
+  return <span className="shown-picture is-film"><button type="button" className="film-says" aria-label={`${t('media.open')}, ${long}`} onClick={onWant}><Sign name="down" size={24} /><span>{long}</span></button></span>;
 }
 
 /** A file: what it is called, how large it is, and it can be taken out. */
@@ -90,8 +96,8 @@ export function TakenLine({ path, object, name, bytes }: { path: string; object?
   return <button type="button" className={`file is-taken${state === 'comes' ? ' is-coming' : ''}`} aria-label={`${name}, ${t('media.take')}`} aria-busy={state === 'comes'} onClick={take} style={{ '--part': part ?? 0 } as CSSProperties}><Sign name="page" size={22} /><span className="file-words"><span>{name}</span><small role="status">{state === 'failed' ? t(code === 'gone' ? 'media.gone' : code === 'later' ? 'error.later' : 'media.away') : state === 'comes' && part !== null ? `${size(part * bytes, language)} / ${size(bytes, language)}` : size(bytes, language)}</small></span>{state === 'comes' ? <Thinks size={20} /> : <Sign name="down" size={20} />}</button>;
 }
 /** A film. A large one that is still with its author waits for a touch; the others are there at once. */
-export function Film({ path, object, name = '', bytes, away, className = '', style }: { path: string; object?: string | null; /** What its file is called, for one that cannot be played here. */ name?: string; bytes: number; away?: boolean; className?: string; style?: CSSProperties }) {
-  const { t, language } = useWords(); const [wanted, setWanted] = useState(false); const waits = waitsFor(bytes, away) && !wanted; const { url, error, fail } = useFilm(path, !waits, object); const part = useComing(object); const [there, setThere] = useState(false);
+export function Film({ path, object, name = '', bytes, away, out, className = '', style }: { /** From somebody out on the land. */ out?: boolean; path: string; object?: string | null; /** What its file is called, for one that cannot be played here. */ name?: string; bytes: number; away?: boolean; className?: string; style?: CSSProperties }) {
+  const { t, language } = useWords(); const [wanted, setWanted] = useState(false); const waits = waitsFor(bytes, away, out) && !wanted; const { url, error, fail } = useFilm(path, !waits, object); const part = useComing(object); const [there, setThere] = useState(false);
   // This browser does not know how it was made: it can be taken to the device, where something else plays it.
   if (error === 'shut') return <TakenLine path={path} object={object} name={name || t('media.file')} bytes={bytes} />;
   return <span className={`${className} is-film`} style={style}>{url && <video src={`${url}#t=0.001`} crossOrigin={url.startsWith('blob:') ? undefined : 'anonymous'} controls playsInline preload="metadata" autoPlay={wanted} onLoadedMetadata={() => setThere(true)} onError={fail} />}

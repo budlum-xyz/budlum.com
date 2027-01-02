@@ -66,6 +66,7 @@ function flying(one: Flight, t: number, u: number, p: V3): M34 { const ahead = u
 export class Throws {
   readonly list: Flight[] = []; /** How high the ground is at a place. */ ground: (x: number, z: number) => number = () => 0;
   get many() { return this.list.length; }
+  clear() { this.list.length = 0; }
   add(one: Flight) { if (this.list.some((had) => had.of === one.of && had.n === one.n && Math.abs(had.t - one.t) < 6)) return; this.list.push(one); if (this.list.length > 90) this.list.shift(); }
   /** Everything goes on. `stops` says whether there is something at a place, and `meets` whether somebody is in the way from one place to another: then the card is theirs. */
   step(t: number, stops: (p: V3) => boolean, meets: (one: Flight, a: V3, b: V3) => boolean, lands: (p: V3) => void) {

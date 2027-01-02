@@ -31,7 +31,7 @@ use tracing::{debug, info};
 
 use super::greeting::{self, Hello, Kind};
 use super::session::{self, Id, Load, Need, Offer};
-use super::{room, streams, Anew, Bell, Command, Far, Meet, Seen};
+use super::{room, streams, Anew, Bell, Command, Far, Meet, Part, Seen, WATCH};
 use crate::link::Place;
 use crate::rest::until_the_minute;
 
@@ -112,10 +112,6 @@ const PLACES: usize = 4;
 /// How often the table is asked where a phone is of which it only gave the
 /// name. That is a walk of its own, and the next look tells it too.
 const FIND_AGAIN: Duration = Duration::from_secs(10 * 60);
-/// The place where the phones of a network leave word has another name in
-/// every watch, in seconds. A name of a phone that has moved on since stands
-/// there until the watch is over, and is dialed for nothing.
-const WATCH: u64 = 3 * 60 * 60;
 /// How soon the place is looked at again while somebody is missing, the first
 /// times ([`SOON`]), then four times as long every time, and at most. It takes
 /// one look when a phone comes, and one when its own word is left: of two that
@@ -129,12 +125,17 @@ const LOOK_MOST: Duration = Duration::from_secs(WATCH);
 /// once: but not twice within a minute. (Tabs stay open for days. That one is
 /// open is no reason to look more often.)
 const LOOKED: Duration = Duration::from_secs(60);
-/// How long into a watch the place of the one before is looked at too: some
-/// phones have not left word in this one yet, and some clocks are wrong.
-const CHANGE: u64 = 15 * 60;
+/// How long into a watch the place of the one before is looked at too, as a
+/// part of the watch: some phones have not left word in this one yet, and some
+/// clocks are wrong. That is a quarter of an hour where a place has one name
+/// for three, and no less than a minute anywhere.
+const CHANGE: u64 = 12;
+const CHANGES: u64 = 60;
 /// How long after the last of this phone's new addresses its word is left.
 const MOVED: Duration = Duration::from_secs(3);
-/// How long after nobody kept a word it is left again.
+/// How long a word waits for somebody to take it, and how long after nobody did
+/// it is left again.
+const TAKEN: Duration = Duration::from_secs(12);
 const LOST: Duration = Duration::from_secs(60);
 /// How often a connection is asked whether it still stands. Each time wakes
 /// the radio, and the one at the other end: what is said tells it sooner
@@ -214,7 +215,7 @@ fn names(path: &Path, me: PeerId) -> BTreeSet<PeerId> {
     if let Some((_, until)) = names.last_mut() {
         *until = now;
     }
-    names.retain(|(_, until)| now.saturating_sub(*until) < WATCH + CHANGE);
+    names.retain(|(_, until)| now.saturating_sub(*until) < WATCH + change(WATCH));
     let was = names.iter().filter_map(|(name, _)| name.parse().ok());
     let was = was.filter(|name| *name != me).collect();
     names.push((me.to_string(), now));
@@ -272,11 +273,15 @@ fn place(secret: &[u8; 32], watch: u64) -> RecordKey {
     RecordKey::new(&key)
 }
 
+fn change(watch: u64) -> u64 {
+    (watch / CHANGE).max(CHANGES)
+}
+
 /// The watches whose places are looked at: this one, and the one before while
 /// some phones have not left word in this one yet.
-fn watches(seconds: u64) -> impl Iterator<Item = u64> {
-    let now = seconds / WATCH;
-    let before = (seconds % WATCH < CHANGE).then(|| now.saturating_sub(1));
+fn watches(seconds: u64, watch: u64) -> impl Iterator<Item = u64> {
+    let now = seconds / watch;
+    let before = (seconds % watch < change(watch)).then(|| now.saturating_sub(1));
     std::iter::once(now).chain(before)
 }
 
@@ -482,6 +487,8 @@ fn unused(ways: &[Way]) -> bool {
 
 /// What a stream that is being opened is for.
 enum Ticket {
+    /// To leave word at a place with one of those that keep it.
+    Word(RecordKey),
     Greet {
         chain_id: u64,
         peer: PeerId,
@@ -535,6 +542,8 @@ impl Said {
 
 /// What this host's own tasks tell it.
 enum Inner {
+    /// Somebody who keeps the table has got a word of this phone.
+    Kept(RecordKey),
     Hello {
         peer: PeerId,
         connection: ConnectionId,
@@ -618,6 +627,10 @@ pub(super) struct Host {
     looks: HashMap<QueryId, u64>,
     /// Questions for one phone's addresses.
     finds: HashMap<QueryId, PeerId>,
+    /// The ways to the places where word is to be left, and until when each
+    /// word that was sent waits for somebody to take it.
+    leaves: HashMap<QueryId, RecordKey>,
+    sent: HashMap<RecordKey, Instant>,
     /// When this phone's own addresses last changed.
     moved: Option<Instant>,
     /// The phones there is a way to have not been told of the change yet.
@@ -682,6 +695,8 @@ impl Host {
             passes: Arc::new(tokio::sync::Semaphore::new(PASSES)),
             looks: HashMap::new(),
             finds: HashMap::new(),
+            leaves: HashMap::new(),
+            sent: HashMap::new(),
             moved: None,
             news: false,
             heard: now,
@@ -790,6 +805,7 @@ impl Host {
         let moved = self.moved.map(|at| at + MOVED).filter(|at| *at > ticked);
         let networks = self.networks.values().flat_map(|network| {
             let misses = network.missing && network.linked.len() < network.meet.most;
+            let misses = misses && network.meet.part != Part::Host;
             let looks = (network.look_now || misses).then_some(network.look_next);
             looks.into_iter().chain(network.again)
         });
@@ -798,7 +814,9 @@ impl Host {
             let next = w.next.filter(|_| !self.ways.contains_key(peer))?;
             wants().then_some(next)
         });
+        let sent = self.sent.values().copied();
         let all = asks.into_iter().chain(moved).chain(networks).chain(dials);
+        let all = all.chain(sent);
         // A phone that slept has slept through a part of the minute.
         let minute = minute.min(now + until_the_minute());
         all.fold(minute, Instant::min)
@@ -937,11 +955,17 @@ impl Host {
                 self.on_tick();
             }
             Command::Leave(chain_id) => {
+                let mut left = Vec::new();
                 if let Some(network) = self.networks.remove(&chain_id) {
                     if let Some((watch, _)) = network.word {
-                        let key = place(&network.meet.secret, watch);
-                        self.swarm.behaviour_mut().kad.stop_providing(&key);
+                        self.sent.remove(&place(&network.meet.secret, watch));
                     }
+                    left.extend(network.linked.values().map(|l| l.peer));
+                }
+                // Whoever is met nowhere else is not held on to.
+                left.retain(|peer| !self.is_phone(peer));
+                for peer in left {
+                    self.hold(peer, false);
                 }
                 self.sessions.retain(|_, kept| kept.chain_id != chain_id);
                 for wanted in self.wanted.values_mut() {
@@ -1020,6 +1044,7 @@ impl Host {
             self.save();
         }
         self.keep_relays(now);
+        self.words_lost(now);
         self.leave_word(now);
         self.look(now);
         self.reach_out(now);
@@ -1229,9 +1254,9 @@ impl Host {
         if self.swarm.external_addresses().next().is_none() {
             return;
         }
-        let watch = unix() / WATCH;
+        let seconds = unix();
         let moved = self.moved;
-        let (mut old, mut new) = (Vec::new(), Vec::new());
+        let mut new = Vec::new();
         let on_the_way = |walk: &kad::QueryRef| walk.stats().num_successes() < ANSWERS;
         let walks = self.swarm.behaviour_mut().kad.iter_queries();
         let looked_at: BTreeSet<u64> = walks
@@ -1239,6 +1264,11 @@ impl Host {
             .filter_map(|walk| self.looks.get(&walk.id()).copied())
             .collect();
         for (chain_id, network) in &mut self.networks {
+            // Whoever only looks for somebody is not looked for.
+            if network.meet.part == Part::Guest {
+                continue;
+            }
+            let watch = seconds / network.meet.watch;
             // A look asks its way to the same place. The word goes behind it
             // and asks nobody for the way twice.
             let looking = network.looked.is_some_and(|at| now < at + HURRY);
@@ -1258,21 +1288,64 @@ impl Host {
                 }
             };
             if stale {
-                if let Some((left, _)) = network.word.filter(|(left, _)| *left != watch) {
-                    old.push(place(&network.meet.secret, left));
-                }
                 network.word = Some((watch, now));
                 network.again = None;
                 new.push(place(&network.meet.secret, watch));
             }
         }
-        let kad = &mut self.swarm.behaviour_mut().kad;
-        for key in old {
-            kad.stop_providing(&key);
-        }
         for key in new {
-            if let Err(e) = kad.start_providing(key) {
-                debug!("No word was left: {e}");
+            let kad = &mut self.swarm.behaviour_mut().kad;
+            let walk = kad.get_closest_peers(key.to_vec());
+            self.leaves.insert(walk, key);
+        }
+    }
+
+    /// The way to a place is walked: the word goes to each of those nearest to
+    /// it, and to more than one of them for some of them will be gone.
+    fn send_word(&mut self, key: RecordKey, nearest: impl IntoIterator<Item = PeerId>) {
+        for peer in nearest {
+            self.ticket += 1;
+            let word = Ticket::Word(key.clone());
+            self.tickets.insert(self.ticket, word);
+            let streams = &mut self.swarm.behaviour_mut().streams;
+            streams.open_table(peer, self.ticket);
+        }
+        self.sent.insert(key, Instant::now() + TAKEN);
+    }
+
+    /// Somebody has taken a word of this phone. Whoever left one at the same
+    /// place at the same time finds it, and is looked for once more.
+    fn word_is_left(&mut self, key: &RecordKey) {
+        if self.sent.remove(key).is_none() {
+            return;
+        }
+        for network in self.networks.values_mut() {
+            let word = network.word.map(|(w, _)| place(&network.meet.secret, w));
+            network.look_now |= word.as_ref() == Some(key);
+        }
+        info!(
+            "Word is left of where this phone is, {:.1} s after the start, {} strangers around",
+            self.began.elapsed().as_secs_f32(),
+            self.swarm.behaviour().room.walks()
+        );
+    }
+
+    /// The words nobody has taken are left again a while later.
+    fn words_lost(&mut self, now: Instant) {
+        let sent = &mut self.sent;
+        let lost: Vec<RecordKey> = sent
+            .iter()
+            .filter(|(_, until)| **until <= now)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in lost {
+            debug!("No word was left: nobody took it");
+            sent.remove(&key);
+            for network in self.networks.values_mut() {
+                let left = network.word.map(|(w, _)| place(&network.meet.secret, w));
+                if left.as_ref() == Some(&key) {
+                    network.again = Some(now + LOST);
+                }
             }
         }
     }
@@ -1281,13 +1354,8 @@ impl Host {
     /// nearest of those that answered, and nobody waits for who is gone.
     fn hurry(&mut self) {
         for mut walk in self.swarm.behaviour_mut().kad.iter_queries_mut() {
-            let to_a_place = matches!(
-                walk.info(),
-                kad::QueryInfo::AddProvider {
-                    phase: kad::AddProviderPhase::GetClosestPeers,
-                    ..
-                } | kad::QueryInfo::GetProviders { .. }
-            );
+            let to_a_place = self.leaves.contains_key(&walk.id())
+                || matches!(walk.info(), kad::QueryInfo::GetProviders { .. });
             let stats = walk.stats();
             if to_a_place && stats.num_successes() >= ANSWERS && stats.duration() > Some(HURRY) {
                 walk.finish();
@@ -1310,7 +1378,7 @@ impl Host {
         self.wanted.retain(|peer, wanted| {
             met.contains(peer)
                 || wanted.seen.is_none_or(|seen| {
-                    now.duration_since(seen) < Duration::from_secs(WATCH + CHANGE)
+                    now.duration_since(seen) < Duration::from_secs(WATCH + change(WATCH))
                 })
         });
         let seconds = unix();
@@ -1330,16 +1398,20 @@ impl Host {
                 continue;
             }
             network.look_now = false;
+            if network.meet.part == Part::Host {
+                continue;
+            }
             let misses = network.missing && network.linked.len() < network.meet.most;
             if !misses && !lost.contains(chain_id) {
                 continue;
             }
             network.looked = Some(now);
-            for watch in watches(seconds) {
+            for watch in watches(seconds, network.meet.watch) {
                 keys.push((*chain_id, place(&network.meet.secret, watch)));
             }
         }
         for (chain_id, key) in keys {
+            debug!("Looking for the others of {chain_id:016x}");
             let id = self.swarm.behaviour_mut().kad.get_providers(key);
             self.looks.insert(id, chain_id);
         }
@@ -1546,6 +1618,7 @@ impl Host {
             wanted.seen = Some(Instant::now());
             let fresh = wanted.networks.insert(chain_id);
             if self.ways.contains_key(&peer) {
+                debug!("Word of {peer}, who is met already, in {chain_id:016x}");
                 if fresh {
                     self.greet(peer);
                 }
@@ -1704,7 +1777,7 @@ impl Host {
             return;
         };
         // Of a testnet everybody knows enough others.
-        if network.meet.most != usize::MAX {
+        if !network.meet.tells {
             return;
         }
         let others = network.linked.values().map(|l| l.peer);
@@ -2044,6 +2117,7 @@ impl Host {
                 stream,
                 hello,
             } => self.answer(peer, connection, stream, *hello),
+            Inner::Kept(key) => self.word_is_left(&key),
             Inner::Greeted {
                 chain_id,
                 peer,
@@ -2196,6 +2270,11 @@ impl Host {
             return;
         };
         let chain_id = *chain_id;
+        let full = network.linked.len() >= network.meet.room;
+        if full && !network.linked.contains_key(&hello.member) {
+            debug!("No room for {peer} in {chain_id:016x}");
+            return;
+        }
         let port = network.meet.port;
         let mut answer = Hello::new(&network.meet.secret, &network.meet.key, &me, &peer).about(
             hello.kind,
@@ -2838,6 +2917,7 @@ impl Host {
             }
             NetEvent::Streams(streams::Event::Opened { ticket, stream, .. }) => {
                 match self.tickets.remove(&ticket) {
+                    Some(Ticket::Word(key)) => self.say_word(key, stream),
                     Some(Ticket::Greet { chain_id, peer }) => {
                         self.say_hello(chain_id, peer, stream);
                     }
@@ -2927,6 +3007,17 @@ impl Host {
         });
     }
 
+    /// Say on `stream` that this phone is to be found at a place.
+    fn say_word(&self, key: RecordKey, stream: Stream) {
+        let (me, told) = (self.me, self.told.clone());
+        let places: Vec<Multiaddr> = self.swarm.external_addresses().cloned().collect();
+        tokio::spawn(async move {
+            if streams::leave(stream, key.as_ref(), me, &places).await {
+                let _ = told.send(Inner::Kept(key));
+            }
+        });
+    }
+
     /// Say on `stream` where others of a network are.
     fn tell_of(&self, chain_id: u64, peer: PeerId, others: &[Multiaddr], mut stream: Stream) {
         let Some(network) = self.networks.get(&chain_id) else {
@@ -2957,6 +3048,14 @@ impl Host {
                     self.found(chain_id, providers);
                 }
             }
+            QueryResult::GetClosestPeers(answer) if self.leaves.contains_key(&id) => {
+                // They come together, when the walk is over.
+                if let Some(key) = self.leaves.remove(&id) {
+                    let (Ok(kad::GetClosestPeersOk { peers, .. })
+                    | Err(kad::GetClosestPeersError::Timeout { peers, .. })) = answer;
+                    self.send_word(key, peers.into_iter().map(|p| p.peer_id));
+                }
+            }
             QueryResult::GetClosestPeers(answer) => {
                 if let Some(peer) = self.finds.get(&id).copied() {
                     let peers = match answer {
@@ -2978,32 +3077,12 @@ impl Host {
                     }
                 }
             }
-            QueryResult::StartProviding(Ok(left)) => {
-                for network in self.networks.values_mut() {
-                    let word = network.word.map(|(w, _)| place(&network.meet.secret, w));
-                    network.look_now |= word.as_ref() == Some(&left.key);
-                }
-                info!(
-                    "Word is left of where this phone is, {:.1} s after the start, {} strangers around",
-                    self.began.elapsed().as_secs_f32(),
-                    self.swarm.behaviour().room.walks()
-                );
-            }
-            QueryResult::StartProviding(Err(e)) => {
-                debug!("No word was left: {e}");
-                let again = Some(Instant::now() + LOST);
-                for network in self.networks.values_mut() {
-                    let left = network.word.map(|(w, _)| place(&network.meet.secret, w));
-                    if left.as_ref() == Some(e.key()) {
-                        network.again = again;
-                    }
-                }
-            }
             _ => {}
         }
         if last {
             self.looks.remove(&id);
             self.finds.remove(&id);
+            self.leaves.remove(&id);
         }
     }
 
@@ -3273,13 +3352,10 @@ mod tests {
 
     fn garden(chain_id: u64, known: Vec<String>) -> Command {
         Command::Meet(Box::new(Meet {
-            chain_id,
-            secret: [1; 32],
-            key: key(7),
-            port: 1,
             most: 8,
-            note: Vec::new(),
             known,
+            tells: false,
+            ..Meet::of(chain_id, [1; 32], key(7), 1)
         }))
     }
 
@@ -3293,11 +3369,17 @@ mod tests {
         assert_eq!(now.as_ref()[..2], [0x12, 0x20]);
         assert_eq!(now.as_ref().len(), 34);
         // Word is looked for where it is left, and for a while where it was.
-        let looked = |seconds| watches(seconds).collect::<Vec<_>>();
+        let looked = |seconds| watches(seconds, WATCH).collect::<Vec<_>>();
+        let change = change(WATCH);
+        assert_eq!(change, 15 * 60);
         assert_eq!(looked(150_000 * WATCH), [150_000, 149_999]);
-        assert_eq!(looked(150_000 * WATCH + CHANGE - 1), [150_000, 149_999]);
-        assert_eq!(looked(150_000 * WATCH + CHANGE), [150_000]);
+        assert_eq!(looked(150_000 * WATCH + change - 1), [150_000, 149_999]);
+        assert_eq!(looked(150_000 * WATCH + change), [150_000]);
         assert_eq!(looked(150_001 * WATCH - 1), [150_000]);
+        // Where people come and go a place has another name more often.
+        let busy = |seconds| watches(seconds, 600).collect::<Vec<_>>();
+        assert_eq!(busy(6_000 + 59), [10, 9]);
+        assert_eq!(busy(6_000 + 60), [10]);
     }
 
     #[test]
@@ -3705,7 +3787,7 @@ mod tests {
         let mut host = host(quiet());
         let mut order = garden(1, Vec::new());
         if let Command::Meet(meet) = &mut order {
-            meet.most = usize::MAX;
+            (meet.most, meet.tells) = (usize::MAX, true);
         }
         host.on_order(order);
         let (her, friend) = (PeerId::random(), PeerId::random());

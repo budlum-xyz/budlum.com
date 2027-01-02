@@ -268,6 +268,10 @@ To publish files that are built already, start the workflow with `from_run` set 
 
 GitHub takes no file over 100 MiB into a repository. The AppImage carries its own WebKit and is 108 MB, so it stays among the artifacts.
 
+### The node of a server
+
+Whoever has no Garden reads the testnet on [budlum.xyz](https://budlum.xyz) from a server, and every validator can run one. Beside it stands `garden-node`, the app without a window and without a user (`garden/ffi/src/bin/garden-node.rs`). The **Garden desktop** workflow builds it for Linux on x64 and arm64 and commits it with the other files, as `garden/release/garden-node-linux-<kind>.gz`. The name stays the same with every version: one line of [budlumxyz](https://github.com/budlum-xyz/budlumxyz/blob/main/server/README.md) fetches it from this site and sets both up. The page does not offer it.
+
 ### Website
 
 The **Website** workflow runs the gates and tests on every pull request and every night, and publishes `dist/` to GitHub Pages when changes reach `main`. It can also be started by hand. The domain is `budlum.com`; `PAGES_BASE_PATH` supports deployments under a path.

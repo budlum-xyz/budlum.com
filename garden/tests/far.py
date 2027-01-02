@@ -183,8 +183,11 @@ def doors(through, do):
         sh("iptables", "-I" if do == "-A" else do, "FORWARD", *rule, check=False)
 
 
+MOST = 16
+
+
 def clear():
-    for name in ("g1", "g2", "g3", "gr1", "gr2", "gr3", "gnet"):
+    for name in [f"{kind}{n}" for n in range(1, MOST + 1) for kind in ("g", "gr")] + ["gnet"]:
         sh("ip", "netns", "del", name, check=False)
 
 
