@@ -1,19 +1,17 @@
 name: Garden APK
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'garden/**'
-      - '!garden/release/**'
-      - 'protocol/**'
-      - '.github/workflows/garden-apk.yml'
-  pull_request:
-    paths:
-      - 'garden/**'
-      - '!garden/release/**'
-      - 'protocol/**'
-      - '.github/workflows/garden-apk.yml'
+  # Called by all.yml, which is the one run everything goes through.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+    secrets:
+      GARDEN_KEYSTORE_BASE64: { required: false }
+      GARDEN_KEYSTORE_PASSWORD: { required: false }
+      GARDEN_KEY_ALIAS: { required: false }
+      GARDEN_KEY_PASSWORD: { required: false }
   workflow_dispatch:
     inputs:
       release:
@@ -29,8 +27,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: garden-apk-${{ github.ref }}${{ inputs.sign && '-sign' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Two releases go one after the other. Nothing else waits here.
+  group: garden-apk-${{ (inputs.release || inputs.sign) && github.ref || github.run_id }}${{ inputs.sign && '-sign' || '' }}
+  cancel-in-progress: false
 
 env:
   NDK_VERSION: '27.2.12479018'
