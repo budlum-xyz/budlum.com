@@ -10,12 +10,13 @@
 import { createInterface } from 'node:readline';
 import { chromium } from '@playwright/test';
 
-const [secret, width, height, touch] = process.argv.slice(2); const SITE = 'http://127.0.0.1:8787'; const WORLD = '.play-world .soon'; const LONG = 90_000;
+const [secret, width, height, touch] = process.argv.slice(2); const SITE = process.env.SITE ?? 'http://127.0.0.1:8787'; const WORLD = '.play-world .soon'; const LONG = 90_000;
 const browser = await chromium.launch({
   ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : { channel: 'chrome' }),
   args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
 });
 const context = await browser.newContext({ viewport: { width: Number(width), height: Number(height) }, locale: 'en-US', ...(touch && { hasTouch: true, isMobile: true }) });
+for (const one of ['local-network-access', 'loopback-network']) await context.grantPermissions([one], { origin: SITE }).catch(() => undefined);
 const page = await context.newPage(); const says = (line) => process.stdout.write(`${line}\n`); const world = page.locator(WORLD);
 page.on('pageerror', (error) => says(`! ${error.message.split('\n')[0]}`));
 const there = () => page.waitForSelector(`${WORLD}[data-state="there"]`, { timeout: LONG });
@@ -28,7 +29,8 @@ const DOES = {
   at: async () => (await world.getAttribute('data-at')).split(' ').map(Number),
   click: (selector) => page.click(selector, { timeout: LONG }), tap: (selector) => page.tap(selector, { timeout: LONG }), press: (name) => page.getByRole('button', { name, exact: true }).first().click({ timeout: LONG }), key: (key) => page.keyboard.press(key), type: (text) => page.keyboard.type(text), down: (key) => page.keyboard.down(key), up: (key) => page.keyboard.up(key),
   /* Where somebody is sought who is somewhere on the land. */ seek: async (text) => { await page.click('.play-world .layers-key', { timeout: LONG }); await page.fill('.play-world .seek input', text, { timeout: LONG }); await page.keyboard.press('Enter'); await page.waitForTimeout(2500); await there(); },
-  texts: (selector) => page.locator(selector).evaluateAll((all) => all.map((one) => one.textContent.trim())), sees: (selector) => page.locator(selector).first().waitFor({ timeout: LONG }), waits: (ms) => page.waitForTimeout(Number(ms)), leaves: () => page.goto('about:blank'),
+  /* Whether somebody shows a picture in a call, and another one a moment later. */ films: async () => { const look = () => page.locator('.call-stage .stage-shown canvas').evaluateAll(([one]) => (one?.width ? one.toDataURL('image/webp', 0.3) : '')); const first = await look(); await page.waitForTimeout(900); return first !== '' && first !== await look(); },
+  count: (selector) => page.locator(selector).count(), texts: (selector) => page.locator(selector).evaluateAll((all) => all.map((one) => one.textContent.trim())), sees: (selector) => page.locator(selector).first().waitFor({ timeout: LONG }), waits: (ms) => page.waitForTimeout(Number(ms)), leaves: () => page.goto('about:blank'),
   shot: (path) => page.screenshot({ path, timeout: LONG }),
 };
 says('ready');
