@@ -823,6 +823,8 @@ mod tests {
         call: Vec<(u8, Vec<u8>)>,
         behind: usize,
         knocks: usize,
+        /// Those who are not told where this one is.
+        far: Vec<u8>,
     }
     struct Ear(Arc<Mutex<Heard>>);
     impl Hears for Ear {
@@ -842,6 +844,9 @@ mod tests {
         }
         fn knock(&self) {
             lock(&self.0).knocks += 1;
+        }
+        fn sees(&self, who: &Member) -> bool {
+            !lock(&self.0).far.contains(&who[0])
         }
     }
 
@@ -900,6 +905,32 @@ mod tests {
             });
             assert_eq!(two.who(), (true, vec![]));
             drop(three);
+        });
+    }
+
+    #[test]
+    fn garden_who_is_far_away_hears_that_somebody_is_out_and_not_where() {
+        on(|| {
+            let garden = Garden::new();
+            let (one, a) = phone(&garden, 1);
+            let (two, b) = phone(&garden, 2);
+            let (three, c) = phone(&garden, 3);
+            lock(&a).far = vec![3];
+            let to = [[2; 32], [3; 32]];
+            let heard = |of: &Arc<Mutex<Heard>>| lock(of).land.iter().any(|l| l.0 == 1);
+            until("both hear of the first", || {
+                one.say(&to, b"at the gate");
+                heard(&b) && heard(&c)
+            });
+            // What is said again by itself says no more than that either.
+            std::thread::sleep(NOW_AND_THEN * 2);
+            assert!(lock(&b).land.iter().all(|l| l.1 == b"at the gate"));
+            assert!(lock(&c).land.iter().all(|l| l.1.is_empty()));
+            one.leave();
+            until("and both hear that they are gone", || {
+                lock(&b).gone == [1] && lock(&c).gone == [1]
+            });
+            drop((two, three));
         });
     }
 

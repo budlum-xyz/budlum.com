@@ -106,6 +106,17 @@ jobs:
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public live
       - name: Two homes in an open network of hundreds
         run: sudo python3 garden/tests/far.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public crowd
+      # Strangers, who share nothing but the testnet and meet on its land.
+      - name: Two strangers walk, write, call and send on the land of the testnet
+        run: sudo python3 garden/tests/land.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public two
+      - name: Eight of them on a few lots
+        run: sudo python3 garden/tests/land.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public crowd 8
+      - name: The month ends, and everybody stands where they stood
+        run: sudo python3 garden/tests/land.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public month
+      - name: The page of the game, as it is published
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
+      - name: Two strangers again, each with the page open beside their app
+        run: sudo env "PATH=$PATH" python3 garden/tests/pages.py garden/ffi/target/release/garden-dev garden/ffi/target/release/garden-public
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: garden-dev

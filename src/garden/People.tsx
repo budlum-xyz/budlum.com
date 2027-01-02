@@ -21,7 +21,7 @@ const RUNS = (line: GardenLine) => line.runs !== false && line.state === 'open';
 export function useRunning(): string[] { const { status } = useSession(); const names = (status?.gardens ?? []).filter(RUNS).map((line) => line.chain_id).join(' '); return useMemo(() => (names ? names.split(' ') : []), [names]); }
 
 export function Everybody({ children }: { children: ReactNode }) {
-  const { status } = useSession(); const gardens_ = useRunning(); /* Those who are near on the land, and those one speaks with there. */ const land = status?.land?.chain_id; const running = useMemo(() => (land ? [...gardens_, land] : gardens_), [gardens_, land]); const { data } = useEach<{ members: Member[] }>('members', running, {}, (event) => event.type === 'members' || event.type === 'status'); const me = status?.address ?? null;
+  const { status } = useSession(); const gardens_ = useRunning(); /* Those who are near on the land, and those one speaks with there. */ const land = status?.land?.chain_id; const running = useMemo(() => (land ? [...gardens_, land] : gardens_), [gardens_, land]); const { data } = useEach<{ members: Member[] }>('members', running, {}, (event) => event.type === 'members' || event.type === 'status' || /* Out on the land somebody is called as their character is, and that is another one from the next block on. */ event.type === 'lots'); const me = status?.address ?? null;
   // The answers themselves say whether something changed, not the map around them.
   const kept = useRef<{ said: unknown[]; known: Known } | null>(null); const said: unknown[] = [me, ...data.keys(), ...data.values()];
   if (!kept.current || kept.current.said.length !== said.length || said.some((one, i) => one !== kept.current?.said[i])) {

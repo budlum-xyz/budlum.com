@@ -90,7 +90,7 @@ test('the land is asked for round whoever walks, no further than it goes, and ag
 });
 
 /** A state with all there is in one: whatever is added later has to come out of it as well. */
-const full = (site, more = {}) => ({ who: 4, made: '0x0123456789abcdef', site, air: false, held: false, x: 12.25, y: -0.5, z: -64.5, yaw: 1.25, speed: 30, leaps: 3, deeds: 9, act: 2, gifts: [{ n: 7, to: '0x1122334455667788', coins: 3 }], duel: { life: 33, round: 2, carries: 1, tries: 4, blows: [{ n: 1, kind: 'card', ago: 0.5, to: '0x1122334455667788', from: [1, 2, 3], at: [4, 5, 6], bend: 0.5 }], stuck: [{ x: 0.5, y: 0.5, turn: 0, behind: true, ago: 2 }], raised: [{ c: 3, r: -4, high: 2, ago: 1 }, { c: 4, r: -4, high: 1.5, ago: 1 }] }, writes: '0xaabbccddeeff0011', calls: true, clock: 158_591.65, pair: 1, ...more });
+const full = (site, more = {}) => ({ who: 4, made: '0123456789abcdef', site, air: false, held: false, x: 12.25, y: -0.5, z: -64.5, yaw: 1.25, speed: 30, leaps: 3, deeds: 9, act: 2, gifts: [{ n: 7, to: '0x1122334455667788', coins: 3 }], duel: { life: 33, round: 2, carries: 1, tries: 4, blows: [{ n: 1, kind: 'card', ago: 0.5, to: '0x1122334455667788', from: [1, 2, 3], at: [4, 5, 6], bend: 0.5 }], stuck: [{ x: 0.5, y: 0.5, turn: 0, behind: true, ago: 2 }], raised: [{ c: 3, r: -4, high: 2, ago: 1 }, { c: 4, r: -4, high: 1.5, ago: 1 }] }, writes: '0xaabbccddeeff0011', calls: true, clock: 158_591.65, pair: 1, ...more });
 
 test('whatever somebody says of themselves comes out as it went in, all of it at once', () => {
   for (const site of [{ of: null, i: -4001, j: 13 }, { of: '99887766554433aa', i: 2, j: -3 }, { of: null, i: FAR, j: -FAR }]) {
