@@ -50,8 +50,8 @@ function Shut() { const { t } = useWords(); const update = useUpdate(); return <
 
 /** The picture, the voice or the file of a message. */
 function Carried({ message, session, onOpen }: { message: Message; session: string; onOpen: (ratio?: number) => void }) {
-  const { t } = useWords(); const path = messagePath(session, message.id); const film = message.type.startsWith('video/'); const { url, error } = useContent(message.kind === 'file' || film ? null : path);
-  if (message.kind === 'image' && film) return <Film path={path} object={message.object} bytes={message.bytes} away={message.away} className="shown-picture" />;
+  const { t } = useWords(); const path = messagePath(session, message.id); const film = message.type.startsWith('video/'); const { url, error } = useContent(message.kind === 'file' || film ? null : path, message.object);
+  if (message.kind === 'image' && film) return <Film path={path} object={message.object} name={message.text} bytes={message.bytes} away={message.away} className="shown-picture" />;
   if (message.kind === 'file') return <TakenLine path={path} object={message.object} name={message.text || t('chat.file')} bytes={message.bytes} />;
   if (message.kind === 'voice') return url ? <Voice url={url} of={message.id} /> : <span className="quiet">{error ? t('media.away') : t('waiting')}</span>;
   if (message.kind === 'image') return url ? <button type="button" className="shown-picture" aria-label={t('media.open')} onClick={(event) => { const one = event.currentTarget.querySelector('img'); onOpen(one?.naturalHeight ? one.naturalWidth / one.naturalHeight : undefined); }}><img src={url} alt={message.text} /></button> : <span className="shown-picture is-empty">{error && t('media.away')}</span>;

@@ -1123,13 +1123,35 @@ test('garden_two_without_a_way_to_each_other_are_seen_over_the_third', async ({ 
   const [third, middle] = [await (await browser.newContext()).newPage(), await (await browser.newContext()).newPage()]; await as(rosa, page); await as(theo, third); await as(milo, middle); await pair(third); await pair(middle); await open(third, 'chats'); await open(page, 'chats'); await open(middle, `group=${chain}`);
   await tab(middle, 'group').getByRole('button', { name: 'Call', exact: true }).click(); await expect(tab(middle, 'call')).toBeVisible(); await control({ event: { type: 'ring', garden: chain, session, from: milo, with: [rosa, milo, theo], video: false } });
   for (const one of [page, third]) { await one.bringToFront(); await tab(one, 'call').getByRole('button', { name: 'Answer', exact: true }).click(); await expect(tab(one, 'call').locator('.bar')).toContainText(/00:0[1-9]/); }
-  await tab(third, 'call').getByRole('button', { name: 'Show yourself', exact: true }).click(); await page.bringToFront(); await expect(tab(page, 'call').locator('.stage-faces canvas')).toHaveCount(1);
+  await tab(third, 'call').getByRole('button', { name: 'Show yourself', exact: true }).click(); await page.bringToFront(); await expect(tab(page, 'call').locator('.stage-faces .stage-shown canvas')).toHaveCount(1);
+  // One shows a picture, and the two who do not stay beside it as their flowers. The one who shows themselves next is seen by both, with the other still there.
+  await expect(tab(page, 'call').locator('.stage-faces .stage-flower')).toHaveCount(2); await tab(page, 'call').getByRole('button', { name: 'Show yourself', exact: true }).click(); await expect(tab(page, 'call').locator('.stage-faces > .stage-picture canvas')).toHaveCount(1); await expect(tab(page, 'call').locator('.stage-faces .stage-flower')).toHaveCount(1);
+  for (const [one, seen] of [[middle, 2], [third, 1]] as const) { await one.bringToFront(); await expect(tab(one, 'call').locator('.stage-faces .stage-shown canvas')).toHaveCount(seen); await expect(tab(one, 'call').locator('.stage-faces > *')).toHaveCount(3); } await page.bringToFront();
   // Word of somebody who is no member of the garden is left: there are the codes of the three, and of nobody else.
   const word = Buffer.alloc(9 + 37 + 4); word[0] = 9; word.writeUInt32BE(41, 5); word.fill(0xab, 9, 41); word[41] = 1; for (let i = 0; i < 5; i++) waits.get(rosa)?.push({ from: milo, media: word.toString('base64url') });
-  await expect.poll(() => waits.get(rosa)?.length).toBe(0); await tab(page, 'call').getByRole('button', { name: 'Show the QR codes', exact: true }).click(); await expect(tab(page, 'call').getByRole('img', { name: /^The QR codes it travels as/ })).toHaveCount(3); await page.waitForTimeout(500); await expect(tab(page, 'call').getByRole('img', { name: /^The QR codes it travels as/ })).toHaveCount(3); await tab(page, 'call').getByRole('button', { name: 'Back to the words', exact: true }).click(); await expect(tab(page, 'call').locator('.stage-faces canvas')).toHaveCount(1);
+  await expect.poll(() => waits.get(rosa)?.length).toBe(0); await tab(page, 'call').getByRole('button', { name: 'Show the QR codes', exact: true }).click(); await expect(tab(page, 'call').getByRole('img', { name: /^The QR codes it travels as/ })).toHaveCount(3); await page.waitForTimeout(500); await expect(tab(page, 'call').getByRole('img', { name: /^The QR codes it travels as/ })).toHaveCount(3); await tab(page, 'call').getByRole('button', { name: 'Back to the words', exact: true }).click(); await expect(tab(page, 'call').locator('.stage-faces .stage-shown canvas')).toHaveCount(1);
   // The third goes, and is not seen any more.
-  await tab(third, 'call').getByRole('button', { name: 'End', exact: true }).click(); await expect(tab(page, 'call').locator('.stage-faces canvas')).toHaveCount(0); await expect(tab(page, 'call').locator('.bar')).toContainText(/00:/);
+  await tab(third, 'call').getByRole('button', { name: 'End', exact: true }).click(); await expect(tab(page, 'call').locator('.stage-faces .stage-shown canvas')).toHaveCount(0); await expect(tab(page, 'call').locator('.bar')).toContainText(/00:/);
   for (const one of [page, third, middle]) await one.unrouteAll({ behavior: 'ignoreErrors' }); for (const one of [third, middle]) await one.context().close();
+});
+
+/** A film of one second in one colour, which every browser plays. */
+const FILM = Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIZEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggEMTbuMU6uEHFO7a1OsggID7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiECPQAAAAAAAFlSua8GuAQAAAAAAADjXgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhAvrwgDgibCBQLqBJJqBAhJUw2fQc3PNY8CLY8WIAAAAAAAAAAFnyJhFo4dFTkNPREVSRIeLTGF2YyBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QJzngQCjt4EAAIAQAwCdASpAACQAAEcIhYWIhYSIAgICdaoCBuY8wgpjZ4WA/vkqb/8Wh1odaGjr5vsezHCjloEAyADRAQABEBAAGAAYWC/0AAiMAACjloEBkADRAQABEBAAGAAYWC/0AAiMAACjloECWADRAQABEBAAGAAYWC/0AAiMAACjloEDIADRAQABEBAAGAAYWC/0AAiMAAAcU7trkbuPs4EAt4r3gQHxggFh8IED', 'base64');
+test('garden_a_film_that_is_not_there_yet_comes_to_whoever_looks_at_the_chat', async ({ page }) => {
+  // Somebody shares a film while this user reads. Their phone cannot be reached at that moment, and a little later it can: nobody has to leave the chat and come back for that.
+  const object = `0x${'5e'.repeat(32)}`; let there = false; let tries = 0; await pair(page); const { chain, chat: id, milo } = await phone(); const headers = { 'Access-Control-Allow-Origin': '*' };
+  for (const [method, where] of [['talk', `group=${chain}`], ['chat.messages', `chat=${chain}.${id}`]] as const) {
+    there = false; tries = 0; await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.route('**/v1/call', async (route) => {
+      if (route.request().postDataJSON()?.method !== method) { await route.fallback(); return; } const response = await route.fetch(); const body = await response.json(); const session = body.result.messages[0]?.session ?? id;
+      body.result.messages.push({ id: `${milo.slice(2)}-777`, session, sender: milo, mine: false, at: Date.now(), kind: 'image', text: 'walk.webm', type: 'video/webm', bytes: FILM.length, empty: false, object, away: !there, to: null, waiting: false }); await route.fulfill({ response, json: body });
+    });
+    await page.route(/\/v1\/chat\/[^/]+\/[0-9a-f]+-777/, async (route) => { tries += 1; if (!there) { await route.fulfill({ status: 404, headers, json: { error: { code: 'away' } } }); return; } await route.fulfill({ status: 200, headers, contentType: 'video/webm', body: FILM }); });
+    await open(page, where); const film = tab(page, method === 'talk' ? 'group' : 'chat').locator('.shown-picture.is-film'); await expect(film).toContainText('Away'); expect(tries).toBeGreaterThan(0); there = true;
+    // The app says so by the name of the object, and a message calls it by another one.
+    await control({ event: { type: 'object', object } }); await expect.poll(() => film.locator('video').evaluate((one: HTMLVideoElement) => one.videoWidth).catch(() => 0)).toBe(64); await expect(film.locator('.film-says')).toHaveCount(0);
+  }
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('garden_call_is_flowers_that_talk', async ({ page }) => {

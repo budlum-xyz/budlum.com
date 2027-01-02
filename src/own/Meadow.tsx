@@ -19,14 +19,14 @@ type Props = {
   /** How many of the small flowers of the land are open. */ small?: number; /** Whether it comes up when it is first seen. */ grows?: boolean; /** Whether they cast a shadow: on the land they do. */ shadow?: boolean;
   /** How loud each of them speaks right now, asked again and again. */ voices?: () => number[]; /** Whose flower was touched. */ onPick?: (id: string) => void; /** Whether they play with the pointer. */ plays?: boolean;
   /** One of them calls. */ rings?: boolean; /** What they do besides, told once they are there. */ act?: (find: (id: string) => Rig | undefined, t: number) => void; /** Told again when this changes. */ cue?: string | number;
-  /** With nobody at the page for so many seconds they stand still. */ rest?: number;
+  /** With nobody at the page for so many seconds they stand still. */ rest?: number; /** They make room for each other without a hop, also when the canvas itself changes its size. */ glides?: boolean;
 };
 /** The land in the middle of a canvas that has room above it for the highest flower. */
 export const HEAD = 0.27;
 const whole = (width: number, height: number, count: number): Scene => { const wide = Math.min(width, height / (HEAD + 860 / 1080)); const x = (width - wide) / 2; const y = wide * HEAD; return { land: { x, y, wide }, stands: onLand(count, wide).map((one) => ({ ...one, x: one.x + x, y: one.y + y })) }; };
 
-export function Meadow({ people, scene = whole, className = '', label, small = 11, grows = false, shadow = true, voices, onPick, plays = true, rings = false, act, cue, rest = 40 }: Props) {
-  const place = useRef<HTMLCanvasElement>(null); const { ground, ink, hue } = useLook(); const now = useRef({ people, scene, small, voices, onPick, plays, rings, act, rest, flowers: null as Flowers | null, began: 0, opened: [] as number[], land: {} as Land }); const wake = useRef<(changed?: boolean) => void>(() => undefined); /** Puts the colours on that the page has now. */ const dress = useRef<() => void>(() => undefined); Object.assign(now.current, { people, scene, small, voices, onPick, plays, rings, act, rest });
+export function Meadow({ people, scene = whole, className = '', label, small = 11, grows = false, shadow = true, voices, onPick, plays = true, rings = false, act, cue, rest = 40, glides = false }: Props) {
+  const place = useRef<HTMLCanvasElement>(null); const { ground, ink, hue } = useLook(); const now = useRef({ people, scene, small, voices, onPick, plays, rings, act, rest, glides, flowers: null as Flowers | null, began: 0, opened: [] as number[], land: {} as Land }); const wake = useRef<(changed?: boolean) => void>(() => undefined); /** Puts the colours on that the page has now. */ const dress = useRef<() => void>(() => undefined); Object.assign(now.current, { people, scene, small, voices, onPick, plays, rings, act, rest, glides });
   useEffect(() => {
     const canvas = place.current; if (!canvas) return; const state = now.current; const quiet = calm(); let frame = 0; let width = 0; let height = 0; let seen = false; let here = true; let last = 0; let drawn = 0; let touched = seconds(); let pointer: Pointer | null = null; let layout: Scene = { stands: [] }; let laid = false; let rang = 0; let left = false; let colours = flowerColours(canvas.parentElement ?? undefined); let noise: CanvasPattern | null = null;
     const paint = (t: number) => {
@@ -44,12 +44,12 @@ export function Meadow({ people, scene = whole, className = '', label, small = 1
     /** Everybody goes where they belong. */
     const lay = (moved = false) => {
       if (!width) return; laid = true; const t = seconds(); layout = state.scene(width, height, state.people.length); const comes = !state.flowers;
-      if (!state.flowers) { state.flowers = new Flowers(shadow); state.began = grows && !quiet ? t : t - 99; state.flowers.set(state.people, layout.stands, t, { grown: !grows || quiet, first: layout.land ? LAID + 0.08 : 0.1 }); } else state.flowers.set(state.people, layout.stands, t, { grown: quiet || moved }); if (comes && state.act && !quiet) state.act((id) => state.flowers?.find(id), t);
+      if (!state.flowers) { state.flowers = new Flowers(shadow); state.began = grows && !quiet ? t : t - 99; state.flowers.set(state.people, layout.stands, t, { grown: !grows || quiet, first: layout.land ? LAID + 0.08 : 0.1 }); } else state.flowers.set(state.people, layout.stands, t, { grown: quiet || (moved && !state.glides), glide: state.glides }); if (comes && state.act && !quiet) state.act((id) => state.flowers?.find(id), t);
     };
     wake.current = (changed = false) => { touched = seconds(); if (changed) lay(); go(); }; dress.current = () => { colours = flowerColours(canvas.parentElement ?? undefined); go(); };
     // Each size is laid out once, as soon as it is seen. Whoever stood there before, in another size, stands there at once.
     const anew = () => { if (seen && !laid) lay(state.flowers !== null); go(); };
-    const sized = new ResizeObserver(([entry]) => { const { width: w, height: h } = entry.contentRect; if (!w || !h || (w === width && h === height)) return; width = w; height = h; laid = false; anew(); }); sized.observe(canvas);
+    const sized = new ResizeObserver(([entry]) => { const { width: w, height: h } = entry.contentRect; if (!w || !h || (w === width && h === height)) return; if (state.glides && state.flowers && width) state.flowers.moves(seconds(), w / width, h - height); width = w; height = h; laid = false; anew(); }); sized.observe(canvas);
     // Several looks may be told of at once: the last one is how it is.
     const watched = new IntersectionObserver((looks) => { seen = looks[looks.length - 1].isIntersecting; anew(); }, { rootMargin: '40px' }); watched.observe(canvas);
     void layers(grows && !quiet).then((land) => { if (left) return; state.land = land; if (grows && !quiet && state.flowers && seconds() - state.began < 0.8 && layout.land) { state.began = seconds(); state.flowers = null; lay(); } go(); if (quiet) paint(seconds() + 9); }).catch(() => undefined);

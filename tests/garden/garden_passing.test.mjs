@@ -36,7 +36,7 @@ test('garden_of_a_large_call_only_those_who_speak_go_everywhere', () => {
   assert.equal(shown.may('sound', id(30), -1e9, 1000), false); assert.equal(shown.may('sound', id(20), 9000, 9000), true);
 });
 test('garden_a_screen_goes_before_a_face_into_the_rest_of_a_large_call', () => {
-  const shown = new Shown(); for (let n = 1; n <= 4; n++) assert.equal(shown.may('picture', id(n), 0, 1000), n <= PICTURES); assert.equal(shown.may('picture', id(9), 0, 1100, true), true);
+  const shown = new Shown(); for (let n = 1; n <= PICTURES + 2; n++) assert.equal(shown.may('picture', id(n), 0, 1000), n <= PICTURES); assert.equal(shown.may('picture', id(99), 0, 1100, true), true);
   assert.equal(shown.may('picture', id(1), 0, 1200), false); shown.none(id(2)); assert.equal(shown.may('picture', id(1), 0, 1200), true);
 });
 const waysOf = (net, me, sessions, now = 1000) => { const links = known(net, me, now); return new Map(Object.entries(sessions).filter(([, all]) => all.includes(me)).map(([name, all]) => [name, new Map([...links].filter(([one]) => all.some((n) => id(n) === one)))])); };
