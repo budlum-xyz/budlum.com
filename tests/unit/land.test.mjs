@@ -52,6 +52,17 @@ test('from above it is the map of that page: what is right there is right here, 
   for (const spot of [{ x: 0, y: -1 }, { x: 0, y: 0 }, { x: -1, y: 0 }, { x: -1, y: -1 }, { x: FAR, y: -FAR }]) assert.deepEqual(spotOf(...areaOf(spot)), spot);
   // The point where four cubes meet lies in the middle of a garden of flowers.
   const round = [[0, 0], [0, -1], [-1, -1], [-1, 0]].map(([x, y]) => areaOf({ x, y })); assert.deepEqual(round.reduce(([a, b], [c, d]) => [a + c / 4, b + d / 4], [0, 0]), [0.5, 0.5]);
+  // And the cubes of the team are the face they are there, not one in a mirror: two eyes that open outwards over a mouth.
+  const seen = TEAM.map((one) => { const [i, j] = areaOf(one); return [-i, -j, one.role]; }); const [left, top] = [0, 1].map((axis) => Math.min(...seen.map((one) => one[axis]))); const face = Array.from({ length: 7 }, () => Array(12).fill('.')); for (const [x, y, role] of seen) face[y - top][x - left] = role === 'validator' ? 'o' : '#';
+  assert.deepEqual(face.map((row) => row.join('')), [
+    '.#........#.',
+    'o##......##o',
+    '#.#......#.o',
+    '#.#......#.#',
+    '#.#......#.#',
+    '###.#..#.###',
+    '.#...##...#.',
+  ]);
 });
 
 test('the lots of a garden lie side by side where everybody arrives, and whoever comes later moves nobody', () => {
