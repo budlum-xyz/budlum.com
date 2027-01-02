@@ -1225,7 +1225,7 @@ mod tests {
     fn garden_land_shows_whose_lot_it_is() {
         let (land, _) = land("whose");
         let mut chain = Chain(Vec::new());
-        let own = json!({ "v": 1, "name": " Yıldız\u{7} ", "hair": [1, 2, 3] });
+        let own = json!({ "v": 1, "name": " Y\u{131}ld\u{131}z\u{7} ", "hair": [1, 2, 3] });
         let look = Look::read(&own).unwrap();
         let word = Word {
             look: Some(look.clone()),
@@ -1247,7 +1247,15 @@ mod tests {
         let name = look.named();
         assert_eq!(
             land.find(&of(1)).unwrap(),
-            json!([hex::encode(of(1)), -40, 20, "v", "Yıldız", name, 1])
+            json!([
+                hex::encode(of(1)),
+                -40,
+                20,
+                "v",
+                "Y\u{131}ld\u{131}z",
+                name,
+                1
+            ])
         );
         assert_eq!(land.find(&of(2)).unwrap()[3], "d");
         let mut short = [0; 8];

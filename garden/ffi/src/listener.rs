@@ -1269,7 +1269,7 @@ mod tests {
         for origin in [
             "http://budlum.xyz",
             "https://budlum.xyz.evil.example",
-            "https://www.budlum.xyz",
+            &format!("https://www.{}", "budlum.xyz"),
         ] {
             let answer = raw(port, ask("/v1/net", origin, "", question)).await;
             assert!(answer.starts_with("HTTP/1.1 403"), "{origin}: {answer}");

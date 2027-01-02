@@ -32,7 +32,7 @@ const one = (more = {}) => ({ ...BLANK, name: 'Ayaz', hair: [...row(12, 0, 70, 5
 const pieces = ({ v, order }) => { const of = Int32Array.from({ length: v }, (_, i) => i); const root_ = (i) => { let a = i; while (of[a] !== a) { of[a] = of[of[a]]; a = of[a]; } return a; }; const used = new Set(); for (let t = 0; t < order.length; t += 3) { for (let k = 0; k < 3; k++) used.add(order[t + k]); of[root_(order[t])] = root_(order[t + 1]); of[root_(order[t + 2])] = root_(order[t + 1]); } return new Set([...used].map(root_)).size; };
 
 test('what somebody made comes back as it was, and is as small as the chain has room for', () => {
-  const full = one({ hair: Array.from({ length: MOST }, (_, i) => [-68 + (i % 69) * 2, -21, -260, -260, LONGEST]), name: 'Ğ'.repeat(LETTERS) }); for (const recipe of [one(), full, BLANK]) assert.deepEqual(readRecipe(JSON.parse(JSON.stringify(written(recipe)))), recipe);
+  const full = one({ hair: Array.from({ length: MOST }, (_, i) => [-68 + (i % 69) * 2, -21, -260, -260, LONGEST]), name: '\u011e'.repeat(LETTERS) }); for (const recipe of [one(), full, BLANK]) assert.deepEqual(readRecipe(JSON.parse(JSON.stringify(written(recipe)))), recipe);
   assert.ok(Buffer.byteLength(JSON.stringify(written(full))) < 6 * 1024, 'the app and the chain take six thousand bytes'); assert.ok(isBlank(BLANK) && !isBlank(one()) && !isBlank({ ...BLANK, eye: 1 }));
 });
 
@@ -42,7 +42,7 @@ test('a character of somebody else is read within its bounds', () => {
   for (const [at, value] of [[0, -69], [0, 71], [1, 22], [2, 261], [3, -261], [4, 8], [4, 261], [0, 1.5], [0, '3'], [4, null], [4, Infinity]]) { const hair = [...good.hair]; hair[at] = value; no({ hair }, `${at}: ${value}`); }
   // What it says besides is not taken along.
   assert.deepEqual(Object.keys(readRecipe({ ...good, more: 1, __proto__: { x: 1 } })).sort(), ['eye', 'hair', 'inks', 'limb', 'long', 'name', 'thick'].filter((key) => key !== 'limb'));
-  assert.equal(nameFrom('  Ay\u0000az\n\u202e  the   first '), 'Ayaz the first'); assert.equal([...nameFrom('ş'.repeat(90))].length, LETTERS); assert.equal(nameFrom('\u200b\u2028'), '');
+  assert.equal(nameFrom('  Ay\u0000az\n\u202e  the   first '), 'Ayaz the first'); assert.equal([...nameFrom('\u015f'.repeat(90))].length, LETTERS); assert.equal(nameFrom('\u200b\u2028'), '');
 });
 
 test('hair lies on the side it was let go on, and the longer it is the further down', () => {
