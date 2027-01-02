@@ -48,9 +48,11 @@ export class Panel {
   tell(shown: Shown) {
     this.shown = shown; for (const layer of ['net', 'garden'] as const) { const on = shown[layer]; this.rows[layer].setAttribute('aria-checked', `${on}`); this.rows[layer].dataset.open = `${on}`; if (on) this.says[layer].replaceChildren(); } const seek = shown.garden && !shown.net ? this.words.seekGroup : this.words.seek; if (this.field.placeholder !== seek) { this.field.placeholder = seek; this.field.setAttribute('aria-label', seek); }
     const all = shown.garden ? shown.groups ?? [] : []; const had = [...this.groups.children] as HTMLElement[]; if (all.length !== had.length || all.some((one, i) => had[i].dataset.group !== one.id || had[i].textContent !== one.name)) this.groups.replaceChildren(...all.map(({ id, name }) => { const one = tag('button', { type: 'button', class: 'layer-group', 'data-group': id }, name); one.addEventListener('click', (event) => { this.host.picks(id); if (event.detail > 0) one.blur(); }); return one; }));
-    for (const one of this.groups.children) one.setAttribute('aria-pressed', `${(one as HTMLElement).dataset.group === shown.group}`);
+    for (const one of this.groups.children) one.setAttribute('aria-pressed', `${(one as HTMLElement).dataset.group === shown.group}`); if (all.length !== had.length) this.near();
   }
-  show(open: boolean) { if (open === this.open) return; this.open = open; this.root.classList.toggle('is-open', open); this.button.setAttribute('aria-expanded', `${open}`); this.inside.inert = !open; this.host.shows?.(open); if (!open) { this.say('seek', null); if (this.inside.contains((this.root.getRootNode() as Document | ShadowRoot).activeElement)) this.field.blur(); } }
+  /** Of many groups the one that is open is seen first. */
+  private near() { const all = [...this.groups.children] as HTMLElement[]; const n = all.findIndex((one) => one.getAttribute('aria-pressed') === 'true'); if (n >= 0) this.groups.scrollTop = (n + 0.5) * all[n].offsetHeight - this.groups.clientHeight / 2; }
+  show(open: boolean) { if (open === this.open) return; this.open = open; this.root.classList.toggle('is-open', open); this.button.setAttribute('aria-expanded', `${open}`); this.inside.inert = !open; if (open) this.near(); this.host.shows?.(open); if (!open) { this.say('seek', null); if (this.inside.contains((this.root.getRootNode() as Document | ShadowRoot).activeElement)) this.field.blur(); } }
   get layers(): Shown { return this.shown; }
   /** What the world falls back behind, while it is open. */ readonly dark = () => (this.open ? this.inside : null);
 }
