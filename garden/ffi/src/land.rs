@@ -283,6 +283,9 @@ struct Wallet {
     /// What came to it and what went from it, in the smallest unit.
     got: u64,
     gave: u64,
+    /// In how many transactions it stood that said nothing of the land: a page
+    /// that reads them from the newest on knows when it has all of them.
+    many: u32,
 }
 
 /// Everybody on the land after one block.
@@ -366,6 +369,7 @@ impl Held {
                 look: None,
                 got: 0,
                 gave: 0,
+                many: 0,
             },
         );
     }
@@ -420,6 +424,13 @@ impl Held {
         for went in &block.went {
             self.meet(&went.from, nobody);
             self.meet(&went.to, nobody);
+            if went.word.is_none() && went.brings.is_none() {
+                for who in BTreeSet::from([went.from, went.to]) {
+                    if let Some(one) = self.wallets.get_mut(&who) {
+                        one.many = one.many.saturating_add(1);
+                    }
+                }
+            }
             if went.transfer && went.from != went.to {
                 if let Some(one) = self.wallets.get_mut(&went.from) {
                     one.gave = one.gave.saturating_add(went.amount);
@@ -502,6 +513,7 @@ struct Line(
     u64,
     u64,
     u64,
+    u32,
     #[serde(default, skip_serializing_if = "Value::is_null")] Value,
 );
 
@@ -670,6 +682,7 @@ impl Land {
                 one.since,
                 one.got,
                 one.gave,
+                one.many,
                 one.look.as_ref().map_or(Value::Null, Look::said),
             )
         });
@@ -862,6 +875,7 @@ impl Land {
                 one.look.as_ref().and_then(Look::name),
                 u8::from(one.own),
                 one.got.saturating_sub(one.gave).to_string(),
+                one.many,
             ])
         });
         json!({
@@ -901,7 +915,7 @@ impl Kept {
 
 fn mark_of(file: File) -> Option<Mark> {
     let mut held = Held::default();
-    for Line(who, x, y, number, flags, since, got, gave, look) in file.lines {
+    for Line(who, x, y, number, flags, since, got, gave, many, look) in file.lines {
         let (who, spot) = (parse32(&who)?, Spot { x, y });
         held.cubes.insert(spot, who);
         held.wallets.insert(
@@ -915,6 +929,7 @@ fn mark_of(file: File) -> Option<Mark> {
                 look: Look::read(&look),
                 got,
                 gave,
+                many,
             },
         );
     }
@@ -1391,6 +1406,11 @@ mod tests {
         assert_eq!(all["total"], 2);
         assert_eq!(all["wallets"][0][6], "970");
         assert_eq!(all["wallets"][1][6], "30");
+        // What only says something of the land is not counted.
+        assert_eq!(
+            (&all["wallets"][0][7], &all["wallets"][1][7]),
+            (&json!(2), &json!(1))
+        );
         assert_eq!(
             land.wallets(1, 10)["wallets"].as_array().map(Vec::len),
             Some(1)
