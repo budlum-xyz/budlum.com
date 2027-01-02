@@ -20,8 +20,8 @@ const hex = (text: string) => createHash('sha256').update(text).digest('hex');
 test('garden_scan_says_where_the_testnet_lives_when_nobody_answers', async ({ page }) => {
   const others: string[] = []; page.on('request', (one) => { if (!one.url().startsWith(new URL(page.url() === 'about:blank' ? one.url() : page.url()).origin)) others.push(one.url()); });
   await page.goto('./'); const foot = page.getByRole('contentinfo'); const [scan, soon] = [foot.getByRole('link', { name: 'Scan' }), foot.getByRole('link', { name: 'Soon' })]; await scan.scrollIntoViewIfNeeded(); const [a, b] = [await scan.boundingBox(), await soon.boundingBox()]; if (!a || !b) throw new Error('no foot');
-  // Beside each other in the last corner, and as large as the ways to Garden and Docs are at the top.
-  const top = await page.locator('.top-garden').boundingBox(); expect(Math.abs(a.y - b.y)).toBeLessThan(1); expect(b.x).toBeGreaterThan(a.x + a.width - 1); for (const one of [a, b]) { expect(Math.abs(one.width - (top?.width ?? 0))).toBeLessThan(1); expect(Math.abs(one.height - (top?.height ?? 0))).toBeLessThan(1); }
+  // The last row mirrors the first one: they are as large as the ways to Garden and Docs are at the top, and stand to each other as those two do.
+  const [garden, docs] = [await page.locator('.top-garden').boundingBox(), await page.locator('.top-docs').boundingBox()]; if (!garden || !docs) throw new Error('no top'); for (const side of ['x', 'y'] as const) expect(Math.abs(b[side] - a[side] - (docs[side] - garden[side]))).toBeLessThan(1); expect(Math.abs(a.x - garden.x)).toBeLessThan(1); for (const one of [a, b]) { expect(Math.abs(one.width - garden.width)).toBeLessThan(1); expect(Math.abs(one.height - garden.height)).toBeLessThan(1); }
   await scan.click(); await expect(page).toHaveURL(/\/scan\/$/); await expect(page.getByRole('heading', { name: 'Scan' })).toBeVisible(); await expect(page.getByText('no server keeps it')).toBeVisible(); await expect(page.getByRole('searchbox')).toBeDisabled(); await expect(page.locator('table')).toHaveCount(0); expect(others).toEqual([]);
 });
 

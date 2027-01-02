@@ -10,7 +10,7 @@
   /* The first page has a picture for each ground: the one that is seen is on its way before the page is read. If it comes to a page that is there already it comes softly, and its stones take their colour only then. */
   var picture = document.querySelector('link[data-on~="' + ground + '"]'); if (picture) picture.rel = 'preload';
   document.addEventListener('load', function (event) {
-    var one = event.target; if (!one.classList || !one.classList.contains('hero-picture')) return; if (one.classList.contains('is-white')) root.dataset.stones = 'there';
+    var one = event.target; if (!one.classList) return; if (one.classList.contains('hero-toned')) root.dataset.stones = 'there'; if (!one.classList.contains('hero-picture')) return;
     var place = one.closest('.hero'); if (place && place.animate && one.getClientRects().length && performance.getEntriesByName('first-paint').length && !matchMedia('(prefers-reduced-motion: reduce)').matches) place.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 340, easing: 'ease-out' });
   }, true);
   var wide = innerWidth, high = innerHeight, columns = wide < 700 ? 18 : 2 * Math.max(16, Math.round(wide / Math.min(34, Math.max(21.3, wide / 64)) / 2)), cell = wide / columns, rows = Math.max(12, Math.round(high / cell));

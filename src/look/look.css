@@ -11,7 +11,10 @@
 /* How many cubes there are, where look.js does not count them. */
 :root { --columns: 64; --rows: 36; --c: calc(100vw / 64); --r: var(--c); }
 @media (max-width: 699px) { :root { --columns: 18; --rows: 39; --c: calc(100vw / 18); } }
+/* What his stones are painted with on a colour: their dots, and their tones from the deepest shade to the light. */
+:root { --stone-grain: hsl(calc(var(--hue) - 9) 20% 26%); --stone-1: hsl(calc(var(--hue) - 11) 23.9% 12%); --stone-2: hsl(calc(var(--hue) - 11.1) 19.6% 22%); --stone-3: hsl(calc(var(--hue) - 7.3) 16.8% 41%); --stone-4: hsl(calc(var(--hue) + 1.1) 24% 71%); --stone-5: hsl(calc(var(--hue) - 1.1) 28.3% 82%); --stone-6: #fbfcfa; }
 :root, [data-ground='light'] {
+  --grid-lit: hsl(calc(var(--hue) - 2.7) 14.8% 23.9% / 0.34); --face-shine: hsl(var(--hue) 18.6% 61% / 0.2); --sun: rgb(255 255 255 / 0); --heart-sun: hsl(var(--hue) 18.6% 61% / 0.34);
   color-scheme: light;
   --ground: #fbfcfa; --glow-1: hsl(var(--hue) 18.6% 61% / 0.259); --glow-2: hsl(var(--hue) 18.6% 61% / 0.361); --glow-3: hsl(var(--hue) 18.6% 61% / 0.22); --glow-4: hsl(var(--hue) 18.6% 61% / 0.4); --grid: hsl(var(--hue) 16.1% 30.4% / 0.129); --opened: hsl(var(--hue) 18.6% 61% / 0.439); --full: hsl(var(--hue) 18.6% 61%);
   --full-line: rgb(0 0 0 / 0.2); --full-shade: rgb(6 7 5 / 0.302); --ink: hsl(var(--hue) 23.8% 4.12%); --ink-2: hsl(calc(var(--hue) - 0.7) 13% 33%); --ink-3: hsl(calc(var(--hue) - 4.1) 9.4% 35.4%); --sign: hsl(calc(var(--hue) - 1.4) 18.9% 7.25%); --sign-in: rgb(251 252 250 / 0); --main: hsl(var(--hue) 18.6% 61%); --rest: hsl(var(--hue) 18.6% 61%);
@@ -24,6 +27,7 @@
   --green-foot: hsl(var(--hue) 14.6% 50.4%); --green-line: hsl(calc(var(--hue) - 11.1) 11.7% 36.9%); --purple-petal: #9d89ae; --purple-foot: #8571a0; --purple-line: #585369; --deep-petal: #585369; --deep-foot: #47425a; --deep-line: #312d40;
 }
 [data-ground='dark'] {
+  --grid-lit: rgb(251 252 250 / 0.34); --face-shine: rgb(251 252 250 / 0.1); --sun: rgb(255 255 255 / 1); --heart-sun: rgb(251 252 250 / 0.42);
   color-scheme: dark;
   --ground: #060705; --glow-1: hsl(var(--hue) 18.6% 61% / 0.22); --glow-2: hsl(var(--hue) 18.6% 61% / 0.278); --glow-3: hsl(var(--hue) 18.6% 61% / 0.2); --glow-4: hsl(var(--hue) 18.6% 61% / 0.322); --grid: hsl(calc(var(--hue) - 3.9) 25.4% 86.9% / 0.102); --opened: hsl(var(--hue) 18.6% 61% / 0.322);
   --full: hsl(var(--hue) 18.6% 61%); --full-line: rgb(0 0 0 / 0.2); --full-shade: hsl(calc(var(--hue) - 1.1) 24.1% 78.8% / 0.341); --ink: #fbfcfa; --ink-2: hsl(calc(var(--hue) - 1.4) 12.1% 66.1%); --ink-3: hsl(var(--hue) 9% 58%); --sign: #fbfcfa; --sign-in: rgb(6 7 5 / 0); --main: hsl(var(--hue) 18.6% 61%); --rest: hsl(var(--hue) 18.6% 61%);
@@ -36,6 +40,7 @@
   --green-line: hsl(calc(var(--hue) - 7.1) 13.7% 30%); --purple-petal: #9d89ae; --purple-foot: #8571a0; --purple-line: #4d4860; --deep-petal: #6c6681; --deep-foot: #58526c; --deep-line: #312d40;
 }
 [data-ground='colored'] {
+  --grid-lit: hsl(calc(var(--hue) - 11) 24% 10% / 0.34); --face-shine: rgb(251 252 250 / 0.34); --sun: rgb(251 252 250 / 0.78); --heart-sun: rgb(251 252 250 / 0.6);
   color-scheme: light;
   --ground: hsl(var(--hue) 18.6% 61%); --glow-1: hsl(calc(var(--hue) + 2.3) 32.6% 82% / 0.62); --glow-2: hsl(calc(var(--hue) - 7.3) 16.8% 42% / 0.4); --glow-3: hsl(calc(var(--hue) + 2.3) 32.6% 82% / 0.439); --glow-4: hsl(calc(var(--hue) - 7.4) 16.7% 40% / 0.42); --grid: hsl(calc(var(--hue) - 11) 23.9% 13.9% / 0.169);
   --opened: rgb(251 252 250 / 0.361); --full: #fbfcfa; --full-line: hsl(calc(var(--hue) - 8.7) 19.6% 20% / 0.239); --full-shade: hsl(calc(var(--hue) - 12.3) 22% 16.1% / 0.42); --ink: hsl(calc(var(--hue) - 12.6) 31.7% 5%); --ink-2: hsl(calc(var(--hue) - 10) 26% 8.6%); --ink-3: hsl(calc(var(--hue) - 10.4) 22% 9.2%);
@@ -52,6 +57,7 @@
 [data-ground='light'][data-ink='colored'] { --rest: #060705; --ink: hsl(calc(var(--hue) - 10) 26% 24%); --ink-2: hsl(calc(var(--hue) - 6) 16% 32%); --sign: hsl(calc(var(--hue) - 10) 26% 24%); }
 [data-ground='dark'][data-ink='colored'] { --rest: #fbfcfa; --ink: hsl(calc(var(--hue) + 2) 26% 78%); --ink-2: hsl(var(--hue) 18.6% 67%); --sign: hsl(calc(var(--hue) + 2) 26% 78%); }
 [data-ground='colored'][data-ink='light'] {
+  --grid-lit: rgb(251 252 250 / 0.36); --face-shine: rgb(251 252 250 / 0.1); --sun: rgb(251 252 250 / 0.5); --heart-sun: rgb(251 252 250 / 0.3);
   color-scheme: dark;
   --ground: hsl(calc(var(--hue) - 4) 17% 27%); --glow-1: hsl(calc(var(--hue) + 2.3) 30% 60% / 0.34); --glow-2: hsl(calc(var(--hue) - 8) 22% 15% / 0.5); --glow-3: hsl(calc(var(--hue) + 2.3) 30% 60% / 0.24); --glow-4: hsl(calc(var(--hue) - 8) 22% 13% / 0.56); --grid: rgb(251 252 250 / 0.12); --opened: rgb(251 252 250 / 0.24);
   --ink: #fbfcfa; --ink-2: hsl(var(--hue) 22% 93%); --ink-3: hsl(var(--hue) 18% 92%); --sign: #fbfcfa; --sign-in: rgb(251 252 250 / 0); --well: rgb(251 252 250 / 0.055); --edge: rgb(251 252 250 / 0.62); --mine: #fbfcfa; --on-mine: hsl(calc(var(--hue) - 11.7) 29.4% 10%); --warn: #fbdcd7;

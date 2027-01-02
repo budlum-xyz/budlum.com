@@ -1,5 +1,6 @@
 import React, { type ComponentType } from 'react';
 import { createRoot, hydrateRoot } from 'react-dom/client';
+import '@fontsource/bricolage-grotesque/300.css';
 import '@fontsource/bricolage-grotesque/400.css';
 import '@fontsource/bricolage-grotesque/500.css';
 import './look/look.css';

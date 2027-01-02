@@ -58,11 +58,13 @@ if (typeof window !== 'undefined') {
   look = said ?? { ground: there, ink: GROUNDS.find((one) => one === ink) ?? OWN[there], hue: GREEN };
 }
 
+/** A page that is painted puts its colours on by itself, and needs no picture of how it was. */
+let itself = false; export const wearsItself = (does: boolean) => { itself = does; };
 /** Put a look on. `keep` says it in the address too, so the next page and the way back have it. */
 export function putOn(next: Partial<Look>, keep = false): Look {
   const before = look; chosen = true; look = { ...look, ...next };
   // From one ground, or one writing, to the next the page goes over; the ring turns it as one turns it.
-  if ((before.ground !== look.ground || before.ink !== look.ink) && navigator.userActivation?.isActive && 'startViewTransition' in document && !calm()) { const goes = document.startViewTransition(() => wear(look)); for (const end of [goes.ready, goes.updateCallbackDone, goes.finished]) end.catch(() => undefined); } else wear(look);
+  if ((before.ground !== look.ground || before.ink !== look.ink) && !itself && navigator.userActivation?.isActive && 'startViewTransition' in document && !calm()) { const goes = document.startViewTransition(() => wear(look)); for (const end of [goes.ready, goes.updateCallbackDone, goes.finished]) end.catch(() => undefined); } else wear(look);
   if (keep) toAddress('look', writeLook(look)); return look;
 }
 const watch = (told: () => void) => { watchers.add(told); return () => { watchers.delete(told); }; };

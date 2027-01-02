@@ -42,8 +42,8 @@ function docsWords(): Plugin {
     resolveId: (id) => (id === name ? `\0${name}` : undefined),
     load(id) {
       if (id !== `\0${name}`) return undefined;
-      const files = SUBJECTS.flatMap(({ file, docs = [] }) => [...(file ? [file] : []), ...docs.map((one) => one.file)]);
-      return `export default ${JSON.stringify(Object.fromEntries(files.map((file) => [file, spoken(readFileSync(resolve('protocol/docs', file), 'utf8'))])))}`;
+      const files = new Set(SUBJECTS.flatMap(({ file, docs = [] }) => [file, ...docs.map((one) => (one.at ? undefined : one.file))]).filter((file) => file !== undefined));
+      return `export default ${JSON.stringify(Object.fromEntries([...files].map((file) => [file, spoken(readFileSync(file.startsWith('/') ? resolve(`protocol${file}`) : resolve('protocol/docs', file), 'utf8'))])))}`;
     },
   };
 }
