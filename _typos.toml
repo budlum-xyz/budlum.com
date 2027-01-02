@@ -18,8 +18,9 @@ extend-exclude = [
 ]
 
 [default]
-# A word with a letter written as an escape is no English one.
-extend-ignore-re = ['\w*(\\u[0-9a-f]{4}\w*)+']
+# A word with a letter written as an escape is no English one, and the letters
+# a face has are numbers in a style sheet.
+extend-ignore-re = ['\w*(\\u[0-9a-f]{4}\w*)+', 'U\+[0-9A-F]{4}(-[0-9A-F]{4})?']
 
 [default.extend-words]
 # A member of the gardens the tests tell of.
