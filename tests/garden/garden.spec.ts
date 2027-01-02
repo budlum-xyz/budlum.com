@@ -796,6 +796,14 @@ test('garden_the_land_of_all_wallets_opens_over_the_same_ground_and_strangers_sp
   await page.getByRole('button', { name: /^Chats/ }).click(); const talks = page.locator('.play-pane.is-left .tab.is-talks'); await expect(talks.locator('.row')).toHaveCount(1); await expect(talks.getByText('You have not written with anybody here yet.')).toBeVisible();
 });
 
+test('garden_whoever_is_led_to_a_cube_or_to_somebody_begins_there', async ({ page, isMobile }) => {
+  test.setTimeout(480_000); await page.setViewportSize(isMobile ? { width: 360, height: 640 } : { width: 700, height: 480 }); const stood = async () => (await (await fetch('http://127.0.0.1:47613/stood')).json()).at(-1) as [number, number] | undefined;
+  // A cube that was sought where there was no Garden yet. Nobody lives there.
+  await pair(page, '&invite=budlum-com-plays-net-x31y-20'); const { chain, theo } = await phone(); await expect.poll(() => hash(page)).toBe(`#/d.land=${chain}.o`); await lands(page); await expect.poll(stood, { timeout: 90_000 }).toEqual([30, -20]); await expect(world(page).locator('.name')).toHaveCount(0);
+  // A wallet of budlum.xyz that somebody wants to speak with: one stands before it, and the chat is open.
+  await page.goto('about:blank'); await pair(page, `&invite=budlum-com-plays-talk-a${theo.replace(/^0x/, '')}`); const pane = page.locator('.play-pane'); await expect(pane.locator('textarea')).toBeVisible({ timeout: 120_000 }); await lands(page); await expect.poll(stood, { timeout: 90_000 }).toEqual([60, -8]); await expect(pane.locator('.bar-words strong')).toHaveText(new RegExp(`^${theo.slice(0, 6)}`));
+});
+
 test('garden_what_a_stranger_sends_comes_only_when_it_is_asked_for', async ({ page }) => {
   await control({ sends: 'deniz' }); await pair(page); const { deniz } = await phone(); const taken = async () => (await (await fetch('http://127.0.0.1:47613/taken')).json() as string[]).map((one) => one.split('-').at(-1)); const at = `0x${createHash('sha256').update(deniz).digest('hex')}`;
   await open(page, `chat=${LAND}.${at}`); const chat = page.locator('.tab.is-talk'); await expect(chat.locator('.said')).toHaveCount(3); const picture = chat.getByRole('button', { name: /^Open the picture, / }); const voice = chat.getByRole('button', { name: /^Play, / }).first();
