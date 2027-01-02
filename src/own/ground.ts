@@ -59,9 +59,10 @@ const ROW = 0.016;
 export class Cubes {
   private cells: Cell[] = []; /** What goes on in each cube. Each runs to its own end: a second press does not break off the first, and one here none over there. */ private lit = new Map<number, Lit[]>(); private base = new Map<number, 0 | 1 | 2>(); private first = true;
   columns = 0; rows = 0; /** Which cubes have to be painted again. */ readonly dirty = new Set<number>(); private last = 0; private under = -1; private before: readonly Hole[] = []; /** The cube somebody stands on: it is open as long as they do. */ private stood: { i: number; from: number } | null = null; /** Cubes that stay open where nothing may move. */ private rested = new Map<number, number>();
-  /** How many rows the ground was moved: what is open in it went along. */ roll = 0; private seed: number; constructor(seed: number) { this.seed = seed; }
-  size(columns: number, rows: number, seed = this.seed) {
-    if (columns === this.columns && rows === this.rows && seed === this.seed) return; this.columns = columns; this.rows = rows; this.seed = seed; this.cells = Array.from({ length: columns * rows }, () => ({ gone: false, at: -1 })); this.base = opened(columns, rows, seed); this.lit.clear(); this.rested.clear(); this.under = -1; this.first = true; this.roll = 0; this.all();
+  /** How many rows the ground was moved: what is open in it went along. */ roll = 0; private sown = 0; private seed: number; constructor(seed: number) { this.seed = seed; }
+  /** `sown` is over how many rows the open cubes are strewn, if that is not as many as there are. */
+  size(columns: number, rows: number, seed = this.seed, sown = rows) {
+    if (columns === this.columns && rows === this.rows && seed === this.seed && sown === this.sown) return; this.columns = columns; this.rows = rows; this.seed = seed; this.sown = sown; this.cells = Array.from({ length: columns * rows }, () => ({ gone: false, at: -1 })); this.base = opened(columns, sown, seed); this.lit.clear(); this.rested.clear(); this.under = -1; this.first = true; this.roll = 0; this.all();
   }
   all() { for (let i = 0; i < this.cells.length; i++) this.dirty.add(i); }
   /** These are missing now. Whatever is new goes away column by column, from where the hole already was; what comes back does so the other way round. */

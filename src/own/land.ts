@@ -40,8 +40,3 @@ export function paintLand(brush: CanvasRenderingContext2D, land: Land, x: number
     const mx = a + w / 2; const my = b + h / 2; brush.drawImage(small, a, b, w, h, mx - (w * size) / 2, my - (h * size) / 2 + rise, w * size, h * size);
   }); brush.restore();
 }
-/** The grass alone with its small flowers, each since when it opens, where his first page has the same land in another picture. */
-export function paintSmall(brush: CanvasRenderingContext2D, grass: HTMLImageElement, small: HTMLImageElement, wide: number, since: readonly number[], long: number) {
-  const k = wide / PAPER.width; brush.save(); brush.scale(k, k); brush.drawImage(grass, 0, 0, PAPER.width, PAPER.height);
-  ORDER.forEach((which, i) => { const [a, b, w, h] = SMALL[which]; const size = go(since[i] ?? 9, 0, long, 0, 1, 'b'); if (size > 0.01) brush.drawImage(small, a, b, w, h, a + (w * (1 - size)) / 2, b + (h * (1 - size)) / 2, w * size, h * size); }); brush.restore();
-}
