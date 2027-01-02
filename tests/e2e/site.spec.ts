@@ -47,7 +47,9 @@ test('whoever wants no movement has the whole story as five pictures, one under 
   const tops = await page.locator('.say, .tale').evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top + scrollY))); expect(tops).toHaveLength(5); expect([...tops].sort((a, b) => a - b)).toEqual(tops);
   const world = page.getByRole('link', { name: 'Open budlum.xyz' }); await expect(world).toHaveAttribute('href', /^https:\/\/budlum\.xyz\//); const box = await world.boundingBox(); if (!box) throw new Error('no world'); const screen = page.viewportSize(); if (!screen) throw new Error('no screen'); expect(Math.abs(box.x + box.width / 2 - screen.width / 2)).toBeLessThan(1); expect(Math.abs(box.width - box.height)).toBeLessThan(isMobile ? 1 : 2);
   // The arrow in the last row leads back.
-  await page.getByRole('button', { name: 'Back to the top' }).click(); await expect.poll(() => page.evaluate(() => scrollY)).toBe(0); expect(errors).toEqual([]);
+  await page.getByRole('button', { name: 'Back to the top' }).click(); await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  // For a picture of all of it the browser makes its window one point wide for a moment: nothing falls over that.
+  await page.screenshot({ fullPage: true }); await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))); expect(errors).toEqual([]);
 });
 
 test('the longest sentence keeps as far away from the stones round it on every page that is wider than a phone', async ({ page, isMobile }) => {
