@@ -51,7 +51,7 @@ A garden is a blockchain network that belongs to the people in it. One device is
 | Linux | x64, glibc 2.35 or newer, WebKitGTK 4.1, a keyring | `.deb`, `.rpm`, `.AppImage` | Released as `.deb` and `.rpm`. The site serves them |
 | iPhone, iPad | | | Not available. See below |
 
-The desktop packages are built by the [Garden desktop](.github/workflows/garden-desktop.yml) workflow, which keeps them for 14 days as artifacts of each run. The download page offers a computer its own file as soon as a release holds one; until then it leads to the phone.
+The desktop packages are built by the [Garden desktop](.github/workflows/garden-desktop.yml) workflow, which keeps them for 14 days as artifacts of each run: those for Windows and Linux with every change to the app, and the one for the Mac at the end of a release. The download page offers a computer its own file as soon as a release holds one; until then it leads to the phone.
 
 **Browsers.** The page has to reach the app at `127.0.0.1`. Chrome, Edge, Firefox and browsers built on them allow it. Safari blocks it for every site ([WebKit bug 171934](https://bugs.webkit.org/show_bug.cgi?id=171934)), so on a Mac the app opens the page in another installed browser and says so when there is none.
 
@@ -256,7 +256,7 @@ Without the secrets the APK waits unsigned on the branch `garden-unsigned`. Add 
 
 ### Windows, macOS and Linux
 
-Start the **Garden desktop** workflow with `release` on, after the Android release of the same version. It builds and tests the app on all three systems and commits the files to `garden/release/`:
+Start the **Garden desktop** workflow with `release` on, after the Android release of the same version. It builds and tests the app on Windows and Linux, commits the files to `garden/release/`, and then begins with the Mac in a run of its own. A Mac takes hours and nothing waits for it: its file follows when it is there, and until then the page leads a Mac to the phone's app. `mac` tries the Mac alone, and with `release` it makes only that file again.
 
 - **Linux** needs no certificate. The `.deb` and `.rpm` always go.
 - **macOS** is signed when Apple's own check accepts the app on the runner. That takes a Developer ID Application certificate and notarization: the secrets `APPLE_CERTIFICATE` (the `.p12` in base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` (an app-specific one) and `APPLE_TEAM_ID`.
@@ -264,7 +264,7 @@ Start the **Garden desktop** workflow with `release` on, after the Android relea
 
 What has no valid signature goes with a `.unsigned` file beside it, and the run says so. The page then tells whoever fetched it how it is opened: on Windows **More info**, then **Run anyway**; on a Mac **Open Anyway** in System Settings under Privacy & Security. The project has neither certificate yet, so neither way of signing has been tried with a real one.
 
-To publish files that are built already, start the workflow with `from_run` set to the number of a run on this branch that passed. Its files for Windows and macOS are checked against their digests, marked as not signed and committed; nothing is built.
+To publish a file that is built already, start the workflow with `from_run` set to the number of a run on this branch that passed. Its file for Windows or for the Mac is checked against its digest, marked as not signed and committed; nothing is built. A file never takes the place of a newer version.
 
 GitHub takes no file over 100 MiB into a repository. The AppImage carries its own WebKit and is 108 MB, so it stays among the artifacts.
 
@@ -274,7 +274,7 @@ Whoever has no Garden reads the testnet on [budlum.xyz](https://budlum.xyz) from
 
 ### Website
 
-The **Website** workflow runs the gates and tests on every pull request and every night, and publishes `dist/` to GitHub Pages when changes reach `main`. It can also be started by hand. The domain is `budlum.com`; `PAGES_BASE_PATH` supports deployments under a path.
+The **Website** workflow runs the gates and tests on every pull request and every night, and publishes `dist/` to GitHub Pages when changes reach `main`. The browser tests run on four machines side by side, against the very files that are published. It can also be started by hand. The domain is `budlum.com`; `PAGES_BASE_PATH` supports deployments under a path.
 
 ## Design
 

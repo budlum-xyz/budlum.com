@@ -3,9 +3,16 @@ name: Garden APK
 on:
   push:
     branches: [main]
+    paths:
+      - 'garden/**'
+      - '!garden/release/**'
+      - 'protocol/**'
+      - '.github/workflows/garden-apk.yml'
   pull_request:
     paths:
       - 'garden/**'
+      - '!garden/release/**'
+      - 'protocol/**'
       - '.github/workflows/garden-apk.yml'
   workflow_dispatch:
     inputs:
