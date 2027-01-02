@@ -1,6 +1,6 @@
 /* The first page as one story. Told, it is one screen that stays while one scrolls; where nothing may move, and wherever the page is only read, its five pictures stand one under the other. */
 .stage { position: relative; min-height: inherit; } .stage-card { display: none; }
-.said { margin: 0; color: var(--ink); font-size: clamp(16px, min(calc(var(--c) * 1.4), calc(var(--u) * 84)), 34px); font-weight: 300; line-height: calc(var(--r) * 2); letter-spacing: -.012em; text-align: center; white-space: nowrap; } .said-line { display: block; } .said em { color: var(--word); font-style: normal; } [data-ground='colored'] .is-home:not(.is-told) .said em { text-shadow: 0 0 .09em color-mix(in srgb, var(--stone-2) 45%, transparent), 0 0 .24em color-mix(in srgb, var(--stone-2) 30%, transparent); }
+.said { margin: 0; color: var(--ink); font-size: clamp(16px, min(calc(var(--c) * 1.4), calc(var(--u) * 84)), max(34px, 1.6vw)); font-weight: 300; line-height: calc(var(--r) * 2); letter-spacing: -.012em; text-align: center; white-space: nowrap; } .said-line { display: block; } .said em { color: var(--word); font-style: normal; } [data-ground='colored'] .is-home:not(.is-told) .said em { text-shadow: 0 0 .09em color-mix(in srgb, var(--stone-2) 45%, transparent), 0 0 .24em color-mix(in srgb, var(--stone-2) 30%, transparent); }
 
 /* One under the other: every part is so many cubes high, and what is said has its place among them. */
 /* Until it is known which of both it will be, the first screen has the lights that it has in the story. */
