@@ -26,6 +26,7 @@ export type Net = {
   /** Who has a lot from one corner of the land to the other. */ lots: (from: Spot, to: Spot) => Promise<readonly Lot[]>;
   /** The lot of somebody, or nothing when they have none. */ find: (address: string) => Promise<Lot | null>;
   /** Where somebody stands who was asked for by name: whoever lives here, and those of the garden. Nothing while that is not known. */ at?: (address: string) => Spot | null;
+  /** How often what `at` says has become another. */ turn?: () => number;
   /** Tell when something on the land is another than before, until the answer is called. */ hears?: (changed: () => void) => () => void;
 };
 /** How far round somebody the lots are asked for, in cubes of the land, and how far they may go until it is done again; and how far round them they are laid out. */
@@ -43,6 +44,7 @@ export class Layers {
   /** Those of the garden, in the order in which they came to it; nothing while it is shut. */ garden: readonly Lot[] | null = null;
   net: Net | null = null; /** Those who were heard of on the land, by their place, and when and round where that was asked. */ private land = new Map<string, Lot>(); private asked: { x: number; y: number; t: number } | null = null; private asks = 0;
   /** Something is another one than before. */ changed: () => void = () => undefined; private stale = false; private deaf: (() => void) | null = null;
+  /** On whose lot somebody stands as long as it is only reckoned where that is, and which clearing was taken for it. */ private guess: { address: string; at: Lies } | null = null; private turn = 0;
   /** Nobody is told of anything any more. */ end() { this.deaf?.(); this.deaf = null; }
 
   /** Whether the lots lie side by side: then the clearings are counted in the garden, and not on the land. */ get side(): boolean { return this.garden !== null && !this.net; }
@@ -69,15 +71,22 @@ export class Layers {
 
   /** The layers that are open from now on. Somebody who stands on a lot of their garden goes along with it, and everybody else stays in the same clearing. Says whether the land under them is another one. */
   opens(garden: readonly Lot[] | null, net: Net | null, x: number, z: number): boolean {
-    const was = this.side; const on = this.here(x, z); const before = this.home; this.garden = garden; this.kept_ = null; if (this.net !== net) { this.net = net; this.asked = null; this.asks += 1; this.stale = false; this.deaf?.(); this.deaf = net?.hears?.(() => { this.stale = true; }) ?? null; if (!net) this.land.clear(); }
-    if (on && was !== this.side && !this.alone) { const to = this.where(on.address); if (to) { const [i, j] = [Math.round(x / SPAN), Math.round(z / SPAN)]; this.home = { i: to.i - i, j: to.j - j }; } } return before.i !== this.home.i || before.j !== this.home.j;
+    const was = this.side; const on = this.here(x, z); const before = this.home; this.garden = garden; this.kept_ = null; this.guess = null; if (this.net !== net) { this.net = net; this.asked = null; this.asks += 1; this.stale = false; this.deaf?.(); this.deaf = net?.hears?.(() => { this.stale = true; }) ?? null; if (!net) this.land.clear(); }
+    if (on && was !== this.side && !this.alone) { const to = this.where(on.address); if (to) { const [i, j] = [Math.round(x / SPAN), Math.round(z / SPAN)]; this.home = { i: to.i - i, j: to.j - j }; if (net && !net.at?.(on.address)) this.guess = { address: on.address, at: to }; } } return before.i !== this.home.i || before.j !== this.home.j;
   }
   /** In which clearing somebody lives, counted from the middle of the garden or of the land. */
   private where(address: string): Lies | null { if (this.side) { const n = this.garden?.findIndex((one) => one.address === address) ?? -1; if (n < 0) return null; const [i, j] = gathered(seat((this.garden as readonly Lot[])[n], n)); return { i, j }; } this.settled(); const at = this.places.get(address); if (at) return at; const spot = this.net?.at?.(address); if (!spot) return null; const [i, j] = areaOf(spot); return { i, j }; }
   /** Where somebody lives in the painted world. */
   of(address: string): Lies | null { const at = this.where(address); return at && { i: at.i - this.home.i, j: at.j - this.home.j }; }
   /** The middle of the world is the clearing somebody goes to. */
-  goes(to: Lies) { this.home = { i: to.i, j: to.j }; this.asked = null; }
+  goes(to: Lies) { this.home = { i: to.i, j: to.j }; this.asked = null; this.guess = null; }
+  /** Somebody begins in the middle of the world, for it is not known yet where they live. */
+  waits(address: string) { this.guess = { address, at: this.home }; }
+  /** What is known of somebody by name may have become another. Whoever stands where it was only reckoned that somebody lives is where they do from then on, unless they have gone on. Says whether the land under them is another one. */
+  news(x: number, z: number): boolean {
+    const turn = this.net?.turn?.() ?? 0; if (turn === this.turn) return false; this.turn = turn; this.kept_ = null; const { guess, home } = this; const spot = guess && this.net?.at?.(guess.address); if (!guess || !spot) { this.changed(); return false; }
+    this.guess = null; const [i, j] = areaOf(spot); const [a, b] = [Math.round(x / SPAN) + home.i, Math.round(z / SPAN) + home.j]; if (a !== guess.at.i || b !== guess.at.j || (a === i && b === j)) { this.changed(); return false; } this.goes({ i: home.i + i - a, j: home.j + j - b }); return true;
+  }
 
   /** Who lives round somebody is asked anew when they have gone far enough, and now and then. */
   asksFor(t: number, x: number, z: number) {

@@ -69,7 +69,7 @@ type Mine = readonly (readonly [id: string, look: unknown])[];
 const CHOSEN = 1800;
 /** How often the app is told on which lot this user is while they stay there, and how often it is looked. */
 const STAYS = 9000; const MOVES = 350;
-/** So long the world waits at most until it is known where everybody stands, and so soon that is asked again once something there is another. */ const KNOWS = 1400; const STAND = 3000;
+/** So long the world waits at most until it is known where everybody stands, and so soon that is asked again once something there is another. */ const KNOWS = 3000; const STAND = 3000;
 type Props = { layers: Layers; /** They came to play, and wanted this to be open there, or to go there. */ wish: Wish | null; onWish: () => void; tabs: readonly Tab[]; plan: Plan; writes: boolean; show: (tab: Tab) => ReactNode };
 /** Which of the tabs that came out of one button are seen: the last, and under it the call. */
 function seen(tabs: readonly Tab[], beside: boolean): { main: Tab | null; call: Tab | null } { const own = tabs.filter((tab) => (tab.by === 'q') === beside); const last = own.filter((tab) => tab.kind !== 'call').at(-1) ?? null; return { main: last, call: own.find((tab) => tab.kind === 'call') ?? null }; }

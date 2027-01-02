@@ -86,6 +86,17 @@ test('whoever stands on somebody\'s lot goes along with it, when the land opens 
   const { home } = layers; assert.equal(layers.opens(null, null, x, z), false); assert.deepEqual(layers.home, home); assert.deepEqual(layers.lays(x, z), []); assert.equal(layers.alone, true);
 });
 
+test('whoever stands where it was only reckoned that they live is where they do once that is known, unless they have gone on', () => {
+  let turn = 0; const spots = new Map(); const net = landOf([], { at: (who) => spots.get(who) ?? null, turn: () => turn }); const garden = [lot(0, 0, 0), lot(1, 0, 0)]; const said = { x: 44, y: 20 }; const knows = (spot) => { spots.set(of(1), spot); turn += 1; };
+  const begins = () => { spots.clear(); const layers = new Layers(); layers.opens(garden, null, 0, 0); layers.lays(0, 0); const [x, z] = middle(layers.of(of(1))); layers.lays(x, z); layers.opens(garden, net, x, z); layers.news(x, z); layers.lays(x, z); assert.deepEqual(layers.spot(x, z), placeFor(of(1))); return [layers, x, z]; };
+  const [layers, x, z] = begins(); assert.equal(layers.news(x, z), false); knows(said); assert.equal(layers.news(x + 20, z - 30), true); assert.deepEqual(layers.spot(x, z), said); layers.lays(x, z); assert.deepEqual(middle(layers.of(of(1))), [x, z]); assert.equal(layers.here(x, z).address, of(1));
+  // From then on it is their lot that goes elsewhere, and not whoever stands on it.
+  knows({ x: 90, y: 90 }); assert.equal(layers.news(x, z), false); assert.deepEqual(layers.spot(x, z), said); layers.lays(x, z); assert.notDeepEqual(middle(layers.of(of(1))), [x, z]);
+  const [other, a, b] = begins(); knows(said); assert.equal(other.news(a + SPAN, b), false); assert.deepEqual(other.spot(a, b), placeFor(of(1)));
+  // Somebody who comes before it is known where they live begins in the middle, and that is their lot then.
+  spots.clear(); const first = new Layers(); first.opens(null, net, 0, 0); assert.equal(first.of(of(1)), null); first.waits(of(1)); knows(said); assert.equal(first.news(0, 0), true); assert.deepEqual(first.spot(0, 0), said);
+});
+
 test('where nobody knows more of a wallet than its address the page still knows where its own lot is', () => {
   const layers = new Layers(); layers.opens(null, landOf([], { at: (who) => (who === of(4) ? { x: 20_000, y: 20_001 } : null) }), 0, 0); assert.deepEqual(layers.of(of(4)), { i: -20_000, j: 20_002 }); assert.equal(layers.of(of(5)), null);
   layers.goes({ i: -20_000, j: 20_002 }); assert.deepEqual(layers.of(of(4)), { i: 0, j: 0 }); assert.deepEqual(layers.spot(0, 0), { x: 20_000, y: 20_001 });
