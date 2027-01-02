@@ -4,10 +4,7 @@
 
 The website of [Budlum](https://github.com/budlum-xyz/budlum), and **Garden**: a network of your own that runs on your group's own phones and computers.
 
-[![Website](https://github.com/budlum-xyz/budlum.com/actions/workflows/site.yml/badge.svg)](https://github.com/budlum-xyz/budlum.com/actions/workflows/site.yml)
-[![Garden APK](https://github.com/budlum-xyz/budlum.com/actions/workflows/garden-apk.yml/badge.svg)](https://github.com/budlum-xyz/budlum.com/actions/workflows/garden-apk.yml)
-[![Garden desktop](https://github.com/budlum-xyz/budlum.com/actions/workflows/garden-desktop.yml/badge.svg)](https://github.com/budlum-xyz/budlum.com/actions/workflows/garden-desktop.yml)
-[![Security](https://github.com/budlum-xyz/budlum.com/actions/workflows/security.yml/badge.svg)](https://github.com/budlum-xyz/budlum.com/actions/workflows/security.yml)
+[![Budlum.com](https://github.com/budlum-xyz/budlum.com/actions/workflows/all.yml/badge.svg?event=push)](https://github.com/budlum-xyz/budlum.com/actions/workflows/all.yml)
 
 [Website](https://budlum.com) · [Open Garden](https://budlum.com/garden/) · [Protocol](https://github.com/budlum-xyz/budlum) · [Security audit map](docs/garden/AUDIT.md)
 
@@ -241,6 +238,8 @@ A debug build of the Android app adds `x86_64` for the emulator and knows nobody
 
 ## Releasing
 
+Everything goes through one workflow, [Budlum.com](.github/workflows/all.yml): the site, its security, and the app where something of it is new. On `main` the newest run takes the place of the one before and answers for all that was merged since the last that passed, so there is no queue. Started by hand with `release` on, it also releases the app for phones, Windows and Linux, and then begins with the Mac. The parts below can be started alone as well.
+
 `garden/release/` on `main` is what the site serves. The build of the site copies a file only when its SHA-256 is the one beside it.
 
 ### Android
@@ -274,7 +273,7 @@ Whoever has no Garden reads the testnet on [budlum.xyz](https://budlum.xyz) from
 
 ### Website
 
-The **Website** workflow runs the gates and tests on every pull request and every night, and publishes `dist/` to GitHub Pages when changes reach `main`. The browser tests run on four machines side by side, against the very files that are published. It can also be started by hand. The domain is `budlum.com`; `PAGES_BASE_PATH` supports deployments under a path.
+**Site** in that run does the gates and tests on every pull request and every night, and publishes `dist/` to GitHub Pages when changes reach `main`. The browser tests run on four machines side by side, against the very files that are published. It can also be started by hand. The domain is `budlum.com`; `PAGES_BASE_PATH` supports deployments under a path.
 
 ## Design
 

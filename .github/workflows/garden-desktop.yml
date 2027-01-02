@@ -5,35 +5,24 @@ name: Garden desktop
 # others are out, and no change and no release waits for it.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'garden/desktop/**'
-      - 'garden/ffi/**'
-      - 'garden/codec/**'
-      - 'garden/mix/**'
-      - 'garden/qrv/**'
-      - 'garden/qrv1/**'
-      - 'garden/qrv2/**'
-      - 'garden/patches/**'
-      - 'protocol/**'
-      - 'src/own/**'
-      - 'src/look/**'
-      - '.github/workflows/garden-desktop.yml'
-  pull_request:
-    paths:
-      - 'garden/desktop/**'
-      - 'garden/ffi/**'
-      - 'garden/codec/**'
-      - 'garden/mix/**'
-      - 'garden/qrv/**'
-      - 'garden/qrv1/**'
-      - 'garden/qrv2/**'
-      - 'garden/patches/**'
-      - 'protocol/**'
-      - 'src/own/**'
-      - 'src/look/**'
-      - '.github/workflows/garden-desktop.yml'
+  # Called by all.yml, which is the one run everything goes through.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+    secrets:
+      ES_USERNAME: { required: false }
+      ES_PASSWORD: { required: false }
+      ES_CREDENTIAL_ID: { required: false }
+      ES_TOTP_SECRET: { required: false }
+      # Only the Mac needs these, and its run is never called.
+      APPLE_CERTIFICATE: { required: false }
+      APPLE_CERTIFICATE_PASSWORD: { required: false }
+      APPLE_SIGNING_IDENTITY: { required: false }
+      APPLE_ID: { required: false }
+      APPLE_PASSWORD: { required: false }
+      APPLE_TEAM_ID: { required: false }
   workflow_dispatch:
     inputs:
       release:
@@ -45,7 +34,7 @@ on:
         type: boolean
         default: false
       from_run:
-        description: The number of a run of this workflow whose file for Windows or for the Mac goes into garden/release as it is, not signed. Nothing is built
+        description: The number of a run whose file for Windows or for the Mac goes into garden/release as it is, not signed. Nothing is built
         type: string
         default: ''
 
@@ -53,10 +42,11 @@ permissions:
   contents: read
 
 concurrency:
-  # The Mac has a group of its own, so that the next release does not wait for
-  # it. Of two Macs only the newer one is needed.
-  group: garden-desktop-${{ github.ref }}${{ inputs.mac && '-mac' || '' }}${{ (inputs.release || inputs.from_run) && '-release' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || inputs.mac == true }}
+  # Two releases go one after the other, and the Mac has a group of its own, so
+  # that the next release does not wait for it: of two Macs only the newer one
+  # is needed. Nothing else waits here.
+  group: garden-desktop-${{ (inputs.release || inputs.from_run) && github.ref || github.run_id }}${{ inputs.mac && '-mac' || '' }}
+  cancel-in-progress: ${{ inputs.mac == true }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -257,7 +247,7 @@ jobs:
   # site. It has one name for every version, so that the line stays the same.
   node:
     name: Node for a server (${{ matrix.arch }})
-    if: ${{ !inputs.from_run }}
+    if: ${{ !inputs.from_run && !inputs.mac }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -301,7 +291,7 @@ jobs:
 
   release:
     name: Release
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.from_run || (inputs.release && needs.app.result == 'success' && needs.node.result == 'success')) }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.from_run || (inputs.release && needs.app.result == 'success' && (needs.node.result == 'success' || inputs.mac))) }}
     needs: [app, node]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -314,7 +304,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: That run is one of this workflow, passed, and built what is in this branch
+      - name: That run built the app, passed, and built what is in this branch
         if: inputs.from_run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -322,7 +312,7 @@ jobs:
         run: |
           [[ "$RUN" =~ ^[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > "$RUNNER_TEMP/run.json"
-          jq -e --arg here "$GITHUB_REPOSITORY" '.path == ".github/workflows/garden-desktop.yml" and .conclusion == "success" and .event != "pull_request" and .head_repository.full_name == $here' "$RUNNER_TEMP/run.json"
+          jq -e --arg here "$GITHUB_REPOSITORY" '(.path == ".github/workflows/garden-desktop.yml" or .path == ".github/workflows/all.yml") and .conclusion == "success" and .event != "pull_request" and .head_repository.full_name == $here' "$RUNNER_TEMP/run.json"
           built="$(jq -r .head_sha "$RUNNER_TEMP/run.json")"
           said="$(gh api "repos/$GITHUB_REPOSITORY/compare/$built...$GITHUB_SHA" --jq .status)"
           echo "$built is $said"
