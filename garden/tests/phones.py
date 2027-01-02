@@ -119,6 +119,15 @@ class Phone:
                 self.notices.append(json.loads(line)["notice"])
             self.log.write(line)
 
+    def lends(self, port):
+        """Something on this phone that is connected from this port of it."""
+        def go():
+            other = socket.socket()
+            other.bind(("127.0.0.1", port))
+            other.connect(("127.0.0.1", 47613))
+            return other
+        return self._there(go)
+
     def moves(self, *name_servers):
         """The phone is on another network now, and is told so."""
         self.orders.write(" ".join(("network", *name_servers, "\n")).encode())
@@ -353,6 +362,9 @@ def main():
     try:
         rosa = Phone(1, "Rosa", program, home)
         PHONES.append(rosa)
+        # Something on her phone is connected from a port that is the node's own,
+        # as the system may lend it to anything: the node has another one then.
+        lent = rosa.lends(47632)
         rosa.ask("garden.found", name="The garden")
         until("Rosa founds a garden", rosa.open, 60)
         rosa.ask("profile.set", name="Rosa", about="Tomatoes")
@@ -364,6 +376,7 @@ def main():
         until("and one with a picture", lambda: len(rosa.feed()) == 2, 120)
         media = rosa.ask("feed")["posts"][0]["media"][0]
 
+        lent.close()
         rosa.switch_off()
         rosa.switch_on()
         until("the garden is there after a restart", lambda: rosa.open() and len(rosa.feed()) == 2, 60)

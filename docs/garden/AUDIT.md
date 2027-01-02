@@ -15,7 +15,7 @@ What an attacker can reach in Budlum Garden, what stops them, and the test that 
 | A connection holds a slot, or a body fills the memory | Host, origin and session are checked before a body is read, and the session again after it; header, body and WebSocket handshake share one deadline; connections and sizes are limited | `garden_partial_ready_head_cannot_hold_a_connection_slot_past_its_deadline`, `garden_body_timeout_releases_the_slot_and_read_routes_skip_bodies` (garden/ffi) |
 | Someone's file runs as a page of the app's address | Pictures, voices and films are served by what their bytes are, and every other file as a download; the door for bytes is the door for calls | `garden_content_types_are_told_from_the_bytes`, `garden_bytes_pass_the_same_door` (garden/ffi) |
 | The network, or anyone while the garden rests, reaches the door | Bound to 127.0.0.1; nothing listens while the garden is closed | `garden_switch_off_serves_nothing` (garden/ffi) |
-| Another app uses the node's own RPC | Both listeners on 127.0.0.1 behind a key made at every start and held in this process | `garden_node_rpc_is_loopback_and_keyed` (garden/ffi) |
+| Another app uses the node's own RPC, or stands at its port to be taken for it | Both listeners on 127.0.0.1 behind a key made at every start and held in this process. A port somebody else has is left to them: the node gets another one, and this process speaks with that | `garden_node_rpc_is_loopback_and_keyed`, `garden_node_has_another_door_where_one_of_its_own_is_taken` (garden/ffi); a port that is lent to something else in `garden/tests/phones.py` |
 
 ## The page
 
