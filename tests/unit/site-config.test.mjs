@@ -29,3 +29,13 @@ test('the Pages workflow publishes only the production output', async () => {
   assert.match(workflow, /id-token: write/);
   assert.doesNotMatch(workflow, /path: ['"]?\.['"]?\s*$/m);
 });
+
+test('no merge stops the site that is on its way to being published', async () => {
+  const [all, site] = await Promise.all(['all', 'site'].map((name) => readFile(new URL(`.github/workflows/${name}.yml`, root), 'utf8')));
+  const whole = (workflow) => /^concurrency:\n(?: .*\n)+/m.exec(workflow)?.[0] ?? '';
+  assert.match(whole(all), /group: all-\$\{\{ github\.event_name == 'pull_request' && github\.ref \|\| github\.run_id \}\}/);
+  assert.match(whole(all), /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
+  assert.match(whole(site), /cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}/);
+  // And what is published was tried in every browser first.
+  assert.match(site, /\n {2}deploy:\n(?: {4}.*\n)*? {4}needs: \[build, browser\]\n/);
+});

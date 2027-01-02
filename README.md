@@ -238,7 +238,7 @@ A debug build of the Android app adds `x86_64` for the emulator and knows nobody
 
 ## Releasing
 
-Everything goes through one workflow, [Budlum.com](.github/workflows/all.yml): the site, its security, and the app where something of it is new. On `main` the newest run takes the place of the one before and answers for all that was merged since the last that passed, so there is no queue. Started by hand with `release` on, it also releases the app for phones, Windows and Linux, and then begins with the Mac. The parts below can be started alone as well.
+Everything goes through one workflow, [Budlum.com](.github/workflows/all.yml): the site, its security, and the app where something of it is new. On `main` no merge stops the site that is on its way: it is tested and published to the end, and then the newest merge goes next. The tests of the app are given up for the newest merge, which answers for all that was merged since the last run that passed. Started by hand with `release` on, it also releases the app for phones, Windows and Linux, and then begins with the Mac. The parts below can be started alone as well.
 
 `garden/release/` on `main` is what the site serves. The build of the site copies a file only when its SHA-256 is the one beside it.
 

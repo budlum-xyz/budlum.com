@@ -1,9 +1,13 @@
 name: Budlum.com
 
 # Everything in one run: the site, its security, and the app for phones and for
-# computers. The newest run has everything the ones before it have and takes
-# their place, so there is never a queue of them: merge as often as you like,
-# and one run answers for all of it.
+# computers.
+#
+# On main no merge stops the site that is on its way: it is tested and published
+# to the end, and of those that wait for it only the newest goes next. So merging
+# often cannot keep the site from being published. The app, which publishes
+# nothing here, is given up for the newest merge instead, and that one tries
+# everything since the last run that passed.
 #
 # The other workflows here are its parts. They begin by themselves only for a
 # release.
@@ -27,8 +31,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: all-${{ github.ref }}${{ github.event_name == 'schedule' && '-nightly' || inputs.release && '-release' || '' }}
-  cancel-in-progress: ${{ !inputs.release }}
+  # A pull request needs an answer for its newest commit only. On main each part
+  # says for itself what may take its place, and the run as a whole is never
+  # stopped: that would stop the site with it.
+  group: all-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -90,6 +97,9 @@ jobs:
     name: Phone
     needs: changes
     if: needs.changes.outputs.phone == 'true'
+    concurrency:
+      group: phone-${{ inputs.release && github.run_id || github.ref }}
+      cancel-in-progress: ${{ !inputs.release }}
     permissions:
       contents: write
       actions: write
@@ -108,6 +118,9 @@ jobs:
     name: Computers
     needs: changes
     if: needs.changes.outputs.computers == 'true'
+    concurrency:
+      group: computers-${{ inputs.release && github.run_id || github.ref }}
+      cancel-in-progress: ${{ !inputs.release }}
     permissions:
       contents: write
       actions: write
@@ -131,7 +144,15 @@ jobs:
     steps:
       - name: One answer for everything
         env:
+          GH_TOKEN: ${{ github.token }}
           SAID: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$SAID"
+          # On main a part that was given up for a newer merge has not failed: the
+          # run of that merge answers for it. The run itself stays "cancelled" and
+          # never counts as one that passed.
+          if [ "$GITHUB_REF" = refs/heads/main ] && jq -e 'any(.[]; .result == "cancelled") and all(.[]; .result != "failure")' <<< "$SAID" > /dev/null; then
+            newest="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+            if [ "$newest" != "$GITHUB_SHA" ]; then echo "::notice::given up for $newest, whose run answers for it"; exit 0; fi
+          fi
           jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$SAID" > /dev/null

@@ -10,10 +10,11 @@ permissions:
   contents: read
 
 concurrency:
-  # The newest one has everything the others have, and takes their place. The
-  # nightly run publishes nothing and is apart from those that do.
+  # On main the one that runs is published before the next begins, however often
+  # somebody merges, and of those that wait only the newest is left. The nightly
+  # run publishes nothing and is apart from those that do.
   group: website-${{ github.ref }}${{ github.event_name == 'schedule' && '-nightly' || '' }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   gates:
