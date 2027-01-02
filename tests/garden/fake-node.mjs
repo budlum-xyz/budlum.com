@@ -14,9 +14,10 @@
  * oldest twenty of them and more in a list; {"cut"} loses every page and lets
  * Milo say so much that no page is told of; and {"gives": "up"} has whoever
  * rings not wait any longer. {"walks"} has somebody near on the land come by,
- * and {"wears"} says what one of the group looks like. `GET /asked` names the
- * methods the page called, and `GET /stood` on which lots of the land its user
- * said they were. garden/tests/shapes.mjs
+ * {"wears"} says what one of the group looks like, and {"testnet"} whether the
+ * phone carries the testnet. `GET /asked` names the
+ * methods the page called, `GET /stood` on which lots of the land its user said
+ * they were, and `GET /made` which characters they made. garden/tests/shapes.mjs
  * holds the answers against those of the app itself, and runs without a
  * package of its own.
  */
@@ -247,7 +248,7 @@ async function serve() {
     const origin = request.headers.origin ?? ''; const { pathname: path } = new URL(request.url, 'http://127.0.0.1');
     const send = (status, body, type = 'application/json') => { response.writeHead(status, { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Private-Network': 'true', Vary: 'Origin', 'Content-Type': type, 'Cache-Control': 'no-store' }); response.end(Buffer.isBuffer(body) ? body : body === undefined ? undefined : JSON.stringify(body)); };
     const body = await read(request);
-    if (path === '/asked') { send(200, asked); return; } if (path === '/stood') { send(200, g.stood); return; } if (path === '/listening') { send(200, pages.size); return; }
+    if (path === '/asked') { send(200, asked); return; } if (path === '/stood') { send(200, g.stood); return; } if (path === '/made') { send(200, { made: g.made, worn: g.worn }); return; } if (path === '/listening') { send(200, pages.size); return; }
     if (path === '/uploads') { send(200, [...g.uploads.values()].map(([, bytes]) => bytes.toString('base64'))); return; }
     if (path === '/session') { send(200, { chain: g.chain, second: g.second, chat: g.chat, all: g.all, milo: g.milo.address, rosa: g.rosa.address, theo: g.theo.address, ines: g.ines.address, lena: g.lena.address }); return; }
     if (path === '/control') {
@@ -256,6 +257,7 @@ async function serve() {
       if (next.mode) mode = next.mode; if (next.walks !== undefined) { strolls = next.walks && { x: next.walks[0], y: next.walks[1] }; if (!strolls) now(2, bytes(LAND), bytes(g.deniz.address)); }
       if (next.wears) { const [who, look] = next.wears; g.seen = { ...g.seen, [g[who].address]: look }; now(9, bytes(g.chain), bytes(g[who].address), Buffer.alloc(8), Buffer.from(JSON.stringify(look))); }
       if (next.closed) { for (const one of g.gardens) one.open = false; g.current = null; }
+      if (next.testnet !== undefined) { g.settings.testnet = next.testnet; tell({ type: 'testnet' }); tell({ type: 'status' }); }
       if (next.version) g.version = next.version; if (next.lets) g.lets = next.lets;
       if (next.crowd) { const more = Array.from({ length: next.crowd }, (_, i) => person(`Somebody ${i + 1}`, '', false, i % 3 ? {} : { here: false, way: null })); g.gardens[0].people.push(...more); tell({ type: 'members' }); tell({ type: 'status' }); }
       if (next.extreme) extreme(g);
@@ -308,7 +310,7 @@ async function serve() {
   });
   /** The way for what is worth something only now: whoever is called says back what they hear, and some of the group walk about in the game. */
   const lively = new Set(); let walkers = []; let writing = null; let calling = null; let looks = false; const bytes = (hex_) => Buffer.from(hex_.replace(/^0x/, ''), 'hex'); const now = (kind, chain, ...parts) => { for (const page of lively) page.send(Buffer.concat([Buffer.from([kind]), chain, ...parts])); };
-  let strolls = null; const steps = setInterval(() => { const chain = bytes(g.chain); if (strolls) { const [i, j] = [-strolls.x, strolls.y + 1]; now(1, bytes(LAND), bytes(g.deniz.address), Buffer.from(stateOf({ who: 2, air: false, held: false, x: 30, y: 0, z: 30, yaw: 2, speed: 0, leaps: 0, deeds: 0, act: null, gifts: [], site: { of: null, i, j } }))); } const t = performance.now() / 1000; for (const one of walkers) { const [x, z, yaw, speed] = one.at(t); now(1, chain, bytes(g[one.who].address), Buffer.from(stateOf({ who: one.as, air: false, held: false, x, y: 0, z, yaw, speed, leaps: 0, deeds: one.deeds ?? 0, act: null, gifts: one.gifts ?? [], ...(one.life !== undefined ? { duel: { life: one.life, round: 0, carries: 0, tries: 0, blows: [], stuck: [], raised: [] } } : {}) }))); } if (writing) now(1, chain, bytes(g[writing.who].address), Buffer.from([2]), writing.place); if (calling) now(1, chain, bytes(g[calling].address), Buffer.from([3, 1])); }, 100); steps.unref();
+  let strolls = null; const steps = setInterval(() => { const chain = bytes(g.chain); if (strolls) { const [i, j] = [-strolls.x, strolls.y + 1]; now(1, bytes(LAND), bytes(g.deniz.address), Buffer.from(stateOf({ who: 2, air: false, held: false, x: 30, y: 0, z: 30, yaw: 2, speed: 0, leaps: 0, deeds: 0, act: null, gifts: [], clock: (Date.now() / 1000) % 86_400, duel: { life: 40, round: 0, carries: 0, tries: 0, blows: [], stuck: [], raised: [] }, site: { of: null, i, j } }))); } const t = performance.now() / 1000; for (const one of walkers) { const [x, z, yaw, speed] = one.at(t); now(1, chain, bytes(g[one.who].address), Buffer.from(stateOf({ who: one.as, air: false, held: false, x, y: 0, z, yaw, speed, leaps: 0, deeds: one.deeds ?? 0, act: null, gifts: one.gifts ?? [], ...(one.life !== undefined ? { duel: { life: one.life, round: 0, carries: 0, tries: 0, blows: [], stuck: [], raised: [] } } : {}) }))); } if (writing) now(1, chain, bytes(g[writing.who].address), Buffer.from([2]), writing.place); if (calling) now(1, chain, bytes(g[calling].address), Buffer.from([3, 1])); }, 100); steps.unref();
   function plays(which) {
     const all = { theo: { who: 'theo', as: 1, at: () => [40, 12, -1.2, 0] }, ines: { who: 'ines', as: 2, at: (t) => { const a = t * 0.4; return [Math.sin(a) * 92, Math.cos(a) * 92, a + Math.PI / 2, 36.8]; } }, milo: { who: 'milo', as: 3, at: () => [-420, 380, 2, 0] } };
     const before = walkers; walkers = which.map((who) => all[who]); for (const one of before) if (!walkers.some(({ who }) => who === one.who)) now(2, bytes(g.chain), bytes(g[one.who].address)); g.playing = new Set([...walkers.map(({ who }) => g[who].address), ...([...(g.playing ?? [])].includes(g.rosa.address) ? [g.rosa.address] : [])]); tell({ type: 'land', garden: g.chain });

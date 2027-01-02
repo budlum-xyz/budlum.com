@@ -1,5 +1,5 @@
 import { expect as sure, test, type Page } from '@playwright/test';
-import { plan } from '../../src/garden/tabs';
+import { cells, layersRow } from '../../src/own/cells';
 
 /** The world is painted by a graphics card, and here there is none: it is small and slow, and where there is no WebGL 2 at all the page says so. */
 test.use({ viewport: { width: 400, height: 300 }, deviceScaleFactor: 1 }); test.describe.configure({ timeout: 300_000 }); /** Everything there goes on by the pictures, and one machine paints three times as many of them as another. */ const expect = sure.configure({ timeout: 75_000 });
@@ -15,7 +15,7 @@ test('somebody falls out of the sparkle into the garden, walks where the keys sa
 
 test('the sparkle opens the four, the views and the colours, and closes them again', async ({ page }) => {
   if (!(await arrive(page))) return; const open = page.getByRole('button', { name: 'Choose' }); await expect(open).toHaveAttribute('aria-expanded', 'false'); await expect(page.getByRole('button', { name: 'Ebysa' })).toHaveCount(0);
-  await open.click(); await expect(page.getByRole('button', { name: 'Close' })).toHaveAttribute('aria-expanded', 'true'); await expect(page.getByRole('group', { name: 'Who walks' }).getByRole('button')).toHaveCount(4); await expect(page.getByRole('group', { name: 'From where you see' }).getByRole('button')).toHaveCount(3); await expect(page.locator('.cube')).toHaveCount(3);
+  await open.click(); await expect(page.getByRole('button', { name: 'Close' })).toHaveAttribute('aria-expanded', 'true'); await expect(page.getByRole('group', { name: 'Who walks' }).getByRole('button')).toHaveCount(5); await expect(page.getByRole('group', { name: 'From where you see' }).getByRole('button')).toHaveCount(3); await expect(page.locator('.cube')).toHaveCount(3);
   const boxes = await page.evaluate(() => { const box = (name: string) => { const { left, right, top, bottom } = (document.querySelector(name) as HTMLElement).getBoundingClientRect(); return { left, right, top, bottom }; }; return { open: box('.open'), people: box('.people'), views: box('.views'), cubes: box('.cubes') }; });
   expect(boxes.people.right).toBeLessThanOrEqual(boxes.open.left); expect(boxes.views.bottom).toBeLessThanOrEqual(boxes.open.top); expect(boxes.cubes.right).toBeLessThanOrEqual(boxes.views.left); expect(boxes.cubes.bottom).toBeLessThanOrEqual(boxes.people.top);
   await page.getByRole('button', { name: 'See with their own eyes' }).click(); await expect(place(page)).toHaveAttribute('data-view', 'eyes'); await page.getByRole('button', { name: 'Ebysa' }).click(); await expect(place(page)).toHaveAttribute('data-who', 'bordo');
@@ -37,12 +37,23 @@ test('a card that forgets everything gets the world again', async ({ page }) => 
   await card('loseContext'); await page.waitForTimeout(300); await card('restoreContext'); const at = await place(page).getAttribute('data-at'); await page.keyboard.down('KeyW'); await expect(place(page)).not.toHaveAttribute('data-at', at ?? ''); await page.keyboard.up('KeyW'); await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('the book leads to one\'s friends, and what one wants there goes along', async ({ page }) => {
-  if (!(await arrive(page))) return; const book = page.getByRole('button', { name: 'Chats' }); await expect(book).toHaveAttribute('aria-expanded', 'false'); await book.click(); await expect(book).toHaveAttribute('aria-expanded', 'true'); await expect(page.getByText('Chat with your friends')).toBeVisible(); const way = page.getByRole('link', { name: 'Connect to Garden' }); await expect(way).toHaveAttribute('href', '../garden/#invite=budlum-com-plays'); await page.keyboard.press('Escape'); await expect(book).toHaveAttribute('aria-expanded', 'false'); await book.click(); await way.click(); await expect(page).toHaveURL(/\/garden\/#invite=budlum-com-plays$/); await expect(page.getByText('the game of your friends opens')).toBeVisible();
+test('the layers lead to one\'s friends and to the land, and what one wants there goes along', async ({ page }) => {
+  if (!(await arrive(page))) return; const key = page.getByRole('button', { name: 'Layers' }); await expect(key).toHaveAttribute('aria-expanded', 'false'); await expect(page.getByRole('button', { name: 'Chats' })).toHaveCount(0); await key.click(); await expect(key).toHaveAttribute('aria-expanded', 'true');
+  // The highest stands at the top, and the ground is always there.
+  const layers = page.locator('.layers .layer'); await expect(layers).toHaveText(['Budlum network', 'Garden', 'Playground']); await expect(page.getByRole('switch', { checked: true })).toHaveCount(0); const way = page.getByRole('link', { name: 'Connect to Garden' }); await expect(way).toHaveCount(0);
+  await page.getByRole('switch', { name: 'Budlum network' }).click(); await expect(way).toHaveAttribute('href', '../garden/#invite=budlum-com-plays-net'); await page.getByRole('switch', { name: 'Garden' }).click(); await expect(way).toHaveCount(1); await expect(way).toHaveAttribute('href', '../garden/#invite=budlum-com-plays-garden');
+  // Somewhere on the land, and somebody there.
+  const seek = page.getByLabel('Coordinate or address'); await seek.fill('12, -3'); await seek.press('Enter'); await expect(way).toHaveAttribute('href', '../garden/#invite=budlum-com-plays-net-x12y-3'); await seek.fill(`0x${'ab'.repeat(32)}`); await seek.press('Enter'); await expect(way).toHaveAttribute('href', `../garden/#invite=budlum-com-plays-net-a${'ab'.repeat(32)}`); await seek.fill('0, 4'); await seek.press('Enter'); await expect(way).toHaveCount(0); await expect(page.getByText('There is no such coordinate')).toBeVisible();
+  // What is written there is no step in the world, and Escape shuts it.
+  await expect(place(page)).toHaveAttribute('data-gait', 'stands'); await page.keyboard.press('Escape'); await expect(key).toHaveAttribute('aria-expanded', 'false'); await key.click(); await page.getByRole('switch', { name: 'Budlum network' }).click(); await way.click(); await expect(page).toHaveURL(/\/garden\/#invite=budlum-com-plays-net$/); await expect(page.getByText('the game of your friends opens')).toBeVisible();
 });
 
-test('the book stands on the left in the middle, where it stands in the game of a group', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'a phone has it above'); await page.setViewportSize({ width: 1440, height: 900 }); await page.goto('soon/'); const box = await page.locator('.door-book').boundingBox(); const { cell, row, keys } = plan(1440, 900); expect(Math.abs((box?.x ?? 0) - keys.d[0] * cell)).toBeLessThan(2); expect(Math.abs((box?.y ?? 0) - keys.d[1] * row)).toBeLessThan(2); expect((box?.y ?? 0) / 900).toBeGreaterThan(0.4); expect((box?.y ?? 0) / 900).toBeLessThan(0.65);
+test('whoever wants to make a character is led to their wallet, and comes back to just that', async ({ page }) => {
+  if (!(await arrive(page))) return; await page.getByRole('button', { name: 'Choose' }).click(); const plus = page.getByRole('button', { name: 'Make your own character' }); await plus.click(); const way = page.getByRole('link', { name: 'Connect to Garden' }); await expect(way).toHaveAttribute('href', '../garden/#invite=budlum-com-plays-make'); await expect(place(page)).toHaveAttribute('data-who', 'lubo');
+});
+
+test('the layers stand on the left in the middle, as they do in the game of a group', async ({ page, isMobile }) => {
+  await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }); await page.goto('soon/'); const box = await page.locator('.layers-key').boundingBox(); if (isMobile) { expect((box?.x ?? 99) + (box?.y ?? 99)).toBeLessThan(40); expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44); return; } const { cell, row, rows } = cells(1440, 900); expect(Math.abs((box?.x ?? 0) - 2 * cell)).toBeLessThan(2); expect(Math.abs((box?.y ?? 0) - layersRow(rows) * row)).toBeLessThan(2); expect((box?.y ?? 0) / 900).toBeGreaterThan(0.4); expect((box?.y ?? 0) / 900).toBeLessThan(0.65);
 });
 
 test('the right button held is a card in the hand, and it flies where it is let go', async ({ page }) => {
