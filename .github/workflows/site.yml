@@ -1,23 +1,19 @@
 name: Website
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-  schedule:
-    # Nightly: the Garden scenarios against a fresh checkout, so a change in a
-    # browser or a dependency that breaks them is seen within a day.
-    - cron: '17 2 * * *'
+  # Called by all.yml, which is the one run everything goes through.
+  workflow_call:
+  # A release begins this by itself once its file is in garden/release/.
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  # The nightly run publishes nothing. In a group with the others it would take
-  # the place of a run that waits to publish.
+  # The newest one has everything the others have, and takes their place. The
+  # nightly run publishes nothing and is apart from those that do.
   group: website-${{ github.ref }}${{ github.event_name == 'schedule' && '-nightly' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
   gates:

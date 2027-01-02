@@ -1,0 +1,137 @@
+name: Budlum.com
+
+# Everything in one run: the site, its security, and the app for phones and for
+# computers. The newest run has everything the ones before it have and takes
+# their place, so there is never a queue of them: merge as often as you like,
+# and one run answers for all of it.
+#
+# The other workflows here are its parts. They begin by themselves only for a
+# release.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Nightly, the site and its security: a browser, a dependency or an advisory
+    # that changed is seen within a day.
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release the version in garden/android/gradle.properties for phones, Windows and Linux, and then for the Mac
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: all-${{ github.ref }}${{ github.event_name == 'schedule' && '-nightly' || inputs.release && '-release' || '' }}
+  cancel-in-progress: ${{ !inputs.release }}
+
+jobs:
+  changes:
+    name: What is new
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      phone: ${{ steps.new.outputs.phone }}
+      computers: ${{ steps.new.outputs.computers }}
+    steps:
+      # On main since the last run that passed, and not since the last merge: a
+      # run that was replaced has answered for nothing.
+      - name: Whether the app is among it
+        id: new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          say() { echo "phone: $1, computers: $2"; { echo "phone=$1"; echo "computers=$2"; } >> "$GITHUB_OUTPUT"; exit 0; }
+          case "$EVENT" in
+            schedule) say false false ;;
+            workflow_dispatch) say true true ;;
+            push) BASE="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow all.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // ""' || true)" ;;
+          esac
+          if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then echo "no run has passed yet"; say true true; fi
+          gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" --jq '.files[].filename' > "$RUNNER_TEMP/new.txt" || say true true
+          echo "$(wc -l < "$RUNNER_TEMP/new.txt") files since $BASE"
+          # GitHub names no more than 300 of them.
+          if [ "$(wc -l < "$RUNNER_TEMP/new.txt")" -ge 300 ]; then say true true; fi
+          grep -v '^garden/release/' "$RUNNER_TEMP/new.txt" > "$RUNNER_TEMP/made.txt" || true
+          among() { if grep -qE "$1" "$RUNNER_TEMP/made.txt"; then echo true; else echo false; fi; }
+          say "$(among '^(garden/|protocol/|\.github/workflows/(all|garden-apk)\.yml$)')" \
+            "$(among '^(garden/(desktop|ffi|codec|mix|qrv|qrv1|qrv2|patches|android/gradle\.properties$)|protocol/|src/(own|look)/|\.github/workflows/(all|garden-desktop)\.yml$)')"
+
+  site:
+    name: Site
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/site.yml
+
+  security:
+    name: Security
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/security.yml
+
+  # What these two may write is for their release alone, and each of their jobs
+  # has only what it names itself.
+  phone:
+    name: Phone
+    needs: changes
+    if: needs.changes.outputs.phone == 'true'
+    permissions:
+      contents: write
+      actions: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/garden-apk.yml
+    with:
+      release: ${{ inputs.release == true }}
+    secrets:
+      GARDEN_KEYSTORE_BASE64: ${{ secrets.GARDEN_KEYSTORE_BASE64 }}
+      GARDEN_KEYSTORE_PASSWORD: ${{ secrets.GARDEN_KEYSTORE_PASSWORD }}
+      GARDEN_KEY_ALIAS: ${{ secrets.GARDEN_KEY_ALIAS }}
+      GARDEN_KEY_PASSWORD: ${{ secrets.GARDEN_KEY_PASSWORD }}
+
+  computers:
+    name: Computers
+    needs: changes
+    if: needs.changes.outputs.computers == 'true'
+    permissions:
+      contents: write
+      actions: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/garden-desktop.yml
+    with:
+      release: ${{ inputs.release == true }}
+    secrets:
+      ES_USERNAME: ${{ secrets.ES_USERNAME }}
+      ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+      ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+      ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+
+  all:
+    name: All of it
+    if: always()
+    needs: [changes, site, security, phone, computers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: One answer for everything
+        env:
+          SAID: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$SAID"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$SAID" > /dev/null

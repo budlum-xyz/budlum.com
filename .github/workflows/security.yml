@@ -6,20 +6,12 @@ name: Security
 # is there to find: a clean report from a tool that finds nothing proves nothing.
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-  schedule:
-    # Weekly: new advisories against unchanged dependencies.
-    - cron: '41 3 * * 1'
+  # Called by all.yml, which is the one run everything goes through.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: security-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   actionlint:
