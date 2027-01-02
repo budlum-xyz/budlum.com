@@ -56,7 +56,7 @@ jobs:
           case "$EVENT" in
             schedule) say false false ;;
             workflow_dispatch) say true true ;;
-            push) BASE="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/all.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""' || true)" ;;
+            push) BASE="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow all.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // ""' || true)" ;;
           esac
           if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then echo "no run has passed yet"; say true true; fi
           gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" --jq '.files[].filename' > "$RUNNER_TEMP/new.txt" || say true true
