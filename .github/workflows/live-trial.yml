@@ -1,0 +1,30 @@
+name: Live trial
+
+# Only on the branch of this name: what is published, asked from outside.
+on:
+  push:
+    branches: [claude/live-trial]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  way:
+    name: Three homes that reach each other over relays alone, in the game and on the land
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The app as main has it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/all.yml/runs?branch=main&per_page=20" -q '.workflow_runs[].id'); do
+            has="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" -q '[.artifacts[] | select(.name == "garden-dev" and (.expired | not))] | length')"
+            if [ "$has" -gt 0 ]; then echo "of run $run"; gh run download "$run" --repo "$GITHUB_REPOSITORY" --name garden-dev --dir "$RUNNER_TEMP/dev"; break; fi
+          done
+          chmod +x "$RUNNER_TEMP/dev/garden-dev"
+      - run: sudo env "PATH=$PATH" python3 garden/tests/live-way.py "$RUNNER_TEMP/dev/garden-dev" garden/android/app/src/main/assets/meeting.json 3 90

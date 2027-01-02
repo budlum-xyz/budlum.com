@@ -10,7 +10,7 @@
 import { createInterface } from 'node:readline';
 import { chromium } from '@playwright/test';
 
-const [secret, width, height, touch] = process.argv.slice(2); const SITE = process.env.SITE ?? 'http://127.0.0.1:8787'; const WORLD = '.play-world .soon'; const LONG = 90_000;
+let [secret, width, height, touch] = process.argv.slice(2); const SITE = process.env.SITE ?? 'http://127.0.0.1:8787'; const WORLD = '.play-world .soon'; const LONG = 90_000;
 const browser = await chromium.launch({
   ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : { channel: 'chrome' }),
   args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
@@ -32,6 +32,8 @@ const DOES = {
   /* Whether somebody shows a picture in a call, and another one a moment later. */ films: async () => { const look = () => page.locator('.call-stage .stage-shown canvas').evaluateAll(([one]) => (one?.width ? one.toDataURL('image/webp', 0.3) : '')); const first = await look(); await page.waitForTimeout(900); return first !== '' && first !== await look(); },
   count: (selector) => page.locator(selector).count(), texts: (selector) => page.locator(selector).evaluateAll((all) => all.map((one) => one.textContent.trim())), sees: (selector) => page.locator(selector).first().waitFor({ timeout: LONG }), waits: (ms) => page.waitForTimeout(Number(ms)), leaves: () => page.goto('about:blank'),
   shot: (path) => page.screenshot({ path, timeout: LONG }),
+  /* The app was started again, and has another one. */ secret: async (now) => { secret = now; },
+  /* What budlum.xyz says of a wallet, asked in a tab of its own beside the same app. */ beside: async (address) => { const site = process.env.XYZ ?? 'https://budlum.xyz'; for (const one of ['local-network-access', 'loopback-network']) await context.grantPermissions([one], { origin: site }).catch(() => undefined); const other = await context.newPage(); try { await other.goto(`${site}/#wallet/${address}`); const wallet = other.locator('.sheet.is-wallet:not([data-leaves])'); await wallet.waitFor({ timeout: LONG }); await other.waitForTimeout(2500); return [(await wallet.innerText()).replace(/\s+/g, ' '), await wallet.locator('a').evaluateAll((all) => all.map((one) => one.getAttribute('href'))), (await other.locator('.tells').allTextContents()).join(' ')]; } finally { await other.close(); } },
 };
 says('ready');
 for await (const line of createInterface({ input: process.stdin })) { const [, what, with_] = /^(\w+) ?(.*)$/.exec(line) ?? []; if (what === 'end') break; try { const said = await DOES[what](with_); says(`. ${JSON.stringify(typeof said === 'object' && said && !Array.isArray(said) ? null : said ?? null)}`); } catch (error) { says(`x ${what}: ${String(error.message).split('\n')[0]}`); } }
