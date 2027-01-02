@@ -61,7 +61,7 @@ jobs:
       - working-directory: garden/ffi
         run: cargo fmt --check
       - working-directory: garden/ffi
-        run: cargo clippy --locked --all-targets --features dev-origins -- -D warnings
+        run: cargo clippy --locked --all-targets --features dev-origins,node -- -D warnings
       - working-directory: garden/ffi
         run: cargo test --locked --features dev-origins -- --test-threads=1
       - name: The native half and a peer of the open network, for this computer

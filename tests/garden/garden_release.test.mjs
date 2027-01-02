@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { checkDesktop, checkRelease, desktopOf, newest } from '../../scripts/garden-release.mjs';
+import { checkDesktop, checkRelease, desktopOf, newest, nodesOf } from '../../scripts/garden-release.mjs';
 import { deviceOf } from '../../src/garden/device.ts';
 import { KINDS, loadRelease } from '../../src/garden/release.ts';
 
@@ -51,6 +51,11 @@ test('garden_site_serves_the_files_for_computers', async () => {
     const one = await told({ published: false, desktop: { ...desktop, files: [{ ...files[0], file: 'https://elsewhere.example/a.exe' }, { ...files[1], sha256: 'x' }, files[2]] } }); assert.deepEqual(one.desktop.files, [files[2]]);
     assert.equal((await told({ published: false, desktop: { version: '1.10.0', files: [] } })).desktop, undefined);
   } finally { globalThis.fetch = answer; }
+});
+
+test('garden_site_serves_the_node_of_a_server_and_does_not_offer_it', () => {
+  const names = ['garden-node-linux-x64.gz', 'garden-node-linux-x64.gz.sha256', 'garden-node-linux-arm64.gz', 'garden-node-windows-x64.gz', 'garden-node-windows-x64.gz.sha256', 'garden-node-linux-x64.gz.sha256.old'];
+  assert.deepEqual(nodesOf(names), ['garden-node-linux-x64.gz']); assert.equal(desktopOf(names), null); assert.equal(newest(names), null);
 });
 
 test('garden_page_knows_what_it_is_open_on', () => {

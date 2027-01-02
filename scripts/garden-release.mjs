@@ -16,6 +16,10 @@
  * every file whose digest is its own; one that is not stops the build. Their
  * signatures belong to Windows and macOS, which check them when they are opened.
  * One with .unsigned beside it has none, and the page says how it is opened.
+ *
+ * And garden-node-linux-<kind>.gz, the app without a window for whoever runs
+ * the server of budlum.xyz: deploy/install.sh of that repository takes it and
+ * its SHA-256 from here. The page does not offer it.
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -57,6 +61,9 @@ export function checkDesktop(one, data, sha256File) {
   return { ...one, bytes: data.length, sha256: digest };
 }
 
+/** The files for a server among `names`, each with its digest beside it. */
+export const nodesOf = (names) => names.filter((name) => /^garden-node-linux-(x64|arm64)\.gz$/.test(name) && names.includes(`${name}.sha256`)).sort();
+
 /** What the page is told of `apk`, or an error naming what does not match. */
 export function checkRelease({ name, apk, sha256File, pinned, signer }) {
   const version = NAME.exec(name)?.slice(1).join('.');
@@ -84,6 +91,7 @@ function main([dist]) {
   const say = (release) => writeFileSync(join(to, 'release.json'), JSON.stringify(release, null, 2) + '\n');
   const names = existsSync(from) ? readdirSync(from) : []; const name = newest(names); const found = desktopOf(names);
   const desktop = found && { version: found.version, files: found.files.map((one) => { const data = readFileSync(join(from, one.file)); const said = checkDesktop(one, data, readFileSync(join(from, `${one.file}.sha256`), 'utf8')); copyFileSync(join(from, one.file), join(to, one.file)); console.log(`Serving ${one.file}: ${said.bytes} bytes, ${said.sha256}`); return said; }) };
+  for (const file of nodesOf(names)) { const { bytes, sha256 } = checkDesktop({ file }, readFileSync(join(from, file)), readFileSync(join(from, `${file}.sha256`), 'utf8')); for (const one of [file, `${file}.sha256`]) copyFileSync(join(from, one), join(to, one)); console.log(`Serving ${file}: ${bytes} bytes, ${sha256}`); }
   if (!desktop) console.log('No files for computers yet: the page leads a computer to the phone.');
   if (!name) { say({ published: false, ...(desktop && { desktop }) }); console.log('No signed APK yet: the page says so.'); return; }
   const file = join(from, name);
