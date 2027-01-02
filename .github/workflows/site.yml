@@ -95,10 +95,11 @@ jobs:
 
   # The very site that is published, in a browser. The world of the game is
   # painted without a graphics card here, which takes most of the time: a
-  # computer and a phone, Garden and the other pages, each on a machine of its
-  # own, and none waits for the others.
+  # computer and a phone, and for each of them those who are made in the game,
+  # those who meet in it, the rest of Garden and the other pages, each on a
+  # machine of its own, and none waits for the others.
   browser:
-    name: ${{ matrix.tests == 'garden' && 'Garden' || 'The other pages' }}, ${{ matrix.project }}
+    name: ${{ fromJSON('{"garden":"Garden","made":"Who is made in the game","met":"Who meets in the game","e2e":"The other pages"}')[matrix.tests] }}, ${{ matrix.project }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -106,7 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         project: [desktop, mobile]
-        tests: [garden, e2e]
+        tests: [garden, made, met, e2e]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,7 +127,17 @@ jobs:
           PAGES_BASE_PATH: ${{ needs.build.outputs.base_path }}
           PROJECT: ${{ matrix.project }}
           TESTS: ${{ matrix.tests }}
-        run: npm run test:e2e -- --project="$PROJECT" "tests/$TESTS/"
+        run: |
+          # By their names. One that has neither is among the rest: none is left out.
+          made='garden_(a_character_of_ones_own|somebody_makes_a_character|whoever_is_led_to_a_cube)'
+          met='garden_(a_group_has_its_game|a_key_opens_the_chat|an_app_from_before_has|the_land_of_all_wallets|who_rings_in_the_game|whoever_comes_to_play|whoever_does_not_carry)'
+          case "$TESTS" in
+            made) set -- --grep "$made" tests/garden/ ;;
+            met) set -- --grep "$met" tests/garden/ ;;
+            garden) set -- --grep-invert "$made|$met" tests/garden/ ;;
+            *) set -- "tests/$TESTS/" ;;
+          esac
+          npm run test:e2e -- --project="$PROJECT" "$@"
       # When the time is up as well: what was slow is in there.
       - name: Upload test diagnostics
         if: failure() || cancelled()
