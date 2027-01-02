@@ -587,7 +587,7 @@ test('no shader steps down from a higher number to a lower one: that is not defi
 });
 
 test('one word on the first page leads to the world at /soon/ and nothing else does but the game of a group, which is made of it; no search finds it, and nothing of it is kept', () => {
-  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src', 'public', 'index.html', 'scripts'], { cwd: root, encoding: 'utf8' }).split('\n').filter((name) => /\.(tsx?|mjs|js|css|html|svg|json|txt|xml)$/.test(name) && !name.startsWith('src/soon/')); assert.deepEqual(files.filter((name) => /["'`(/]soon\/?["'`)?#]/.test(readFileSync(root + name, 'utf8').replace(/from '\.\.\/soon\/[a-z]+\.(?:ts|css\?inline)'|className = 'soon'/g, ''))), ['src/pages/Home.tsx']);
+  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'src', 'public', 'index.html', 'scripts'], { cwd: root, encoding: 'utf8' }).split('\n').filter((name) => /\.(tsx?|mjs|js|css|html|svg|json|txt|xml)$/.test(name) && !name.startsWith('src/soon/')); assert.deepEqual(files.filter((name) => /["'`(/]soon\/?["'`)?#]/.test(readFileSync(root + name, 'utf8').replace(/from '\.\.\/soon\/[a-z]+\.(?:ts|css\?inline)'|className = 'soon'/g, ''))), ['src/components/Foot.tsx']);
   const page = readFileSync(`${root}src/soon/index.html`, 'utf8'); assert.match(page, /<meta name="robots" content="noindex, nofollow" \/>/); assert.match(page, /script-src 'self';/); assert.doesNotMatch(page, /<a\b/);
 });
 

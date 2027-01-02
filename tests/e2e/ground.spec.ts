@@ -31,8 +31,10 @@ test('where something stands the cubes are missing, whole ones', async ({ page }
   for (const [width, height] of [[1440, 1000], [390, 844], [820, 1100]]) {
     await page.setViewportSize({ width, height });
     for (const route of ['./', 'docs/', 'garden/', 'not-a-page']) {
-      await page.goto(route); await page.evaluate(() => document.fonts.ready); if (route === 'garden/') await expect(page.locator('.entry-ways a[download], .entry-ways p').first()).toBeAttached(); await page.waitForTimeout(200); const places = await standing(page, '[data-hole]'); expect(places.length).toBeGreaterThan(3);
-      for (const [left, top, right, bottom] of places) {
+      await page.goto(route); await page.evaluate(() => document.fonts.ready); if (route === 'garden/') await expect(page.locator('.entry-ways a[download], .entry-ways p').first()).toBeAttached(); await page.waitForTimeout(200); const places = await standing(page, '[data-hole=""]:not(.said)'); expect(places.length).toBeGreaterThan(3);
+      // A sentence is as long as it is, and takes every cube that it touches.
+      const said = (await standing(page, '.said[data-hole]')).map(([left, top, right, bottom]) => [Math.floor(left + 0.06), Math.floor(top + 0.06), Math.ceil(right - 0.06), Math.ceil(bottom - 0.06)]); expect(said).toHaveLength(route === './' ? 7 : 0);
+      for (const [left, top, right, bottom] of [...places, ...said]) {
         for (const edge of [left, top, right, bottom]) expect(Math.abs(edge - Math.round(edge)), `${route} at ${width}: ${[left, top, right, bottom].map((n) => n.toFixed(2))}`).toBeLessThan(0.06);
         const [c, r, w, h] = [Math.round(left), Math.round(top), Math.round(right - left), Math.round(bottom - top)]; await expect.poll(async () => (await painted(page, c + 0.1, r + 0.1, w - 0.2, h - 0.2))[0], { message: `${route} at ${width}: something is under ${c}, ${r}`, timeout: 2000 }).toBe(0);
       }
@@ -41,10 +43,9 @@ test('where something stands the cubes are missing, whole ones', async ({ page }
 });
 
 test('the open menu takes away the cubes it stands on, and those between its parts stay', async ({ page, isMobile }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  // On a phone the map of the docs lies there as well.
+  // On a phone the map of the docs lies there as well. Where the first page is told its ground is painted by a card, and story.spec.ts looks at that.
   for (const route of ['./', 'garden/', 'not-a-page', ...(isMobile ? [] : ['docs/'])]) {
-    await page.goto(route); await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(700); await page.locator('.top-flower').click(); await page.waitForTimeout(900); const [[left, top, right, bottom]] = await standing(page, '.menu-cubes'); const [[, below]] = await standing(page, '.menu-more'); expect(Math.round(bottom - top)).toBe(1); expect(Math.round(below - bottom), 'a row of the ground lies between them').toBe(1);
+    await page.emulateMedia({ reducedMotion: route === './' ? 'reduce' : 'no-preference' }); await page.goto(route); await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(700); await page.locator('.top-flower').click(); await page.waitForTimeout(900); const [[left, top, right, bottom]] = await standing(page, '.menu-cubes'); const [[, below]] = await standing(page, '.menu-more'); expect(Math.round(bottom - top)).toBe(1); expect(Math.round(below - bottom), 'a row of the ground lies between them').toBe(1);
     for (let c = Math.round(left); c < Math.round(right); c++) { expect((await painted(page, c + 0.1, Math.round(top) + 0.1, 0.8, 0.8))[0], `${route}: under the cubes, ${c}`).toBe(0); expect((await painted(page, c + 0.1, Math.round(bottom) + 0.1, 0.8, 0.8))[0], `${route}: between them, ${c}`).toBeGreaterThan(0); }
   }
 });
@@ -62,7 +63,7 @@ test('whoever wants no movement has a ground that lies still', async ({ page, is
 });
 
 test('the pointer is the drawing of the brand, in its two colours, and gives way when it presses', async ({ page, isMobile }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('./'); const pointer = page.locator('.pointer'); const root = page.locator('html');
+  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('not-a-page'); const pointer = page.locator('.pointer'); const root = page.locator('html');
   if (isMobile) { await page.touchscreen.tap(100, 200); await expect(root).not.toHaveClass(/has-pointer/); return; }
   // It is the system's own that wears it: wherever that is seen there is one, a question of the browser's over the page as well.
   const worn = async (of = 'body') => { const said = decodeURIComponent(await page.locator(of).first().evaluate((one) => getComputedStyle(one).cursor)); return { said, first: said.split('</svg>')[0] }; }; const colours = async () => { const { first } = await worn(); return [/stroke="([^"]+)"/.exec(first)?.[1], /fill="(rgb[^"]+)"/.exec(first)?.[1]]; };
@@ -96,7 +97,7 @@ const rests = (page: Page) => expect.poll(async () => { const from = await strok
 
 test('another colour is painted row by row, and not each cube for itself', async ({ page }) => {
   await watched(page); await page.goto('./'); await page.locator('.top-flower').click(); await page.getByRole('button', { name: 'Colour ring', exact: true }).click(); const ring = page.getByRole('slider', { name: 'Colour' }); await expect(ring).toBeFocused(); await rests(page);
-  const { columns, rows } = await measure(page); const looks = () => page.locator('.ground canvas').evaluate((one) => { const canvas = one as HTMLCanvasElement; const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? []; let sum = 0; for (let i = 3; i < data.length; i += 4) sum += data[i]; return sum; });
+  const { row, columns } = await measure(page); /* The ground is as long as the page. */ const rows = Math.round(await page.locator('.ground canvas').evaluate((one) => one.getBoundingClientRect().height) / row); const looks = () => page.locator('.ground canvas').evaluate((one) => { const canvas = one as HTMLCanvasElement; const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? []; let sum = 0; for (let i = 3; i < data.length; i += 4) sum += data[i]; return sum; });
   await page.getByRole('button', { name: 'Colour of the ground', exact: true }).click(); await rests(page); const from = await strokes(page); const before = await looks(); await ring.press('ArrowRight'); await expect.poll(() => strokes(page)).toBeGreaterThan(from); await rests(page); const cost = await strokes(page) - from; expect(cost, `${cost} strokes for ${columns * rows} cubes`).toBeLessThan(columns * rows); expect(await looks(), 'as much of it is painted as before').toBe(before);
 });
 
@@ -113,7 +114,7 @@ test('whoever lets go where the page does not hear of it has let go', async ({ p
 test('the bars of a phone come and go, and nothing on the page moves for them', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'a window of a computer has none'); await watched(page);
   for (const route of ['./', 'docs/', 'scan/', 'not-a-page']) {
-    await page.goto(route); await page.evaluate(() => document.fonts.ready); /* A page that looks for a node says something else once it has found none. */ if (route === 'scan/') await expect(page.locator('.scan-alone .quiet')).toBeVisible({ timeout: 15_000 }); await rests(page); const where = () => page.locator('header a, header button, main h1, main p, main section, .hero, .slip, .cross, .to-scan').evaluateAll((all) => all.map((one) => `${one.className} ${Math.round(one.getBoundingClientRect().top + scrollY)}`)); const before = await where(); expect(before.length).toBeGreaterThan(4); const { rows } = await measure(page); const from = await strokes(page);
+    await page.goto(route); await page.evaluate(() => document.fonts.ready); /* A page that looks for a node says something else once it has found none. */ if (route === 'scan/') await expect(page.locator('.scan-alone .quiet')).toBeVisible({ timeout: 15_000 }); await rests(page); const where = () => page.locator('header a, header button, main h1, main p, main section, .hero, .slip, .cross, .low').evaluateAll((all) => all.map((one) => `${one.className} ${Math.round(one.getBoundingClientRect().top + scrollY)}`)); const before = await where(); expect(before.length).toBeGreaterThan(4); const { rows } = await measure(page); const from = await strokes(page);
     // The window becomes higher, and what is as high as the smallest window stays as it is.
     await page.evaluate(() => { Object.defineProperty(window, 'innerHeight', { value: innerHeight + 74, configurable: true }); window.dispatchEvent(new Event('resize')); }); await page.waitForTimeout(400); expect(await where(), route).toEqual(before); expect((await measure(page)).rows).toBe(rows); expect(await strokes(page), 'the ground is not painted anew').toBe(from);
   }

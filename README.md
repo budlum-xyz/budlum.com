@@ -152,6 +152,7 @@ flowchart LR
 | `src/` | The website: React, TypeScript and Vite |
 | `src/garden/` | Garden's page, which is interface alone. Its Turkish is in `src/garden/l10n/tr-TR/` |
 | `src/scan/` | The scan of the testnet at `/scan/`. It has no server: it asks the garden that is open in the same browser |
+| `src/story/` | The first page: five scenes told by scrolling. The stones, the two lands and everything that grows on them are models made from the brand's drawings, in `art/`. It uses WebGL and no library, and is fetched after the page is there. Where it cannot run, or less movement is asked for, the same scenes stand still |
 | `src/soon/` | The world of cubes and flowers at `/soon/`, and with others in it the game of a group. It uses WebGL and no library |
 | `src/own/`, `src/look/` | The brand's drawings, colours and parts, shared by the page and the desktop app |
 | `garden/ffi/` | The native half in Rust: the node in process, the wallet, the way to devices elsewhere (`src/wide/`), the testnet (`src/commons.rs`) and the door the page talks to. It holds no chain rule, encoding or cryptography of its own |
@@ -282,7 +283,7 @@ The code draws from the same outlines. The desktop window uses `src/own/` and `s
 - Two columns are seen, one on a phone. What is opened out of a tab stands beside it, and the button it came from closes all of them. A tab is held by its arrow and put under another one; nothing is pressed together for it, the page goes on below, cube by cube. The line between a tab and the cubes round it can be drawn.
 - What somebody shared has their picture on its upper left corner and its sparkle on the upper right one. The name and what others said lie along the edge between them, and what can be done with it comes out of three dots.
 - A sign shows its own state: lines at rest, a soft body when it is on. In a garden everybody is a flower of the land, open while their device is here.
-- The site's docs are a map. `src/lib/docs.ts` says what is on it and where it stands. The documents are those of `protocol/docs/`; what they speak of is read out of them when the site is built (`src/lib/docs-words.ts`), so a search also finds words that no title has.
+- The site's docs are a map. `src/lib/docs.ts` says what is on it and where it stands. The little a visitor has to know of each document is told on the map, in the `told.ts` beside each language's strings, and the whole of it is one step away in `protocol/docs/`: `tests/unit/docs.test.mjs` holds every number that is told against it. What the documents speak of is read out of them when the site is built (`src/lib/docs-words.ts`), so a search also finds words that no title has.
 - What moves was made to move in the design file first. `docs/garden/figma-map.json` names the timeline of each movement and ties every frame to the address that shows it, and `garden_screens_match_figma` compares the page with the frames.
 
 ## Contributing
