@@ -19,8 +19,8 @@ const ROLES: Record<string, Role> = { v: 'validator', d: 'developer' };
 const lotOf = ([address, x, y, role, name, look, , blocked]: Row): Lot => ({ address: `0x${address}`, x, y, role: ROLES[role] ?? 'person', name, look, ...(blocked && { hidden: true }) });
 
 let shown: Promise<readonly Lot[]> | null = null;
-/** The examples, each with what says that it is one behind its name. They are fetched with the first look at the land. */
-export const examples = (word: string): Promise<readonly Lot[]> => shown ??= import('../soon/examples.ts').then(({ EXAMPLES }) => EXAMPLES.map((one) => ({ ...one, name: one.name && `${one.name} (${word})` })), (why: unknown) => { shown = null; throw why; });
+/** The examples, each with what says that it is one behind its name, or behind its address where it has none. They are fetched with the first look at the land. */
+export const examples = (word: string): Promise<readonly Lot[]> => shown ??= import('../soon/examples.ts').then(({ EXAMPLES, calledOf }) => EXAMPLES.map((one) => ({ ...one, name: `${calledOf(one)} (${word})` })), (why: unknown) => { shown = null; throw why; });
 
 /** The land as this device has it. `hears` is told whenever the app knows something new of it. */
 export type Land = Net & {

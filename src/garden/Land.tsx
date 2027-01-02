@@ -147,7 +147,7 @@ export default function Land({ layers, wish, onWish, tabs, plan, writes, show }:
   const goal = useRef<Goal | null>(null); const goes = useRef<(to: Goal) => Promise<boolean>>(async () => false);
   goes.current = async ({ to, talk: talks_ }) => {
     const one = made.current; const { net: far, members: all, layers: lies } = now.current; if (!one) return false; if (typeof to !== 'string') return one.goes(to); if (!far) return lies.garden && all.has(to) && one.goes(to);
-    const lot = await far.find(to).catch(() => null); if (!lot && lies.garden && all.has(to)) return one.goes(to); if (!lot || !one.goes({ x: lot.x, y: lot.y })) return false; if (talks_) window.setTimeout(() => talk.current(to), 2600); return true;
+    const lot = await far.find(to).catch(() => null); if (!lot && lies.garden && all.has(to)) return one.goes(to); if (!lot || !one.goes({ x: lot.x, y: lot.y })) return false; /** Whoever came to write writes: the field is ready as soon as the chat is there. */ if (talks_) window.setTimeout(() => { writesNext.current = true; talk.current(to); }, 2600); return true;
   };
   useEffect(() => { const to = goal.current; if (!own || !net || !to) return; goal.current = null; void goes.current(to); }, [own, net]);
 

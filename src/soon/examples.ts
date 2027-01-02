@@ -124,6 +124,10 @@ b0142eba0d6dbba217a69c83f16346f08d82977d21111d9e5976530c927ea47b -28 -61 p
 3a2c78a2c936ffdbb461eec25065191061bd8107051673f46de3daf3a367d114 -13 44 p
 6f74a003c0c8d88e09bf0bdb234f8e9bebb5c77304acc73903bd088da9413b7d 19 71 v`;
 const ROLES: Record<string, Role> = { v: 'validator', d: 'developer' };
+/** Names on a chain have no Turkish letters; these are written as they are said. */
+const SPELT: Record<string, string> = { atolye: 'At\u00f6lye', magaza: 'Ma\u011faza' };
+/** What stands over an example, the same as on its page there: its name, or its address where it has none. */
+export const calledOf = ({ name, address }: Pick<Lot, 'name' | 'address'>): string => (name ? SPELT[name] ?? name.charAt(0).toUpperCase() + name.slice(1) : `${address.slice(0, 6)}\u2026${address.slice(-4)}`);
 /** Each of them is one of the four characters, by its address. */
 export const EXAMPLES: readonly Lot[] = ALL.trim().split('\n').map((line) => { const [address, x, y, role, ...name] = line.split(' '); return { address: `0x${address}`, x: Number(x), y: Number(y), role: ROLES[role] ?? 'person', name: name.join(' ') || null, look: Number.parseInt(address.slice(6, 8), 16) % 4, example: true }; });
 /** What both sides are held to. */

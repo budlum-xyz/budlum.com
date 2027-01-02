@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { readPlays, saysPlays } from '../../src/garden/plays.ts';
 import { layersOf, read as tabs, restOf, write as address } from '../../src/garden/tabs.ts';
 import { DEEDS } from '../../src/soon/acts.ts';
-import { EXAMPLES, LISTED } from '../../src/soon/examples.ts';
+import { calledOf, EXAMPLES, LISTED } from '../../src/soon/examples.ts';
 import { Layers } from '../../src/soon/layers.ts';
 import { at, flowersOf, lived, pairs, partOf, rests, seedOf } from '../../src/soon/lives.ts';
 import { areaOf, canTake, FAR, gathered, heardOf, HOME, inArea, isHome, keyOf, placeFor, readSought, saidOf, saidSpot, spotOf, spreads, TEAM } from '../../src/soon/lots.ts';
@@ -36,6 +36,8 @@ test('a wallet has the same cube here and on budlum.xyz, and the neighbour who w
 test('the examples are those of budlum.xyz, each at its own cube, and on our own land stand those of the team and nobody else', () => {
   assert.equal(EXAMPLES.length, 112); assert.equal(createHash('sha256').update(LISTED).digest('hex'), '9e012d015490db7b56365d516bdc3e4faba7bc63a91ed0be4a04502abcb5b05f');
   assert.equal(new Set(EXAMPLES.map(keyOf)).size, EXAMPLES.length); const team = new Set(TEAM.map(keyOf)); assert.ok(EXAMPLES.every((one) => one.example && canTake(one) !== team.has(keyOf(one)))); assert.equal(EXAMPLES.filter((one) => team.has(keyOf(one))).length, team.size); assert.ok(TEAM.every(isHome)); assert.equal(HOME.right - HOME.left + 1, 64); assert.equal(HOME.high - HOME.low + 1, 36);
+  // Over each of them stands what that page calls it, or its address.
+  const names = EXAMPLES.map(calledOf); for (const name of ['Ayaz', 'Beyza', 'At\u00f6lye', 'Ma\u011faza']) assert.ok(names.includes(name), name); assert.equal(calledOf({ name: null, address: `0x${'ab'.repeat(32)}` }), '0xabab\u2026abab'); assert.ok(names.every((name) => name.length));
 });
 
 test('there is no cube 0, and what somebody writes to go somewhere is read as that page writes it', () => {
