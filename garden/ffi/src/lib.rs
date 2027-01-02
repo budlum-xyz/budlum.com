@@ -1023,14 +1023,15 @@ impl Inner {
         wishes.clone()
     }
 
-    /// The cubes that were taken on budlum.xyz, as far as this phone has read of
-    /// them in any month.
-    fn claims(&mut self) -> Arc<claim::Claims> {
+    /// The cubes that were taken on budlum.xyz, as far as this phone keeps them,
+    /// from any month.
+    fn claims(&mut self, me: &[u8; 32]) -> Arc<claim::Claims> {
         let dir = self.data_dir.join("out").join("claims");
-        let claims = self
-            .claims
-            .get_or_insert_with(|| Arc::new(claim::Claims::load(dir)));
-        claims.clone()
+        // With another wallet it has others to keep and to bring.
+        let had = self.claims.take().filter(|claims| claims.is_of(me));
+        let claims = had.unwrap_or_else(|| Arc::new(claim::Claims::load(dir, me)));
+        self.claims = Some(claims.clone());
+        claims
     }
 
     /// Live out on the land of this month, whose chain `node` keeps. What was
@@ -1070,8 +1071,9 @@ impl Inner {
             .iter()
             .filter_map(|who| soil::parse32(who));
         near.set_blocked(blocked.collect());
+        let claims = self.claims(&key.public_key_bytes());
         let open = Open {
-            land: Arc::new(Land::new(chain, door, file).keeping(self.claims())),
+            land: Arc::new(Land::new(chain, door, file).keeping(claims)),
             near: Arc::new(near),
             wishes: self.wishes(),
         };

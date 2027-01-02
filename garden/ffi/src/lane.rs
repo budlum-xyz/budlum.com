@@ -86,6 +86,12 @@ const VAIN: u32 = 4;
 /// So often in a row a phone closes a lane that is being opened before it is
 /// taken for one from before: one that stops at that moment closes it as well.
 const CLOSED: u32 = 3;
+/// What somebody may say in a second over one lane, and what in one go: where
+/// they are is one of these ([`weight`]), and an app says that ten times a
+/// second. Whoever says more is heard later. On the land that may be anybody,
+/// and a page shows all of it.
+const PACE: f64 = 40.0;
+const BURST: f64 = 80.0;
 
 /// A member's key.
 pub type Member = [u8; 32];
@@ -123,6 +129,46 @@ pub trait Hears: Send + Sync {
     /// is out.
     fn sees(&self, _who: &Member) -> bool {
         true
+    }
+    /// Whether somebody is heard at all.
+    fn lets_in(&self, _who: &Member) -> bool {
+        true
+    }
+}
+
+/// What a word weighs of what somebody may say. Some of them make this app look
+/// at more than the word itself. The pieces of a call and their marks have a
+/// measure of their own.
+const fn weight(kind: u8) -> f64 {
+    match kind {
+        CALL | MARK => 0.0,
+        LEFT | KNOCK => 4.0,
+        WEARS => 10.0,
+        _ => 1.0,
+    }
+}
+
+/// How much somebody has left to say now.
+struct Pace {
+    left: f64,
+    at: Instant,
+}
+
+impl Pace {
+    fn new() -> Self {
+        Self {
+            left: BURST,
+            at: Instant::now(),
+        }
+    }
+
+    /// Somebody says something that weighs so much. How long it waits before it
+    /// is heard, when that is too much.
+    fn takes(&mut self, weight: f64, now: Instant) -> Option<Duration> {
+        let since = now.saturating_duration_since(self.at).as_secs_f64();
+        self.left = (self.left + since * PACE).min(BURST) - weight;
+        self.at = now;
+        (self.left < 0.0).then(|| Duration::from_secs_f64(-self.left / PACE))
     }
 }
 
@@ -534,6 +580,10 @@ impl Lanes {
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
+        if !self.hears.lets_in(&from) {
+            return Err(io::ErrorKind::ConnectionRefused.into());
+        }
+        let mut pace = Pace::new();
         // The other one speaks to this phone, so this one can speak to it.
         self.want(&[from]);
         let lane = lock(&self.lanes).get(&from).cloned();
@@ -552,6 +602,9 @@ impl Lanes {
             }
             let mut body = vec![0u8; long];
             timeout(QUIET * 4, stream.read_exact(&mut body)).await??;
+            if let Some(wait) = pace.takes(weight(head[0]), Instant::now()) {
+                tokio::time::sleep(wait).await;
+            }
             match head[0] {
                 LAND if long <= MOST_STATE => {
                     let new = lock(&self.land)
@@ -848,6 +901,9 @@ mod tests {
         fn sees(&self, who: &Member) -> bool {
             !lock(&self.0).far.contains(&who[0])
         }
+        fn lets_in(&self, who: &Member) -> bool {
+            who[0] != 66
+        }
     }
 
     fn phone(garden: &Garden, n: u8) -> (Arc<Lanes>, Arc<Mutex<Heard>>) {
@@ -1057,6 +1113,40 @@ mod tests {
             assert_eq!(why, Err(io::ErrorKind::InvalidData));
             let heard = lock(&a);
             assert!(heard.land.is_empty() && heard.call.is_empty());
+        });
+    }
+
+    #[test]
+    fn garden_nobody_floods_a_page_and_some_are_not_heard_at_all() {
+        on(|| {
+            let garden = Garden::new();
+            let (one, a) = phone(&garden, 1);
+            let mut said = Vec::new();
+            for n in 0..2_000u32 {
+                frame(&mut said, LAND, &n.to_be_bytes());
+            }
+            let hear = |from: u8| {
+                let mut stream = libp2p::futures::io::Cursor::new(said.clone());
+                let heard = async {
+                    timeout(Duration::from_secs(1), one.hear(&mut stream, [from; 32])).await
+                };
+                tokio::runtime::Handle::current().block_on(heard)
+            };
+            // All of it comes in its order, as fast as an app needs it and no
+            // faster.
+            assert!(hear(7).is_err(), "it goes on");
+            let heard = lock(&a).land.len();
+            assert!((80..=140).contains(&heard), "{heard} of them were heard");
+            let why = hear(66).map(|done| done.map_err(|e| e.kind()));
+            assert!(matches!(why, Ok(Err(io::ErrorKind::ConnectionRefused))));
+            assert_eq!(lock(&a).land.len(), heard);
+            // What an app says all the while is never held up.
+            let (mut pace, began) = (Pace::new(), Instant::now());
+            let walks = (0..600).all(|n| {
+                let now = began + Duration::from_millis(50) * n;
+                pace.takes(weight(LAND), now).is_none()
+            });
+            assert!(walks);
         });
     }
 

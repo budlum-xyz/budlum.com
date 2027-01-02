@@ -1130,6 +1130,12 @@ impl Hears for Ear {
         open.is_none_or(|open| open.near.sees(who))
     }
 
+    fn lets_in(&self, who: &Member) -> bool {
+        let life = self.0.upgrade();
+        let open = life.as_ref().and_then(|life| life.open.as_ref());
+        !open.is_some_and(|open| open.near.is_blocked(who))
+    }
+
     fn knock(&self) {
         if let Some(life) = self.0.upgrade() {
             life.knocked.store(KNOCKED, Ordering::SeqCst);

@@ -8,11 +8,12 @@
 //!
 //! It is signed for the land and not for one of its chains, for those begin
 //! anew every month: so it can be brought again to the next one, by anybody,
-//! and says the same there. Every phone that carries the testnet keeps what it
-//! has read of them, and when a month begins they bring them over, each its
+//! and says the same there. The phones that carry the testnet keep what they
+//! have read of them, and when a month begins they bring them over, each its
 //! share ([`Claims`]): nobody has to keep a server for a cube to stay whose it
-//! is. The proof is the one of `wallet/` in the repository of budlum.xyz, part
-//! for part.
+//! is. When there are more than one phone holds, each holds those it comes first
+//! for, and all of them together hold all. The proof is the one of `wallet/` in
+//! the repository of budlum.xyz, part for part.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -50,8 +51,16 @@ pub const TOGETHER: usize = 8;
 const MOST: usize = TOGETHER * 11 * 1024;
 /// A clock may go this much before the blocks' own, in milliseconds.
 const EARLY: u64 = 10 * 60 * 1000;
-/// So many are kept for the next month, those that were signed last.
-const KEPT: usize = 2_048;
+/// So many are kept for the next month, and by the app without a window, which
+/// stands on a computer that is never away, many more. When there are more than
+/// that, those stay that are soonest this phone's to bring ([`order`]): so every
+/// one is kept by some of them, and nobody pushes out somebody else's by taking
+/// many.
+const KEPT: usize = if cfg!(feature = "node") {
+    65_536
+} else {
+    2_048
+};
 /// One of the phones brings a claim at once. When the chain still does not show
 /// it after this long there are two that do, then four, and so on: most of
 /// those who carry the chain are away at any time.
@@ -186,13 +195,21 @@ impl Claim {
 /// them: each in a file of its own, for they are long and seldom needed.
 pub struct Claims {
     dir: PathBuf,
+    me: Member,
     kept: Mutex<Kept>,
+}
+
+/// What is known of one of them without reading its file.
+struct Line {
+    at: Spot,
+    when: u64,
+    /// Where this phone comes in its order.
+    order: [u8; 32],
 }
 
 #[derive(Default)]
 struct Kept {
-    /// Whose, where and when, without the proof.
-    all: BTreeMap<Member, (Spot, u64)>,
+    all: BTreeMap<Member, Line>,
     /// Those a page gave this phone to bring. They wait for nobody's turn.
     given: BTreeSet<Member>,
     /// Since when this phone has all of the chain that goes now.
@@ -200,9 +217,10 @@ struct Kept {
 }
 
 impl Claims {
-    /// What was kept in `dir`.
+    /// What was kept in `dir` by the phone of `me`. Each was held against its
+    /// wallet before it was written, and is once more when it is brought.
     #[must_use]
-    pub fn load(dir: PathBuf) -> Self {
+    pub fn load(dir: PathBuf, me: &Member) -> Self {
         let mut kept = Kept::default();
         let files = std::fs::read_dir(&dir).ok();
         for file in files.into_iter().flatten().flatten() {
@@ -210,14 +228,22 @@ impl Claims {
             let Some(whose) = name.to_str().and_then(crate::soil::parse32) else {
                 continue;
             };
-            if let Some(claim) = read_file(&file.path()).filter(|claim| claim.whose == whose) {
-                kept.all.insert(whose, (claim.at, claim.when));
+            if let Some((at, when)) = read_line(&file.path(), &whose) {
+                let order = order(&whose, me);
+                kept.all.insert(whose, Line { at, when, order });
             }
         }
         Self {
             dir,
+            me: *me,
             kept: Mutex::new(kept),
         }
+    }
+
+    /// Whose phone it is.
+    #[must_use]
+    pub fn is_of(&self, me: &Member) -> bool {
+        self.me == *me
     }
 
     fn lock(&self) -> MutexGuard<'_, Kept> {
@@ -230,9 +256,13 @@ impl Claims {
 
     /// Keep this one, when it is newer than what is known of its wallet.
     pub fn keep(&self, claim: &Claim) {
+        self.keep_up_to(claim, KEPT);
+    }
+
+    fn keep_up_to(&self, claim: &Claim, most: usize) {
         let mut kept = self.lock();
         let had = kept.all.get(&claim.whose);
-        if had.is_some_and(|(_, when)| *when >= claim.when) {
+        if had.is_some_and(|line| line.when >= claim.when) {
             return;
         }
         let raw = claim.said().to_string();
@@ -242,21 +272,30 @@ impl Claims {
         if std::fs::write(&begun, raw).is_err() || std::fs::rename(&begun, file).is_err() {
             return;
         }
-        kept.all.insert(claim.whose, (claim.at, claim.when));
-        while kept.all.len() > KEPT {
-            let first = kept.all.iter().min_by_key(|(_, (_, when))| *when);
-            let Some(first) = first.map(|(whose, _)| *whose) else {
+        let line = Line {
+            at: claim.at,
+            when: claim.when,
+            order: order(&claim.whose, &self.me),
+        };
+        kept.all.insert(claim.whose, line);
+        while kept.all.len() > most {
+            let free = kept
+                .all
+                .iter()
+                .filter(|(who, _)| !kept.given.contains(*who));
+            let last = free.max_by_key(|(_, line)| line.order);
+            let Some(last) = last.map(|(whose, _)| *whose) else {
                 break;
             };
-            kept.all.remove(&first);
-            let _ = std::fs::remove_file(self.file(&first));
+            kept.all.remove(&last);
+            let _ = std::fs::remove_file(self.file(&last));
         }
     }
 
     /// A page gave this one to this phone to bring.
     pub fn give(&self, claim: &Claim) {
-        self.keep(claim);
         self.lock().given.insert(claim.whose);
+        self.keep(claim);
     }
 
     /// Those this phone is to bring to the chain now. `waits` says of one of
@@ -284,22 +323,40 @@ impl Claims {
         let all = 1u32.checked_shl(turns).unwrap_or(u32::MAX);
         let mut out = Vec::new();
         let mut done = Vec::new();
-        for (whose, (at, when)) in &kept.all {
-            if !waits(whose, *at, *when) {
+        let mut broken = Vec::new();
+        for (whose, line) in &kept.all {
+            if !waits(whose, line.at, line.when) {
                 done.push(*whose);
                 continue;
             }
             if out.len() < TOGETHER
-                && (kept.given.contains(whose) || place_among(whose, me, members) < all)
+                && (kept.given.contains(whose) || is_turn(whose, me, members, all))
             {
-                out.extend(read_file(&self.file(whose)));
+                match read_file(&self.file(whose)) {
+                    Some(claim) => out.push(claim),
+                    None => broken.push(*whose),
+                }
             }
         }
         for whose in done {
             kept.given.remove(&whose);
         }
+        for whose in broken {
+            kept.given.remove(&whose);
+            kept.all.remove(&whose);
+        }
         out
     }
+}
+
+/// Where and when, of the one that is kept in `file` for `whose`.
+fn read_line(file: &std::path::Path, whose: &Member) -> Option<(Spot, u64)> {
+    let said: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    let own = said.get("whose")?.as_str().and_then(crate::soil::parse32)?;
+    let at = said.get("at")?.as_array()?;
+    let at = Spot::new(at.first()?.as_i64()?, at.get(1)?.as_i64()?)?;
+    let when = said.get("when")?.as_u64()?;
+    (own == *whose).then_some((at, when))
 }
 
 fn read_file(file: &std::path::Path) -> Option<Claim> {
@@ -307,18 +364,23 @@ fn read_file(file: &std::path::Path) -> Option<Claim> {
     Claim::read(&serde_json::from_slice(&raw).ok()?)
 }
 
-/// How many of `members` come before `me` in the order this wallet's claim has
-/// among them.
-fn place_among(whose: &Member, me: &Member, members: &BTreeSet<Member>) -> u32 {
-    let far = |who: &Member| -> [u8; 32] {
-        let mut hasher = Sha3_256::new();
-        hasher.update(whose);
-        hasher.update(who);
-        hasher.finalize().into()
-    };
-    let own = far(me);
-    let before = members.iter().filter(|who| far(who) < own).count();
-    u32::try_from(before).unwrap_or(u32::MAX)
+/// Where somebody comes in the order the claim of `whose` has among those who
+/// carry the chain: the smallest of them keeps it and brings it first.
+fn order(whose: &Member, who: &Member) -> [u8; 32] {
+    let mut hasher = Sha3_256::new();
+    hasher.update(whose);
+    hasher.update(who);
+    hasher.finalize().into()
+}
+
+/// Whether `me` is one of the first `all` of `members` in the order this
+/// wallet's claim has among them. It is asked of every claim again and again,
+/// so it stops with the last one it has to know.
+fn is_turn(whose: &Member, me: &Member, members: &BTreeSet<Member>, all: u32) -> bool {
+    let own = order(whose, me);
+    let most = usize::try_from(all).unwrap_or(usize::MAX);
+    let before = members.iter().filter(|who| order(whose, who) < own);
+    before.take(most).count() < most
 }
 
 #[cfg(test)]
@@ -355,16 +417,18 @@ pub mod tests {
     fn garden_each_phone_brings_its_share_of_them_to_the_next_month() {
         let dir = tempfile::tempdir().unwrap();
         let all: Vec<Claim> = taken().iter().filter_map(Claim::read).collect();
-        let claims = Claims::load(dir.path().join("claims"));
+        let me = [1; 32];
+        let claims = Claims::load(dir.path().join("claims"), &me);
         claims.keep(&all[1]);
         // An older one of the same wallet says nothing any more.
         claims.keep(&all[0]);
-        let claims = Claims::load(dir.path().join("claims"));
+        let claims = Claims::load(dir.path().join("claims"), &me);
+        assert!(claims.is_of(&me) && !claims.is_of(&[2; 32]));
         let members: BTreeSet<Member> = (1..=5).map(|n| [n; 32]).collect();
         let waits = |_: &Member, at: Spot, _: u64| at == all[1].at;
         let first = members
             .iter()
-            .find(|who| place_among(&all[1].whose, who, &members) == 0)
+            .find(|who| is_turn(&all[1].whose, who, &members, 1))
             .unwrap();
         let other = members.iter().find(|who| *who != first).unwrap();
         assert_eq!(claims.turn(7, first, &members, &waits), [all[1].clone()]);
@@ -377,6 +441,47 @@ pub mod tests {
         // When nobody before them does it, the next one does.
         claims.lock().since = Some((7, Instant::now().checked_sub(TURN * 5).unwrap()));
         assert_eq!(claims.turn(7, other, &members, &waits), [all[1].clone()]);
+    }
+
+    #[test]
+    fn garden_the_phones_together_keep_all_of_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let one = Claim::read(&taken()[0]).unwrap();
+        // As if so many had taken a cube: what is not theirs is found out when
+        // it is brought.
+        let of = |n: u8| Claim {
+            whose: [n; 32],
+            ..one.clone()
+        };
+        let phones: Vec<Claims> = (100..124u8)
+            .map(|n| Claims::load(dir.path().join(n.to_string()), &[n; 32]))
+            .collect();
+        for n in 0..60 {
+            phones.iter().for_each(|p| p.keep_up_to(&of(n), 20));
+        }
+        let has = |p: &Claims, n: u8| p.lock().all.contains_key(&[n; 32]);
+        let files = |n: &str| std::fs::read_dir(dir.path().join(n)).unwrap().count();
+        assert!(phones.iter().all(|p| p.lock().all.len() == 20));
+        assert_eq!((files("100"), files("123")), (20, 20));
+        for n in 0..60 {
+            let keeps = phones.iter().filter(|p| has(p, n)).count();
+            assert!(keeps > 0, "nobody keeps {n}");
+        }
+        // Whoever comes first for one of them is who keeps it.
+        let first = (0..60).filter(|n| {
+            let first = phones.iter().min_by_key(|p| order(&[*n; 32], &p.me));
+            first.is_some_and(|p| has(p, *n))
+        });
+        assert_eq!(first.count(), 60);
+        // What a page gave it stays until it is brought, and what does not hold
+        // is let go then.
+        let (p, members) = (&phones[0], BTreeSet::from([[100; 32]]));
+        let given = (0..60).find(|n| !has(p, *n)).unwrap();
+        p.lock().given.insert([given; 32]);
+        p.keep_up_to(&of(given), 20);
+        assert!(has(p, given));
+        assert!(p.turn(7, &[100; 32], &members, &|_, _, _| true).is_empty());
+        assert!(!has(p, given));
     }
 
     #[test]

@@ -415,6 +415,12 @@ impl Held {
         true
     }
 
+    /// Whether a block says nothing that is not known here.
+    fn is_old(&self, block: &Block, nobody: &BTreeSet<Member>) -> bool {
+        let known = |who: &Member| nobody.contains(who) || self.wallets.contains_key(who);
+        block.went.is_empty() && block.producer.as_ref().is_none_or(known)
+    }
+
     /// What one block does. Those of budlum.xyz whose place it brought.
     fn take(&mut self, block: &Block, nobody: &BTreeSet<Member>) -> Vec<Claim> {
         let mut brought = Vec::new();
@@ -465,7 +471,9 @@ impl Held {
 struct Mark {
     height: u64,
     hash: String,
-    held: Held,
+    /// What was laid by and what stands now are mostly the same, and are one
+    /// thing as long as they are.
+    held: Arc<Held>,
 }
 
 #[derive(Default)]
@@ -630,11 +638,14 @@ impl Land {
             let mark = now.get_or_insert_with(|| Mark {
                 height: 0,
                 hash: String::new(),
-                held: Held::default(),
+                held: Arc::default(),
             });
-            let brought = mark.held.take(&one, &self.nobody);
-            if let Some(claims) = &self.claims {
-                brought.iter().for_each(|claim| claims.keep(claim));
+            // Most blocks bring nobody and nothing.
+            if !mark.held.is_old(&one, &self.nobody) {
+                let brought = Arc::make_mut(&mut mark.held).take(&one, &self.nobody);
+                if let Some(claims) = &self.claims {
+                    brought.iter().for_each(|claim| claims.keep(claim));
+                }
             }
             (mark.height, mark.hash) = (next, one.hash);
             if next.is_multiple_of(LAID_BY) {
@@ -937,7 +948,7 @@ fn mark_of(file: File) -> Option<Mark> {
     (held.cubes.len() == held.wallets.len()).then_some(Mark {
         height: file.height,
         hash: file.hash,
-        held,
+        held: Arc::new(held),
     })
 }
 
@@ -1282,7 +1293,7 @@ mod tests {
         let [one, later] = <[Claim; 2]>::try_from(all).unwrap();
         let who = one.whose;
         let dir = tempfile::tempdir().unwrap();
-        let claims = Arc::new(Claims::load(dir.path().join("claims")));
+        let claims = Arc::new(Claims::load(dir.path().join("claims"), &of(1)));
         let (empty, _) = land("taken");
         let land = empty.keeping(claims.clone());
         let mut chain = Chain(Vec::new());
